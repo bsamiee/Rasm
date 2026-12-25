@@ -12,7 +12,6 @@
 #include <functional>
 #include <memory>
 #include <numbers>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -26,17 +25,18 @@
 #include "surfaces.hpp"
 
 extern "C" {
-#include "graphics/imaging/optics/bloom.h"
-#include "graphics/imaging/optics/bokeh.h"
-#include "graphics/imaging/optics/convolution.h"
-#include "graphics/imaging/optics/diffraction.h"
-#include "graphics/imaging/optics/edges.h"
-#include "graphics/imaging/optics/flares.h"
-#include "graphics/imaging/optics/kuwahara.h"
-#include "graphics/imaging/optics/outlines.h"
+#include "graphics/imaging/filters/distance_transform.h"
+#include "graphics/imaging/filters/edges.h"
+#include "graphics/imaging/filters/kuwahara.h"
+#include "graphics/imaging/filters/outlines.h"
 #include "graphics/imaging/finish/enhancement.h"
-#include "graphics/imaging/optics/vignette.h"
-#include "graphics/imaging/optics/warping.h"
+#include "graphics/imaging/filters/convolution.h"
+#include "graphics/imaging/lens/bloom.h"
+#include "graphics/imaging/lens/defocus.h"
+#include "graphics/imaging/lens/flares.h"
+#include "graphics/imaging/lens/point_spread.h"
+#include "graphics/imaging/lens/vignetting.h"
+#include "graphics/imaging/warping/coordinate_maps.h"
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/primitives.h"
@@ -66,7 +66,7 @@ constexpr std::array<std::int64_t, 2> bloom_levels{4, 8};
 constexpr std::array<std::int64_t, 1> timing_bloom_levels{8};
 constexpr std::array<std::int64_t, 2> ghost_copy_counts{2, 4};
 constexpr std::array<std::int64_t, 3> bokeh_caps{4, 16, 48};
-constexpr std::array<std::int64_t, 2> diffraction_band_counts{4, 12};
+constexpr std::array<std::int64_t, 2> diffraction_blade_counts{5, 9};
 constexpr std::array<std::int64_t, 2> flare_ghost_counts{4, 12};
 constexpr std::array<std::int64_t, 2> quadrant_radii{4, 16};
 constexpr std::array<std::int64_t, 3> sector_radii{4, 8, 12};
@@ -96,8 +96,6 @@ constexpr std::array<float, 18> scharr_gradients{
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Convolution_path : std::uint8_t { tiled, direct };
 
 enum class Warp_kind : std::uint8_t { planar, turbulence, reprojection };
 
@@ -133,14 +131,6 @@ auto flood_steps(Extent extent) -> std::vector<Jump_flood> {
     return std::views::concat(jumps, std::views::single(Jump_flood{.step = 1})) | std::ranges::to<std::vector>();
 }
 
-auto matching_table_of(const Compute_harness& harness, std::uint32_t bands) -> std::expected<id<MTLTexture>, Compute_error> {
-    const auto entries = std::views::indices(bands) | std::views::transform([bands](std::uint32_t at) {
-        const float fraction = static_cast<float>(at) / static_cast<float>(bands - 1U);
-        return std::array{0.8F - (0.5F * fraction), 0.5F + (0.4F * std::sin(fraction * std::numbers::pi_v<float>)), 0.2F + (0.7F * fraction), 0.75F + (0.5F * fraction)};
-    }) | std::ranges::to<std::vector>();
-    return texels_of(harness, MTLSizeMake(bands, 1U, 1U), entries);
-}
-
 auto anchor_of(Extent extent, float target_x) noexcept -> Anchor_parameters {
     return Anchor_parameters{
         .camera = default_camera(extent), .target = {target_x, 0.4F, -5.0F, 1.0F}, .position = {static_cast<float>(extent.width) * 0.45F, static_cast<float>(extent.height) * 0.42F}, .projected = 1U
@@ -149,9 +139,10 @@ auto anchor_of(Extent extent, float target_x) noexcept -> Anchor_parameters {
 
 auto flare_layer_of(Anchor_parameters anchor, float gain, std::int32_t ghosts) noexcept -> Flare_layer {
     return Flare_layer{
+        .reflections = {},
+        .lens = {.projection = {}, .focus = {}, .pupil = {.iris = default_iris, .axial_color = 0.08F, .spherical = -0.2F, .barrel = 0.35F, .swirl = 0.0F}},
         .anchor = anchor,
         .streaks = default_noise(),
-        .iris = default_iris,
         .field = default_seed(0U),
         .draws = default_seed(1U),
         .frame = identity_frame(),
@@ -185,7 +176,6 @@ auto flare_layer_of(Anchor_parameters anchor, float gain, std::int32_t ghosts) n
         .ghost_variation = 0.3F,
         .ghost_softness = 0.25F,
         .ghost_count = ghosts,
-        .fringe = 0.08F,
         .bar_fall = 2.0F,
         .ghost_spacing = 1.0F
     };
@@ -225,7 +215,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase) -> std::vector<std
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto convolution_workload(const Compute_harness& harness, const benchmark::State& state, Convolution_path path) -> std::expected<Gpu_workload, Compute_error> {
+auto convolution_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const auto side = static_cast<std::uint32_t>(state.range(2));
     const Convolution window = centered(side, side);
@@ -233,14 +223,13 @@ auto convolution_workload(const Compute_harness& harness, const benchmark::State
     const auto row = gaussian_of(reach, std::max(0.5F, static_cast<float>(reach) / 3.0F));
     const auto weights =
         std::views::indices(row.size() * row.size()) | std::views::transform([&row](std::size_t at) { return row[at / row.size()] * row[at % row.size()]; }) | std::ranges::to<std::vector>();
-    const bool tiled = path == Convolution_path::tiled;
     return lift(
         [&](id<MTLBuffer> settings, id<MTLBuffer> taps) {
             return filter_of(harness,
                 extent,
-                {.entry = tiled ? "convolution_tiled" : "convolution",
+                {.entry = "convolution",
                     .buffers = {{.index = 0, .buffer = settings}, {.index = 2, .buffer = taps}},
-                    .threadgroup = tiled ? std::optional{tile_group} : std::nullopt},
+                    .threadgroup = tile_group},
                 {.iterations = weights.size()});
         },
         harness.upload(std::views::single(window)),
@@ -256,7 +245,7 @@ auto convolution_edges_workload(const Compute_harness& harness, const benchmark:
         [&](id<MTLBuffer> settings, id<MTLBuffer> taps) {
             return filter_of(harness,
                 extent,
-                {.entry = "convolution_edges_tiled", .buffers = {{.index = 0, .buffer = settings}, {.index = 2, .buffer = taps}}, .threadgroup = tile_group},
+                {.entry = "convolution_edges", .buffers = {{.index = 0, .buffer = settings}, {.index = 2, .buffer = taps}}, .threadgroup = tile_group},
                 {.iterations = filters});
         },
         harness.upload(std::views::single(record)),
@@ -342,17 +331,17 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
     const auto held = last > 7U ? std::vector<NSUInteger>{7U, last} : std::vector<NSUInteger>{last};
     const Extent tiles{.width = std::max(extent.width >> 6U, 1U), .height = std::max(extent.height >> 6U, 1U)};
     const std::vector<packed_float4> pending(1UZ + tiles.pixels());
-    const Bokeh_depth_parameters depth_parameters{.radius_scale = uniform_varying(cap), .focus_distance = 3.0F, .focus_distance_residual = 0.0F, .cap = cap, .pad = 0U};
-    const metal_bokeh_gather_parameters gather_parameters{
-        .iris = default_iris,
-        .fringe = 0.0F,
-        .cap = cap,
+    const Defocus_radius depth_parameters{
+        .scale = uniform_varying(cap), .focus = {.focal_length = 0.0F, .f_number = 1.0F, .sensor_height = 0.0F, .distance = 3.0F, .residual = 0.0F}, .limit = cap
+    };
+    const Defocus_gather gather_parameters{
+        .pupil = {.iris = default_iris, .axial_color = 0.0F, .spherical = 0.0F, .barrel = 0.0F, .swirl = 0.0F},
         .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
-        .cat_eye = 0.0F,
-        .swirl = 0.0F,
+        .limit = cap,
         .highlights = 0.0F,
+        .depth = {},
         .border = metal_wrap_mode_code_clamp,
-        .depth = {}
+        .reserved = 0U
     };
     return lift(
         [&](id<MTLBuffer> program,
@@ -374,12 +363,12 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
                     .threadgroups = tiles.size()};
                 reduction.textures.append_range(
                     std::views::zip_transform([](NSUInteger level, id<MTLTexture> texture) { return test::metal::Texture_binding{.index = level, .texture = texture}; }, held, nearest));
-                return std::views::concat(
-                           std::views::single(
-                               kernel({.entry = "color_program", .stitched = Stitched_graph{.function_name = "color_run", .steps = {"bokeh_depth"}}}, extent, radii, {depth}, {program})),
-                           std::views::single(reduction),
-                           std::views::single(kernel({.entry = "bokeh_gather"}, extent, output, {source, radii, nearest.back()}, {gather})))
-                       | std::ranges::to<std::vector<Step>>();
+                return std::vector<Step>{
+                    kernel({.entry = "color_program", .stitched = Stitched_graph{.function_name = "color_run", .steps = {"defocus_radius"}}}, extent, radii, {depth}, {program}),
+                    test::metal::Fill{.buffer = scratch},
+                    reduction,
+                    kernel({.entry = "defocus_gather"}, extent, output, {source, radii, nearest.back()}, {gather})
+                };
             };
             return Gpu_workload{
                 .frames = {frame(first, first_depth), frame(second, second_depth)},
@@ -405,35 +394,28 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
 
 auto diffraction_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
-    const auto bands = static_cast<std::uint32_t>(state.range(2));
-    constexpr auto pupil_side = 64U;
-    constexpr Extent spectrum{.width = pupil_side / 2U + 1U, .height = pupil_side};
-    const Extent sections{.width = bands, .height = std::min(extent.height, pupil_side)};
-    const Extent normalization{.width = bands, .height = 1U};
+    const auto blades = static_cast<std::int32_t>(state.range(2));
+    const auto star = [&](float radius) {
+        return harness.upload(std::views::single(Diffraction_spread{
+            .block = {.width = static_cast<std::int32_t>(extent.width), .height = static_cast<std::int32_t>(extent.height), .left = 0, .top = 0},
+            .iris = {.blades = blades, .rotation = 0.0F, .roundness = 0.0F, .obstruction = 0.0F, .squeeze = 1.0F, .circumradius = 1.0F},
+            .radius = radius,
+            .dispersion = 1.0F,
+            .gamut = rec709_gamut
+        }));
+    };
     return lift(
-        [&](id<MTLTexture> matching, id<MTLTexture> lines, id<MTLTexture> totals, id<MTLTexture> output, id<MTLTexture> first, id<MTLTexture> second) {
-            const Diffraction_lines record{
-                .block = {.width = static_cast<std::int32_t>(extent.width), .height = static_cast<std::int32_t>(extent.height), .left = 0, .top = 0}, .matching = table_handle(matching)
-            };
-            return harness.upload(std::views::single(record)).transform([&](id<MTLBuffer> settings) {
-                const auto frame = [&](id<MTLTexture> power) -> std::vector<Step> {
-                    return {
-                        kernel({.entry = "diffraction_lines", .indirect_resources = {matching}}, sections, lines, {power}, {settings}),
-                        kernel({.entry = "image_sum_columns"}, normalization, totals, {lines}),
-                        kernel({.entry = "diffraction", .indirect_resources = {matching}}, extent, output, {power, totals}, {settings})
-                    };
-                };
-                return Gpu_workload{
-                    .frames = {frame(first), frame(second)}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels() * bands
-                };
-            });
+        [&](id<MTLBuffer> first, id<MTLBuffer> second, id<MTLTexture> output) {
+            const auto frame = [&](id<MTLBuffer> settings) -> std::vector<Step> { return {kernel({.entry = "diffraction_spread"}, extent, output, {}, {settings})}; };
+            return Gpu_workload{.frames = {frame(first), frame(second)},
+                .output = output,
+                .pixels = extent.pixels(),
+                .bytes = extent.pixels() * texel_bytes,
+                .complexity = extent.pixels() * static_cast<std::size_t>(blades)};
         },
-        matching_table_of(harness, bands),
-        plane_of(harness, sections, MTLPixelFormatR32Float),
-        plane_of(harness, normalization, MTLPixelFormatRGBA32Float),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-        r32_plane_of(harness, spectrum, 0U, 2.0F),
-        r32_plane_of(harness, spectrum, 1U, 2.0F));
+        star(2.0F),
+        star(2.5F),
+        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
 auto flare_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
@@ -537,14 +519,11 @@ auto kuwahara_sectors_workload(const Compute_harness& harness, const benchmark::
     const Extent extent = extent_of(state);
     const auto radius = static_cast<float>(state.range(2));
     const auto reach = static_cast<std::uint32_t>(std::ceil(3.0F * sector_uniformity));
-    const Convolution scharr = centered(3U, 3U);
     const Convolution across = centered((2U * reach) + 1U, 1U);
     const Convolution down = centered(1U, (2U * reach) + 1U);
     return lift(
-        [&](id<MTLBuffer> gradient_window,
-            id<MTLBuffer> across_window,
+        [&](id<MTLBuffer> across_window,
             id<MTLBuffer> down_window,
-            id<MTLBuffer> gradients,
             id<MTLBuffer> blur,
             id<MTLBuffer> settings,
             id<MTLBuffer> brush,
@@ -555,9 +534,9 @@ auto kuwahara_sectors_workload(const Compute_harness& harness, const benchmark::
             id<MTLTexture> output) {
             const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
                 return {
-                    kernel({.entry = "convolution_tensor_tiled", .buffers = {{.index = 2, .buffer = gradients}}, .threadgroup = tile_group}, extent, tensor, {source}, {gradient_window}),
-                    kernel({.entry = "convolution_tiled", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, row, {tensor}, {across_window}),
-                    kernel({.entry = "convolution_tiled", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, smooth, {row}, {down_window}),
+                    kernel({.entry = "structure_tensor"}, extent, tensor, {source}),
+                    kernel({.entry = "convolution", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, row, {tensor}, {across_window}),
+                    kernel({.entry = "convolution", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, smooth, {row}, {down_window}),
                     kernel({.entry = "kuwahara_sectors"}, extent, paint, {source, smooth}, {settings}),
                     kernel({.entry = "brush_resolve"}, extent, output, {source, paint, smooth}, {brush})
                 };
@@ -565,10 +544,8 @@ auto kuwahara_sectors_workload(const Compute_harness& harness, const benchmark::
             const auto taps = static_cast<std::size_t>(2.0F * radius + 1.0F);
             return sampled_workload(harness, extent, output, extent.pixels() * texel_bytes * 9U, {.reads = 3U, .iterations = taps * taps, .alpha = metal_pixel_alpha_premultiplied}, frame);
         },
-        harness.upload(std::views::single(scharr)),
         harness.upload(std::views::single(across)),
         harness.upload(std::views::single(down)),
-        harness.upload(scharr_gradients),
         harness.upload(gaussian_of(reach, sector_uniformity)),
         harness.upload(std::views::single(Kuwahara_sectors_parameters{.radius = uniform_varying(radius), .sharpness = 8.0F, .eccentricity = 1.0F, .finish = {}})),
         harness.upload(std::views::single(Brush_resolve_parameters{.finish = {}, .impasto = 1.0F, .length = 2.0F * radius, .bristle = std::max(1.0F, radius / 4.0F)})),
@@ -602,6 +579,7 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
             id<MTLBuffer> silhouette_settings,
             id<MTLBuffer> steps,
             id<MTLBuffer> claimed,
+            id<MTLBuffer> sites,
             id<MTLBuffer> paint,
             id<MTLTexture> light,
             id<MTLTexture> even_marks,
@@ -628,7 +606,7 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
                                kernel({.entry = "outlines_crease"}, extent, odd_marks, {normals, depth, even_marks}, {crease_settings}),
                                kernel({.entry = "outlines_silhouette"}, extent, even_marks, {depth, depth, odd_marks}, {silhouette_settings}),
                                kernel({.entry = "outline_claim"}, extent, claim, {even_marks, even_marks}, {claimed}),
-                               kernel({.entry = "outline_seeds"}, extent, even_labels, {claim})
+                               kernel({.entry = "flood_seeds"}, extent, even_labels, {claim}, {sites})
                            },
                            flood,
                            std::views::single(kernel({.entry = "outlines"}, extent, output, {labels[jumps.size() % labels.size()], claim, light, light, light}, {paint})))
@@ -647,6 +625,7 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
         harness.upload(std::views::single(Outlines_silhouette_parameters{.first = 0U, .step_squared = 0.02F, .orthographic = 0U})),
         harness.upload(jumps),
         harness.upload(std::views::single(Outline_claim{.first = 1U})),
+        harness.upload(std::views::single(Flood_seeds{.threshold = 0.0F, .first = 1U, .second = 2U, .complement = 0U})),
         harness.upload(std::views::single(outline_settings)),
         texel_of(harness, {0.1F, 0.1F, 0.12F, 1.0F}),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
@@ -717,13 +696,13 @@ auto lens_program_workload(const Compute_harness& harness, const benchmark::Stat
                 extent,
                 std::array{
                     step("unpremultiply"),
-                    step("pull_illumination",
-                        Pull_illumination_parameters{.color = table_handle(shade), .lens = default_projection(extent), .alpha = 0.35F, .reach = 1.0F, .highlights = 0.0F, .reserved = 0U},
+                    step("lens_vignette",
+                        Lens_vignette{.color = table_handle(shade), .lens = {.projection = default_projection(extent), .focus = {}, .pupil = {}}, .opacity = 0.35F, .strength = 1.0F, .highlights = 0.0F},
                         {shade}),
                     Program_step{
-                        .function = "pull_coverage",
+                        .function = "shape_vignette",
                         .record = record_bytes(
-                            Pull_coverage_parameters{.color = table_handle(shade), .program = coverage.layout, .alpha = 0.3F, .band = 12.0F, .highlights = 0.0F, .reserved = 0U}, coverage.steps),
+                            Shape_vignette{.color = table_handle(shade), .program = coverage.layout, .opacity = 0.3F, .falloff = 12.0F, .highlights = 0.0F, .reserved = 0U}, coverage.steps),
                         .reads = {shade}
                     },
                     step("premultiply")
@@ -738,7 +717,6 @@ auto lens_program_workload(const Compute_harness& harness, const benchmark::Stat
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
-    constexpr std::array convolution_rows{std::pair{"imaging/optics/convolution/tiled", Convolution_path::tiled}, std::pair{"imaging/optics/convolution/direct", Convolution_path::direct}};
     constexpr std::array warp_rows{
         std::pair{"imaging/optics/warped/planar", Warp_kind::planar},
         std::pair{"imaging/optics/warped/turbulence", Warp_kind::turbulence},
@@ -747,16 +725,13 @@ auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::st
     const auto full_hd = [&](std::string_view name, auto build, Parameter parameter) {
         sized(*benchmark::RegisterBenchmark(std::string{name}, [context, build](benchmark::State& state) { workload_case(state, context, build); }), full_hd_only, parameter);
     };
-    std::ranges::for_each(convolution_rows, [&](const auto& row) {
-        const auto [name, path] = row;
-        register_workload(context, name, std::bind_back(convolution_workload, path), Parameter{.name = "side", .values = convolution_sides});
-    });
+    register_workload(context, "imaging/filters/convolution", convolution_workload, Parameter{.name = "side", .values = convolution_sides});
     register_workload(context, "imaging/optics/convolution_edges", convolution_edges_workload, Parameter{.name = "filters", .values = edge_filter_counts});
     register_workload(context, "imaging/optics/bloom", std::bind_back(bloom_workload, Commit_mode::unmeasured), Parameter{.name = "levels", .values = bloom_levels});
     full_hd("imaging/optics/bloom/pass_timing", std::bind_back(bloom_workload, Commit_mode::pass_timestamps), {.name = "levels", .values = timing_bloom_levels});
     register_workload(context, "imaging/optics/ghosts", ghosts_workload, Parameter{.name = "copies", .values = ghost_copy_counts});
     full_hd("imaging/optics/bokeh", bokeh_workload, {.name = "cap", .values = bokeh_caps});
-    register_workload(context, "imaging/optics/diffraction", diffraction_workload, Parameter{.name = "bands", .values = diffraction_band_counts});
+    register_workload(context, "imaging/optics/diffraction", diffraction_workload, Parameter{.name = "blades", .values = diffraction_blade_counts});
     register_workload(context, "imaging/optics/flare", flare_workload, Parameter{.name = "ghosts", .values = flare_ghost_counts});
     register_workload(context, "imaging/optics/rays", rays_workload);
     register_workload(context, "imaging/optics/kuwahara/quadrants", kuwahara_quadrants_workload, Parameter{.name = "radius", .values = quadrant_radii});

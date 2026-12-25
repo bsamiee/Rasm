@@ -10,15 +10,15 @@ enum { material_condensation_grades = 10 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_scratches {
+typedef struct ROLE(wear, 0.1F) material_scratches {
     material_strands strokes;
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the strokes");
     float sweep PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Radius of the arcs a hand wipes, 0 for straight strokes");
-    simd_float4 splinters MEANING("Color of crushed matter left in a stroke, linear Rec.709, and the share of the stroke it fills");
+    simd_float4 splinters COLOR("Color of crushed matter left in a stroke, linear Rec.709, and the share of the stroke it fills");
     STAGE
 } material_scratches;
 
-typedef struct material_fingerprints {
+typedef struct ROLE(wear, 0.1F) material_fingerprints {
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.001F, 0.1F, "Width and length of a print") USUAL(0.014F, 0.022F);
     float ridge PARAMETER(parameter_unit_meter, 0.0001F, 0.005F, "Distance between ridges") USUAL(0.0004F, 0.0006F);
     float spacing PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between places touched");
@@ -27,17 +27,17 @@ typedef struct material_fingerprints {
     float disorder PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn from that direction");
     float slide PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ridges smeared by a sliding finger");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the grease");
-    simd_float4 color MEANING("Color of the grease, linear Rec.709, and the share of the light it stops");
+    simd_float4 color COLOR("Color of the grease, linear Rec.709, and the share of the light it stops");
     uint32_t seed MEANING("Draw of the hands");
     STAGE
 } material_fingerprints;
 
-typedef struct material_condensation {
+typedef struct ROLE(wear, 0.1F) material_condensation {
     float largest PARAMETER(parameter_unit_meter, 0.00001F, 0.05F, "Diameter of the largest drops") USUAL(0.001F, 0.008F);
     uint32_t grades PARAMETER(parameter_unit_one, 1, material_condensation_grades, "Halvings from the largest drops to the finest");
     float coverage PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of each place for a drop that holds one") USUAL(0.5F, 1.0F);
     float contact PARAMETER(parameter_unit_radian, 0.05F, 1.5F, "Angle a drop meets the face at, small on a clean one") USUAL(0.5F, 1.4F);
-    float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Wander of an outline over its radius");
+    float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of an outline over its radius");
     float ior PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Index of refraction of the liquid, 1.333 for water");
     float fall PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction drops run in");
     float runs PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between drops that ran, 0 for none");
@@ -48,8 +48,8 @@ typedef struct material_condensation {
     STAGE
 } material_condensation;
 
-typedef struct material_dust {
-    simd_float4 color MEANING("Color of the dust, linear Rec.709, and the share of an open level face it hides");
+typedef struct ROLE(wear, 0.3F) material_dust {
+    simd_float4 color COLOR("Color of the dust, linear Rec.709, and the share of an open level face it hides");
     packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction away from the pull of gravity, out of the face for a floor and along it for a wall");
     float settling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Dust clings everywhere alike at 0 and lies on what faces up into open sky at 1");
     float gathering PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Extra dust a hollow or a corner keeps, as the logarithm of its load");
@@ -66,6 +66,8 @@ typedef struct material_dust {
 #ifdef __METAL_VERSION__
 
 #include "../../shading/gradient_noise.h"
+
+constexpr constant float widest_stray = 2.5F;
 
 struct Scattered_place {
     Dual<2> across;
@@ -153,34 +155,34 @@ inline auto material_scratches::operator()(const Surface_state held) const -> Su
 }
 
 inline auto material_fingerprints::operator()(const Surface_state held) const -> Surface_state {
+    constexpr float margin = 0.24F;
+    constexpr float2 core(0.12F, 0.25F);
+    constexpr float2 crossover(-0.75F, -0.35F);
+    constexpr float arching = 0.35F;
+    constexpr float2 strain(0.06F, 0.45F);
     const float2 half_size = 0.5F * float2(extent);
-    const float cell = metal::max(spacing, 2.2F * half_size.y);
     const float pixel = held.site.footprint();
-    const Wander bent = wander(held.site.point, 0.6F * extent.x, 0.7F, 1.0F, pixel, branch(seed, 1U));
+    const float4 skin = wander(held.site.point, extent.x, 0.7F, 1.0F, pixel, branch(seed, 1U)).standard();
+    const float shown = noise_visibility(2.0F * pixel / ridge) * (1.0F - slide * metal::saturate(0.5F + 0.5F * skin.z));
+    const float load = metal::saturate(0.75F + 0.25F * skin.x);
+    const float cell = metal::max(spacing, 2.0F * half_size.y * (1.0F + strain.x * widest_stray));
     const float pressed = strewn(held.site, cell, Steps<1U>(), seed, 0.0F, [&](const Scattered_place place, const float over) {
         const auto touched = [&] {
-            constexpr float swelling = 0.12F;
-            constexpr float straying = 0.9F;
-            constexpr float2 delta(-0.75F, -0.35F);
             const Scattered_place finger = place.turned(direction + disorder * (2.0F * place.form.x - 1.0F));
             const float2 at(finger.along.value, finger.across.value);
             const float2 spot = at / half_size;
             const float hand = metal::copysign(1.0F, place.form.y - 0.5F);
-            const float pad = 1.0F - metal::smoothstep(1.0F - 2.0F * swelling, 1.0F, metal::length(spot) + swelling * bent.shift.x);
+            const float pad = 1.0F - metal::smoothstep(1.0F - margin, 1.0F, metal::length(spot) + strain.x * skin.y);
+            const float2 hung = at - core.x * half_size * float2(hand, 1.0F) + ridge * strain.y * skin.yz;
             const float stem = 0.5F * (1.0F - place.form.z) * half_size.y;
-            const float2 from_core = at - swelling * half_size * float2(hand, 1.0F) + ridge * straying * bent.shift.yz;
-            const float2 hung(from_core.x + 0.25F * hand * metal::max(-from_core.y, 0.0F), metal::max(metal::abs(from_core.y + stem) - stem, 0.0F));
-            const float loops = metal::length(hung);
-            const float arches = half_size.x * (half_size.y / half_size.x - spot.y - 0.35F * spot.x * spot.x);
-            const float phase = metal::mix(arches, loops, metal::smoothstep(delta.x, delta.y, spot.y)) / ridge;
-            const float shown = noise_visibility(2.0F * pixel / ridge) * (1.0F - slide * metal::saturate(0.5F + bent.shift.z));
-            const float ridged = metal::saturate(0.5F + shown * (metal::cos(math_tau * phase) + 0.5F * bent.shift.w));
-            return metal::max(over, pad * ridged * metal::saturate(0.75F + 0.5F * bent.shift.y) * metal::mix(0.5F, 1.0F, place.draw.z));
+            const float loops = metal::length(float2(hung.x + core.y * hand * metal::max(-hung.y, 0.0F), metal::max(metal::abs(hung.y + stem) - stem, 0.0F)));
+            const float arches = half_size.y - half_size.x * (spot.y + arching * spot.x * spot.x);
+            const float phase = metal::mix(arches, loops, metal::smoothstep(crossover.x, crossover.y, spot.y)) / ridge;
+            return metal::max(over, pad * load * metal::mix(0.5F, 1.0F, place.draw.z) * metal::saturate(0.5F + shown * (metal::cos(math_tau * phase) + 0.25F * skin.w)));
         };
         return place.draw.w < share ? touched() : over;
     });
-    auto grease = held.surface;
-    grease.roughness = metal::max(roughness, held.surface.roughness);
+    const auto grease = matte(held.surface, metal::max(roughness, held.surface.roughness));
     return held.replaced(grease, pressed, held.constituent).replaced(beneath(grease, color.rgb), color.a * pressed, held.constituent);
 }
 
@@ -191,59 +193,47 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
         float3 spread;
     };
 
-    constexpr float margin = 1.18F;
+    constexpr uint crowding = 3U;
+    constexpr float smallest = 0.55F;
+    constexpr float drained = 1.18F;
     const Surface_location at = held.site;
     const float pixel = at.footprint();
-    const float2 downward = bearing(fall);
-    const Dual<2> down = plane_axis(at, downward);
-    const Dual<2> aside = plane_axis(at, float2(-downward.y, downward.x));
-    const float cosine = metal::cos(contact);
-    const float inverse_sine = 1.0F / metal::sin(contact);
-    const auto cap = [&](const Dual<2> radius, const float base) {
-        const float ball = base * inverse_sine;
-        const float inside = metal::max(ball * ball - radius.value * radius.value, FLT_MIN);
-        const float level = metal::sqrt(inside);
-        return radius.mapped(level - ball * cosine, -radius.value / level);
-    };
+    const float2 cap(1.0F / metal::tan(contact), 1.0F / metal::sin(contact));
+    const auto risen = [&](const Dual<2> radius, const float base) { return radius.value < base ? sqrt((base * cap.y) * (base * cap.y) - radius * radius) - base * cap.x : Dual<2>(0.0F); };
     const Drops clear{Dual<2>(0.0F), 0.0F, float3(0.0F)};
     const auto trailed = [&] {
         constexpr float drawn_out = 0.6F;
+        const float2 downward = bearing(fall);
+        const Dual<2> down = plane_axis(at, downward);
+        const Dual<2> aside = plane_axis(at, float2(-downward.y, downward.x));
         const float width = 0.5F * largest;
         const float bend = 0.5F * runs;
-        const float column = metal::floor(aside.value / runs);
         return fold(Steps<3U>(), clear, [&](const uint index, const Drops over) {
-            const int site = int(column) + int(index) - 1;
-            const float4 draw = drawn(int4(site, 0, 0, 5), seed);
-            const float4 noise = gradient_noise_slope(float3(down.value / bend, float(site), 0.5F), branch(seed, 2U));
-            const Dual<2> across = aside - down.mapped((float(site) + draw.x) * runs + meander * bend * noise.w, meander * noise.x);
-            const float period = 2.0F * run_length;
-            const float head = period * (metal::floor(down.value / period - draw.y) + draw.y) + run_length;
-            const Dual<2> beyond = down - head;
+            const float site = metal::floor(aside.value / runs) + float(index) - 1.0F;
+            const float4 draw = drawn(int4(int(site), 0, 0, 5), seed);
+            const Dual<2> stray = gradient_noise(branch(seed, 2U))(Place<2, 2>{{{{down * (1.0F / bend), site + 0.5F}}}, metal::float2x2(0.0F), int2(0), 0U, 0U});
+            const Dual<2> across = aside - stray * (meander * bend) - (site + draw.x) * runs;
+            const Dual<2> place = down * (0.5F / run_length) - draw.y;
+            const Dual<2> beyond = (place - metal::floor(place.value) - 0.5F) * (2.0F * run_length);
             const bool behind = beyond.value < 0.0F;
-            const float wiped = (1.0F - metal::smoothstep(0.8F, 1.1F, metal::abs(across.value) / width)) * float(behind && beyond.value > -run_length * draw.z);
-            const Dual<2> radius = length(across, beyond * (behind ? drawn_out : 1.0F));
-            const Dual<2> bulge = radius.value < width ? cap(radius, width) : Dual<2>(0.0F);
+            const float wiped = float(behind && beyond.value > -run_length * draw.z) * ::coverage(abs(across) - width, 0.25F * width).value;
+            const Dual<2> bulge = risen(length(across, beyond * (behind ? drawn_out : 1.0F)), width);
             return draw.w < run_share ? Drops{max(over.rise, bulge), metal::max3(over.taken, wiped, float(bulge.value > 0.0F)), over.spread} : over;
         });
     };
-    const Wander strayed = wander(at.point, largest, 0.8F, 1.0F, pixel, branch(seed, 1U));
-    const float steepness = 2.0F * (metal::log(1.0F / cosine) * inverse_sine * inverse_sine - 0.5F);
+    const float2 strayed = unevenness * wander(at.point, largest, 0.8F, 1.0F, pixel, branch(seed, 1U)).standard().xy;
+    const float steepness = -metal::log(metal::cos(contact)) * cap.y * cap.y - 0.5F;
     const Drops wet = fold(Steps<material_condensation_grades>(grades), runs > 0.0F && run_length > 0.0F ? trailed() : clear, [&](const uint grade, const Drops before) {
         const float size = largest * metal::exp2(-float(grade));
         const float seen = noise_visibility(pixel / size);
-        const auto gathered = [&] {
-            return strewn(at, margin * size, Steps<3U>(), branch(seed, 8U + grade), before, [&](const Scattered_place place, const Drops over) {
-                const float base = 0.5F * size * metal::mix(0.55F, 1.0F, metal::sqrt(place.form.x)) / (1.0F + unevenness);
-                const float strain = unevenness * base;
-                const Dual<2> radius = length(place.across + strain * strayed.shift.x, place.along + strain * strayed.shift.y);
-                const float claimed = 1.0F - metal::smoothstep(1.0F, margin, radius.value / base);
-                const Dual<2> rise = radius.value < base ? cap(radius, base) : Dual<2>(0.0F);
-                const bool grows = place.draw.w < coverage && before.taken < 0.5F;
-                return Drops{grows && rise.value > over.rise.value ? rise * seen : over.rise, grows ? metal::max(over.taken, claimed) : over.taken, over.spread};
-            });
+        const auto condensed = [&](const Scattered_place place, const Drops over) {
+            const float base = 0.5F * size * metal::mix(smallest, 1.0F, metal::sqrt(place.form.x)) / (1.0F + widest_stray * unevenness);
+            const Dual<2> radius = length(place.across + base * strayed.x, place.along + base * strayed.y);
+            const float claimed = 1.0F - metal::smoothstep(1.0F, drained, radius.value / base);
+            return place.draw.w < coverage && before.taken < 0.5F ? Drops{max(over.rise, risen(radius, base) * seen), metal::max(over.taken, claimed), over.spread} : over;
         };
-        const Drops drops = seen > 0.0F ? gathered() : before;
-        const float lost = 0.5F * coverage * (1.0F - seen) * (1.0F - before.taken) * steepness / float(grades);
+        const Drops drops = seen > 0.0F ? strewn(at, drained * size, Steps<crowding>(), branch(seed, 8U + grade), before, condensed) : before;
+        const float lost = coverage * (1.0F - seen) * (1.0F - before.taken) * steepness / float(grades);
         return Drops{drops.rise, drops.taken, drops.spread + lost * float3(metal::length_squared(at.dx), metal::length_squared(at.dy), 0.0F)};
     });
     const auto misted = roughened(held.surface, wet.spread, at);
@@ -299,11 +289,11 @@ PRESET material_scratches material_scratches_wiping = {
 
 PRESET material_fingerprints material_fingerprints_hand = {.extent = {0.015F, 0.021F}, .ridge = 0.00048F, .spacing = 0.034F, .share = 0.55F, .direction = 1.5708F, .disorder = 0.5F, .slide = 0.3F, .roughness = 0.42F, .color = {0.75F, 0.72F, 0.66F, 0.1F}, .seed = 3U};
 
-PRESET material_condensation material_condensation_cold_bottle = {.largest = 0.0042F, .grades = 6U, .coverage = 0.8F, .contact = 1.15F, .unevenness = 0.22F, .ior = 1.333F, .fall = 1.5708F, .runs = 0.045F, .run_share = 0.45F, .run_length = 0.12F, .meander = 0.2F, .seed = 4U};
+PRESET material_condensation material_condensation_cold_bottle = {.largest = 0.0042F, .grades = 6U, .coverage = 0.8F, .contact = 1.15F, .unevenness = 0.11F, .ior = 1.333F, .fall = 1.5708F, .runs = 0.045F, .run_share = 0.45F, .run_length = 0.12F, .meander = 0.2F, .seed = 4U};
 
-PRESET material_condensation material_condensation_breath = {.largest = 0.0003F, .grades = 4U, .coverage = 0.95F, .contact = 0.8F, .unevenness = 0.15F, .ior = 1.333F, .fall = 1.5708F, .seed = 5U};
+PRESET material_condensation material_condensation_breath = {.largest = 0.0003F, .grades = 4U, .coverage = 0.95F, .contact = 0.8F, .unevenness = 0.08F, .ior = 1.333F, .fall = 1.5708F, .seed = 5U};
 
-PRESET material_condensation material_condensation_rain = {.largest = 0.007F, .grades = 4U, .coverage = 0.28F, .contact = 0.95F, .unevenness = 0.3F, .ior = 1.333F, .fall = 1.5708F, .runs = 0.06F, .run_share = 0.35F, .run_length = 0.25F, .meander = 0.2F, .seed = 6U};
+PRESET material_condensation material_condensation_rain = {.largest = 0.007F, .grades = 4U, .coverage = 0.28F, .contact = 0.95F, .unevenness = 0.15F, .ior = 1.333F, .fall = 1.5708F, .runs = 0.06F, .run_share = 0.35F, .run_length = 0.25F, .meander = 0.2F, .seed = 6U};
 
 PRESET material_dust material_dust_household = {
     .color = {0.33F, 0.29F, 0.25F, 0.14F},

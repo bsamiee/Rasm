@@ -11,8 +11,8 @@
 enum { population_batch = 32 };
 
 typedef struct population_element {
-    packed_float4 draw MEANING("Uniform draws. The first two follow rank as far as the population ties tint and phase to it");
-    metal_packed_quaternion attitude MEANING("Rotation out of the plane facing the viewer");
+    uint32_t draw MEANING("Four uniform draws of 16 bits. The first two follow rank as far as the population ties tint and phase to it")[2];
+    uint32_t attitude MEANING("Rotation out of the plane facing the viewer. Three smallest parts of a quaternion over the root of a half in 10 bits each, index of the largest in the top 2");
     packed_float2 site;
     float size MEANING("Radius");
     float gain MEANING("Light or weight");
@@ -31,11 +31,11 @@ typedef struct population_emission {
     float tile PARAMETER("field", 0.0F, __FLT_MAX__, "Side of the square whose elements one thread emits");
     float clearance PARAMETER("field", 0.0F, __FLT_MAX__, "Least distance between any two elements. The larger one stays");
     float contact PARAMETER("1", 0.0F, 1.0F, "Share of both radii kept apart, 1 for elements that never overlap");
-    uint32_t tiles PARAMETER("1", 1, 65535, "Tiles along a side of the region. Threads take them in Morton order over the next power of 4, so elements stored together lie together");
+    uint32_t tiles PARAMETER("1", 1, 65535, "Tiles along a side of the region. Threads take them in Morton order over the next power of 4, one row of threads for each stratum and a last one for clusters");
 } population_emission;
 
 typedef struct population_draw {
-    uint32_t count MEANING("Elements found. It goes on past the capacity, so a host can grow the buffer and emit again");
+    uint32_t count MEANING("Elements found, whether or not they fit");
     uint32_t capacity MEANING("Elements the buffer holds");
     uint32_t groups MEANING("Object threadgroups that draw them, as an indirect mesh draw reads them. A host starts at 0, 1, 1")[3];
 } population_draw;
@@ -65,7 +65,7 @@ typedef struct Population_layer {
     population_sprite sprite;
 } Population_layer;
 
-static_assert(sizeof(population_element) == 72U && alignof(population_element) == 4U);
+static_assert(sizeof(population_element) == 52U && alignof(population_element) == 4U);
 static_assert(sizeof(population_emission) == 688U && alignof(population_emission) == 8U);
 static_assert(sizeof(population_draw) == 20U && alignof(population_draw) == 4U);
 static_assert(sizeof(population_relaxation) == 16U && alignof(population_relaxation) == 4U);
@@ -92,8 +92,27 @@ struct Element_batch {
 
 static inline auto pixel_length(const metal_packed_float3x2 frame) -> float { return metal::sqrt(metal::abs(metal::determinant(metal::float2x2(float2(frame.rows[0]), float2(frame.rows[1]))))); }
 
+static inline auto packed_turn(const float4 turn) -> uint {
+    const float4 size = metal::abs(turn);
+    const uint widest = size.w >= metal::max3(size.x, size.y, size.z) ? 3U : size.x >= metal::max(size.y, size.z) ? 0U : size.y >= size.z ? 1U : 2U;
+    const float3 rest(turn[widest == 0U ? 1U : 0U], turn[widest < 2U ? 2U : 1U], turn[widest == 3U ? 2U : 3U]);
+    return (metal::pack_float_to_snorm10a2(float4(rest * metal::copysign(M_SQRT2_F, turn[widest]), 0.0F)) & 0x3FFFFFFFU) | (widest << 30U);
+}
+
+static inline auto unpacked_turn(const uint bits) -> float4 {
+    const float3 rest = M_SQRT1_2_F * metal::unpack_snorm10a2_to_float(bits & 0x3FFFFFFFU).xyz;
+    const float largest = metal::sqrt(metal::saturate(1.0F - metal::length_squared(rest)));
+    const uint widest = bits >> 30U;
+    return widest == 0U ? float4(largest, rest) : widest == 1U ? float4(rest.x, largest, rest.yz) : widest == 2U ? float4(rest.xy, largest, rest.z) : float4(rest, largest);
+}
+
+static inline auto stored(const Scattered element, const float4 attitude, const Scatter_lattice lattice) -> population_element {
+    return {{metal::pack_float_to_unorm2x16(element.draw.xy), metal::pack_float_to_unorm2x16(element.draw.zw)}, packed_turn(attitude), element.site, element.size, element.gain, element.magnitude, element.share, element.age,
+        lattice.depth, lattice.scale, element.key};
+}
+
 static inline auto scattered(const population_element element) -> Scattered {
-    return {float4(element.draw), float2(element.site), element.size, element.gain, element.magnitude, element.share, element.age, element.key};
+    return {float4(metal::unpack_unorm2x16_to_float(element.draw[0]), metal::unpack_unorm2x16_to_float(element.draw[1])), float2(element.site), element.size, element.gain, element.magnitude, element.share, element.age, element.key};
 }
 
 // --- [SPRITES]

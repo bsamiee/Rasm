@@ -267,14 +267,16 @@ auto draw_metal(CRhinoDisplayPipeline& pipeline, double tolerance, const rhino_f
     const auto size = pipeline.GetFrameSize();
     const bool overlay = magic_enum::enum_flags_test(frame.flags, rhino_frame_flags_overlay_redraw);
     const bool auxiliary = magic_enum::enum_flags_test(frame.flags, rhino_frame_flags_auxiliary_pass);
-    const bool late = channel == CSupportChannels::SC_POSTPROCESSFRAMEBUFFER || channel == CSupportChannels::SC_DRAWOVERLAY;
-    const bool main = channel == CSupportChannels::SC_PREDRAWOBJECTS || channel == CSupportChannels::SC_POSTDRAWOBJECTS || channel == CSupportChannels::SC_DRAWFOREGROUND;
-    return values::require(!auxiliary && size.cx > 0 && size.cy > 0 && (overlay ? channel == CSupportChannels::SC_DRAWOVERLAY : main || late), values::Rhino_error::unsupported).and_then([&] {
+    constexpr auto objects = CSupportChannels::SC_PREDRAWOBJECTS | CSupportChannels::SC_PREDRAWTRANSPARENTOBJECTS;
+    constexpr auto after = CSupportChannels::SC_POSTPROCESSFRAMEBUFFER | CSupportChannels::SC_DRAWOVERLAY;
+    constexpr auto drawn = objects | CSupportChannels::SC_POSTDRAWOBJECTS | CSupportChannels::SC_DRAWFOREGROUND | after;
+    const auto during = [channel](unsigned int channels) { return (channel & channels) != 0U; };
+    return values::require(!auxiliary && size.cx > 0 && size.cy > 0 && during(overlay ? CSupportChannels::SC_DRAWOVERLAY : drawn), values::Rhino_error::unsupported).and_then([&] {
         return values::build_from(
             [&](const CRhinoDisplayEngine& engine, const CDisplayPipelineAttributes& attributes) {
                 const auto color = color_format(engine.DynamicRangeQuality());
-                const bool resolved = !overlay && late && engine.LinearWorkflow().PostProcessFrameBufferOn();
-                const bool technical = (overlay || channel == CSupportChannels::SC_PREDRAWOBJECTS) && CRhinoDisplayAttrsMgr::IsTechnicalMode(&attributes);
+                const bool resolved = !overlay && during(after) && engine.LinearWorkflow().PostProcessFrameBufferOn();
+                const bool technical = (overlay || during(objects)) && CRhinoDisplayAttrsMgr::IsTechnicalMode(&attributes);
                 const auto samples = resolved ? 1U : static_cast<unsigned int>(std::max(1, RhinoApp().AppSettings().DisplaySettings().m_MsaaSampleCount));
                 const __unsafe_unretained id<MTLCommandQueue> queue = pipeline.GetMetalCommandQueue();
                 const __unsafe_unretained id<MTLDevice> device = queue.device;

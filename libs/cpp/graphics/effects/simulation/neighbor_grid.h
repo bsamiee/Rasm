@@ -33,7 +33,7 @@ struct Neighbor_cells {
         return uint3(metal::clamp(metal::select(float3(0.0F), place, metal::isfinite(place)), 0.0F, float3(last())));
     }
 
-    auto bucket(const uint3 cell) const -> uint { return cell.x + grid.cells[0] * (grid.cells[2] > 1U ? metal::interleave(ushort2(cell.yz)) : cell.y); }
+    auto bucket(const uint3 cell) const -> uint { return cell.x + grid.cells[0] * (cell.y + grid.cells[1] * cell.z); }
 
     template <typename State, typename Step>
     auto around(const device uint* const offsets, const float3 point, const uint draw, const State initial, const Step step) const -> State {

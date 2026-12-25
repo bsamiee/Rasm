@@ -74,7 +74,12 @@ inline auto borrowed(void* _Nullable texture) -> id<MTLTexture> _Nullable { retu
 
 auto library_of(material_program& program) -> material_library&;
 
-auto answered(const material_error* _Nullable* _Nullable error, const graphics::scheduling::Outcome<>& outcome) noexcept -> material_status;
+inline auto answered(const material_error* _Nullable* _Nullable error, graphics::scheduling::Outcome<> outcome) noexcept -> material_status {
+    constexpr std::array statuses{
+        material_status_done, material_status_failed, material_status_invalid, material_status_missing, material_status_unsupported, material_status_out_of_memory, material_status_stalled
+    };
+    return graphics::scheduling::answered(error, std::move(outcome), statuses);
+}
 
 }
 

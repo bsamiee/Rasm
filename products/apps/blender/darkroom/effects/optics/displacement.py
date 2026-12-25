@@ -23,13 +23,13 @@ from rasm.compositing.operations.filters import blurred
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, hashed, origin, SEED
 from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
-from rasm.compositing.operations.shapes import PROFILE, profiled, rotated
+from rasm.compositing.operations.shapes import PROFILE, profiled
 from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Loaded
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import switched, where
 from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems

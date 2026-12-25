@@ -7,6 +7,8 @@ MATERIAL_STAGE(material_polymer);
 MATERIAL_STAGE(material_erosion);
 MATERIAL_STAGE(material_etching);
 MATERIAL_STAGE(material_bosses);
+MATERIAL_STAGE(material_tread);
+MATERIAL_STAGE(material_printing);
 MATERIAL_STAGE(material_molding);
 MATERIAL_STAGE(material_granules);
 MATERIAL_STAGE(material_foaming);

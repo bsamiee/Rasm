@@ -213,7 +213,8 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
             let record = AuroraRecord(
                 sky: color(sky), lower: color(lower), upper: color(upper), altitude: altitude, height: max(height, least), folds: max(folds, 0), intensity: max(intensity, 0), phase: turned(speed),
                 seed: seed, hem: SIMD2(hem.lowerBound, max(hem.lowerBound + least, hem.upperBound)), spacing: max(spacing, 0), noise: max(noise, 0), ripple: max(ripple, 0), drift: drift,
-                attenuation: max(attenuation, 0), curtains: UInt32(min(max(curtains, 1), 12)))
+                attenuation: max(attenuation, 0), curtains: UInt32(min(max(curtains, 1), Int(shader_most_curtains))), octaves: NoiseOctaves(detail: 2, roughness: 0.52, lacunarity: 2.13),
+                rippleRate: 1.27, flow: 0.21, rays: SIMD2(6, 0.88))
             return EffectDraw(function, record)
         case .silk(
             let frequency, let angle, let folds, let speed, let sheen, let highlight, let shadow, let light, let seed, let direction, let radius, let noise, let roughness, let anisotropy, let ambient,
@@ -221,12 +222,13 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
             let record = SilkRecord(
                 shadow: color(shadow), light: color(light), scale: max(frequency, least), angle: Float(angle.radians), folds: max(folds, 0), sheen: unit(sheen), highlight: max(highlight, 0),
                 phase: turned(speed), seed: seed, lamp: SIMD4(direction.x, direction.y, direction.z, min(max(Float(radius.radians), 0), .pi / 2)), noise: noise, roughness: unit(roughness),
-                anisotropy: min(max(anisotropy, -1), 1), ambient: max(ambient, 0), limit: max(limit, 0))
+                anisotropy: min(max(anisotropy, -1), 1), ambient: max(ambient, 0), limit: max(limit, 0), warp: SIMD2(1.6, 3.2), drift: SIMD2(0.19, -0.15), contrast: 0.8)
             return EffectDraw(function, record)
         case .threads(let count, let spread, let amplitude, let speed, let width, let center, let intensity, let ground, let lower, let upper, let seed, let sway, let core, let halo, let haloWidth):
             let record = ThreadsRecord(
                 ground: color(ground), lower: color(lower), upper: color(upper), spread: max(spread, 0), amplitude: amplitude, width: max(width, least), center: center, intensity: max(intensity, 0),
-                phase: turned(speed), strands: UInt32(min(max(count, 1), 64)), seed: seed, sway: sway, core: max(core, 0), halo: max(halo, 0), haloWidth: max(haloWidth, least))
+                phase: turned(speed), strands: UInt32(min(max(count, 1), Int(shader_most_strands))), seed: seed, sway: sway, core: max(core, 0), halo: max(halo, 0), haloWidth: max(haloWidth, least),
+                waves: SIMD2(2.6, 3.1), drift: SIMD2(0.33, 0.29), ripple: 7, stagger: 0.73)
             return EffectDraw(function, record)
         case .hexPulse(let cell, let events, let strength, let speed, let decay, let gap, let idle, let ground, let active, let attack):
             let interaction = context.interaction
@@ -234,7 +236,7 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
                 interaction.isActive && strength > 0
                 ? [Pulse(origin: SIMD2(Float(interaction.normalizedLocation.x), Float(interaction.normalizedLocation.y)), time: context.time - Double(max(attack, 0)), strength: strength)] : []
             let live = events.filter { $0.window(in: size, cell: cell, speed: speed, decay: decay, attack: attack)?.contains(context.time) == true }
-            let waves = (pointer + live).map { pulse in HexWaveRecord(origin: pulse.origin, elapsed: Float(context.time - pulse.time), strength: max(pulse.strength, 0)) }
+            let waves = (pointer + live).prefix(Int(shader_most_hex_waves)).map { pulse in HexWaveRecord(origin: pulse.origin, elapsed: Float(context.time - pulse.time), strength: max(pulse.strength, 0)) }
             let record = HexPulseRecord(
                 ground: color(ground), active: color(active), size: max(cell, 1), speed: max(speed, least), decay: max(decay, least), gap: max(gap, 0), resting: unit(idle), waves: UInt32(waves.count),
                 attack: max(attack, 0))
@@ -242,14 +244,14 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
         case .truchet(let cell, let width, let phase, let speed, let bands, let ground, let path, let crossings, let gap, let seed, let contrast, let bevel):
             let record = TruchetRecord(
                 ground: color(ground), path: color(path), cell: max(cell, 1), width: min(max(width, 0), 0.3), phase: phase - turned(speed), bands: Float(bands), crossings: unit(crossings),
-                gap: min(max(gap, 0), 0.25), seed: seed, contrast: min(max(contrast, 0), 0.5), bevel: max(bevel, 0))
+                gap: min(max(gap, 0), 0.25), seed: seed, contrast: min(max(contrast, 0), 0.5), bevel: max(bevel, 0), lip: 0.22)
             return EffectDraw(function, record)
         case .layeredRidges(
             let layers, let roughness, let haze, let frequency, let sun, let drift, let sky, let terrain, let seed, let horizon, let rise, let relief, let parallax, let shade, let crestWidth,
             let crestGain):
             let record = RidgesRecord(
-                sky: color(sky), terrain: color(terrain), roughness: unit(roughness), haze: max(haze, 0), frequency: max(frequency, least), sun: max(sun, 0), travel: turned(drift),
-                layers: UInt32(min(max(layers, 1), 16)), seed: seed, horizon: horizon, rise: rise, relief: max(relief, 0), parallax: max(parallax, 0), shade: unit(shade),
+                sky: color(sky), terrain: color(terrain), roughness: unit(roughness), haze: 0.72 * max(haze, 0), frequency: max(frequency, least), sun: max(sun, 0), travel: turned(drift),
+                layers: UInt32(min(max(layers, 1), Int(shader_most_ridges))), seed: seed, horizon: horizon, rise: rise, relief: max(relief, 0), parallax: max(parallax, 0), shade: unit(shade),
                 crestWidth: max(crestWidth, 0), crestGain: max(crestGain, 0))
             return EffectDraw(function, record)
         }

@@ -5,7 +5,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_pilling {
+typedef struct ROLE(wear, 0.05F) material_pilling {
     float spacing PARAMETER(parameter_unit_meter, 0.0005F, 1.0F, "Distance between places a pill can form") USUAL(0.002F, 0.02F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those places holding one");
     float size PARAMETER(parameter_unit_meter, 0.0001F, 0.02F, "Diameter of the largest pill") USUAL(0.0005F, 0.004F);
@@ -16,7 +16,7 @@ typedef struct material_pilling {
     STAGE
 } material_pilling;
 
-typedef struct material_folds {
+typedef struct ROLE(finish, 0.5F) material_folds {
     material_strands lines MEANING("Folds pressed into the cloth");
     float wear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dye lost along a fold") USUAL(0.0F, 0.4F);
     STAGE
@@ -35,17 +35,16 @@ inline auto material_pilling::operator()(const Surface_state held) const -> Surf
         const float4 form = unit_draws(pcg(uint4(as_type<uint2>(int2(cell)), seed, 2U)));
         const float radius = 0.5F * size * metal::mix(0.25F, 1.0F, form.x * form.x);
         const float2 offset = rotation(math_tau * form.y) * ((place - cell - draw.xy) * spacing) / float2(1.0F, 0.6F + 0.4F * form.z);
-        const float lump = 1.0F + 0.35F * gradient_noise(offset / radius + 9.0F * draw.xy, seed + 3U);
+        const float lump = 1.0F + 0.35F * gradient_noise(branch(seed, 3U))(offset / radius + 9.0F * draw.xy).value;
         const float t = metal::length(offset) / (radius * lump);
         const auto ball = [&] {
             const float dome = metal::sqrt(1.0F - 0.96F * t * t);
             const float2 slope = -2.0F * height * offset / (radius * dome);
-            const float wind = noise_visibility(held.stock.footprint() / (3.0F * fiber));
-            const auto noise = gradient_noise_slope(float3(offset, radius * dome) / (3.0F * fiber), seed + 5U);
+            const Dual<3> noise = gradient_noise(branch(seed, 5U))(float3(offset, radius * dome) / (3.0F * fiber), held.stock.footprint() / (3.0F * fiber));
             const float cover = metal::smoothstep(1.0F, 0.8F, t);
-            const float kept = metal::mix(1.0F, (1.0F - pale) * metal::exp(wind * noise.w), cover);
+            const float kept = metal::mix(1.0F, (1.0F - pale) * metal::exp(noise.value), cover);
             const Surface_state pill = redyed(below, [&](const float3 own) { return own * kept; });
-            return pill.raised(Dual<2>(cover * 2.0F * height * radius * dome, cover * held.stock.differential(float3(slope + 0.5F * wind * noise.xy, 0.0F))));
+            return pill.raised(Dual<2>(cover * 2.0F * height * radius * dome, cover * held.stock.differential(float3(slope + 0.5F * noise.slope.xy, 0.0F))));
         };
         return draw.z < share && t < 1.0F ? ball() : below;
     };

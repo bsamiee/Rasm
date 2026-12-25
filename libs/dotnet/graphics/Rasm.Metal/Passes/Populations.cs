@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Metal;
 using MetalPerformanceShaders;
@@ -41,6 +42,27 @@ public static class Populations {
             => Parameters.Of(new population_relaxation { seed = seed, round = (uint)round, reach = relaxation.Reach, step = relaxation.Step }).Called("population_relax", 25L);
     }
 
+    extension(population_element element) {
+        [Description("Four uniform draws, the first two following rank as far as the population ties tint and phase to it")]
+        public Vector4 Draws => new Vector4(element.draw[0] & ushort.MaxValue, element.draw[0] >> 16, element.draw[1] & ushort.MaxValue, element.draw[1] >> 16) / ushort.MaxValue;
+
+        [Description("Rotation out of the plane facing the viewer")]
+        public Quaternion Turn {
+            get {
+                Vector3 rest = new Vector3(Part(0), Part(10), Part(20)) / (511f * float.Sqrt(2f));
+                float largest = float.Sqrt(float.Max(0f, 1f - rest.LengthSquared()));
+                return (element.attitude >> 30) switch {
+                    0u => new Quaternion(largest, rest.X, rest.Y, rest.Z),
+                    1u => new Quaternion(rest.X, largest, rest.Y, rest.Z),
+                    2u => new Quaternion(rest.X, rest.Y, largest, rest.Z),
+                    _ => new Quaternion(rest, largest),
+                };
+
+                float Part(int shift) => (int)(element.attitude << (22 - shift)) >> 22;
+            }
+        }
+    }
+
     extension(PassEncoder encoder) {
         public IO<ReadOnlyMemory<population_element>> Elements(PointPopulation population, float side = 1f, Vector2 center = default, float clearance = 0f, float contact = 0f) {
             uint tiles = uint.CreateSaturating(double.Ceiling(side / (PitchesPerTile * population.Pitch)));
@@ -51,7 +73,7 @@ public static class Populations {
                    from held in encoder.Emitted(
                        new population_emission {
                            population = population.Parameters(static _ => default), origin = center - new Vector2(side / 2f), tile = side / tiles, clearance = clearance, contact = contact, tiles = tiles,
-                       }, BitOperations.RoundUpToPowerOf2(uint.CreateSaturating(1d + population.CountOver((double)side * side))))
+                       }, ((population.Elements.Places.Levels + 1) * population.Elements.Places.Layers) + 1)
                    select held;
         }
     }

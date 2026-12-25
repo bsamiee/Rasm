@@ -116,7 +116,7 @@ internal sealed class PassGraph {
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashDispatch((XxHash128 Digest, Seq<UInt128> Edges) held, KernelDispatch dispatch)
         => dispatch.Parameters.Bindings.FoldM(
-            (Digest: held.Digest.Integer(StructuralHash.s_library(dispatch.Library)).Text(dispatch.Function).Bytes(dispatch.Parameters.Bytes.Span)
+            (Digest: held.Digest.Integer(StructuralHash.s_library(dispatch.Library)).Text(dispatch.Function).Bytes(dispatch.Parameters.Bytes.Span).Bytes(dispatch.Companion.Span)
                 .Integer(dispatch.WorkUnits).Flag(dispatch.SupportsRegions).Flag(dispatch.Vertical).Integer(dispatch.Block.Width).Integer(dispatch.Block.Height)
                 .Optional(dispatch.GroupLimit, static (digest, limit) => digest.Integer(limit.Width).Integer(limit.Height).Integer(limit.Depth))
                 .Optional(dispatch.ThreadgroupMemory, static (digest, length) => digest.Integer(length))

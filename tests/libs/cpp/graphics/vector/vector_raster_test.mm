@@ -229,6 +229,15 @@ auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scen
             {.index = 11U, .buffer = scene.stops},
             {.index = 12U, .buffer = scene.mesh}}});
     scene.steps.push_back(traced());
+    const auto rows = uploaded(harness, std::vector<vector_tile_row>(grid.y));
+    const auto row_shapes = uploaded(harness, std::vector<std::uint32_t>(storage.row_shapes));
+    scene.steps.emplace_back(Dispatch{.entry = "vector_tile_rows",
+        .buffers = {{.index = 0U, .buffer = scene.view},
+            {.index = 1U, .buffer = scene.shapes},
+            {.index = 2U, .buffer = scene.placements},
+            {.index = 8U, .buffer = rows},
+            {.index = 9U, .buffer = row_shapes}},
+        .threadgroups = MTLSizeMake(grid.y, 1, 1)});
     scene.steps.emplace_back(Dispatch{.entry = "vector_tile_bins",
         .grid = MTLSizeMake(grid.x, grid.y, 1),
         .buffers = {{.index = 0U, .buffer = scene.view},
@@ -237,7 +246,9 @@ auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scen
             {.index = 3U, .buffer = scene.tiles},
             {.index = 5U, .buffer = scene.bins},
             {.index = 6U, .buffer = scene.references},
-            {.index = 7U, .buffer = scene.paints}},
+            {.index = 7U, .buffer = scene.paints},
+            {.index = 8U, .buffer = rows},
+            {.index = 9U, .buffer = row_shapes}},
         .simd_rows = true});
     return scene;
 }

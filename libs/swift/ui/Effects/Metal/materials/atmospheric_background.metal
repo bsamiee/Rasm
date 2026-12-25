@@ -335,7 +335,7 @@ INSTANTIATE_KERNEL("clear_sky_masked", clear_sky, true);
     constant float2& offset [[buffer(1)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     const float2 moved = (shading::sample_position(pixel) / float2(texture_extent(current)) + offset) * float2(texture_extent(history));
-    const auto agreement = [&](const int2 at) { return float(metal::all(uint2(at) < texture_extent(history))); };
+    const auto agreement = [](const uint2) { return 1.0F; };
     output.write(shading::accumulated(settings, current, history, metal::texture2d<float>{}, pixel, moved, agreement).mean, pixel);
 }
 

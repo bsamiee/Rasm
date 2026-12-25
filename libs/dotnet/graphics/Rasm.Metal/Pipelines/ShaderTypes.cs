@@ -28,9 +28,6 @@ public static partial class ShaderTypes {
         public uint Flag => value ? 1u : 0u;
     }
 
-    internal static metal_wrap_mode_code Code(this WrapMode item)
-        => item.Map(black: metal_wrap_mode_code.black, clamp: metal_wrap_mode_code.clamp, periodic: metal_wrap_mode_code.periodic, mirror: metal_wrap_mode_code.mirror);
-
     internal static Blending_mode_code Code(this BlendingMode item)
         => item.Map(
             normal: Blending_mode_code.normal, multiply: Blending_mode_code.multiply, screen: Blending_mode_code.screen, overlay: Blending_mode_code.overlay,
@@ -62,13 +59,6 @@ public static partial class ShaderTypes {
         => item.Map(hueHue: Hue_curve_kind_code.hue_hue, hueSat: Hue_curve_kind_code.hue_sat, hueLum: Hue_curve_kind_code.hue_lum,
             lumSat: Hue_curve_kind_code.lum_sat, satSat: Hue_curve_kind_code.sat_sat, lumLum: Hue_curve_kind_code.lum_lum,
             satLum: Hue_curve_kind_code.sat_lum, hueFx: Hue_curve_kind_code.hue_fx);
-
-    public static metal_wave_profile_code Code(this WaveProfile item)
-        => item.Map(sine: metal_wave_profile_code.sine, saw: metal_wave_profile_code.saw, triangle: metal_wave_profile_code.triangle, square: metal_wave_profile_code.square);
-
-    public static metal_spot_function_code Code(this SpotFunction item)
-        => item.Map(round: metal_spot_function_code.round, ellipse: metal_spot_function_code.ellipse, diamond: metal_spot_function_code.diamond,
-            square: metal_spot_function_code.square, line: metal_spot_function_code.line, wavyLine: metal_spot_function_code.wavy_line, cross: metal_spot_function_code.cross);
 
     internal static metal_pixel_alpha Code(this PixelContent content)
         => content switch {
@@ -127,9 +117,7 @@ public static partial class ShaderTypes {
                 distortion = perlin.Noise.Distortion,
                 dimensions = perlin.Noise.Dimensions.Key,
                 perlin = new() {
-                    fractal = perlin.Noise.Fractal.Map(
-                        fbm: metal_fractal_code.fbm, multifractal: metal_fractal_code.multifractal, heteroTerrain: metal_fractal_code.hetero_terrain,
-                        hybridMultifractal: metal_fractal_code.hybrid_multifractal, ridgedMultifractal: metal_fractal_code.ridged_multifractal),
+                    fractal = perlin.Noise.Fractal.Code,
                     offset = perlin.Noise.Offset, gain = perlin.Noise.Gain,
                 },
             },
@@ -138,9 +126,7 @@ public static partial class ShaderTypes {
                 octaves = voronoi.Noise.Octaves.Parameters(),
                 dimensions = voronoi.Noise.Dimensions.Key,
                 voronoi = new() {
-                    feature = voronoi.Noise.Feature.Map(
-                        f1: metal_voronoi_feature_code.f1, f2: metal_voronoi_feature_code.f2,
-                        distanceToEdge: metal_voronoi_feature_code.distance_to_edge, nSphereRadius: metal_voronoi_feature_code.n_sphere_radius),
+                    feature = voronoi.Noise.Feature.Code,
                     exponent = voronoi.Noise.Exponent, randomness = voronoi.Noise.Randomness, smoothness = voronoi.Noise.Smoothness,
                 },
             },
@@ -161,9 +147,8 @@ public static partial class ShaderTypes {
                 distortion = wave.Noise.Distortion,
                 dimensions = wave.Noise.Dimensions.Key,
                 wave = new() {
-                    type = wave.Noise.WaveType.Map(
-                        bands: metal_wave_type_code.bands, rings: metal_wave_type_code.rings),
-                    profile = wave.Noise.Profile.Code(), phase = (float)wave.Noise.Phase.Radians, detail_scale = wave.Noise.DetailScale,
+                    type = wave.Noise.WaveType.Code,
+                    profile = wave.Noise.Profile.Code, phase = (float)wave.Noise.Phase.Radians, detail_scale = wave.Noise.DetailScale,
                 },
             },
             NoiseBasis.White white => new metal_noise_source_parameters { basis = metal_noise_basis_code.white, dimensions = white.Dimensions.Key },
@@ -199,7 +184,7 @@ public static partial class ShaderTypes {
     public static metal_projection_parameters Parameters(this Projection lens)
         => (lens, new metal_projection_parameters {
             upright = lens.Upright.Flag, width = (uint)lens.Extent.Width, height = (uint)lens.Extent.Height,
-            across = lens.Wrap.Across.Code(), down = lens.Wrap.Down.Code(),
+            across = lens.Wrap.Across.Code, down = lens.Wrap.Down.Code,
             alpha = 1f,
         }) switch {
             (Projection.Rectilinear shape, var header) => Windowed(header with { kind = metal_projection_code.rectilinear }, shape.Window, shape.Distortion),
@@ -288,6 +273,40 @@ public static partial class ShaderTypes {
     internal static partial Tone_curve_segmented_parameters Parameters(this ToneCurveShape.Segmented source, Tone_curve_parameters tone_curve);
 
     internal static partial Bright_pass_parameters Parameters(this PositionalOperation.BrightPass source);
+
+    internal static partial Tone_curve_sigmoid_parameters Parameters(this ToneCurveShape.Sigmoid source, Tone_curve_parameters tone_curve, float middle_gray);
+
+    [MapProperty(nameof(ToneCurveShape.Peak.White), nameof(Tone_curve_peak_parameters.peak))]
+    internal static partial Tone_curve_peak_parameters Parameters(this ToneCurveShape.Peak source, Tone_curve_parameters tone_curve, float middle_gray);
+
+    internal static partial Tone_curve_hable_parameters Parameters(this ToneCurveShape.Hable source, metal_table_texture statistic, Tone_curve_parameters tone_curve, float white);
+
+    internal static partial Color_match Parameters(this Matching.Apply source);
+
+    internal static partial Haze Parameters(this Enhancement.Haze source);
+
+    internal static partial Haze Parameters(this HazeRemoval source, Vector3 air);
+
+    internal static partial Airlight Estimate(this HazeRemoval source);
+
+    internal static partial Canvas_weave_parameters Parameters(this CanvasWeave source);
+
+    internal static partial Adaptive_sharpen_parameters Parameters(this ImageFilter.AdaptiveSharpen source, Vector3 luminance);
+
+    internal static partial Ghost_copies Parameters(this ImageFilter.Ghosts source);
+
+    internal static partial Defect_repair Parameters(this ImageFilter.DefectRepair source, Vector3 luminance);
+
+    [MapProperty(nameof(ImageFilter.FringeRemoval.HueWidth), nameof(Fringe_removal.width))]
+    internal static partial Fringe_removal Parameters(this ImageFilter.FringeRemoval source, Vector3 luminance);
+
+    internal static partial Flicker_removal Parameters(this ImageFilter.FlickerRemoval source);
+
+    internal static partial Foreground_estimate Parameters(this ImageFilter.Foreground source, uint refined);
+
+    internal static partial Mosaic_finish Finish(this ProceduralField.MosaicCells source);
+
+    internal static partial Mosaic_finish Finish(this ProceduralField.MosaicSites source);
 
     internal static metal_distribution_parameters Parameters(this Distribution source, Func<PixelPass, metal_table_texture> bind)
         => source switch {

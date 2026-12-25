@@ -190,7 +190,6 @@ struct Film_mark {
     }
 
     auto mold(const float2 at) const -> Film_wear {
-        constexpr Steps<6U> generations;
         constexpr float trunks = 7.0F;
         constexpr float spacing = 14.0F;
         const float radius = metal::length(at);
@@ -198,7 +197,7 @@ struct Film_mark {
         const float reach = metal::max(metal::length(grew), kind.width);
         const float extent = 0.5F * size * (0.75F + 0.6F * noise(at / radius, 0.6F, 4U));
         const float turned = metal::precise::atan2(grew.y, grew.x) / math_tau + 0.5F;
-        const float web = fold(generations, 0.0F, [&](const uint level, const float thickest) {
+        const float web = fold(Steps<6U>(), 0.0F, [&](const uint level, const float thickest) {
             const float arms = trunks * float(1U << level);
             const float place = turned * arms;
             const float4 arm = unit_draws(pcg(uint4(uint(place), level, key, 0U)));

@@ -37,7 +37,7 @@ typedef struct Volume_layer {
     uint32_t shadow_samples PARAMETER("1", 1, 256, "Steps toward each light") USUAL(3, 32);
     uint32_t lights PARAMETER("1", 0, volume_most_lights, "Lamps bound");
     uint32_t frame MEANING("Index that moves every sample, so frames average");
-    float shadow_growth PARAMETER("1", 0.001F, 1000.0F, "Length of the last step toward a light over the first") USUAL(1.0F, 50.0F);
+    float shadow_growth PARAMETER("1", 0.125F, 8.0F, "Exponent of distance over the steps toward a light") USUAL(1.0F, 3.0F);
 } Volume_layer;
 
 static_assert(sizeof(Volume_density) == 176U && alignof(Volume_density) == 8U);
@@ -54,9 +54,9 @@ struct Volume {
 
     auto across(const float3 point) const -> float3 { return (point - float3(density.lower)) / (float3(density.upper) - float3(density.lower)); }
 
-    auto inside(const float3 point, const float3 toward, const float farthest) const -> shading::Ray_path {
-        const shading::Ray_interval crossed = shading::box_interval(point, toward, float3(density.lower), float3(density.upper));
-        return {{crossed.first, metal::min(crossed.last, farthest)}};
+    auto path(const float3 point, const float3 toward, const float farthest) const -> shading::Ray_path {
+        const auto [first, last] = shading::box_interval(point, toward, float3(density.lower), float3(density.upper));
+        return {{first, metal::min(last, farthest)}};
     }
 
     auto shape(const float3 point) const -> float {
@@ -67,9 +67,9 @@ struct Volume {
         return faded * metal::exp(-density.falloff * height);
     }
 
-    auto at(const float3 point, const float width) const -> shading::Medium {
+    auto operator()(const float3 point, const float width) const -> shading::Medium {
         const auto stored = [&] {
-            constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
+            constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
             const auto texel = density.grid.sparse_sample(linear, across(point), metal::level(0.0F));
             return texel.resident() ? metal::max(texel.value().r, 0.0F) : 0.0F;
         };
@@ -77,10 +77,6 @@ struct Volume {
         const float shaped = shape(point);
         const float filled = shaped > 0.0F && !metal::is_null_texture(density.grid) ? shaped * stored() : shaped;
         return medium * (filled > 0.0F && density.variation != 0.0F ? filled * textured() : filled);
-    }
-
-    auto depth(const float3 point, const float3 toward, const float distance, const uint samples, const float growth, const float offset) const -> float3 {
-        return shading::optical_depth(inside(point, toward, distance), samples, growth, offset, [&](const float travelled, const float width) { return at(point + toward * travelled, width); });
     }
 };
 
@@ -93,7 +89,7 @@ struct Froxels {
     auto operator()(const float2 screen, const float distance) const -> shading::Transported {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const float slices(radiance.get_depth());
-        const float filled = slices * shading::step_share(metal::saturate(distance / reach), growth);
+        const float filled = slices * shading::step_edge(metal::saturate(distance / reach), 1.0F / growth);
         const float3 at(screen, (filled - 0.5F) / slices);
         const float4 lit = radiance.sample(linear, at, metal::level(0.0F));
         const float4 passed = transmission.sample(linear, at, metal::level(0.0F));

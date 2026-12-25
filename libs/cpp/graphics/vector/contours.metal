@@ -76,8 +76,9 @@ struct Field_corners {
     const uint2 grid [[threads_per_grid]]) {
     const uint2 extent = texture_extent(field);
     const auto row = [&](const int down) {
-        const auto value = [&](const int across) { return metal::dot(clamped(field, int2(cell) + int2(across, down)), float4(view.channels)); };
-        return float4(value(-1), value(0), value(1), value(2));
+        const auto [a, b] = clamped_pair<2, 1>(field, int2(cell), int2(-1, down));
+        const auto [c, d] = clamped_pair<2, 1>(field, int2(cell), int2(1, down));
+        return float4(view.channels) * metal::float4x4(a, b, c, d);
     };
     const auto rate = [&](const uint2 at) { return 1.0F / float2(metal::min(at + 1U, extent - 1U) - metal::subsat(at, uint2(1U))); };
     const metal::float4x4 window(row(-1), row(0), row(1), row(2));

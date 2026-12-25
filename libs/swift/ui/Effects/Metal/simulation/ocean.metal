@@ -197,7 +197,7 @@ template <bool Sky>
             surface.ior = sea.refractive_index;
             return surface;
         };
-        const auto surface = shading::viewed(shading::Base{wet(), shading::basis(normal, tangent)}, -ray);
+        const auto surface = shading::viewed(shading::Base{wet(), shading::basis(normal, tangent)}, {-ray});
         const float3 reflected = Sky ? surface.gathered([&](const float3 heading, const float) { return environment(heading); }, sample_sequence(uint2(0U), 0U, 0U, 16U)) : fresnel * studio_environment(reflection, float2(roughness, 1.0F));
         const auto sun_at_surface = [&] {
             const float3 air_origin(0.0F, air.medium.planet_radius, 0.0F);

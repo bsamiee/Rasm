@@ -49,11 +49,6 @@ struct Rule {
     std::string reason;
 };
 
-struct Volume {
-    MTLPixelFormat format;
-    MTLSize cells;
-};
-
 struct Shapes {
     std::vector<std::byte> records;
     std::vector<id<MTLAllocation>> fields;
@@ -130,27 +125,18 @@ inline auto resolved(const simulation_domain& domain, float cell) -> MTLSize {
 
 // --- [MEMORY]
 
-inline auto volume(id<MTLDevice> device, const Volume& wanted) -> scheduling::Outcome<id<MTLTexture>> {
-    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor new];
-    descriptor.textureType = MTLTextureType3D;
-    descriptor.pixelFormat = wanted.format;
-    descriptor.width = wanted.cells.width;
-    descriptor.height = wanted.cells.height;
-    descriptor.depth = wanted.cells.depth;
-    descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-    descriptor.storageMode = MTLStorageModePrivate;
-    const auto longest = std::max({wanted.cells.width, wanted.cells.height, wanted.cells.depth});
-    return valid({{longest <= simulation_most_side, std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}}).and_then([&] {
-        const bool roomy = device.currentAllocatedSize + [device heapTextureSizeAndAlignWithDescriptor:descriptor].size <= device.recommendedMaxWorkingSetSize;
-        return scheduling::required<id<MTLTexture>>(roomy ? [device newTextureWithDescriptor:descriptor] : nil, nil, "a grid of this size does not fit in memory", scheduling::Cause::out_of_memory);
-    });
+constexpr auto volume(MTLPixelFormat format, MTLSize cells) -> scheduling::Shape { return {.format = format, .extent = cells, .type = MTLTextureType3D}; }
+
+inline auto held_by(std::span<const scheduling::Shape> shapes) -> scheduling::Outcome<> {
+    const auto longest = std::ranges::max(shapes | std::views::transform([](const scheduling::Shape& shape) static { return std::max({shape.extent.width, shape.extent.height, shape.extent.depth}); }));
+    return valid({{longest <= simulation_most_side, std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}});
 }
 
 template <std::size_t Count>
-auto volumes(id<MTLDevice> device, const std::array<Volume, Count>& wanted) -> scheduling::Outcome<std::array<id<MTLTexture>, Count>> {
+auto volumes(id<MTLDevice> device, const std::array<scheduling::Shape, Count>& wanted) -> scheduling::Outcome<std::array<id<MTLTexture>, Count>> {
     std::array<id<MTLTexture>, Count> made{};
-    const auto filled = [&](std::size_t at) { return volume(device, wanted[at]).transform([&](id<MTLTexture> texture) { made[at] = texture; }); };
-    return scheduling::each(std::views::indices(Count), filled).transform([&] { return made; });
+    const auto filled = [&](std::size_t at) { return scheduling::texture(device, wanted[at]).transform([&](id<MTLTexture> texture) { made[at] = texture; }); };
+    return held_by(wanted).and_then([&] { return scheduling::each(std::views::indices(Count), filled); }).transform([&] { return made; });
 }
 
 // --- [SHAPES]
@@ -163,7 +149,7 @@ auto shapes(const Record* _Nullable first, std::size_t count) -> scheduling::Out
         return shape.kind != simulation_shape_kind_solid ? borrowed<id<MTLTexture>>(std::bit_cast<void*>(shape.field.handle)) : nil;
     };
     const auto stated = [&](const Record& record) {
-        return record.shape.kind == simulation_shape_kind_solid || (record.shape.kind <= simulation_shape_kind_coverage && field(record.shape).textureType == MTLTextureType3D);
+        return record.shape.kind == simulation_shape_kind_solid || (record.shape.kind <= simulation_shape_kind_picture && field(record.shape).textureType == MTLTextureType3D);
     };
     const auto placed = [&](Record record) {
         record.shape.field.handle = std::bit_cast<std::uint64_t>(field(record.shape).gpuResourceID);
@@ -184,7 +170,7 @@ auto shapes(const Record* _Nullable first, std::size_t count) -> scheduling::Out
 
 inline auto cleared(id<MTLTexture> cells) -> scheduling::Pass { return {.kernel = {"simulation_clear"}, .grid = extent(cells), .textures = {cells}}; }
 
-inline auto walled(const simulation_domain& domain, const Shapes& obstacles, id<MTLTexture> faces, id<MTLTexture> walls) -> scheduling::Pass {
+inline auto walled(const simulation_domain& domain, const Shapes& obstacles, id<MTLTexture> faces, id<MTLTexture> _Nullable walls) -> scheduling::Pass {
     return {
         .kernel = {"fluid_boundaries"},
         .grid = extent(faces),

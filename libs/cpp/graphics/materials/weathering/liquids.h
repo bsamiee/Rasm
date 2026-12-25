@@ -10,7 +10,7 @@ typedef enum material_liquid_constituent : uint32_t { material_liquid_constituen
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_foam {
-    simd_float4 color MEANING("Color of a dry raft of bubbles, linear Rec.709, and the share of light it turns back");
+    simd_float4 color COLOR("Color of a dry raft of bubbles, linear Rec.709, and the share of light it turns back");
     float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the liquid a raft covers at its edge, 0 for none");
     float parting PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of the logarithm of that share between places") USUAL(0.0F, 1.5F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Depth of liquid by which rafts have parted, 0 keeping them everywhere alike");
@@ -20,7 +20,7 @@ typedef struct material_foam {
     uint32_t seed MEANING("Draw of the rafts");
 } material_foam;
 
-typedef struct material_liquid {
+typedef struct ROLE(wear, 1.0F) material_liquid {
     material_medium body;
     material_foam foam;
     float level PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Height the liquid stands at over the same zero as the ground, adding to what flowed there");
@@ -45,22 +45,21 @@ static inline auto rafted(const material_foam foam, const Surface_state wet, con
         Dual<2> rise;
     };
 
+    constexpr float drifting = 0.08F;
     const Surface_location at = wet.site;
     const float pixel = at.footprint();
     const auto floating = [&] {
-        const Wander parted = wander(at.point, foam.raft, 0.5F, 1.0F, pixel, branch(foam.seed, 4U));
+        const float4 parted = wander(at.point, foam.raft, 0.5F, 1.0F, pixel, branch(foam.seed, 4U)).standard();
         const float dense = foam.amount * (foam.reach > 0.0F ? metal::exp(-depth / foam.reach) : 1.0F) * uneven(at.point, foam.raft, 0.5F, foam.parting, pixel, branch(foam.seed, 1U));
-        const Surface_location bent{at.point + 0.15F * foam.raft * float3(parted.shift.yz, 0.0F), at.dx, at.dy};
+        const Surface_location bent{at.point + drifting * foam.raft * float3(parted.xy, 0.0F), at.dx, at.dy};
         const Lace lace = strewn(bent, foam.hole, Steps<2U>(), branch(foam.seed, 2U), Lace{1.0F, Dual<2>(0.0F)}, [&](const Scattered_place place, const Lace over) {
             const float radius = 0.5F * foam.hole * metal::sqrt(place.form.x) * metal::saturate(1.5F * (1.0F - dense));
             return Lace{metal::min(over.wall, 1.0F - coverage(length(place.across, place.along) - radius, 0.1F * radius).value), over.rise};
         });
         const Lace domes = strewn(at, foam.bubble, Steps<2U>(), branch(foam.seed, 3U), lace, [&](const Scattered_place place, const Lace over) {
             const float radius = 0.5F * foam.bubble * metal::mix(0.2F, 1.0F, place.form.x * place.form.x);
-            const Dual<2> across = length(place.across, place.along);
-            const float inside = radius * radius - across.value * across.value;
-            const float height = metal::sqrt(metal::max(inside, pixel * pixel));
-            return Lace{over.wall, inside > 0.0F ? max(over.rise, across.mapped(height, -across.value / height)) : over.rise};
+            const Dual<2> inside = radius * radius - place.across * place.across - place.along * place.along;
+            return Lace{over.wall, inside.value > 0.0F ? max(over.rise, sqrt(max(inside, pixel * pixel))) : over.rise};
         });
         const float raft = metal::smoothstep(0.35F, 0.65F, dense) * domes.wall;
         const float seen = noise_visibility(pixel / foam.bubble);

@@ -5,7 +5,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_terrazzo {
+typedef struct ROLE(substance, 0.5F) material_terrazzo {
     material_units layout MEANING("Panels the floor is poured in, or slabs set by hand, with the width between them");
     material_aggregate chips;
     material_exposure exposure MEANING("How far the floor is ground and what falls out");
@@ -26,17 +26,17 @@ typedef struct material_terrazzo {
 
 inline auto material_terrazzo::operator()(const Surface_state held) const -> Surface_state {
     const bool between = inlaid != 0U;
-    const auto whole = [&]() -> Laid_unit { return {.state = held.with<&Surface_state::edge>(Dual<2>(-FLT_MAX)), .bed = held}; };
-    const Laid_unit unit = metal::all(layout.module > 0.0F) ? layout.laid(held) : whole();
-    const Surface_state ground = between ? unit.bed : unit.state;
-    const Surface_state other = between ? unit.state : unit.bed.raised(unit.joint);
+    const Surface_state unit = metal::all(layout.module > 0.0F) ? layout(held) : held.with<&Surface_state::edge>(Dual<2>(-FLT_MAX));
+    const Surface_state gap = bedded(unit);
+    const Surface_state ground = between ? gap : unit;
+    const Surface_state other = between ? unit : gap;
     const auto polished = [&](metal_surface_properties surface) {
         surface.roughness = 1.0F - (1.0F - grit) * (1.0F - surface.roughness);
         return surface;
     };
     const auto poured = [&] {
         constexpr float persistence = 0.55F;
-        const Surface_location at = between ? held.site : unit.state.stock;
+        const Surface_location at = ground.stock;
         const float3 across = metal::cross(at.dx, at.dy);
         const float3 outward = (metal::cross(at.dy, across) * ground.edge.slope.x + metal::cross(across, at.dx) * ground.edge.slope.y) / metal::length_squared(across);
         const auto wall = [&](const float3) { return Dual<3>(-ground.edge.value, -outward); };
@@ -53,7 +53,9 @@ inline auto material_terrazzo::operator()(const Surface_state held) const -> Sur
         return other.with<&Surface_state::surface, &Surface_state::constituent>(polished(set), 2U + uint(material_packing_grades));
     };
     const Dual<2> area = coverage(ground.edge);
-    return area.value >= 1.0F ? poured() : area.value <= 0.0F ? beside() : blended(beside(), poured(), area);
+    const Surface_state inside = area.value > 0.0F ? poured() : ground;
+    const Surface_state outside = area.value < 1.0F ? beside() : other;
+    return area.value >= 1.0F ? inside : blended(outside, inside, area);
 }
 
 #endif

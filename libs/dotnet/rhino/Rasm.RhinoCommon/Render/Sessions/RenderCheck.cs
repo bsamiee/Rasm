@@ -284,8 +284,7 @@ public sealed partial class StandardCheck {
                 ? Located(doc, LocalText.Of("Texture folder")) >> IO.lift(() => Conversions.Present(Utilities.FindFile(doc, filename)).ToFin(Fault.Of(RhinoReason.Missing, path)))
                 : new ValueDialog<FilePath>(LocalText.Of("Locate {0}", filename), ValueKind.File(new FileRules(FileChoice.Open))).Ask(Some(doc)).Map(static file => file.To())
             from changed in targets.IterM(id => Calls.Of(() => RenderContent.FromId(doc, id)).Bind(texture =>
-                Contents.Edit(texture, RenderContent.ChangeContexts.Program,
-                    Step.Write<RenderContent>(content => IO.lift(() => ignore(content.Filename = resolved))))).Map(unit))
+                Contents.Edit(texture, Step.Write<RenderContent>(content => IO.lift(() => ignore(content.Filename = resolved))))).Map(unit))
             from written in unless(legacy.IsEmpty,
                 from reference in Scopes.Acquired(Calls.Of(() => FileReference.CreateFromFullPath(resolved)))
                 from applied in legacy.IterM(row => Relinked(doc, reference, row))

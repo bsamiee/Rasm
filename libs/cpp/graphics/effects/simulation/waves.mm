@@ -15,7 +15,7 @@ using graphics::simulation::resolved;
 using graphics::simulation::Shapes;
 using graphics::simulation::shapes;
 using graphics::simulation::valid;
-using graphics::simulation::Volume;
+using graphics::simulation::volume;
 using graphics::simulation::volumes;
 using graphics::simulation::walled;
 
@@ -28,7 +28,6 @@ struct simulation_waves {
     std::array<id<MTLTexture>, 2> drafts;
     id<MTLTexture> surface;
     id<MTLTexture> faces;
-    id<MTLTexture> walls;
     bool blank{true};
 };
 
@@ -38,10 +37,10 @@ auto simulation_waves_create(simulation_library* library, const simulation_domai
     return reported(error, [&] {
         return valid({bounded(*domain), {cell > 0.0F, "a cell is above zero"}}).and_then([&] {
             const auto cells = resolved(*domain, cell);
-            const Volume state{.format = MTLPixelFormatRG32Float, .cells = cells};
-            const Volume carried{.format = MTLPixelFormatRGBA16Float, .cells = cells};
-            return volumes(library->device(), std::array{state, state, state, carried, carried, carried}).transform([&](const auto& made) {
-                *waves = new simulation_waves{.library = *library, .domain = *domain, .state = made[0], .drafts = {made[1], made[2]}, .surface = made[3], .faces = made[4], .walls = made[5]};
+            const auto state = volume(MTLPixelFormatRG32Float, cells);
+            const auto carried = volume(MTLPixelFormatRGBA16Float, cells);
+            return volumes(library->device(), std::array{state, state, state, carried, carried}).transform([&](const auto& made) {
+                *waves = new simulation_waves{.library = *library, .domain = *domain, .state = made[0], .drafts = {made[1], made[2]}, .surface = made[3], .faces = made[4]};
             });
         });
     });
@@ -57,7 +56,7 @@ auto simulation_waves_advance(simulation_waves* waves,
     return reported(error, [&] {
         constexpr auto stable = 0.8;
         constexpr auto most_steps = 4096U;
-        auto& [library, domain, state, drafts, surface, faces, walls, blank] = *waves;
+        auto& [library, domain, state, drafts, surface, faces, blank] = *waves;
         const auto cells = extent(surface);
         const auto steepness = std::ranges::fold_left(std::views::indices(3UZ), 0.0, [&](double held, std::size_t axis) {
             const auto count = static_cast<double>(along(cells, axis));
@@ -76,7 +75,7 @@ auto simulation_waves_advance(simulation_waves* waves,
             };
             const auto after = [&](std::size_t taken) { return taken == 0U ? state : drafts[(taken - 1U) % drafts.size()]; };
             return (blank ? schedule.run(cleared(state)) : Outcome<>{})
-                .and_then([&] { return standing.count > 0U ? schedule.run(walled(domain, standing, faces, walls)) : Outcome<>{}; })
+                .and_then([&] { return standing.count > 0U ? schedule.run(walled(domain, standing, faces, nil)) : Outcome<>{}; })
                 .and_then([&] {
                     return each(std::views::indices(steps), [&](std::size_t taken) {
                         return run("wave_equation", {after(taken + 1U), after(taken), open, borrowed<id<MTLTexture>>(forcing), borrowed<id<MTLTexture>>(depth)});

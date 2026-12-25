@@ -13,13 +13,21 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Dither_tile {
+typedef enum Dither_tile : uint32_t {
     dither_tile_width = 48U,
     dither_tile_apron = 8U,
     dither_tile_height = 32U - dither_tile_apron,
     dither_tile_span = dither_tile_width + 2U * dither_tile_apron,
     dither_tile_rows = dither_tile_height + dither_tile_apron
 } Dither_tile;
+
+typedef enum Palette_limit {
+    palette_limit_clusters = 32U,
+    palette_limit_cluster_samples = 64U,
+    palette_limit_cluster_passes = 64U,
+    palette_limit_cached = 256U,
+    palette_limit_entries = 1U << 16U
+} Palette_limit;
 
 typedef enum Code_curve_code : uint32_t { code_curve_code_power, code_curve_code_logarithmic, code_curve_code_pq, code_curve_code_hlg } Code_curve_code;
 
@@ -29,33 +37,22 @@ typedef struct Code_curve {
     float offset MEANING("Offset of a power curve with a linear toe");
 
 #ifdef __METAL_VERSION__
-    auto decoded(const float3 code) const -> float3 {
+    auto mapped(const float3 value, const bool decode) const -> float3 {
         switch (kind) {
         case code_curve_code_power:
-            return exponent == 1.0F ? code : power_curve_with_toe(code, float3(exponent), float3(offset), true);
+            return exponent == 1.0F ? value : power_curve_with_toe(value, float3(exponent), float3(offset), decode);
         case code_curve_code_logarithmic:
-            return metal::exp2(exponent * (code - 1.0F));
+            return decode ? metal::exp2(exponent * (value - 1.0F)) : 1.0F + metal::log2(metal::max(value, FLT_MIN)) / exponent;
         case code_curve_code_pq:
-            return pq_decoded(code, {st2084_peak, st2084_peak});
+            return decode ? pq_decoded(value, {st2084_peak, st2084_peak}) : pq_encoded(value);
         case code_curve_code_hlg:
-            return hlg_inverse_oetf(code);
+            return decode ? hlg_inverse_oetf(value) : hlg_oetf(value);
         }
     }
 
-    auto encoded(const float3 light) const -> float3 {
-        switch (kind) {
-        case code_curve_code_power:
-            return exponent == 1.0F ? light : power_curve_with_toe(light, float3(exponent), float3(offset), false);
-        case code_curve_code_logarithmic:
-            return 1.0F + metal::log2(metal::max(light, FLT_MIN)) / exponent;
-        case code_curve_code_pq:
-            return pq_encoded(light);
-        case code_curve_code_hlg:
-            return hlg_oetf(light);
-        }
-    }
+    auto encoded(const float3 light) const -> float3 { return mapped(light, false); }
 
-    auto operator()(const float3 code) const -> float3 { return decoded(code); }
+    auto operator()(const float3 code) const -> float3 { return mapped(code, true); }
 #endif
 } Code_curve;
 
@@ -64,7 +61,7 @@ typedef struct Dither_parameters {
     metal_table_texture weights;
     int32_t offset;
     uint32_t period;
-    uint32_t frames;
+    uint32_t frames MEANING("Masks stacked down the thresholds. 0 reads them as one");
     uint32_t reserved;
 } Dither_parameters;
 
@@ -77,13 +74,9 @@ typedef struct Uniform_parameters {
 } Uniform_parameters;
 
 typedef struct Posterized_parameters {
-    float max_code;
-    float amount;
+    Uniform_parameters steps;
     float preserve_hue;
-    float cell;
-    Code_curve curve;
-    uint32_t reserved;
-    metal_table_texture thresholds;
+    float cell MEANING("Side in pixels of the square that shares one threshold");
 } Posterized_parameters;
 
 typedef struct Palette_parameters {
@@ -91,11 +84,11 @@ typedef struct Palette_parameters {
     Dither_parameters dither;
 } Palette_parameters;
 
-static_assert(sizeof(Dither_tile) == 4U && alignof(Dither_tile) == 4U);
+static_assert(sizeof(Dither_tile) == 4U && alignof(Dither_tile) == 4U && sizeof(Palette_limit) == 4U);
 static_assert(sizeof(Code_curve) == 12U && alignof(Code_curve) == 4U);
 static_assert(sizeof(Dither_parameters) == 32U && alignof(Dither_parameters) == 8U);
 static_assert(sizeof(Uniform_parameters) == 56U && alignof(Uniform_parameters) == 8U);
-static_assert(sizeof(Posterized_parameters) == 40U && alignof(Posterized_parameters) == 8U);
+static_assert(sizeof(Posterized_parameters) == 64U && alignof(Posterized_parameters) == 8U);
 static_assert(sizeof(Palette_parameters) == 40U && alignof(Palette_parameters) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -103,95 +96,75 @@ static_assert(sizeof(Palette_parameters) == 40U && alignof(Palette_parameters) =
 #ifdef __METAL_VERSION__
 
 template <uint Capacity>
-[[gnu::always_inline]] inline auto cached_table(threadgroup float4 (&held)[Capacity], const metal_table_texture table, const uint index, const uint lanes, const bool used = true) {
-    each_share<Capacity>(used ? metal::min(table_size(table), Capacity) : 0U, index, lanes, [&](const uint at) { held[at] = table_entry(table, at); });
+[[gnu::always_inline]] inline auto cached_table(threadgroup float4 (&held)[Capacity], const metal_table_texture table, const uint index, const uint lanes) {
+    each_share<Capacity>(metal::min(table_size(table), Capacity), index, lanes, [&](const uint at) { held[at] = table_entry(table, at); });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     return [table, cached = &held[0]](const uint at) { return at < Capacity ? cached[at] : table_entry(table, at); };
 }
 
 // --- [DIFFUSION]
 
-template <typename Weight, typename Quantize>
-[[gnu::always_inline]] inline void diffused(metal::texture2d<float, metal::access::write> output,
+template <uint Capacity, typename Quantize>
+[[gnu::always_inline]] inline void diffused(const metal::texture2d<float, metal::access::write> output,
     const metal::texture2d<float, metal::access::read> input,
     const Dither_parameters dither,
-    const Weight weight,
     const float strength,
     const Quantize quantize,
+    threadgroup float4 (&weights)[Capacity],
     threadgroup metal::packed_float3* const carry,
     const uint2 group,
-    const uint lane,
-    const uint lanes) {
+    const uint lane) {
     const uint2 extent = texture_extent(output);
-    const uint2 out_start = group * uint2(dither_tile_width, dither_tile_height);
-    const uint2 out_end = metal::min(out_start + uint2(dither_tile_width, dither_tile_height), extent);
-    const auto coded = [&](const float4 source, const float3 incoming) {
+    const uint2 reach = texture_extent(dither.weights);
+    const uint before = uint(dither.offset);
+    const uint2 start = group * uint2(dither_tile_width, dither_tile_height);
+    const uint2 end = metal::min(start + uint2(dither_tile_width, dither_tile_height), extent);
+    const uint2 origin = metal::subsat(start, uint2(dither_tile_apron));
+    const uint2 size = metal::min(uint2(end.x + dither_tile_apron, end.y), extent) - origin;
+    const uint lag = metal::clamp(reach.x, 1U, size.x);
+    const uint rows = metal::clamp(reach.y, 1U, size.y);
+    const auto slot = [&](const uint2 at) { return at.y % rows * size.x + at.x; };
+    each_share<dither_tile_span>(rows * size.x, lane, dither_tile_rows, [&](const uint index) { carry[index] = metal::packed_float3(0.0F); });
+    const auto weight = cached_table(weights, dither.weights, lane, dither_tile_rows);
+    const auto placed = [&](const uint2 local) {
+        const uint2 at = origin + local;
+        const float4 source = input.read(at);
         const float coverage = translucency(source.a);
-        return source.a > 0.0F ? quantize(source.rgb / coverage, incoming / coverage) * coverage : metal::float2x3(source.rgb, float3(0.0F));
-    };
-    const auto quantized = [&] {
-        const uint2 size = out_end - out_start;
-        each_share<dither_tile_width * dither_tile_height>(size.x * size.y, lane, lanes, [&](const uint index) {
-            const uint2 at = out_start + uint2(index % size.x, index / size.x);
-            const float4 source = input.read(at);
-            output.write(float4(coded(source, float3(0.0F))[0], source.a), at);
-        });
-    };
-    const auto propagated = [&] {
-        const uint2 reach = texture_extent(dither.weights);
-        const uint before = uint(dither.offset);
-        const uint2 work_start = metal::subsat(out_start, uint2(dither_tile_apron));
-        const uint2 work_end = metal::min(uint2(out_end.x + dither_tile_apron, out_end.y), extent);
-        const uint2 work_size = work_end - work_start;
-        const uint rows = metal::min(reach.y, work_size.y);
-        const auto slot_at = [&](const uint2 at) { return (at.y % rows) * work_size.x + at.x; };
-        each_share<dither_tile_span * dither_tile_rows>(rows * work_size.x, lane, lanes, [&](const uint slot) { carry[slot] = metal::packed_float3(0.0F); });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        const auto placed = [&](const uint2 local_at) {
-            const uint2 at = work_start + local_at;
-            const uint slot = slot_at(local_at);
-            const float3 incoming = float3(carry[slot]);
-            carry[slot] = metal::packed_float3(0.0F);
-            const float4 source = input.read(at);
-            const auto result = coded(source, incoming);
-            const float3 error = result[1] * strength;
-            metal::all(at >= out_start && at < out_end) ? output.write(float4(result[0], source.a), at) : void();
-            each(Steps<dither_tile_rows>(metal::any(error != 0.0F) ? metal::min(rows, work_size.y - local_at.y) : 0U), [&](const uint row) {
-                const uint first = row == 0U ? before + 1U : metal::subsat(before, local_at.x);
-                each(Steps<dither_tile_span>(metal::subsat(metal::min(reach.x, work_size.x + before - local_at.x), first)), [&](const uint tap) {
-                    const uint column = first + tap;
-                    const float share = weight(row * reach.x + column).x;
-                    threadgroup metal::packed_float3& target = carry[slot_at(local_at + uint2(column, row) - uint2(before, 0U))];
-                    share != 0.0F ? void(target = metal::packed_float3(float3(target) + error * share)) : void();
-                });
+        const float3 incoming = float3(carry[slot(local)]) / coverage;
+        const metal::float2x3 coded = source.a > 0.0F ? coverage * quantize(source.rgb / coverage, incoming) : metal::float2x3(source.rgb, float3(0.0F));
+        const float3 error = strength * coded[1];
+        carry[slot(local)] = metal::packed_float3(0.0F);
+        metal::all(at >= start && at < end) ? output.write(float4(coded[0], source.a), at) : void();
+        each(Steps<dither_tile_rows>(metal::any(error != 0.0F) ? metal::min(rows, size.y - local.y) : 0U), [&](const uint row) {
+            const uint first = row == 0U ? before + 1U : metal::subsat(before, local.x);
+            each(Steps<dither_tile_span>(metal::subsat(metal::min(reach.x, size.x + before - local.x), first)), [&](const uint tap) {
+                const uint column = first + tap;
+                threadgroup metal::packed_float3& target = carry[slot(local + uint2(column, row) - uint2(before, 0U))];
+                target = metal::packed_float3(float3(target) + error * weight(row * reach.x + column).x);
             });
-        };
-        const uint lag = metal::min(reach.x, work_size.x);
-        const uint steps = work_size.x > 0U && work_size.y > 0U ? work_size.x + lag * (work_size.y - 1U) : 0U;
-        each(Steps<dither_tile_span * dither_tile_rows>(steps), [&](const uint step) {
-            const uint first = step < work_size.x ? 0U : (step - work_size.x) / lag + 1U;
-            each_share<dither_tile_rows>(metal::subsat(metal::min(work_size.y, step / lag + 1U), first), lane, lanes, [&](const uint row) { placed(uint2(step - lag * (first + row), first + row)); });
-            metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         });
     };
-    strength == 0.0F ? quantized() : propagated();
+    each(Steps<dither_tile_span * dither_tile_rows>(size.x + lag * (size.y - 1U)), [&](const uint step) {
+        const uint first = metal::subsat(step + lag, size.x) / lag;
+        each_share<1U>(metal::subsat(metal::min(size.y, step / lag + 1U), first), lane, dither_tile_rows, [&](const uint row) { placed(uint2(step - lag * (first + row), first + row)); });
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    });
 }
 
 // --- [THRESHOLDS]
 
-inline auto dither_origin(const uint period) -> uint2 { return period == 0U ? uint2(0U) : pcg(uint3(period, 0U, 0U)).xy >> 16U; }
+inline auto zero_offset(const Dither_parameters, const uint2) -> float3 { return float3(0.0F); }
 
-inline auto ordered_threshold(const metal_table_texture thresholds, const uint2 position, const uint period = 0U) -> float {
-    return thresholds.read((position + dither_origin(period)) % texture_extent(thresholds)).x;
+inline auto ordered_offset(const Dither_parameters dither, const uint2 position) -> float3 {
+    const uint2 origin = dither.period == 0U ? uint2(0U) : pcg(uint3(dither.period, 0U, 0U)).xy >> 16U;
+    return metal::is_null_texture(dither.thresholds) ? float3(0.0F) : float3(dither.thresholds.read((position + origin) % texture_extent(dither.thresholds)).x);
 }
-
-inline auto ordered_offset(const Dither_parameters dither, const uint2 position) -> float3 { return float3(ordered_threshold(dither.thresholds, position, dither.period)); }
 
 inline auto white_offset(const Dither_parameters dither, const uint2 position) -> float3 { return unit_draws(pcg(uint3(position, dither.period))) - 0.5F; }
 
 inline auto blue_offset(const Dither_parameters dither, const uint2 position) -> float3 {
     const bool masked = !metal::is_null_texture(dither.thresholds);
-    return (masked ? masked_draws(dither.thresholds, dither.frames, position, dither.period, 0U).xyz : sample_sequence(position, dither.period, 0U).triple(0U)) - 0.5F;
+    return (masked ? masked_draws(dither.thresholds, metal::max(dither.frames, 1U), position, dither.period, 0U).xyz : sample_sequence(position, dither.period, 0U).triple(0U)) - 0.5F;
 }
 
 inline auto shaped_offset(const float3 offset, const float evenness, const float3 code, const float levels) -> float3 {
@@ -201,25 +174,11 @@ inline auto shaped_offset(const float3 offset, const float evenness, const float
 
 // --- [PALETTES]
 
-constexpr constant uint palette_most_entries = 1U << 16U;
-
-static inline auto palette_spread(const uint colors) -> float { return 1.0F / metal::max(metal::powr(float(colors), 1.0F / 3.0F) - 1.0F, 1.0F); }
-
 template <typename Distance>
 [[gnu::always_inline]] inline auto nearest_entry(const uint entries, const Distance distance) -> uint {
-    const struct {
-        uint index;
-        float separation;
-    } empty{0U, INFINITY};
-
-    return fold(Steps<palette_most_entries>(entries), empty, [&](const uint index, const auto held) {
+    return uint(fold(Steps<palette_limit_entries>(entries), float2(0.0F, INFINITY), [&](const uint index, const float2 held) {
         const float separation = distance(index);
-        return separation < held.separation ? decltype(empty){index, separation} : held;
-    }).index;
-}
-
-template <typename Entry>
-[[gnu::always_inline]] inline auto nearest_color(const Entry entry, const uint entries, const float3 color) -> float3 {
-    return entry(nearest_entry(entries, [&](const uint at) { return metal::distance_squared(color, entry(at).rgb); })).rgb;
+        return separation < held.y ? float2(float(index), separation) : held;
+    }).x);
 }
 #endif

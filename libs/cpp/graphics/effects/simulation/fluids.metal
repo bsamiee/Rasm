@@ -40,29 +40,24 @@ struct Step {
 // --- [BOUNDARIES]
 
 [[kernel]] void fluid_boundaries(Grid_output faces [[texture(0)]], Grid_output walls [[texture(1)]], constant fluid_step& step [[buffer(0)]], const device fluid_obstacle* obstacles [[buffer(1)]]) {
-    const uint3 index = grid_index();
-
-    struct Wall {
-        float share;
+    struct Walls {
+        float4 share;
         float3 velocity;
     };
 
+    const uint3 index = grid_index();
     const Grid grid = Grid::of(step.domain, faces);
     const float width = grid.narrowest();
-    const auto met = [&](const float3 point) {
-        return fold(Steps<fluid_most_obstacles>(step.obstacles), Wall{0.0F, float3(0.0F)}, [&](const uint at, const Wall held) {
-            const fluid_obstacle obstacle = obstacles[at];
-            const float share = occupied(obstacle.shape, point, width);
-            return share > held.share ? Wall{share, float3(obstacle.velocity) + metal::cross(float3(obstacle.spin), point - float3(obstacle.shape.center))} : held;
-        });
-    };
     const float3 middle = grid.center(int3(index));
-    const auto below = [&](const uint axis) { return met(middle - 0.5F * float3(axis_unit(axis)) * grid.spacing); };
-    const Wall x = below(0U);
-    const Wall y = below(1U);
-    const Wall z = below(2U);
-    faces.write(1.0F - float4(x.share, y.share, z.share, met(middle).share), index);
-    walls.write(float4(x.velocity.x, y.velocity.y, z.velocity.z, 0.0F), index);
+    const auto below = [&](const uint axis) { return middle - 0.5F * float3(axis_unit(axis)) * grid.spacing; };
+    const Walls met = fold(Steps<fluid_most_obstacles>(step.obstacles), Walls{float4(0.0F), float3(0.0F)}, [&](const uint at, const Walls held) {
+        const fluid_obstacle obstacle = obstacles[at];
+        const float4 share(along_axes([&](const uint axis) { return occupied(obstacle.shape, below(axis), width); }), occupied(obstacle.shape, middle, width));
+        const auto passing = [&](const uint axis) { return (float3(obstacle.velocity) + metal::cross(float3(obstacle.spin), below(axis) - float3(obstacle.shape.center)))[axis]; };
+        return Walls{metal::max(held.share, share), metal::select(held.velocity, along_axes(passing), share.xyz > held.share.xyz)};
+    });
+    faces.write(1.0F - met.share, index);
+    metal::is_null_texture(walls) ? void() : walls.write(float4(met.velocity, 0.0F), index);
 }
 
 // --- [VELOCITY]
@@ -235,16 +230,17 @@ struct Step {
     const float4 faded = (carried + (fluid.diffusivity > 0.0F ? spread() : float4(0.0F))) * metal::exp(-step.interval * float4(fluid.decay));
     const float4 filled = fold(Steps<fluid_most_sources>(step.sources), faded, [&](const uint at, const float4 held) {
         const fluid_source source = sources[at];
-        return metal::mix(held, float4(source.quantity), supplied(source, point, fine.narrowest(), step.time, step.interval) * approached(source.rate, step.interval));
+        return metal::mix(held, float4(source.quantity) * tinted(source.shape, point), supplied(source, point, fine.narrowest(), step.time, step.interval) * approached(source.rate, step.interval));
     });
     output.write(flow.open(place) > 0.0F ? dithered(filled, uint4(index, as_type<uint>(step.time))) : float4(0.0F), index);
 }
 
 // --- [MEASURES]
 
-[[kernel]] void fluid_speed(const Grid_cells velocity [[texture(0)]], constant simulation_domain& domain [[buffer(0)]], device metal::atomic_uint& fastest [[buffer(1)]]) {
-    const Grid grid = Grid::of(domain, velocity);
-    const float3 crossed = metal::abs(velocity.read(grid_index()).xyz) / grid.spacing;
+[[kernel]] void fluid_speed(
+    const Grid_cells velocity [[texture(0)]], const Grid_cells acceleration [[texture(1)]], constant fluid_step& step [[buffer(0)]], device metal::atomic_uint& fastest [[buffer(1)]]) {
+    const uint3 index = grid_index();
+    const float3 crossed = (metal::abs(velocity.read(index).xyz) + step.interval * metal::abs(acceleration.read(index).xyz)) / Grid::of(step.domain, velocity).spacing;
     const uint most = metal::simd_max(as_type<uint>(present(crossed) ? metal::max3(crossed.x, crossed.y, crossed.z) : INFINITY));
     metal::simd_is_first() ? void(metal::atomic_fetch_max_explicit(&fastest, most, metal::memory_order_relaxed)) : void();
 }

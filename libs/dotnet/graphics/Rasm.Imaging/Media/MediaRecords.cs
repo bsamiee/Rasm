@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Globalization;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -6,7 +8,6 @@ using System.Text.Json.Serialization;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Imaging.Media;
 
@@ -23,9 +24,7 @@ internal sealed class RowConverter<TRows, TRow> : JsonConverter<TRows> where TRo
 public partial struct Display_layout {
     [JsonConverter(typeof(RowConverter<_apertures_e__FixedBuffer, Display_aperture>))]
     public partial struct _apertures_e__FixedBuffer {
-        public static implicit operator _apertures_e__FixedBuffer(ReadOnlySpan<Display_aperture> rows) => MediaRecords.Held<_apertures_e__FixedBuffer, Display_aperture>(rows);
-
-        public static implicit operator _apertures_e__FixedBuffer(Display_aperture[] rows) => rows.AsSpan();
+        public static implicit operator _apertures_e__FixedBuffer(Display_aperture[] rows) => MediaRecords.Held<_apertures_e__FixedBuffer, Display_aperture>(rows);
 
         public readonly override bool Equals(object? obj) => MediaRecords.Same(in this, obj);
 
@@ -36,9 +35,7 @@ public partial struct Display_layout {
 public partial struct Print_process {
     [JsonConverter(typeof(RowConverter<_plates_e__FixedBuffer, Print_plate>))]
     public partial struct _plates_e__FixedBuffer {
-        public static implicit operator _plates_e__FixedBuffer(ReadOnlySpan<Print_plate> rows) => MediaRecords.Held<_plates_e__FixedBuffer, Print_plate>(rows);
-
-        public static implicit operator _plates_e__FixedBuffer(Print_plate[] rows) => rows.AsSpan();
+        public static implicit operator _plates_e__FixedBuffer(Print_plate[] rows) => MediaRecords.Held<_plates_e__FixedBuffer, Print_plate>(rows);
 
         public readonly override bool Equals(object? obj) => MediaRecords.Same(in this, obj);
 
@@ -49,14 +46,28 @@ public partial struct Print_process {
 public partial struct Paper_sheet {
     [JsonConverter(typeof(RowConverter<_folds_e__FixedBuffer, Paper_fold>))]
     public partial struct _folds_e__FixedBuffer {
-        public static implicit operator _folds_e__FixedBuffer(ReadOnlySpan<Paper_fold> rows) => MediaRecords.Held<_folds_e__FixedBuffer, Paper_fold>(rows);
-
-        public static implicit operator _folds_e__FixedBuffer(Paper_fold[] rows) => rows.AsSpan();
+        public static implicit operator _folds_e__FixedBuffer(Paper_fold[] rows) => MediaRecords.Held<_folds_e__FixedBuffer, Paper_fold>(rows);
 
         public readonly override bool Equals(object? obj) => MediaRecords.Same(in this, obj);
 
         public readonly override int GetHashCode() => MediaRecords.Bytes(in this).GetDjb2HashCode();
     }
+}
+
+public closed record DisplayMachine {
+    [Description("Cathode ray tube, its beam, mask, phosphor and glass")]
+    public sealed record Tube(Display_tube Set) : DisplayMachine;
+
+    [Description("Liquid crystal, light-emitting, segment, dot matrix or paper panel")]
+    public sealed record Panel(Display_panel Set) : DisplayMachine;
+
+    public Display_screen Screen => this switch { Tube { Set: var tube } => tube.screen, Panel { Set: var panel } => panel.screen };
+
+    public DisplayMachine Fitted(PixelExtent picture)
+        => this switch {
+            Tube { Set: var tube } => new Tube(tube with { screen = tube.screen.Fitted(picture) }),
+            Panel { Set: var panel } => new Panel(panel with { screen = panel.screen.Fitted(picture) }),
+        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -98,20 +109,17 @@ public static class MediaRecords {
     internal static Seq<EffectLook<TEffect>> Looks<TEffect, TRecord>(Func<TRecord, TEffect> opened) where TEffect : class, IEffect<TEffect> where TRecord : unmanaged
         => toSeq(typeof(MediaTypes).GetFields(BindingFlags.Public | BindingFlags.Static))
             .Choose(static field => field.GetValue(null) is TRecord preset ? Some((Key: field.Name[(typeof(TRecord).Name.Length + 1)..], Preset: preset)) : None)
-            .Map(preset => new EffectLook<TEffect>(preset.Key, opened(preset.Preset)) { Caption = StateShape.Worded(preset.Key) })
-            .Filter(static look => look.State != TEffect.Default)
+            .Map(row => new EffectLook<TEffect>(row.Key, opened(row.Preset)) { Caption = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(row.Key.Replace('_', ' ')) })
+            .Filter(static look => !look.State.Equals(TEffect.Default))
             .Strict();
 
     // --- [VIDEO]
 
     extension(Video_path path) {
-        public Fin<PixelExtent> Samples {
-            get {
-                const double perCycle = 4d;
-                (Video_raster raster, Video_carrier carrier) = (path.standard.raster, path.standard.carrier);
-                return PixelExtent.Validated(int.CreateSaturating(double.Ceiling(perCycle * carrier.cycles / carrier.run * raster.picture / raster.line)), int.CreateSaturating(raster.active));
-            }
-        }
+        public Fin<PixelExtent> Samples(double perCycle = 4d)
+            => PixelExtent.Validated(
+                int.CreateSaturating(double.Ceiling(perCycle * path.standard.carrier.cycles / path.standard.carrier.run * path.standard.raster.picture / path.standard.raster.line)),
+                int.CreateSaturating(path.standard.raster.active));
 
         public Video_path After(NodaTime.Duration time)
             => path with { frame = unchecked(path.frame + (uint)(long)double.Floor(time.TotalSeconds / ((double)path.standard.raster.line * path.standard.raster.lines))) };
@@ -119,21 +127,27 @@ public static class MediaRecords {
 
     // --- [DISPLAYS]
 
-    extension(Display_exposure exposure) {
-        public Display_exposure After(NodaTime.Duration time) => exposure with { start = (float)((exposure.start + time.TotalSeconds) % exposure.refresh) };
+    extension(Display_screen screen) {
+        public Display_screen Fitted(PixelExtent picture)
+            => screen with { face = screen.face with { size = screen.face.size with { X = screen.face.size.Y * picture.Width / picture.Height } } };
     }
 
     extension(Display_face face) {
-        public Display_face Fitted(PixelExtent picture) => face with { size = face.size with { X = face.size.Y * picture.Width / picture.Height } };
-
-        public Fin<PixelExtent> Halo {
-            get {
-                const float perRadius = 8f;
-                float radius = 2f * face.glass / float.Sqrt(face.index * face.index - 1f);
-                int width = int.Clamp(int.CreateSaturating(float.Ceiling(perRadius * face.size.X / radius)), 16, 256);
-                return PixelExtent.Validated(width, int.Max(1, int.CreateSaturating(float.Round(width * face.size.Y / face.size.X))));
-            }
+        public Fin<PixelExtent> Halo(float perRadius = 8f) {
+            float radius = 2f * face.glass.thickness / float.Sqrt(face.glass.index * face.glass.index - 1f);
+            int width = int.Clamp(int.CreateSaturating(float.Ceiling(perRadius * face.size.X / radius)), 16, 256);
+            return PixelExtent.Validated(width, int.Max(1, int.CreateSaturating(float.Round(width * face.size.Y / face.size.X))));
         }
+    }
+
+    extension(Display_panel panel) {
+        public Display_view Lit
+            => panel.emission > 0f || panel.reflector == Vector3.Zero ? MediaTypes.display_view_front
+                : MediaTypes.display_view_front with { ambient = 1f / float.Max(panel.reflector.X, float.Max(panel.reflector.Y, panel.reflector.Z)) };
+    }
+
+    extension(Display_view view) {
+        public Display_view After(NodaTime.Duration time, float rate) => view with { opening = (float)((view.opening + time.TotalSeconds) % (1d / rate)) };
     }
 
     // --- [PRINT]

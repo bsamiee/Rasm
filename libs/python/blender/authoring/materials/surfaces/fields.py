@@ -27,7 +27,7 @@ from rasm.nodes.expressions.terms import Expr, math, Scalar, Term
 from rasm.records.faults import Outcome
 from rasm.records.fields import label
 from rasm.textures.materials.listing import Listing
-from rasm.textures.materials.maps import MaterialMaps
+from rasm.textures.materials.maps import COVERAGE, MaterialMaps
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -55,9 +55,10 @@ class Coat(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
-    """Editable unlit fields in a UV chart, with native OpenPBR input terms by role.
+    """Editable unlit fields in a UV chart.
 
-    `parameters` replace a role in native units and `lengths` give one in meters.
+    `parameters` hold OpenPBR roles without a field of their own, or replace a field's, in native units.
+    `lengths` hold roles in meters.
     Element is one uniform number in `[0, 1)` per brick, tile or board, for recoloring or removing single ones.
     Haze is the share of a second reflection lobe and its way from the roughness to 1.
     """
@@ -120,7 +121,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
             height_m=terms["height"],
             slope_variance=terms["slope_variance"],
             orientation=Orientation(*axis) if any(axis) else None,
-            coverage=terms["coverage"],
+            coverage=terms[COVERAGE],
             coat=Coat(
                 **lobes[Coat],
                 orientation=Orientation(*coat_axis) if any(coat_axis) else None,
@@ -219,7 +220,7 @@ _SOCKETS: Final[Mapping[type[msgspec.Struct], Mapping[str, str]]] = {
     lobe: {name: get_args(annotation)[1] for name, annotation in get_type_hints(lobe, include_extras=True).items() if get_origin(annotation) is Annotated} for lobe in (SurfaceFields, Coat, ThinFilm)
 }
 
-_PORTS = (
+_PORTS: Final[Mapping[str, str]] = (
     {("normal" if name == "substrate_normal" else name): socket for name, socket in _SOCKETS[SurfaceFields].items()}
     | {f"coat_{name}": socket for name, socket in _SOCKETS[Coat].items()}
     | {"tangent": "Geometry Tangent", "anisotropy": "Specular Roughness Anisotropy", "coat_tangent": "Geometry Coat Tangent", "coat_anisotropy": "Coat Roughness Anisotropy"}
@@ -399,9 +400,7 @@ def _openpbr(maps: MaterialMaps, white_luminance: float, /) -> tuple[dict[str, N
         "geometry_thin_walled": scalars["geometry_thin_walled"] > 0.5,
     }
     fields |= {"coat_height": top, "coat_thickness": laid, "element": held["element"] @ ((2.0**-32,), (2.0**-16,)), **axes, **coat_axes}
-    idle = tuple(
-        term.removesuffix(measure) for term, plane in scalars.items() for measure in ("weight", "luminance") if term.endswith(measure) and term != "specular_weight" and not plane.any()
-    )
+    idle = tuple(term.removesuffix(measure) for term, plane in scalars.items() for measure in ("weight", "luminance") if term.endswith(measure) and term != "specular_weight" and not plane.any())
     present, kept = ({term: plane for term, plane in planes.items() if not term.startswith(idle)} for planes in (colors, scalars))
     return present, kept, fields
 
@@ -413,7 +412,11 @@ def _sampled(colors: Mapping[str, NDArray[numpy.floating]], data: Mapping[str, N
     varying = tuple(key for key in planes if key not in literals)
     tinted = tuple(key for key in varying if planes[key].shape[-1] == 3)
     blended = iter([key for key in varying if key not in whole and key not in tinted])
-    packs = (*(((key, *islice(blended, 1)), "Linear") for key in tinted), *((pack, "Linear") for pack in batched(blended, 4)), *((pack, "Closest") for pack in batched(filter(whole.__contains__, varying), 4)))
+    packs = (
+        *(((key, *islice(blended, 1)), "Linear") for key in tinted),
+        *((pack, "Linear") for pack in batched(blended, 4)),
+        *((pack, "Closest") for pack in batched(filter(whole.__contains__, varying), 4)),
+    )
 
     def placed(pack: tuple[str, ...], interpolation: str, /) -> Iterable[tuple[str, Term]]:
         plane = ImagePlane(f"{name} {' / '.join(map(label, pack))}", numpy.dstack([planes[key] for key in pack]).astype(numpy.float32))

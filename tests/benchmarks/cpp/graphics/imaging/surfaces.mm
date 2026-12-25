@@ -137,13 +137,6 @@ auto image_of(const test::metal::Compute_harness& harness, Extent extent, std::u
     std::unreachable();
 }
 
-auto r32_plane_of(const test::metal::Compute_harness& harness, Extent extent, std::uint32_t frame, float scale) -> std::expected<id<MTLTexture>, test::metal::Compute_error> {
-    Deterministic_lcg lcg{imaging_seed ^ (frame * 0x85EB'CA6BU) ^ extent.width ^ extent.height};
-    std::vector<float> values(extent.pixels());
-    std::ranges::generate(values, [&] { return scale * static_cast<float>(0.25 + (0.75 * lcg.next_unit())); });
-    return harness.texture(extent.size(), MTLPixelFormatR32Float, sampled_usage, std::as_bytes(std::span{values}));
-}
-
 auto plane_of(const test::metal::Compute_harness& harness, Extent extent, MTLPixelFormat format, MTLTextureUsage usage) -> std::expected<id<MTLTexture>, test::metal::Compute_error> {
     return harness.texture(extent.size(), format, usage);
 }

@@ -1,7 +1,5 @@
-using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -24,21 +22,16 @@ internal static class ProceduralKernels {
     private const float GhostClipping = 0.35f;
     private static readonly PixelExtent s_rampBins = PixelExtent.Validated(64, 64).ThrowIfFail();
     private static readonly PixelExtent s_rampBlocks = PixelExtent.Validated(8, 8).ThrowIfFail();
-    internal static Fin<PixelTable> Quadrature { get; } = PixelTable.Row([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))]);
-    private static readonly SortOrder s_descending = SortOrder.Keyed.Validated(0, @descending: true).ThrowIfFail();
-    private static readonly metal_noise_source_parameters s_glint =
-        new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Parameters();
-
     // --- [FIELDS]
 
     internal static Fin<Work> Generated(PixelPass.Generated generated)
         => (generated.Field switch {
-            Enhancement filter => EffectKernels.Encode(filter, generated.Extent),
-            Reprojection projected => EffectKernels.Encode(projected, generated.Extent),
+            Enhancement filter => Enhancements.Encode(filter, generated.Extent),
+            Reprojection projected => Reprojections.Encode(projected, generated.Extent),
             Finishing finishing => EffectKernels.Encode(finishing),
             Drafting drawing => EffectKernels.Encode(drawing),
             Shading shade => EffectKernels.Encode(shade, generated.Extent),
-            Matching match => EffectKernels.Encode(match, generated.Extent),
+            Matching match => ColorMatching.Encode(match, generated.Extent),
             Printing print => Impressions.Encode(print, generated.Extent),
             ProceduralField.Fog fog =>
                 from noise in fog.Variation is 0f ? default(metal_noise_source_parameters) : fog.Source.Parameters(fog.Time)
@@ -80,8 +73,8 @@ internal static class ProceduralKernels {
                     Populations.Taps(population.Points), [ColorKernels.Table(population.Colors.Samples.AsSpan(), population.Encoding.Transfer)]),
                 None: () => Dispatch(bind => Populations.Layer(population, bind, default), [ColorKernels.Table(population.Colors.Samples.AsSpan(), population.Encoding.Transfer)],
                     taps: Populations.Taps(population.Points))),
-            ProceduralField.SkyProfile profile => SkyProfile(profile, generated.Extent),
-            ProceduralField.SkyKey sky => SkyMatte(sky, generated.Extent),
+            ProceduralField.SkyProfile profile => Skies.Encode(profile, generated.Extent),
+            ProceduralField.SkyKey sky => Skies.Encode(sky, generated.Extent),
             ProceduralField.LevelKey level => Fault.Unless(level.Softness is >= 0f and < float.PositiveInfinity, ImagingReason.Range, level.Softness)
                 .Map<Work>(_ => Dispatch(new Level_key {
                     luminance = level.Channel is EdgeSource.Luma luma ? luma.Working.Luminance : Vector3.Zero,
@@ -107,18 +100,18 @@ internal static class ProceduralKernels {
                 static (scope, state, destination) =>
                     from source in scope.Image(state.Means.Input)
                     from size in IO.lift(source.Dimensions)
-                    from averaged in scope.Dispatch(Named(state.Means), destination, [source], EffectKernels.FootprintReads(size, state.Extent))
+                    from averaged in scope.Dispatch(Named(state.Means), destination, [source], Resampling.FootprintReads(size, state.Extent))
                     select averaged),
             ProceduralField.MosaicCells mosaic =>
                 from means in ProceduralField.CellMeans.Fit(mosaic.Input, generated.Extent, mosaic.Cell, mosaic.Cell)
                 select (Work)new Work.Kernel(
-                    Parameters.Of(new Mosaic_finish { grout = mosaic.Grout, bevel = mosaic.Bevel, light = mosaic.Light }).Called(mosaic),
+                    Parameters.Of(mosaic.Finish()).Called(mosaic),
                     [mosaic.Input, means, ColorKernels.Table(mosaic.Encoding, mosaic.GroutColor)]),
             ProceduralField.MosaicSites mosaic => Sites(mosaic, generated.Extent),
             ProceduralField.Halftone halftone => Dispatch(new Halftone_plates {
                 cyan = halftone.Cyan.Frame(halftone.Pitch), magenta = halftone.Magenta.Frame(halftone.Pitch),
                 yellow = halftone.Yellow.Frame(halftone.Pitch), key = halftone.Key.Frame(halftone.Pitch),
-                luminance = halftone.Encoding.Gamut.Luminance, cross_onset = halftone.CrossOnset, spot = halftone.Spot.Code(),
+                luminance = halftone.Encoding.Gamut.Luminance, cross_onset = halftone.CrossOnset, spot = halftone.Spot.Code,
                 separation = halftone.Separation.Map(mono: Separation_code.mono, process: Separation_code.process),
                 dot_gain = halftone.DotGain, black_replacement = halftone.BlackReplacement, ink_limit = halftone.InkLimit, ink_gamma = halftone.InkGamma,
                 center_offset = halftone.CenterOffset,
@@ -249,7 +242,7 @@ internal static class ProceduralKernels {
                         leaks = layer.Leaks.Map(scatter => Scattering(scatter, bind)).IfNone(default(metal_scatter_parameters)),
                     },
                     [ColorKernels.Table([.. layer.Colors.Samples, .. layer.Glow.ToSeq().Bind(static ramp => toSeq(ramp.Samples))], layer.Encoding.Transfer)]),
-            ProceduralField.Particles particles => Particled(particles, generated.Extent),
+            ProceduralField.Particles particles => Particles.Encode(particles, generated.Extent),
             ProceduralField.RampGradient gradient => Dispatch(
                 new Ramp_gradient {
                     frame = gradient.Frame, extent = gradient.Extent, kind = gradient.Kind.Map(linear: Gradient_kind_code.linear, radial: Gradient_kind_code.radial,
@@ -284,33 +277,43 @@ internal static class ProceduralKernels {
             ProceduralField.GlitchOffsets offsets => Dispatch(bind => offsets.Parameters(Scattering(offsets.Blocks, bind)), []),
             ProceduralField.GlitchCorruption corruption => Dispatch(bind => corruption.Parameters(Scattering(corruption.Blocks, bind)), [corruption.Planes]),
             ProceduralField.VideoReception video => Received(video, generated.Extent),
-            ProceduralField.TubeFace tube =>
-                from halo in Halo(tube.Picture, tube.Tube.face)
-                from beams in PixelExtent.Validated(generated.Extent.Width, checked(2 * (int)tube.Tube.lines))
-                select (Work)Kernel(Media(tube.Tube, "tube_face", 24L), [new PixelPass.Kernel(Media(tube.Tube, "tube_beam", 24L), [tube.Picture], beams), halo]),
-            ProceduralField.PanelFace panel =>
-                from halo in Halo(panel.Picture, panel.Panel.face)
-                select (Work)Kernel(Media(panel.Panel, "panel_face", 4L * long.Max(panel.Panel.layout.count, 1L)), [panel.Picture, halo]),
+            ProceduralField.DisplayResponse cells => Kernel(Media(cells.Response, "display_respond", 256L), [cells.Picture, .. cells.Prior.ToSeq()]),
+            ProceduralField.DisplayFace display => Displayed(display, generated.Extent),
         })
         .Map(work => work is Work.Kernel kernel ? kernel with { Extent = Some(generated.Extent) } : work);
 
     private static PixelKernel Media<T>(T record, string entry, long taps) where T : unmanaged
         => new(typeof(ProceduralKernels).Assembly, entry, MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in record)).ToArray()) { Taps = taps };
 
-    private static Fin<PixelPass> Halo(PixelPass picture, Display_face face)
-        => face.Halo.Map(PixelPass (size) => new PixelPass.Kernel(Media(face, "display_halo_down", 64L), [new PixelPass.Kernel(Media(face, "display_halo_across", 64L), [picture], size)], size));
+    private static PixelPass Staged<T>(T record, PixelPass read, PixelExtent extent, params Seq<(string Entry, long Taps)> stages) where T : unmanaged
+        => stages.Fold(read, (held, stage) => new PixelPass.Kernel(Media(record, stage.Entry, stage.Taps), [held], extent));
+
+    private static Fin<Work> Displayed(ProceduralField.DisplayFace display, PixelExtent extent) {
+        Display_face face = display.Machine.Screen.face;
+        return from size in face.Halo()
+               let halo = Staged(face, new PixelPass.Generated(size, new ProceduralField.DisplayResponse(display.Picture)), size, ("display_halo_across", 64L), ("display_halo_down", 64L))
+               from shown in display.Machine switch {
+                   DisplayMachine.Tube { Set: var tube } => PixelExtent.Validated(extent.Width, int.CreateSaturating(2L * tube.lines))
+                       .Map(beams => Viewed(tube, "tube_face", 24L, halo, picture => Staged(tube, picture, beams, ("tube_beam", 24L)))),
+                   DisplayMachine.Panel { Set: var panel } => Fin.Succ(Viewed(panel, "panel_face", 4L * long.Max(panel.screen.layout.count, 1L), halo, identity)),
+               }
+               select shown;
+
+        Work Viewed<T>(T machine, string entry, long taps, PixelPass halo, Func<PixelPass, PixelPass> plane) where T : unmanaged
+            => new Work.Kernel(Parameters.Of(machine).Called(entry, taps) with { Companion = Parameters.Of(display.View).Bytes }, [plane(display.Picture), halo, .. display.Prior.Map(plane).ToSeq()]);
+    }
 
     private static Fin<Work> Received(ProceduralField.VideoReception video, PixelExtent extent) {
         Video_path path = video.Path;
-        return from copies in Fault.Unless(video.Copies >= 0, ImagingReason.Range, video.Copies).Map(_ => path.tape.deviation > 0f ? video.Copies : 0)
-               from line in PixelExtent.Validated(extent.Width, 1)
-               let copied = toSeq(Range(0, copies)).Map(copy => path with { generation = path.generation + (uint)copy })
-                   .Fold(Step(path, video.Picture, ("video_scan", 4L)), static (signal, copy) => (Signal: signal, Path: copy), Taped)
+        return from line in PixelExtent.Validated(extent.Width, 1)
+               from copies in Fault.Unless(video.Copies >= 0, ImagingReason.Range, video.Copies).Map(_ => path.tape.deviation > 0f ? video.Copies : 0)
+               let copied = toSeq(Range(0, copies)).Fold(Staged(path, video.Picture, extent, ("video_scan", 4L)), (signal, copy) =>
+                   Staged(path with { generation = path.generation + (uint)copy }, signal, extent, ("tape_record", 32L), ("tape_play", 160L)))
                let modulated = path is { standard.carrier.system: Video_color_system.secam, wiring: not Video_wiring.component }
                    ? new PixelPass.Kernel(Media(path, "video_phase", extent.Width) with { Block = Some(line) }, [copied], extent)
                    : copied
-               let decoded = Seq(("video_encode", 96L), ("video_transmit", 24L), ("video_demodulate", 64L), ("video_decode", 64L)).Fold(modulated, (signal, stage) => Step(path, signal, stage))
-               select (Work)Kernel(Media(path, "video_synchronize", 16L), [decoded]);
+               select (Work)Kernel(Media(path, "video_synchronize", 16L),
+                   [Staged(path, modulated, extent, ("video_encode", 96L), ("video_transmit", 24L), ("video_demodulate", 64L), ("video_decode", 64L))]);
     }
 
     internal static KernelDispatch NormalDispatch(ProceduralField.Normals normals)
@@ -332,7 +335,7 @@ internal static class ProceduralKernels {
     private static Fin<Work> Sites(ProceduralField.MosaicSites mosaic, PixelExtent extent) {
         Mosaic_sites parameters = new() {
             pitch = mosaic.Pitch, cells = mosaic.Sites.Parameters(), seed = mosaic.Seed.Parameters(),
-            finish = new Mosaic_finish { grout = mosaic.Grout, bevel = mosaic.Bevel, light = mosaic.Light },
+            finish = mosaic.Finish(),
         };
         return (mosaic.Sites switch {
             NoiseBasis.Voronoi { Noise: { Smoothness: 0f, Octaves.Detail: 0f } sites }
@@ -368,58 +371,11 @@ internal static class ProceduralKernels {
             Summed(stripes.Colors, stripes.Encoding, stripes.Profile, stripes.Duty));
     }
 
-    private static Fin<Work> Particled(ProceduralField.Particles particles, PixelExtent extent) {
-        Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> lattices = particles.Lattices(extent);
-        bool emitted = particles.Emitter.Z > 0f;
-        bool windy = particles.Turbulence is not 0f && particles.Eddy > 0f;
-        bool stationary = !windy && particles.Velocity == Vector2.Zero && particles.Gravity is 0f && particles.Twinkle is 0f
-            && (!particles.Covering || particles.Incandescence <= 0f || particles.Fade is 0f);
-        double frame = (double)extent.Width / extent.ShortSide;
-        long candidates = long.CreateSaturating(lattices.Sum(held => held.Window.W * (emitted ? held.Window.Z
-            : double.Clamp(held.Window.Z + 1d - double.Floor(frame / held.Window.X), 1d, held.Window.Z))));
-        metal_noise_source_parameters wind = particles.Wind.Parameters();
-        return from motes in PixelExtent.Validated(int.CreateSaturating(lattices.Sum(static held => (double)held.Window.Z * held.Window.W)),
-            (extent.Height - 1) / ProceduralField.Particles.Band + 1)
-               from lattice in PixelTable.Row(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)).AsSpan())
-               from nodes in PixelTable.Row([.. particles.Nodes.Map(static node => new Vector4(node, 0f, 0f))])
-               from quadrature in Quadrature
-               from block in PixelExtent.Validated(1, 5)
-               from planes in PixelExtent.Validated(motes.Width, block.Height * motes.Height)
-               let placement = lattices.Count + (windy ? (particles.Shutter > 0d ? 4L : 2L) * (1L + (long)float.Ceiling(wind.octaves.detail)) : 0L)
-               let arcs = (particles.Gravity is 0f ? 1L : 2L) * (emitted ? 2L : 1L)
-               let paints = particles.Shutter is 0d ? 1L : arcs * (stationary ? 1L : nodes.Width)
-               let field = new PixelPass.Kernel(Parameters.Bound(
-                   (Func<PixelPass, metal_table_texture> bind) => new Dust_field { particles = Layered(bind), width = (uint)extent.Width, height = (uint)extent.Height },
-                   (value, reads) => new PixelKernel<Dust_field>(value) { Taps = placement, Block = Some(block), Tables = [lattice], Planes = reads }), [], planes)
-               let bounds = new PixelPass.Filtered(field, new ImageFilter.Crop(new Rectangle(0, 0, motes.Width, motes.Height)))
-               select (Work)Dispatch(Layered,
-                   [
-                       new PixelPass.Sorted(bounds, s_descending),
-                       ColorKernels.Table([.. particles.Colors.Samples, .. particles.Coating.Samples, .. particles.Glow.Samples], particles.Encoding.Transfer),
-                       field,
-                   ], taps: motes.Width + candidates * (block.Height - 1L + paints), tables: [nodes, quadrature]);
-
-        Particle_layer Layered(Func<PixelPass, metal_table_texture> bind)
-            => new() {
-                wind = wind, glint = s_glint, elements = Scattering(particles.Elements, bind),
-                scene = particles.Scene.Map(held => bind(held.Depth)).IfNone(default(metal_table_texture)), disc = particles.Aperture.Parameters(), velocity = particles.Velocity,
-                softness = particles.Softness, shutter = (float)particles.Shutter, depth = particles.Depth, focal = (float)particles.Focal, defocus = particles.Defocus,
-                turbulence = particles.Turbulence, eddy = particles.Eddy, evolution = particles.Evolution,
-                radiance = particles.Radiance.Map(static exposure => float.Exp2(exposure)).IfNone(0f),
-                incandescence = particles.Incandescence, fade = particles.Fade, fringe = particles.Fringe, twinkle = particles.Twinkle, twinkle_rate = particles.TwinkleRate,
-                nearest = particles.Scene.Map(static held => held.Nearest).IfNone(0f), haze = particles.Haze, cooling = particles.Cooling,
-                emitter = particles.Emitter, launch = particles.Launch, rim = particles.Rim, cat_eye = particles.CatEye,
-                drop_range = particles.DropRange, gravity = particles.Gravity,
-                band = ProceduralField.Particles.Band, covering = particles.Covering.Flag,
-                colors_count = (uint)particles.Colors.Samples.Length, coating_count = (uint)particles.Coating.Samples.Length, glow_count = (uint)particles.Glow.Samples.Length,
-            };
-    }
-
     private static Fin<PixelPass> Visible(ProceduralField.Flare flare, PixelExtent extent)
         => flare.Occluders.Traverse(depth => {
             float radius = (float)flare.OcclusionRadius.Match(Some: length => length.Pixels(extent), None: () => (double)flare.HotspotSize * extent.ShortSide);
             int side = int.CreateSaturating(double.Ceiling(2d * radius) + 1d);
-            return PixelExtent.Validated(side, side).Bind(size => EffectKernels.AreaMean(new PixelPass.Kernel(
+            return PixelExtent.Validated(side, side).Bind(size => Resampling.AreaMean(new PixelPass.Kernel(
                 new PixelKernel<Flare_occlusion>(new Flare_occlusion { anchor = Anchored(flare.Anchor), radius = radius }), [depth], size), size));
         }).As().Map(visibility => visibility.IfNone(Clear));
 
@@ -433,7 +389,7 @@ internal static class ProceduralKernels {
 
     private static Seq<PixelPass> Summed(RampTable ramp, ColorEncoding encoding, WaveProfile profile, float duty = 0.5f) {
         PixelPass bins = new PixelPass.Kernel(
-            new PixelKernel<Ramp_bins>(new Ramp_bins { profile = profile.Code(), offset = ramp.Sampling.Offset, duty = duty }),
+            new PixelKernel<Ramp_bins>(new Ramp_bins { profile = profile.Code, offset = ramp.Sampling.Offset, duty = duty }),
             [ColorKernels.Table(ramp.Samples.AsSpan(), encoding.Transfer)], s_rampBins);
         PixelPass within = new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true));
         PixelPass totals = new PixelPass.Kernel(Unary("ramp_totals"), [bins, within], s_rampBlocks);
@@ -445,35 +401,4 @@ internal static class ProceduralKernels {
         long samples = 1L, Seq<PixelPass> inputs = default)
         => from program in DistanceProgram.Encode(region, frame, record)
            select (Work)new Work.Kernel(program.Record.Called(field, taps: samples * program.Instructions), inputs);
-
-    // --- [SKY]
-
-    private static Fin<Work> SkyProfile(ProceduralField.SkyProfile profile, PixelExtent extent)
-        => Fault.Unless(profile.Band is > 0f and <= 1f, ImagingReason.Range, profile.Band)
-            .Map<Work>(_ => new Work.Kernel(Parameters.Of(new Sky_profile { band = profile.Band }).Called(profile) with {
-                Block = (extent.Width, extent.Height),
-                GroupLimit = Some(new MTLSize((nint)InternalMetalTypes.sky_profile_threads, 1, 1)),
-                WorkUnits = InternalMetalTypes.sky_profile_threads * (4L + 2L + 4L * 5L),
-            }, [profile.Input]));
-
-    private static Fin<Work> SkyMatte(ProceduralField.SkyKey sky, PixelExtent frame)
-        => from retention in Fault.Unless(sky.ReachRetention is >= 0f and <= 1f, ImagingReason.Range, sky.ReachRetention)
-           let step = 1 + frame.ShortSide / PixelExtent.Reference.ShortSide
-           from extent in PixelExtent.Validated(frame.Width / step, frame.Height / step)
-           let stride = (int)InternalMetalTypes.sky_coarse_stride
-           from coarseExtent in PixelExtent.Validated((extent.Width - 1) / stride + 1, (extent.Height - 1) / stride + 1)
-           let source = extent == frame ? sky.Input : new PixelPass.Filtered(sky.Input, new ImageFilter.Scale(extent, Sampling.Linear))
-           let key = new PixelPass.Kernel(Unary("sky_key", 5L), [source, sky.Profile], extent)
-           let coarse = new PixelPass.Kernel(
-               Unary("sky_coarse", (long)int.Min(extent.Width, stride + 2) * int.Min(extent.Height, stride + 2)), [key], coarseExtent)
-           from row in PixelExtent.Validated(coarseExtent.Width, 1)
-           from column in PixelExtent.Validated(1, coarseExtent.Height)
-           let scans = Seq((Axis: 2u, Line: column), (Axis: 0u, Line: row), (Axis: 1u, Line: row), (Axis: 3u, Line: column)).Map(scan =>
-               new PixelKernel<Sky_sweep>(new Sky_sweep { axis = scan.Axis, retention = sky.ReachRetention }) {
-                   Block = Some(scan.Line), Taps = 3L * scan.Line.Width * scan.Line.Height,
-               }).Strict()
-           let empty = new PixelPass.Point(coarse, new ColorTransform.Affine(Matrix4x4.CreateScale(0f)))
-           let reached = (scans + scans).Fold(empty, (PixelPass prior, PixelKernel<Sky_sweep> scan) => new PixelPass.Kernel(scan, [coarse, prior], coarseExtent))
-           let matte = new PixelPass.Kernel(Unary("sky_matte", 56L), [source, key, reached], extent)
-           select (Work)Kernel(Unary("sky_refine", 9L), [sky.Input, matte]);
 }

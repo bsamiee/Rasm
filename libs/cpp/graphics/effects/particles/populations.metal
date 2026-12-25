@@ -8,6 +8,23 @@
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/scatter.h"
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Store>
+[[gnu::always_inline]] static inline auto emitted(const population_emission emission, const uint2 cell, const Store store) -> uint {
+    const Scatter_frame read{transform(emission.within)};
+    const uint2 tile = uint2(metal::deinterleave(cell.x));
+    const float across = 0.5F * emission.tile;
+    const Population_view view{.at = float2(emission.origin) + (float2(tile) + 0.5F) * emission.tile, .stratum = int(cell.y)};
+    const auto owned = [&](const uint held, const Scattered element, const float2 offset, const Scatter_lattice lattice) {
+        const bool inside = metal::all(-offset >= -across && -offset < across);
+        const bool kept = inside && !population_crowded(emission.population, element, emission.clearance, emission.contact, read);
+        return kept ? (store(held, element, lattice), held + 1U) : held;
+    };
+    const auto walked = [&] { return population_fold(emission.population, view, [&](const float, const float, const Scatter_lattice) { return M_SQRT2_F * across; }, read, 0U, owned); };
+    return metal::all(tile < emission.tiles) ? walked() : 0U;
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void population_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -41,35 +58,27 @@
     output.write(population_fold(population, view, reach, read, float4(0.0F), painted, averaged), position);
 }
 
+[[kernel]] void population_count(device uint* const counts [[buffer(0)]], constant population_emission& emission [[buffer(1)]], const uint2 cell [[thread_position_in_grid]], const uint2 grid [[threads_per_grid]]) {
+    counts[cell.y * grid.x + cell.x] = emitted(emission, cell, [](const uint, const Scattered, const Scatter_lattice) {});
+}
+
 [[kernel]] void population_emit(device population_element* const elements [[buffer(0)]],
-    device population_draw& draw [[buffer(1)]],
-    constant population_emission& emission [[buffer(2)]],
-    const uint code [[thread_position_in_grid]]) {
-    const metal_population_parameters population = emission.population;
-    const metal_scatter_parameters scatter = population.elements;
+    constant population_emission& emission [[buffer(1)]],
+    constant population_draw& draw [[buffer(2)]],
+    const device uint* const offsets [[buffer(3)]],
+    const uint2 cell [[thread_position_in_grid]],
+    const uint2 grid [[threads_per_grid]]) {
+    const metal_scatter_parameters scatter = emission.population.elements;
     const Scatter_frame read{transform(emission.within)};
-    const uint2 tile = uint2(metal::deinterleave(code));
-    const float across = 0.5F * emission.tile;
-    const float2 center = float2(emission.origin) + (float2(tile) + 0.5F) * emission.tile;
-    device metal::atomic_uint& found = reinterpret_cast<device metal::atomic_uint&>(draw.count);
-    device metal::atomic_uint& groups = reinterpret_cast<device metal::atomic_uint&>(draw.groups[0]);
-    const auto store = [&](const population_element element) {
-        const uint slot = metal::atomic_fetch_add_explicit(&found, 1U, metal::memory_order_relaxed);
-        return each(Steps<1>(uint(slot < draw.capacity)), [&](const uint) {
-            elements[slot] = element;
-            metal::atomic_fetch_max_explicit(&groups, slot / uint(population_batch) + 1U, metal::memory_order_relaxed);
-        });
-    };
-    const auto emitted = [&](const uint held, const Scattered element, const float2 offset, const Scatter_lattice lattice) {
-        const bool owned = metal::all(-offset >= -across && -offset < across);
-        const auto stored = [&] {
-            const float4 attitude = scatter_attitude(scatter, element, scatter_stream(scatter, read, element.site));
-            return held + store({element.draw, attitude, element.site, element.size, element.gain, element.magnitude, element.share, element.age, lattice.depth, lattice.scale, element.key});
-        };
-        return owned && !population_crowded(population, element, emission.clearance, emission.contact, read) ? stored() : held;
-    };
-    const auto walked = [&] { return population_fold(population, Population_view{center}, [&](const float, const float, const Scatter_lattice) { return M_SQRT2_F * across; }, read, 0U, emitted); };
-    metal::all(tile < emission.tiles) ? walked() : 0U;
+    const uint first = offsets[cell.y * grid.x + cell.x];
+    emitted(emission, cell, [&](const uint rank, const Scattered element, const Scatter_lattice lattice) {
+        each(Steps<1>(uint(first + rank < draw.capacity)), [&](const uint) { elements[first + rank] = stored(element, scatter_attitude(scatter, element, scatter_stream(scatter, read, element.site)), lattice); });
+    });
+}
+
+[[kernel]] void population_drawn(device population_draw& draw [[buffer(0)]], const device uint& total [[buffer(1)]]) {
+    draw.count = total;
+    draw.groups[0] = metal::hadd(metal::min(total, draw.capacity), uint(population_batch - 1)) / uint(population_batch / 2);
 }
 
 [[kernel]] void population_relax(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -107,5 +116,5 @@ INSTANTIATE_STAGE("population_quads", mesh, element_quads, population_sprite);
     const population_element element = elements[drawn.index];
     const Sprite stamp{sprite, outline, pixel_length(sprite.frame)};
     const Scattered held = scattered(element);
-    return stamp.painted(held, ramp_sample(colors, 0U, sprite.colors, 0.0F, held.draw.x), stamp.covered(held, float4(element.attitude), drawn.place - held.site));
+    return stamp.painted(held, ramp_sample(colors, 0U, sprite.colors, 0.0F, held.draw.x), stamp.covered(held, unpacked_turn(element.attitude), drawn.place - held.site));
 }

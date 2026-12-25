@@ -133,13 +133,6 @@ auto listed(Json* stage, id<MTLBufferBinding> binding, std::uint32_t surfaces) -
 
 }
 
-auto answered(const material_error* _Nullable* _Nullable error, const Outcome<>& outcome) noexcept -> material_status {
-    constexpr std::array statuses{material_status_failed, material_status_invalid, material_status_missing, material_status_unsupported, material_status_out_of_memory, material_status_stalled};
-    const auto status = outcome ? material_status_done : statuses[std::to_underlying(outcome.error().cause)];
-    error != nullptr ? void(*error = outcome ? nullptr : new (std::nothrow) material_error{.status = status, .message = outcome.error().message}) : void();
-    return status;
-}
-
 }
 
 using graphics::materials::each_item;

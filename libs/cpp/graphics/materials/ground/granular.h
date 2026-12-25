@@ -21,7 +21,7 @@ typedef struct material_ripples {
 #endif
 } material_ripples;
 
-typedef struct material_treads {
+typedef struct ROLE(wear, 1.0F) material_treads {
     packed_float2 sole PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Width and length of a sole") USUAL(0.08F, 0.32F);
     packed_float2 lugs PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance between the bars across a sole and the height they leave") USUAL(0.0F, 0.02F);
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between places a foot could fall, 0 for untrodden ground") USUAL(0.4F, 1.5F);
@@ -39,24 +39,24 @@ typedef struct material_treads {
     STAGE
 } material_treads;
 
-typedef struct material_bed {
+typedef struct ROLE(substance, 1.0F) material_bed {
     material_constituent body MEANING("Fine matter of the bed while dry");
     material_fracture_walls swell MEANING("Rise and fall of the bed before wind and feet reached it");
     material_ripples ripples;
     material_treads treads;
-    float grain PARAMETER(parameter_unit_meter, 0.00001F, 0.5F, "Distance between its coarsest grains, clods or crystals") USUAL(0.0003F, 0.03F);
+    float grain PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance between its coarsest grains, clods or crystals, 0 for a smooth bed") USUAL(0.0003F, 0.03F);
     float relief PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of its height over them") USUAL(0.00005F, 0.005F);
     float persistence PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Relief each halving of that distance keeps") USUAL(0.4F, 0.7F);
     float speckle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between grains") USUAL(0.0F, 0.25F);
     float mottle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between places") USUAL(0.0F, 0.2F);
-    float patch PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Distance between those places") USUAL(0.1F, 1.0F);
+    float patch PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between those places") USUAL(0.1F, 1.0F);
     float moisture PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores water fills, which darkens the bed and levels its grains");
     float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that passes through those pores") USUAL(0.4F, 0.95F);
     uint32_t seed MEANING("Draw of the bed");
     STAGE
 } material_bed;
 
-typedef struct material_stones {
+typedef struct ROLE(substance, 1.0F) material_stones {
     material_aggregate aggregate;
     material_exposure exposure MEANING("Depth of open gaps down to what holds or bears the stones, and which fell out of it");
     material_fracture_walls face MEANING("Relief of a stone's own broken or worn face");
@@ -65,16 +65,16 @@ typedef struct material_stones {
     STAGE
 } material_stones;
 
-typedef struct material_rind {
-    simd_float4 tint MEANING("Color of a thin outer skin over that of the body beneath, and the share of the face that kept it");
+typedef struct ROLE(wear, 0.5F) material_rind {
+    simd_float4 tint COLOR("Color of a thin outer skin over that of the body beneath, and the share of the face that kept it");
     float thickness PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Height the skin stands above the body where it broke away") USUAL(0.0F, 0.002F);
-    float reach PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Longest distance between places that lost it") USUAL(0.02F, 0.3F);
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Longest distance between places that lost it") USUAL(0.02F, 0.3F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure of its border each halving of that distance keeps") USUAL(0.4F, 0.75F);
     uint32_t seed MEANING("Draw of the losses");
     STAGE
 } material_rind;
 
-typedef struct material_granular {
+typedef struct ROLE(substance, 1.0F) material_granular {
     material_bed bed MEANING("Sand and dust beneath the stones, or the whole of a bed of sand");
     material_stones stones;
     STAGE
@@ -97,7 +97,7 @@ inline auto material_ripples::operator()(const Surface_location at) const -> Dua
     constexpr float crowding = 2.0F;
     const float2 heading = bearing(wind);
     const Dual<2> downwind = plane_axis(at, heading) * (1.0F / (waves * wavelength));
-    const Dual<2> crosswind = plane_axis(at, float2(-heading.y, heading.x)) * (1.0F / (run * wavelength));
+    const Dual<2> crosswind = plane_axis(at, float2(-heading.y, heading.x)) * (1.0F / (metal::max(run, 1.0F) * wavelength));
     const Place<2, 2, true> place{{{{downwind, crosswind}}}, metal::float2x2(1.0F), int2(0), 0U, 0U};
     const Dual<2> phase = phasor_noise(Wavelets<>{waves, spread, impulses, {0.0F}}, seed)(place);
     const float lee = metal::min(2.0F / (index * metal::tan(repose)), 0.5F);
@@ -117,7 +117,7 @@ inline auto material_treads::operator()(const Surface_location at) const -> Trod
     const float2 size(sole);
     const float2 centers(radii.x * size.x - 0.5F * size.y, 0.5F * size.y - radii.y * size.x);
     const float length_between = centers.y - centers.x;
-    const float cell = metal::max(spacing, size.y + faded * rim / steepness);
+    const float cell = metal::max(spacing, size.y + safe_div(faded * rim, steepness));
     const Dual<2> strayed = crumbling > 0.0F ? ruggedness(at, size.x, 0.5F, branch(seed, 1U)) * crumbling : Dual<2>();
     const auto bar = [height = lugs.y](const float across_bars) { return height * metal::smoothstep(0.2F, 0.4F, metal::abs(across_bars - metal::rint(across_bars))); };
     return strewn(at, cell, Steps<2U>(), seed, Trodden{}, [&](const Scattered_place place, const Trodden over) {
@@ -152,9 +152,9 @@ inline auto material_bed::operator()(const Surface_state held) const -> Surface_
     const Trodden trodden = treads.spacing > 0.0F ? treads(at) : Trodden{};
     const Dual<2> untouched = 1.0F - trodden.pressed;
     const Dual<2> blown = ripples.wavelength > 0.0F ? ripples(at) * untouched : Dual<2>();
-    const Dual<2> rough = relief + speckle > 0.0F ? ruggedness(at, grain, persistence, branch(seed, 1U)) : Dual<2>();
+    const Dual<2> rough = (relief + speckle) * grain > 0.0F ? ruggedness(at, grain, persistence, branch(seed, 1U)) : Dual<2>();
     const Dual<2> swells = swell.amplitude > 0.0F ? along(broken_face(swell, at, branch(seed, 2U)), at) : Dual<2>();
-    const float clouds = mottle > 0.0F ? mottle * ruggedness(at, patch, clouding, branch(seed, 3U)).value : 0.0F;
+    const float clouds = mottle * patch > 0.0F ? mottle * ruggedness(at, patch, clouding, branch(seed, 3U)).value : 0.0F;
     auto dry = surfaced(body);
     dry.base.rgb = metal::min(dry.base.rgb * metal::exp(clouds + speckle * rough.value + ripples.sorting * blown.value), 1.0F);
     dry.subsurface.rgb = dry.base.rgb;
@@ -191,7 +191,7 @@ inline auto material_rind::operator()(const Surface_state held) const -> Surface
         skinned.subsurface.rgb = metal::min(skinned.subsurface.rgb * tint.rgb, 1.0F);
         return held.replaced(skinned, kept, held.constituent).raised(kept * thickness);
     };
-    return tint.a > 0.0F ? broken_away() : held;
+    return tint.a * reach > 0.0F ? broken_away() : held;
 }
 
 inline auto material_granular::operator()(const Surface_state held) const -> Surface_state { return held >> bed >> stones; }

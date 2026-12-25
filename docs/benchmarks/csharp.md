@@ -147,7 +147,7 @@ Each case names the production change that turns it red and the metric that show
 - `Filters` `BloomPyramid`: each level takes full-resolution scratch (`gpu_ns`, `live_bytes`)
 - `Filters` `LocalToneSurrounds`: surrounds sample at pitch 1 (`gpu_ns`)
 - `Filters` `BokehGather`: gathering always runs `GatherDirect` (`gpu_ns`)
-- `Fourier` `Direct`: small kernels stop taking `convolution_tiled` (`gpu_ns`)
+- `Fourier` `Direct`: small kernels stop taking `convolution` (`gpu_ns`)
 - `Fourier` `Fourier`: `GraphCache` compiles on every call (`wall_ns`)
 - `Quantization` `BlueNoisePoint`: noise texture decodes per dispatch (`wall_ns`, `alloc_bytes`)
 - `Quantization` `FloydSteinbergWavefront`: diffusion drops the wavefront tile (`gpu_ns`)

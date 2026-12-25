@@ -155,12 +155,10 @@ public static class Contents {
             from configured in source is ContentSource.Sky { DocumentSun: var sun, Intensity: var intensity }
                 ? from environment in IO.lift(() => Conversions.Cast<RenderEnvironment>(created, source))
                   let slot = environment.TextureChildSlotName
-                  from childed in Edit(created, RenderContent.ChangeContexts.Program, Child(new ContentSource.Type(ContentUuids.PhysicalSkyTextureType), slot))
+                  from childed in Edit(created, Child(new ContentSource.Type(ContentUuids.PhysicalSkyTextureType), slot))
                   from sky in IO.lift(Fin<RenderContent> () => Conversions.Required(created.FindChild(slot), subject: (created.Id, slot)))
                   from gain in Gain(sky)
-                  from lit in Edit(sky, RenderContent.ChangeContexts.Program,
-                      Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write("use-document-sun", sun)),
-                      Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write(gain.Parameter, intensity)))
+                  from lit in Write(sky, ("use-document-sun", sun), (gain.Parameter, intensity))
                   select unit
                 : unitIO
             select created).OnMainThread;
@@ -186,7 +184,7 @@ public static class Contents {
         }).Traverse(identity).As())
             .Bind(rows => rows.Somes() switch {
                 [] => unitIO,
-                var floating => Changing(doc, floating.IterM(row => Calls.Accepted(() => row.Table.Add(doc, row.Content)))),
+                var floating => Batch(Changing(doc, floating.IterM(row => Calls.Accepted(() => row.Table.Add(doc, row.Content)))), floating.Count),
             }).OnMainThread;
 
     public static IO<Unit> Assign(RhinoDoc doc, RenderContent content, ContentTarget target)
@@ -213,16 +211,21 @@ public static class Contents {
 
     // --- [EDITS]
 
-    public static IO<RenderContent> Edit(RenderContent content, RenderContent.ChangeContexts context, params Seq<Step<RenderContent>> steps)
-        => IO.lift(() => Optional(content.DocumentOwner)).Bind(owner => owner.Match(
-            Some: doc => Commits.Commit(doc, content.Name, Recorded(doc, content, Changed(content, context, steps))).Map(static committed => committed.Value),
-            None: () => Changed(content, context, steps))).OnMainThread;
+    public static IO<RenderContent> Edit(RenderContent content, params Seq<Step<RenderContent>> steps)
+        => Recorded(content, undo => undo.ModifyContent(content), steps);
 
-    private static IO<RenderContent> Recorded(RhinoDoc doc, RenderContent content, IO<RenderContent> edit)
-        => (from undo in use(() => new ContentUndoHelper(doc))
-            from recorded in IO.lift(() => undo.ModifyContent(content))
-            from edited in Changing(doc, edit)
-            select edited).Bracket();
+    public static IO<RenderContent> Write(RenderContent content, params Seq<(string Name, object Value)> parameters)
+        => parameters.IsEmpty ? IO.pure(content) : Recorded(content, undo => parameters.Iter(row => undo.TweakContent(content, row.Name)),
+            parameters.Map(row => Step.Write<RenderContent>(target => new ParameterOwner.Content(target).Write(row.Name, row.Value))));
+
+    private static IO<RenderContent> Recorded(RenderContent content, Action<ContentUndoHelper> record, Seq<Step<RenderContent>> steps)
+        => IO.lift(() => Optional(content.DocumentOwner)).Bind(owner => owner.Match(
+            Some: doc => Commits.Commit(doc, content.Name,
+                (from undo in use(() => new ContentUndoHelper(doc))
+                 from recorded in IO.lift(() => record(undo))
+                 from edited in Changing(doc, Changed(content, RenderContent.ChangeContexts.Program, steps))
+                 select edited).Bracket()).Map(static committed => committed.Value),
+            None: () => Changed(content, RenderContent.ChangeContexts.Ignore, steps))).OnMainThread;
 
     private static IO<RenderContent> Changed(RenderContent content, RenderContent.ChangeContexts context, Seq<Step<RenderContent>> steps)
         => (Scopes.Acquired(IO.lift(() => content.BeginChange(context)), _ => IO.lift(content.EndChange)) >> EditStage.InPlace<RenderContent>().Apply(content, steps)).Bracket();
@@ -242,13 +245,13 @@ public static class Contents {
 
     public static uint Hash(RenderContent content, CrcRenderHashFlags flags = CrcRenderHashFlags.Normal, Seq<string> excluded = default, Option<LinearWorkflow> workflow = default)
         => workflow.Match(
-            Some: held => content.RenderHashExclude(flags, string.Join(';', excluded), held),
+            Some: held => content.RenderHashExclude(flags | CrcRenderHashFlags.ExcludeLinearWorkflow, string.Join(';', excluded), held),
             None: () => content.RenderHashExclude(flags, string.Join(';', excluded)));
 
     public static Step<RenderContent> Child(ContentSource source, string slot, params Seq<Step<RenderContent>> edits)
         => new(target => (from doc in IO.lift(() => Conversions.Required(target.DocumentAssoc, subject: (target.Id, slot)))
                           from child in Scopes.Acquired(Create(doc, source))
-                          from ready in edits.IsEmpty ? IO.pure(child) : Changed(child, RenderContent.ChangeContexts.Program, edits)
+                          from ready in edits.IsEmpty ? IO.pure(child) : Changed(child, RenderContent.ChangeContexts.Ignore, edits)
                           from set in Calls.Accepted(() => target.SetChild(ready, slot))
                           select target).BracketFail().OnMainThread, (Source: source, Slot: slot));
 

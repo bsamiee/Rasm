@@ -44,8 +44,8 @@
         <MetalSource Include="$(NativeIncludeRoot)graphics/effects/**/*.metal;$(NativeIncludeRoot)graphics/imaging/**/*.metal;$(NativeIncludeRoot)graphics/viewport/**/*.metal" />
         <MetalHeader Include="$(NativeIncludeRoot)graphics/effects/**/*.h;$(NativeIncludeRoot)graphics/imaging/**/*.h;$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/viewport/**/*.h" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/effects/particles/populations.h" MethodClassName="PopulationTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="Rasm.Imaging.Shading" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/**/*.h;$(NativeIncludeRoot)graphics/viewport/**/*.h;$(NativeIncludeRoot)graphics/effects/environment/stars.h"
-            Exclude="$(NativeIncludeRoot)graphics/imaging/media/displays.h;$(NativeIncludeRoot)graphics/imaging/media/video_signals.h;$(NativeIncludeRoot)graphics/imaging/print/*.h;$(NativeIncludeRoot)graphics/imaging/relief/domain.h;$(NativeIncludeRoot)graphics/imaging/relief/weathering.h"
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/**/*.h;$(NativeIncludeRoot)graphics/viewport/**/*.h;$(NativeIncludeRoot)graphics/effects/environment/stars.h;$(NativeIncludeRoot)graphics/effects/environment/volumes.h"
+            Exclude="$(NativeIncludeRoot)graphics/imaging/media/displays.h;$(NativeIncludeRoot)graphics/imaging/media/panels.h;$(NativeIncludeRoot)graphics/imaging/media/tubes.h;$(NativeIncludeRoot)graphics/imaging/media/video_signals.h;$(NativeIncludeRoot)graphics/imaging/print/*.h;$(NativeIncludeRoot)graphics/imaging/relief/domain.h;$(NativeIncludeRoot)graphics/imaging/relief/weathering.h"
             MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Using="Rasm.Imaging.Materials;Rasm.Imaging.Shading" />
     </ItemGroup>
 

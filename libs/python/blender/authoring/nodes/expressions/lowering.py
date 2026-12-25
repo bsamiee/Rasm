@@ -16,7 +16,7 @@ import numpy
 
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.expressions.terms import broadcast_term, Expr, Term
+from rasm.nodes.expressions.terms import broadcast_term, Expr, math, Term, xyz
 from rasm.nodes.graphs.topology import encode, End, Graph, GraphTree, Link, Node, NodeGroup, ordered_members, ZonePair
 from rasm.nodes.trees.editing import native
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -268,8 +268,16 @@ def component(source: Term, channel: str | int, operands: Inputs, /) -> Term:
 
 
 def fitted(term: Expr, found: Term, shape: type[bpy.types.NodeSocket] | None, /) -> Term:
-    """Writes a computed number into an input of known shape, keeping the node that computes it for any other input."""
-    return found if isinstance(found, Expr) else broadcast_term(found, shape) if shape is not None and (isinstance(found, float) or term.socket_type is shape) else term
+    """Writes a computed number into an input of known shape, and hands any other input one node that holds it."""
+    match found:
+        case Expr():
+            return found
+        case float() if shape is None:
+            return math("ADD", found, 0.0)
+        case (float() | int() as x, float() | int() as y, float() | int() as z) if shape is None or term.socket_type is not shape:
+            return xyz(x, y, z)
+        case _:
+            return term if shape is None else broadcast_term(found, shape)
 
 
 def input_shape(expr: Expr, address: str | int, /) -> type[bpy.types.NodeSocket] | None:

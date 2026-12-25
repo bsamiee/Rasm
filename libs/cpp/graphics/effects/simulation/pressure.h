@@ -4,7 +4,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { pressure_bottom_cells = 1024, pressure_most_sweeps = 64, pressure_longest_line = 1024 };
+enum { pressure_bottom_cells = 1024, pressure_bottom_lanes = 512, pressure_most_sweeps = 64, pressure_longest_line = 1024 };
 
 typedef enum pressure_constant : uint32_t {
     pressure_constant_blank,

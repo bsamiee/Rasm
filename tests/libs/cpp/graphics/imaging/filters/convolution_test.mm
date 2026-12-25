@@ -15,7 +15,7 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/imaging/optics/convolution.h"
+#include "graphics/imaging/filters/convolution.h"
 }
 
 namespace imaging {
@@ -23,8 +23,6 @@ namespace imaging {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Convolution weighs each clamped neighbour by the tap at its offset", "[gpu][optics]") {
-    const auto entry = GENERATE(std::string{"convolution"}, std::string{"convolution_tiled"});
-    CAPTURE(entry);
     constexpr int width = 5;
     constexpr int height = 3;
     constexpr Convolution window{.width = 3U, .height = 2U, .origin_x = -1, .origin_y = 0, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp};
@@ -36,7 +34,7 @@ TEST_CASE("Convolution weighs each clamped neighbour by the tap at its offset", 
             return std::array{value, 2 * value, -value, 1.0F};
         });
         const auto actual = image.pass(
-            {.entry = entry,
+            {.entry = "convolution",
                 .buffers = {{.index = 0, .buffer = image.uniform(window)}, {.index = 2, .buffer = checked(image.gpu.upload(weights))}},
                 .textures = {{.index = 1, .texture = input}},
                 .threadgroup = MTLSizeMake(4, 2, 1)});

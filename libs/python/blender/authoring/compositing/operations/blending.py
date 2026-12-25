@@ -15,7 +15,7 @@ from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.expressions.choices import menu, switched
 from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Expr, mixed, Term, typed_mix
+from rasm.nodes.expressions.terms import Expr, mixed, Term
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
@@ -87,7 +87,7 @@ def mixback() -> Outcome[NodeGroup]:
     base, result = input_socket(MIX_BASE), input_socket(MIX_RESULT)
     background, foreground = straight(base), straight(result)
     pure = menu(
-        input_socket(MODE), {item: typed_mix(bpy.types.NodeSocketColor, 1.0, background, foreground, blend=formula.identifier) for formula, item in zip(FORMULAS.enum_items, MODE.items, strict=True)}
+        input_socket(MODE), {item: mixed(1.0, background, foreground, blend=formula.identifier, socket_type=bpy.types.NodeSocketColor) for formula, item in zip(FORMULAS.enum_items, MODE.items, strict=True)}
     )
     covered = with_alpha(with_alpha(mixed(base["Alpha"], foreground, pure), 1.0), result["Alpha"], masked=True)
     mixed_result = switched(pure.at(FORMULAS.enum_items["MIX"].name), covered, result)

@@ -4,11 +4,10 @@ from collections.abc import Mapping
 import functools
 from math import log2, pi, radians
 from operator import mul
-from types import MemberDescriptorType
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
 from rasm.addons.lifecycle.identity import Identity
@@ -25,13 +24,13 @@ from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import Expr, math, Term, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, vector, xyz
 from rasm.nodes.expressions.textures import evolving, Noise
 from rasm.nodes.geometry.matrices import composed, inverted, transformed
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.records import bound, item_key
 from rasm.rasters.geometry.frames import Homography, Quad
 from rasm.rasters.geometry.panoramas import Equirectangular, folded, from_polar, Panoramas, to_polar
 from rasm.rasters.sampling.noise import stream
@@ -107,7 +106,6 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
         first, second, third = (shell.input(socket) for socket in PIN_ROWS)
         length, opening, rate = shell.input(LENGTH), shell.input(OPENING), shell.input(RATE)
         position, rotation, scale, skew, pivot = AFFINE.inputs
-        noises = {socket.key: socket for socket in NOISE.inputs}
         gate = shell.input(SHAKE)
 
         def sided(side: int | None, *path: Step) -> Expr:
@@ -119,11 +117,9 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
             speed, hold = (shaken(CLOCK.socket(field)) for field in (Clock.speed, Clock.hold))
             time = math("MULTIPLY_ADD", offset * length / rate, speed, clock(speed, hold, rate))
 
-            def linked(member: MemberDescriptorType, default: Value) -> Term:
-                return option.of_optional(noises.get(item_key(NOISE.key, member))).map(shaken).default_value(default)
-
+            noise = bound(SHAKE_NOISE, {socket.key: shaken(socket) for socket in NOISE.inputs}, NOISE.key)
             x, y, angle, stops = (
-                math("MULTIPLY_ADD", evolving(SHAKE_NOISE, xyz(time + origin(shaken(SEED), float(stream(Transform, SHAKE.key, axis)))["X"]), 0.0, linked=linked), 2.0, -1.0) for axis in range(4)
+                math("MULTIPLY_ADD", evolving(noise, xyz(time + origin(shaken(SEED), float(stream(Transform, SHAKE.key, axis)))["X"]), 0.0), 2.0, -1.0) for axis in range(4)
             )
             jitter = frame.placement(
                 switched(gate, (0.0, 0.0, 0.0), vector("DIVIDE", vector("MULTIPLY", xyz(x, y), shaken(SHAKE_POSITION)), frame.extent)),

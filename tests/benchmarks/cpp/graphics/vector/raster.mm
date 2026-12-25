@@ -83,6 +83,8 @@ struct Scene_buffers {
     id<MTLBuffer> references;
     id<MTLBuffer> paints;
     id<MTLBuffer> strokes;
+    id<MTLBuffer> rows;
+    id<MTLBuffer> row_shapes;
 };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -173,9 +175,15 @@ auto draw(const Shared_buffers& shared, const Scene_buffers& scene, const vector
     auto steps = counting(shared, scene, curves, view.shape_count);
     steps.emplace_back(trace(shared, scene, scene.view, curves, "segments"));
     const auto compute = [&] {
+        const test::metal::Buffer_binding rows{.index = 8U, .buffer = scene.rows};
+        const test::metal::Buffer_binding row_shapes{.index = 9U, .buffer = scene.row_shapes};
+        steps.emplace_back(Dispatch{.entry = "vector_tile_rows",
+            .buffers = {resolve[0], resolve[1], resolve[2], rows, row_shapes},
+            .threadgroups = MTLSizeMake(grid.y, 1U, 1U),
+            .pass_label = "tile_rows"});
         steps.emplace_back(Dispatch{.entry = "vector_tile_bins",
             .grid = MTLSizeMake(grid.x, grid.y, 1U),
-            .buffers = {resolve[0], resolve[1], resolve[2], resolve[3], resolve[5], resolve[6], resolve[7]},
+            .buffers = {resolve[0], resolve[1], resolve[2], resolve[3], resolve[5], resolve[6], resolve[7], rows, row_shapes},
             .simd_rows = true,
             .pass_label = "tile_bins"});
         steps.emplace_back(Dispatch{.entry = "vector_resolve_compute",
@@ -202,7 +210,7 @@ auto draw(const Shared_buffers& shared, const Scene_buffers& scene, const vector
 auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vector_view view, const Drawing& drawing, Vector_path path) -> std::expected<std::vector<Step>, test::metal::Compute_error> {
     const auto grid = vector_tile_grid(view);
     view.shape_count = static_cast<std::uint32_t>(drawing.shapes.size());
-    const auto bound = [&](id<MTLBuffer> counted, id<MTLBuffer> shapes, id<MTLBuffer> placements, id<MTLBuffer> tiles, id<MTLBuffer> bins, id<MTLBuffer> references, id<MTLBuffer> paints, id<MTLBuffer> strokes) {
+    const auto bound = [&](id<MTLBuffer> counted, id<MTLBuffer> shapes, id<MTLBuffer> placements, id<MTLBuffer> tiles, id<MTLBuffer> bins, id<MTLBuffer> references, id<MTLBuffer> paints, id<MTLBuffer> strokes, id<MTLBuffer> rows, id<MTLBuffer> row_shapes) {
         return Scene_buffers{.counted = counted,
             .view = counted,
             .shapes = shapes,
@@ -212,7 +220,9 @@ auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vect
             .bins = bins,
             .references = references,
             .paints = paints,
-            .strokes = strokes};
+            .strokes = strokes,
+            .rows = rows,
+            .row_shapes = row_shapes};
     };
     return lift(bound,
         harness.upload(std::array{view}),
@@ -222,7 +232,9 @@ auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vect
         harness.buffer(std::size_t{grid.x} * grid.y * sizeof(vector_tile_bin)),
         harness.buffer(std::max<std::size_t>(drawing.storage.references, 1U) * sizeof(vector_tile_reference)),
         harness.upload(drawing.paints),
-        harness.upload(drawing.strokes))
+        harness.upload(drawing.strokes),
+        harness.buffer(grid.y * sizeof(vector_tile_row)),
+        harness.buffer(std::max<std::size_t>(drawing.storage.row_shapes, 1U) * sizeof(std::uint32_t)))
         .and_then([&](Scene_buffers scene) {
             auto sizing = counting(shared, scene, drawing.storage.curves, view.shape_count);
             sizing.insert(sizing.begin(),

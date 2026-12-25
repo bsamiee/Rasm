@@ -100,10 +100,10 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
             const uint k = span.x + step;
             const float4 a = nodes[k];
             const float4 b = nodes[k + 1U];
-            return b.w != 0.0F ? bolt_nearer(stroke, field_capsule(point, a.xy, b.xy, a.z, b.z)) : stroke;
+            return b.w != 0.0F ? bolt_nearer(stroke, field_sample(capsule(a.xy, b.xy, a.z, b.z), point)) : stroke;
         };
         const float4 node = nodes[span.x];
-        const auto cap = [&] { return bolt_nearer(held, field_capsule(point, node.xy, node.xy, node.z, node.z)); };
+        const auto cap = [&] { return bolt_nearer(held, field_sample(capsule(node.xy, node.xy, node.z, node.z), point)); };
         return span.y > span.x + 1U ? fold(Steps<bolt_chain_segments>(span.y - span.x - 1U), held, segment) : node.w != 0.0F ? cap() : held;
     };
     const auto sweep_chains = [&](const uint chain, const Field_sample best) {

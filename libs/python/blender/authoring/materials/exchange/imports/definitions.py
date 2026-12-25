@@ -43,7 +43,7 @@ from rasm.materials.surfaces.inputs import product, unit_factor
 from rasm.materials.surfaces.normals import displacement, uv_frame
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture
 from rasm.nodes.controls.images import Loaded
-from rasm.nodes.expressions.terms import broadcast_term, Expr, math, Term, typed_mix, vector
+from rasm.nodes.expressions.terms import broadcast_term, Expr, math, mixed, Term, vector
 from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.processors import space_processor, WorkingSpace
 from rasm.textures.errors import MaterialXError
@@ -318,7 +318,7 @@ def conductor(definitions: Definitions, node: PlacedNode, /) -> PortValue | None
             narrow, wide, oriented = min(x, y), max(x, y), turned if y > x else basis
         case _:
             narrow, wide = math("MINIMUM", x, y), math("MAXIMUM", x, y)
-            oriented = typed_mix(bpy.types.NodeSocketVector, math("GREATER_THAN", y, x), basis, turned, blend="MIX")
+            oriented = mixed(math("GREATER_THAN", y, x), basis, turned, socket_type=bpy.types.NodeSocketVector)
     ratio = 1.0 if wide == 0.0 else narrow / wide if isinstance(wide, float) else math("DIVIDE", narrow, wide)
     lobe = conductor_bsdf(
         broadcast_term(terms["ior"], bpy.types.NodeSocketVector),

@@ -163,7 +163,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
                 return readings.Traverse(reading => Statistics.Read(reading.Measurement, view).Map(value => (reading, value))).As();
             });
 
-    private static IO<IMTLBuffer> Shared(IMTLDevice device, nuint bytes)
+    internal static IO<IMTLBuffer> Shared(IMTLDevice device, nuint bytes)
         => use(IO.lift(() => Optional(device.CreateBuffer(bytes, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, bytes))));
 
     internal static unsafe PixelFrame Framed(IMTLBuffer shared, PixelExtent extent, PixelContent content)

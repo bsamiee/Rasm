@@ -5,7 +5,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
-using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal.Passes;
@@ -28,9 +27,7 @@ internal static class LocalContrast {
             detail = filter.Detail, edge = filter.Edge, noise = filter.Noise, first_reference = filter.Range.Low, reference_spacing = filter.Edge,
             references = (uint)references, measured_air = filter.Haze.Exists(static haze => haze.Air.IsNone).Flag, veil_level = (uint)veil,
             veil_power = filter.Haze.Map(static haze => haze.VeilPower).IfNone(1f),
-            haze = filter.Haze.Map(static haze => new Haze {
-                air = haze.Air.IfNone(Vector3.One), strength = haze.Strength, minimum_transmission = haze.MinimumTransmission, air_tolerance = haze.AirTolerance,
-            }).IfNone(default(Haze)),
+            haze = filter.Haze.Map(static haze => haze.Parameters(haze.Air.IfNone(Vector3.One))).IfNone(default(Haze)),
         };
 
         return (from valid in IO.lift(Fault.Unless(
@@ -41,9 +38,7 @@ internal static class LocalContrast {
                     ImagingReason.Range, filter))
                 from air in filter.Haze.Filter(static haze => haze.Air.IsNone).Match(
                     Some: haze => from measured in target.Scope.Scratch(s_air)
-                                  from encoded in target.Scope.Dispatch(Parameters.Of(new Airlight {
-                                      spread = haze.Spread, selectivity = haze.Selectivity, smoothness = haze.Smoothness, clipping = haze.Clipping,
-                                  }).Called("airlight", 64L) with { GroupLimit = Some(new MTLSize(32, 32, 1)), Block = (32, 32) }, measured, [target.Source])
+                                  from encoded in target.Scope.Dispatch(KernelPrograms.Kernel(haze.Estimate(), 64L) with { GroupLimit = Some(new MTLSize(32, 32, 1)), Block = (32, 32) }, measured, [target.Source])
                                   select (MPSImage)measured,
                     None: () => IO.pure(target.Source))
                 from fields in Resampling.Pyramid(target.Extent, target.Source, levels, levels, (finer, extent, level) =>
@@ -57,7 +52,7 @@ internal static class LocalContrast {
                     from encoded in target.Scope.Dispatch(Parameters.Of(record with { gain = Gain(level), coarsest = (level == levels).Flag }).Called("local_tone_collapse", 8L),
                         next, [fields[level].Image, fields[int.Min(level + 1, levels)].Image, coarser])
                     select (MPSImage)next)
-                from toned in target.Dispatch(Parameters.Of(record with { gain = Gain(0) }).Called("local_tone", 9L),
+                from toned in target.Dispatch(KernelPrograms.Kernel(record with { gain = Gain(0) }, 9L),
                     [target.Source, fields[1].Image, change, fields[veil].Image, air])
                 select toned).Bracket();
 
@@ -82,29 +77,4 @@ internal static class LocalContrast {
             }, curves, [target.Source])
             from equalized in target.Dispatch(Parameters.Of(record).Called("equalized", 5L), [target.Source, curves])
             select equalized).Bracket();
-
-    // --- [COLOR_MATCH]
-
-    internal static IO<Unit> Matched(CommandScope scope, Imaging.Effects.Matching.Lattice match, MPSImage destination)
-        => (from source in scope.Image(match.Source)
-            from references in match.References.MapM(scope.Image)
-            from curveExtent in IO.lift(PixelExtent.Validated(256, 1))
-            from extent in IO.lift(PixelExtent.Validated((int)destination.Width, (int)destination.Height))
-            from curve in scope.Scratch(curveExtent, 1)
-            from first in scope.Scratch(extent)
-            from settled in toSeq(Range(0, match.Rounds)).FoldM(first, (prior, round) => scope.Chain(extent, prior, (held, next) =>
-                from _ in IO.pure(unit)
-                let record = new Color_match_round { round = (uint)round, seed = match.Seed, adaptation = match.Adaptation, span = match.Span, clipping = match.Clipping }
-                from measured in scope.Dispatch(Parameters.Of(record).Called("color_match_curve", 2L * 96L * 96L / 256L) with {
-                    GroupLimit = Some(new MTLSize(nint.MaxValue, 1, 1)), Block = (256, 1),
-                }, curve, [source, references[round % references.Count], held])
-                from moved in scope.Dispatch(record, "color_match_displaced", next, [held, curve])
-                select moved))
-            from smoothed in toSeq(Range(1, match.Smoothing)).FoldM(settled, (prior, _) => scope.Chain(extent, prior, (held, next) =>
-                scope.Dispatch("color_match_smoothed", next, [held], 7L)))
-            from copied in scope.Copy(smoothed, destination, extent)
-            select copied).Bracket();
-
-    private static IO<Unit> Dispatch<T>(this CommandScope scope, T record, string entry, MPSImage destination, Seq<MPSImage> inputs) where T : unmanaged
-        => scope.Dispatch(Parameters.Of(record).Called(entry), destination, inputs);
 }

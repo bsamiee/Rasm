@@ -36,14 +36,13 @@ struct Counted_crystals {
     float size_variance;
 
     auto listed(const int layer, const float draw) const -> float {
-        constexpr uint steps = 24U;
         const float crystals = population[layer];
         const float rare = metal::min(share[layer], 1.0F - share[layer]);
         const float odds = rare / (1.0F - rare);
         const float none = metal::exp(crystals * metal::log(1.0F - rare));
-        const float found = fold(1U, steps, 1U, float3(0.0F, none, none), [&](const uint count, const float3 held) {
-            const float next = held.y * odds * metal::max(crystals + 1.0F - float(count), 0.0F) / float(count);
-            return float3(float(count), next, held.z + next);
+        const float found = fold(Steps<24U>(), float3(0.0F, none, none), [&](const uint counted, const float3 held) {
+            const float next = held.y * odds * metal::max(crystals - float(counted), 0.0F) / float(counted + 1U);
+            return float3(float(counted + 1U), next, held.z + next);
         }, [&](const float3 held) { return draw > held.z && held.x < crystals; }).x;
         return share[layer] > 0.5F ? crystals - found : found;
     }
@@ -73,10 +72,10 @@ struct Crystal_lattice {
     float size_spread;
 
     auto operator()(const float2 low, const float2 high, const uint field) const -> float {
-        constexpr float most = 4.0F;
+        constexpr uint most = 4U;
         const int2 first = int2(metal::floor(low / spacing));
-        const uint2 count = uint2(metal::clamp(metal::ceil(high / spacing) - float2(first), 1.0F, most));
-        return fold(0U, count.x * count.y, 1U, 0.0F, [&](const uint index, const float held) {
+        const uint2 count = uint2(metal::clamp(metal::ceil(high / spacing) - float2(first), 1.0F, float(most)));
+        return fold(Steps<most * most>(count.x * count.y), 0.0F, [&](const uint index, const float held) {
             const uint2 cell = uint2(first + int2(uint2(index % count.x, index / count.x)));
             const float4 draw = unit_draws(pcg(uint4(cell, field, 0U)));
             const float2 at = (float2(int2(cell)) + draw.xy) * spacing;

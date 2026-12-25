@@ -1,55 +1,109 @@
 #pragma once
 
-#ifdef __METAL_VERSION__
-#include <metal_stdlib>
-#else
-#if !defined(__cplusplus) && __STDC_VERSION__ < 202311L
-#include <assert.h>
-#include <stdalign.h>
-#endif
-#include <simd/vector_types.h>
-#include <stdint.h>
-#endif
+#include "../../../cpp/graphics/effects/illumination.h"
+#include "../../../cpp/graphics/effects/transitions.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { overlay_standard_falloff_extent = 3 };
+enum { overlay_standard_falloff_extent = 3, overlay_most_merged_zones = 128, overlay_most_taps = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct overlay_viewport {
-    simd_float2 inv_size;
-    float pixel_scale;
-    float inv_pixel_scale;
-} overlay_viewport;
+// --- [SURFACES]
 
-typedef struct overlay_lighting {
-    float direction_x;
-    float direction_y;
-    float ambient;
-} overlay_lighting;
+typedef enum __attribute__((flag_enum)) overlay_flags : uint32_t {
+    overlay_flags_none = 0U,
+    overlay_flags_reduce_motion = 1U << 0U,
+    overlay_flags_reduce_transparency = 1U << 1U,
+    overlay_flags_continuous_corners = 1U << 2U,
+    overlay_flags_hovered = 1U << 3U,
+    overlay_flags_selected = 1U << 4U,
+    overlay_flags_active = 1U << 5U,
+    overlay_flags_highlighted = 1U << 6U,
+    overlay_flags_spanned = 1U << 7U,
+    overlay_flags_tabbed_rail = 1U << 8U,
+    overlay_flags_stacked_rail = 1U << 9U,
+    overlay_flags_has_selection = 1U << 10U,
+    overlay_flags_center_selected = 1U << 11U,
+    overlay_flags_fill_ring = 1U << 12U
+} overlay_flags;
 
-static_assert(sizeof(overlay_viewport) == 16U, "overlay_viewport size");
-static_assert(alignof(overlay_viewport) == 8U, "overlay_viewport alignment");
-static_assert(__builtin_offsetof(overlay_viewport, inv_size) == 0U, "overlay_viewport.inv_size offset");
-static_assert(__builtin_offsetof(overlay_viewport, pixel_scale) == 8U, "overlay_viewport.pixel_scale offset");
-static_assert(__builtin_offsetof(overlay_viewport, inv_pixel_scale) == 12U, "overlay_viewport.inv_pixel_scale offset");
+typedef struct overlay_frame {
+    simd_float4 shadow_color MEANING("Linear color of the shadow under a surface, clear at alpha 0");
+    shader_finish_light key MEANING("Lamp the edge of a glass surface mirrors");
+    simd_float2 inv_size MEANING("1 over the size of the drawing in points");
+    float pixel MEANING("Points across a pixel");
+    float headroom PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light a highlighted surface gains above paper white") USUAL(0.0F, 1.0F);
+    float shadow_feather MEANING("Standard deviation of the edge of a shadow in points");
+    float glow_extent MEANING("Radii over which a glow ends") USUAL(1.0F, 6.0F);
+    float thickness MEANING("Points of glass a surface is thick, 0 for a flat one");
+    float bezel MEANING("Points over which its edge rises to that thickness, 0 to follow the corner");
+    float index PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of the glass") USUAL(1.3F, 1.8F);
+    overlay_flags flags;
+    shader_illumination room;
+} overlay_frame;
 
-static_assert(sizeof(overlay_lighting) == 12U && alignof(overlay_lighting) == 4U, "overlay_lighting layout");
+static_assert(sizeof(overlay_frame) == 176U && alignof(overlay_frame) == 16U);
+
+// --- [BORDERS]
+
+typedef enum overlay_border_alignment : uint32_t { overlay_border_alignment_inside = 0U, overlay_border_alignment_center = 1U, overlay_border_alignment_outside = 2U } overlay_border_alignment;
+
+typedef struct overlay_border_look {
+    packed_float4 low MEANING("Shares of the first, second and glow color and of white where the wave is low");
+    packed_float4 high MEANING("The same shares at its crest");
+    packed_float4 waves MEANING("Waves in a turn around the middle, along the border, in one sweep across the bounds and through the width of the stroke");
+    packed_float2 heading MEANING("Unit direction of the sweep");
+    float period PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Stroke widths from one wave to the next along the border, which holds a whole number of them. 0 counts by the waves");
+    float drift MEANING("Turns the wave moves in one cycle");
+    float offset MEANING("Turns from the start of the border to the middle of a crest");
+    float rise PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a wave over which its level grows");
+    float hold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a wave that stays at the crest");
+    float fall PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a wave over which its level drops");
+    float trough PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Level between two waves");
+    float bend MEANING("Turns noise carries a wave off its place");
+    float grain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Features of that noise along the short side") USUAL(1.0F, 8.0F);
+    float split MEANING("Turns the wave of red runs behind green, and blue ahead");
+    float corner PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of half a side each corner reaches, and where the level ends. 0 keeps the whole border");
+    float arm PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Stroke widths a corner runs past its curve at least");
+    float rest PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the stroke where the level is 0");
+    float gas PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that comes from the depth of a round tube, 0 for flat paint");
+    float gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light added at the crest") USUAL(0.0F, 4.0F);
+} overlay_border_look;
+
+typedef struct overlay_focus_border_uniforms {
+    overlay_frame frame;
+    overlay_border_look look;
+    float time;
+    float phase;
+    uint32_t ramp_count;
+    float rail_width;
+} overlay_focus_border_uniforms;
+
+typedef struct overlay_focus_border_instance {
+    simd_float4 bounds;
+    simd_float4 corner_radii;
+    simd_float4 primary_color;
+    simd_float4 secondary_color;
+    simd_float4 glow_color;
+    float thickness;
+    float glow_radius;
+    float progress;
+    float animation_speed;
+    float rail_offset;
+    float rail_span;
+    overlay_border_alignment alignment;
+    overlay_flags flags;
+} overlay_focus_border_instance;
+
+static_assert(sizeof(overlay_border_look) == 116U && alignof(overlay_border_look) == 4U);
+static_assert(sizeof(overlay_focus_border_uniforms) == 320U && alignof(overlay_focus_border_uniforms) == 16U);
+static_assert(sizeof(overlay_focus_border_instance) == 112U && alignof(overlay_focus_border_instance) == 16U);
 
 // --- [RADIAL_MENUS]
 
-typedef enum __attribute__((flag_enum)) overlay_radial_menu_flags : uint32_t {
-    overlay_radial_menu_flags_none = 0U,
-    overlay_radial_menu_flags_reduce_motion = 1U << 0U,
-    overlay_radial_menu_flags_reduce_transparency = 1U << 1U,
-    overlay_radial_menu_flags_has_selection = 1U << 2U,
-    overlay_radial_menu_flags_fill_ring = 1U << 3U,
-    overlay_radial_menu_flags_center_selected = 1U << 4U
-} overlay_radial_menu_flags;
-
 typedef struct overlay_radial_menu_uniforms {
-    overlay_viewport viewport;
+    overlay_frame frame;
     simd_float4 primary_color;
     simd_float4 secondary_color;
     simd_float4 border_color;
@@ -66,80 +120,34 @@ typedef struct overlay_radial_menu_uniforms {
     float corner_radius;
     float border_width;
     float deadzone_radius;
+    float ring_origin;
     float ring_step_width;
     float rim_intensity;
-    float ripple_amplitude;
-    float hdr_boost;
     float entry_scale;
     uint32_t ring_index;
     uint32_t max_visited_ring;
     uint32_t segment_count;
-    overlay_radial_menu_flags flags;
-    float ring_origin;
-    overlay_lighting lighting;
+    float ripple_amplitude;
+    float ripple_width PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Share of a step a ripple covers to each side");
+    float tick_strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Glow of the line between two steps");
+    float step_strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Glow of the step in use");
+    float pointer_strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Glow of the dot under the pointer");
+    float pointer_radius;
 } overlay_radial_menu_uniforms;
 
-static_assert(sizeof(overlay_radial_menu_flags) == 4U, "overlay_radial_menu_flags size");
-
-static_assert(sizeof(overlay_radial_menu_uniforms) == 192U, "overlay_radial_menu_uniforms size");
-static_assert(alignof(overlay_radial_menu_uniforms) == 16U, "overlay_radial_menu_uniforms alignment");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, viewport) == 0U, "overlay_radial_menu_uniforms.viewport offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, primary_color) == 16U, "overlay_radial_menu_uniforms.primary_color offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, secondary_color) == 32U, "overlay_radial_menu_uniforms.secondary_color offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, border_color) == 48U, "overlay_radial_menu_uniforms.border_color offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, glow_color) == 64U, "overlay_radial_menu_uniforms.glow_color offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, center) == 80U, "overlay_radial_menu_uniforms.center offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, pointer) == 88U, "overlay_radial_menu_uniforms.pointer offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, sector_axis) == 96U, "overlay_radial_menu_uniforms.sector_axis offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, sector_cosine) == 104U, "overlay_radial_menu_uniforms.sector_cosine offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, commit_radius) == 108U, "overlay_radial_menu_uniforms.commit_radius offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, time) == 112U, "overlay_radial_menu_uniforms.time offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, progress) == 116U, "overlay_radial_menu_uniforms.progress offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, inner_radius) == 120U, "overlay_radial_menu_uniforms.inner_radius offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, outer_radius) == 124U, "overlay_radial_menu_uniforms.outer_radius offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, corner_radius) == 128U, "overlay_radial_menu_uniforms.corner_radius offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, border_width) == 132U, "overlay_radial_menu_uniforms.border_width offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, deadzone_radius) == 136U, "overlay_radial_menu_uniforms.deadzone_radius offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, ring_step_width) == 140U, "overlay_radial_menu_uniforms.ring_step_width offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, rim_intensity) == 144U, "overlay_radial_menu_uniforms.rim_intensity offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, ripple_amplitude) == 148U, "overlay_radial_menu_uniforms.ripple_amplitude offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, hdr_boost) == 152U, "overlay_radial_menu_uniforms.hdr_boost offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, entry_scale) == 156U, "overlay_radial_menu_uniforms.entry_scale offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, ring_index) == 160U, "overlay_radial_menu_uniforms.ring_index offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, max_visited_ring) == 164U, "overlay_radial_menu_uniforms.max_visited_ring offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, segment_count) == 168U, "overlay_radial_menu_uniforms.segment_count offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, flags) == 172U, "overlay_radial_menu_uniforms.flags offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, ring_origin) == 176U, "overlay_radial_menu_uniforms.ring_origin offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, lighting) == 180U, "overlay_radial_menu_uniforms.lighting offset");
+static_assert(sizeof(overlay_radial_menu_uniforms) == 352U && alignof(overlay_radial_menu_uniforms) == 16U);
 
 // --- [ZONES]
 
-typedef enum __attribute__((flag_enum)) overlay_zone_flags : uint32_t {
-    overlay_zone_flags_none = 0U,
-    overlay_zone_flags_hovered = 1U << 0U,
-    overlay_zone_flags_active = 1U << 1U,
-    overlay_zone_flags_spanned = 1U << 2U,
-    overlay_zone_flags_highlighted = 1U << 3U,
-    overlay_zone_flags_reduce_motion = 1U << 4U,
-    overlay_zone_flags_reduce_transparency = 1U << 5U,
-    overlay_zone_flags_continuous_corners = 1U << 6U
-} overlay_zone_flags;
-
-typedef enum overlay_zone_appearance : uint32_t { overlay_zone_appearance_system = 0U, overlay_zone_appearance_glass = 1U, overlay_zone_appearance_custom = 2U } overlay_zone_appearance;
-
 typedef struct overlay_zone_pass_uniforms {
-    overlay_viewport viewport;
+    overlay_frame frame;
     simd_float4 glow_color;
-    simd_float4 shadow_color;
     float morph_k;
-    float shadow_feather;
-    float hdr_boost;
-    float glass_rim_intensity;
+    float accent PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the accent color a zone at rest shows, 0 to show it only in active ones");
+    float halo_strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the line around an active zone");
     uint32_t zone_offset;
-    uint32_t zone_count;
-    overlay_zone_appearance appearance;
-    overlay_zone_flags flags;
-    overlay_lighting lighting;
+    uint32_t zone_count PARAMETER(parameter_unit_one, 0U, overlay_most_merged_zones, "Zones drawn from the offset, or merged into one field");
+    uint32_t reserved[3];
 } overlay_zone_pass_uniforms;
 
 typedef struct overlay_zone_instance {
@@ -153,42 +161,12 @@ typedef struct overlay_zone_instance {
     float sensitivity_halo;
     float halo_width;
     float progress;
-    overlay_zone_flags state_flags;
+    overlay_flags flags;
     simd_float2 shadow_offset;
 } overlay_zone_instance;
 
-static_assert(sizeof(overlay_zone_flags) == 4U, "overlay_zone_flags size");
-static_assert(sizeof(overlay_zone_appearance) == 4U, "overlay_zone_appearance size");
-
-static_assert(sizeof(overlay_zone_pass_uniforms) == 96U, "overlay_zone_pass_uniforms size");
-static_assert(alignof(overlay_zone_pass_uniforms) == 16U, "overlay_zone_pass_uniforms alignment");
-static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, viewport) == 0U, "overlay_zone_pass_uniforms.viewport offset");
-static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, glow_color) == 16U, "overlay_zone_pass_uniforms.glow_color offset");
-static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, shadow_color) == 32U, "overlay_zone_pass_uniforms.shadow_color offset");
-static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, morph_k) == 48U, "overlay_zone_pass_uniforms.morph_k offset");
-static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, shadow_feather) == 52U, "overlay_zone_pass_uniforms.shadow_feather offset");
-static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, hdr_boost) == 56U, "overlay_zone_pass_uniforms.hdr_boost offset");
-static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, glass_rim_intensity) == 60U, "overlay_zone_pass_uniforms.glass_rim_intensity offset");
-static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, zone_offset) == 64U, "overlay_zone_pass_uniforms.zone_offset offset");
-static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, zone_count) == 68U, "overlay_zone_pass_uniforms.zone_count offset");
-static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, appearance) == 72U, "overlay_zone_pass_uniforms.appearance offset");
-static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, flags) == 76U, "overlay_zone_pass_uniforms.flags offset");
-static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, lighting) == 80U, "overlay_zone_pass_uniforms.lighting offset");
-
-static_assert(sizeof(overlay_zone_instance) == 112U, "overlay_zone_instance size");
-static_assert(alignof(overlay_zone_instance) == 16U, "overlay_zone_instance alignment");
-static_assert(__builtin_offsetof(overlay_zone_instance, bounds) == 0U, "overlay_zone_instance.bounds offset");
-static_assert(__builtin_offsetof(overlay_zone_instance, corner_radii) == 16U, "overlay_zone_instance.corner_radii offset");
-static_assert(__builtin_offsetof(overlay_zone_instance, fill_color) == 32U, "overlay_zone_instance.fill_color offset");
-static_assert(__builtin_offsetof(overlay_zone_instance, accent_color) == 48U, "overlay_zone_instance.accent_color offset");
-static_assert(__builtin_offsetof(overlay_zone_instance, border_color) == 64U, "overlay_zone_instance.border_color offset");
-static_assert(__builtin_offsetof(overlay_zone_instance, border_width) == 80U, "overlay_zone_instance.border_width offset");
-static_assert(__builtin_offsetof(overlay_zone_instance, glow_radius) == 84U, "overlay_zone_instance.glow_radius offset");
-static_assert(__builtin_offsetof(overlay_zone_instance, sensitivity_halo) == 88U, "overlay_zone_instance.sensitivity_halo offset");
-static_assert(__builtin_offsetof(overlay_zone_instance, halo_width) == 92U, "overlay_zone_instance.halo_width offset");
-static_assert(__builtin_offsetof(overlay_zone_instance, progress) == 96U, "overlay_zone_instance.progress offset");
-static_assert(__builtin_offsetof(overlay_zone_instance, state_flags) == 100U, "overlay_zone_instance.state_flags offset");
-static_assert(__builtin_offsetof(overlay_zone_instance, shadow_offset) == 104U, "overlay_zone_instance.shadow_offset offset");
+static_assert(sizeof(overlay_zone_pass_uniforms) == 224U && alignof(overlay_zone_pass_uniforms) == 16U);
+static_assert(sizeof(overlay_zone_instance) == 112U && alignof(overlay_zone_instance) == 16U);
 
 // --- [GUIDES]
 
@@ -202,144 +180,28 @@ typedef enum overlay_guide_kind : uint32_t {
 
 typedef struct overlay_tiling_guide_instance {
     simd_float4 bounds;
-    simd_float4 primary_color;
-    simd_float4 secondary_color;
+    simd_float4 primary_color MEANING("Lines and grips");
+    simd_float4 secondary_color MEANING("Region a drop or a snap would fill");
     simd_float2 pointer;
     float line_width;
     float center_ratio;
     float corner_radius;
+    float grip MEANING("Half the side of the handle on a seam in points");
     float progress;
     overlay_guide_kind kind;
     uint32_t active_sector;
+    uint32_t reserved[3];
 } overlay_tiling_guide_instance;
 
-static_assert(sizeof(overlay_guide_kind) == 4U, "overlay_guide_kind size");
-
-static_assert(sizeof(overlay_tiling_guide_instance) == 80U, "overlay_tiling_guide_instance size");
-static_assert(alignof(overlay_tiling_guide_instance) == 16U, "overlay_tiling_guide_instance alignment");
-static_assert(__builtin_offsetof(overlay_tiling_guide_instance, bounds) == 0U, "overlay_tiling_guide_instance.bounds offset");
-static_assert(__builtin_offsetof(overlay_tiling_guide_instance, primary_color) == 16U, "overlay_tiling_guide_instance.primary_color offset");
-static_assert(__builtin_offsetof(overlay_tiling_guide_instance, secondary_color) == 32U, "overlay_tiling_guide_instance.secondary_color offset");
-static_assert(__builtin_offsetof(overlay_tiling_guide_instance, pointer) == 48U, "overlay_tiling_guide_instance.pointer offset");
-static_assert(__builtin_offsetof(overlay_tiling_guide_instance, line_width) == 56U, "overlay_tiling_guide_instance.line_width offset");
-static_assert(__builtin_offsetof(overlay_tiling_guide_instance, center_ratio) == 60U, "overlay_tiling_guide_instance.center_ratio offset");
-static_assert(__builtin_offsetof(overlay_tiling_guide_instance, corner_radius) == 64U, "overlay_tiling_guide_instance.corner_radius offset");
-static_assert(__builtin_offsetof(overlay_tiling_guide_instance, progress) == 68U, "overlay_tiling_guide_instance.progress offset");
-static_assert(__builtin_offsetof(overlay_tiling_guide_instance, kind) == 72U, "overlay_tiling_guide_instance.kind offset");
-static_assert(__builtin_offsetof(overlay_tiling_guide_instance, active_sector) == 76U, "overlay_tiling_guide_instance.active_sector offset");
-
-// --- [BORDERS]
-
-typedef enum __attribute__((flag_enum)) overlay_border_flags : uint32_t {
-    overlay_border_flags_none = 0U,
-    overlay_border_flags_reduce_motion = 1U << 0U,
-    overlay_border_flags_reduce_transparency = 1U << 1U,
-    overlay_border_flags_tabbed_rail = 1U << 2U,
-    overlay_border_flags_stacked_rail = 1U << 3U
-} overlay_border_flags;
-
-typedef enum overlay_border_style : uint32_t {
-    overlay_border_style_solid = 0U,
-    overlay_border_style_rotating_gradient = 1U,
-    overlay_border_style_aurora = 2U,
-    overlay_border_style_sheen = 3U,
-    overlay_border_style_ring = 4U,
-    overlay_border_style_glow = 5U,
-    overlay_border_style_dashed = 6U,
-    overlay_border_style_breathing_glow = 7U,
-    overlay_border_style_corner_brackets = 8U,
-    overlay_border_style_neon_pulse = 9U,
-    overlay_border_style_liquid_shimmer = 10U,
-    overlay_border_style_chromatic_rim = 11U,
-    overlay_border_style_magnetic_snap = 12U
-} overlay_border_style;
-
-typedef enum overlay_border_alignment : uint32_t { overlay_border_alignment_inside = 0U, overlay_border_alignment_center = 1U, overlay_border_alignment_outside = 2U } overlay_border_alignment;
-
-typedef struct overlay_focus_border_uniforms {
-    overlay_viewport viewport;
-    float time;
-    float hdr_boost;
-    float rail_width;
-    float sheen_width;
-    overlay_border_style style;
-    overlay_border_flags flags;
-    float phase;
-    uint32_t ramp_count;
-    simd_float2 dash;
-    float glow_extent_multiplier;
-} overlay_focus_border_uniforms;
-
-typedef struct overlay_focus_border_instance {
-    simd_float4 bounds;
-    simd_float4 corner_radii;
-    simd_float4 primary_color;
-    simd_float4 secondary_color;
-    simd_float4 glow_color;
-    float thickness;
-    float glow_radius;
-    float progress;
-    float animation_speed;
-    float rail_offset;
-    float rail_span;
-    overlay_border_alignment alignment;
-    overlay_border_flags flags;
-} overlay_focus_border_instance;
-
-static_assert(sizeof(overlay_border_flags) == 4U, "overlay_border_flags size");
-static_assert(sizeof(overlay_border_style) == 4U, "overlay_border_style size");
-static_assert(sizeof(overlay_border_alignment) == 4U, "overlay_border_alignment size");
-
-static_assert(sizeof(overlay_focus_border_uniforms) == 64U, "overlay_focus_border_uniforms size");
-static_assert(alignof(overlay_focus_border_uniforms) == 8U, "overlay_focus_border_uniforms alignment");
-static_assert(__builtin_offsetof(overlay_focus_border_uniforms, viewport) == 0U, "overlay_focus_border_uniforms.viewport offset");
-static_assert(__builtin_offsetof(overlay_focus_border_uniforms, time) == 16U, "overlay_focus_border_uniforms.time offset");
-static_assert(__builtin_offsetof(overlay_focus_border_uniforms, hdr_boost) == 20U, "overlay_focus_border_uniforms.hdr_boost offset");
-static_assert(__builtin_offsetof(overlay_focus_border_uniforms, rail_width) == 24U, "overlay_focus_border_uniforms.rail_width offset");
-static_assert(__builtin_offsetof(overlay_focus_border_uniforms, sheen_width) == 28U, "overlay_focus_border_uniforms.sheen_width offset");
-static_assert(__builtin_offsetof(overlay_focus_border_uniforms, style) == 32U, "overlay_focus_border_uniforms.style offset");
-static_assert(__builtin_offsetof(overlay_focus_border_uniforms, flags) == 36U, "overlay_focus_border_uniforms.flags offset");
-static_assert(__builtin_offsetof(overlay_focus_border_uniforms, phase) == 40U, "overlay_focus_border_uniforms.phase offset");
-static_assert(__builtin_offsetof(overlay_focus_border_uniforms, ramp_count) == 44U, "overlay_focus_border_uniforms.ramp_count offset");
-static_assert(__builtin_offsetof(overlay_focus_border_uniforms, dash) == 48U, "overlay_focus_border_uniforms.dash offset");
-static_assert(__builtin_offsetof(overlay_focus_border_uniforms, glow_extent_multiplier) == 56U, "overlay_focus_border_uniforms.glow_extent_multiplier offset");
-
-static_assert(sizeof(overlay_focus_border_instance) == 112U, "overlay_focus_border_instance size");
-static_assert(alignof(overlay_focus_border_instance) == 16U, "overlay_focus_border_instance alignment");
-static_assert(__builtin_offsetof(overlay_focus_border_instance, bounds) == 0U, "overlay_focus_border_instance.bounds offset");
-static_assert(__builtin_offsetof(overlay_focus_border_instance, corner_radii) == 16U, "overlay_focus_border_instance.corner_radii offset");
-static_assert(__builtin_offsetof(overlay_focus_border_instance, primary_color) == 32U, "overlay_focus_border_instance.primary_color offset");
-static_assert(__builtin_offsetof(overlay_focus_border_instance, secondary_color) == 48U, "overlay_focus_border_instance.secondary_color offset");
-static_assert(__builtin_offsetof(overlay_focus_border_instance, glow_color) == 64U, "overlay_focus_border_instance.glow_color offset");
-static_assert(__builtin_offsetof(overlay_focus_border_instance, thickness) == 80U, "overlay_focus_border_instance.thickness offset");
-static_assert(__builtin_offsetof(overlay_focus_border_instance, glow_radius) == 84U, "overlay_focus_border_instance.glow_radius offset");
-static_assert(__builtin_offsetof(overlay_focus_border_instance, progress) == 88U, "overlay_focus_border_instance.progress offset");
-static_assert(__builtin_offsetof(overlay_focus_border_instance, animation_speed) == 92U, "overlay_focus_border_instance.animation_speed offset");
-static_assert(__builtin_offsetof(overlay_focus_border_instance, rail_offset) == 96U, "overlay_focus_border_instance.rail_offset offset");
-static_assert(__builtin_offsetof(overlay_focus_border_instance, rail_span) == 100U, "overlay_focus_border_instance.rail_span offset");
-static_assert(__builtin_offsetof(overlay_focus_border_instance, alignment) == 104U, "overlay_focus_border_instance.alignment offset");
-static_assert(__builtin_offsetof(overlay_focus_border_instance, flags) == 108U, "overlay_focus_border_instance.flags offset");
+static_assert(sizeof(overlay_tiling_guide_instance) == 96U && alignof(overlay_tiling_guide_instance) == 16U);
 
 // --- [WINDOW_PROXIES]
 
-typedef enum __attribute__((flag_enum)) overlay_window_proxy_flags : uint32_t {
-    overlay_window_proxy_flags_none = 0U,
-    overlay_window_proxy_flags_hovered = 1U << 0U,
-    overlay_window_proxy_flags_selected = 1U << 1U,
-    overlay_window_proxy_flags_reduce_motion = 1U << 2U,
-    overlay_window_proxy_flags_reduce_transparency = 1U << 3U,
-    overlay_window_proxy_flags_continuous_corners = 1U << 4U
-} overlay_window_proxy_flags;
-
 typedef enum overlay_window_proxy_mode : uint32_t {
-    overlay_window_proxy_mode_card = 0U,
-    overlay_window_proxy_mode_genie = 1U,
-    overlay_window_proxy_mode_dissolve = 2U,
-    overlay_window_proxy_mode_burn = 3U,
-    overlay_window_proxy_mode_wipe = 4U,
-    overlay_window_proxy_mode_pixelate = 5U,
-    overlay_window_proxy_mode_circle = 6U,
-    overlay_window_proxy_mode_edge_peek = 7U
+    overlay_window_proxy_mode_order = 0U,
+    overlay_window_proxy_mode_camera = 1U,
+    overlay_window_proxy_mode_genie = 2U,
+    overlay_window_proxy_mode_edge_peek = 3U
 } overlay_window_proxy_mode;
 
 typedef enum overlay_edge_direction : uint32_t {
@@ -350,23 +212,17 @@ typedef enum overlay_edge_direction : uint32_t {
 } overlay_edge_direction;
 
 typedef struct overlay_window_proxy_uniforms {
-    overlay_viewport viewport;
+    overlay_frame frame;
     simd_float4 rim_color;
-    simd_float4 shadow_color;
-    simd_float4 burn_color;
-    float shadow_feather;
-    float rim_width;
-    float hdr_boost;
-    float burn_ember_width;
+    simd_float4 peek_color MEANING("Linear color of the handle a peeking window leaves on the edge");
     simd_float2 shadow_offset;
-    overlay_window_proxy_mode mode;
-    overlay_window_proxy_flags flags;
     simd_float2 genie_near;
     simd_float2 genie_far;
     float genie_fade_start;
-    float grain_size;
-    float burn_directional_share;
-    float pixel_block_growth;
+    float rim_width;
+    float peek_veil PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the window that fades toward the edge");
+    float peek_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Length of the handle over the side it lies on");
+    uint32_t reserved[2];
 } overlay_window_proxy_uniforms;
 
 typedef struct overlay_window_proxy_instance {
@@ -376,49 +232,56 @@ typedef struct overlay_window_proxy_instance {
     simd_float4 corner_radii;
     float progress;
     float opacity;
-    float pixel_block_size;
     float edge_peek_extent;
-    float feather;
     float shadow_pad;
     overlay_edge_direction edge;
-    overlay_window_proxy_flags flags;
+    overlay_flags flags;
+    uint32_t reserved[2];
+    shader_order_transition order MEANING("Front that takes the window away over nothing");
+    shader_camera_transition camera MEANING("First half of a cut that takes the window out of focus");
 } overlay_window_proxy_instance;
 
-static_assert(sizeof(overlay_window_proxy_flags) == 4U, "overlay_window_proxy_flags size");
-static_assert(sizeof(overlay_window_proxy_mode) == 4U, "overlay_window_proxy_mode size");
-static_assert(sizeof(overlay_edge_direction) == 4U, "overlay_edge_direction size");
+static_assert(sizeof(overlay_window_proxy_uniforms) == 256U && alignof(overlay_window_proxy_uniforms) == 16U);
+static_assert(sizeof(overlay_window_proxy_instance) == 96U + sizeof(shader_order_transition) + sizeof(shader_camera_transition) && alignof(overlay_window_proxy_instance) == 16U);
 
-static_assert(sizeof(overlay_window_proxy_uniforms) == 128U, "overlay_window_proxy_uniforms size");
-static_assert(alignof(overlay_window_proxy_uniforms) == 16U, "overlay_window_proxy_uniforms alignment");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, viewport) == 0U, "overlay_window_proxy_uniforms.viewport offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, rim_color) == 16U, "overlay_window_proxy_uniforms.rim_color offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, shadow_color) == 32U, "overlay_window_proxy_uniforms.shadow_color offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, burn_color) == 48U, "overlay_window_proxy_uniforms.burn_color offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, shadow_feather) == 64U, "overlay_window_proxy_uniforms.shadow_feather offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, rim_width) == 68U, "overlay_window_proxy_uniforms.rim_width offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, hdr_boost) == 72U, "overlay_window_proxy_uniforms.hdr_boost offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, burn_ember_width) == 76U, "overlay_window_proxy_uniforms.burn_ember_width offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, shadow_offset) == 80U, "overlay_window_proxy_uniforms.shadow_offset offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, mode) == 88U, "overlay_window_proxy_uniforms.mode offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, flags) == 92U, "overlay_window_proxy_uniforms.flags offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, genie_near) == 96U, "overlay_window_proxy_uniforms.genie_near offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, genie_far) == 104U, "overlay_window_proxy_uniforms.genie_far offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, genie_fade_start) == 112U, "overlay_window_proxy_uniforms.genie_fade_start offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, grain_size) == 116U, "overlay_window_proxy_uniforms.grain_size offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, burn_directional_share) == 120U, "overlay_window_proxy_uniforms.burn_directional_share offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, pixel_block_growth) == 124U, "overlay_window_proxy_uniforms.pixel_block_growth offset");
+// --- [PRESETS] -------------------------------------------------------------------------
 
-static_assert(sizeof(overlay_window_proxy_instance) == 96U, "overlay_window_proxy_instance size");
-static_assert(alignof(overlay_window_proxy_instance) == 16U, "overlay_window_proxy_instance alignment");
-static_assert(__builtin_offsetof(overlay_window_proxy_instance, bounds) == 0U, "overlay_window_proxy_instance.bounds offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_instance, target_bounds) == 16U, "overlay_window_proxy_instance.target_bounds offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_instance, uv_bounds) == 32U, "overlay_window_proxy_instance.uv_bounds offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_instance, corner_radii) == 48U, "overlay_window_proxy_instance.corner_radii offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_instance, progress) == 64U, "overlay_window_proxy_instance.progress offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_instance, opacity) == 68U, "overlay_window_proxy_instance.opacity offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_instance, pixel_block_size) == 72U, "overlay_window_proxy_instance.pixel_block_size offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_instance, edge_peek_extent) == 76U, "overlay_window_proxy_instance.edge_peek_extent offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_instance, feather) == 80U, "overlay_window_proxy_instance.feather offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_instance, shadow_pad) == 84U, "overlay_window_proxy_instance.shadow_pad offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_instance, edge) == 88U, "overlay_window_proxy_instance.edge offset");
-static_assert(__builtin_offsetof(overlay_window_proxy_instance, flags) == 92U, "overlay_window_proxy_instance.flags offset");
+#define PAINTED(first, second, glow, white) {first, second, glow, white}
+#define FLAT .hold = 1.0F, .rest = 1.0F
+#define SWUNG .rise = 0.5F, .fall = 0.5F, .rest = 1.0F
+#define FIRST PAINTED(1.0F, 0.0F, 0.0F, 0.0F)
+#define SECOND PAINTED(0.0F, 1.0F, 0.0F, 0.0F)
+
+PRESET overlay_border_look overlay_border_look_solid = {.high = FIRST, FLAT};
+PRESET overlay_border_look overlay_border_look_glow = {.high = PAINTED(0.65F, 0.0F, 0.35F, 0.0F), FLAT};
+PRESET overlay_border_look overlay_border_look_rotating_gradient = {.low = FIRST, .high = SECOND, .waves = {1.0F, 0.0F, 0.0F, 0.0F}, .drift = -1.0F, .offset = 0.5F, SWUNG};
+PRESET overlay_border_look overlay_border_look_aurora = {
+    .low = PAINTED(0.45F, 0.0F, 0.0F, 0.0F), .high = PAINTED(0.45F, 0.0F, 0.0F, 0.55F), .waves = {1.0F, 0.0F, 0.0F, 0.0F}, .drift = 1.0F, .rise = 1.0F, .rest = 1.0F, .bend = 0.1F, .grain = 2.0F, .split = 1.0F / 3.0F};
+PRESET overlay_border_look overlay_border_look_sheen = {
+    .low = FIRST, .high = SECOND, .waves = {0.0F, 0.0F, 0.5F, 0.0F}, .heading = {0.70710678F, 0.70710678F}, .drift = -1.0F, .offset = 0.5F, .rise = 0.1F, .fall = 0.1F, .rest = 1.0F};
+PRESET overlay_border_look overlay_border_look_ring = {.low = SECOND, .high = FIRST, .waves = {0.0F, 0.0F, 0.0F, 1.0F}, .rise = 0.25F, .fall = 0.25F, .rest = 1.0F};
+PRESET overlay_border_look overlay_border_look_chromatic_rim = {
+    .low = FIRST, .high = SECOND, .waves = {0.0F, 0.0F, 0.0F, 0.5F}, .offset = 0.375F, .rise = 0.5F, .hold = 0.25F, .split = 0.175F, .rest = 1.0F};
+PRESET overlay_border_look overlay_border_look_dashed = {.low = FIRST, .high = FIRST, .period = 6.0F, .drift = 1.0F, .hold = 0.6F};
+PRESET overlay_border_look overlay_border_look_breathing_glow = {.low = FIRST, .high = PAINTED(0.35F, 0.0F, 0.65F, 0.0F), .drift = 1.0F, .rise = 0.5F, .fall = 0.5F, .rest = 0.55F};
+PRESET overlay_border_look overlay_border_look_corner_brackets = {.low = FIRST, .high = FIRST, .hold = 1.0F, .corner = 0.2F, .arm = 4.0F};
+PRESET overlay_border_look overlay_border_look_magnetic_snap = {
+    .low = FIRST, .high = SECOND, .drift = 1.0F, .rise = 0.5F, .fall = 0.5F, .trough = 0.65F, .corner = 0.16F, .arm = 4.0F, .rest = 0.65F};
+PRESET overlay_border_look overlay_border_look_neon_pulse = {.low = PAINTED(0.9F, 0.0F, 0.0F, 0.1F),
+    .high = PAINTED(0.0F, 0.75F, 0.0F, 0.25F),
+    .waves = {1.0F, 0.0F, 0.0F, 0.0F},
+    .drift = -1.0F,
+    .offset = 0.5F,
+    .rise = 0.17F,
+    .hold = 0.1F,
+    .fall = 0.17F,
+    .rest = 0.85F,
+    .gas = 1.0F,
+    .gain = 1.0F};
+PRESET overlay_border_look overlay_border_look_liquid_shimmer = {.low = FIRST, .high = SECOND, .waves = {3.0F, 0.0F, 0.0F, 0.0F}, .drift = 1.0F, SWUNG, .bend = 0.45F, .grain = 3.0F};
+
+#undef PAINTED
+#undef FLAT
+#undef SWUNG
+#undef FIRST
+#undef SECOND

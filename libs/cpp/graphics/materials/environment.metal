@@ -4,6 +4,11 @@
 #include "../shading/lights.h"
 #include "../shading/microfacet.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant uint map_taps = 4U;
+constexpr constant float map_reach = 2.0F;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
@@ -12,14 +17,12 @@ using namespace shading;
 
 template <typename Radiance>
 auto weighed(const uint2 texel, const float2 size, const Radiance radiance) -> float4 {
-    constexpr uint side = 8U;
-    constexpr float reach = 2.0F;
-    constexpr float inside = float(side * side) / (4.0F * reach * reach);
-    return fold(0U, side * side, 1U, float4(0.0F), [&](const uint tap, const float4 sum) {
-        const float2 offset = reach * ((float2(tap % side, tap / side) + 0.5F) * (2.0F / float(side)) - 1.0F);
-        const float2 beside = 1.0F - metal::abs(offset) / reach;
+    constexpr float inside = map_taps * map_taps / (map_reach * map_reach);
+    return fold(Steps<4U * map_taps * map_taps>(), float4(0.0F), [&](const uint tap, const float4 sum) {
+        const float2 offset = map_reach * ((float2(tap % (2U * map_taps), tap / (2U * map_taps)) + 0.5F) / float(map_taps) - 1.0F);
+        const float2 beside = 1.0F - metal::abs(offset) / map_reach;
         const float3 light = metal::max(radiance(octahedral_direction(octahedral_wrapped((sample_position(texel) + offset) / size))), 0.0F);
-        return sum + float4(float(metal::all(metal::abs(offset) < 0.5F)) * light, beside.x * beside.y * rec709_luma(light) / (reach * reach));
+        return sum + float4(float(metal::all(metal::abs(offset) < 0.5F)) * light, beside.x * beside.y * rec709_luma(light) / (map_reach * map_reach));
     }) / inside;
 }
 
@@ -31,9 +34,11 @@ auto weighed(const uint2 texel, const float2 size, const Radiance radiance) -> f
     const metal::texture2d<float, metal::access::sample> panorama [[texture(1)]],
     constant metal_studio& studio [[buffer(0)]]) {
     constexpr metal::sampler around(metal::filter::linear, metal::s_address::repeat, metal::t_address::clamp_to_edge);
+    const float tap = metal::sqrt(4.0F * M_PI_F) * map_reach / float(map_taps * map.get_width());
+    const float level = metal::max(metal::log2(tap * float(panorama.get_height()) * M_1_PI_F), 0.0F);
     const auto seen = [&, studio = studio](const float3 direction) {
         const float2 at(0.5F - metal::precise::atan2(direction.y, direction.x) / math_tau, 0.5F - metal::asin(metal::clamp(direction.z, -1.0F, 1.0F)) * M_1_PI_F);
-        return metal::is_null_texture(panorama) ? studio_radiance(studio, direction) : panorama.sample(around, at, metal::level(0.0F)).rgb;
+        return metal::is_null_texture(panorama) ? studio_radiance(studio, direction) : panorama.sample(around, at, metal::level(level)).rgb;
     };
     map.write(weighed(grid_position(), float2(texture_extent(map)), seen), grid_position());
 }
@@ -44,10 +49,10 @@ auto weighed(const uint2 texel, const float2 size, const Radiance radiance) -> f
     constexpr uint taps = 256U;
     constexpr float3 view(0.0F, 0.0F, 1.0F);
     const Environment environment{source};
-    const metal::float3x3 frame = basis(octahedral_direction(sample_position(grid_position()) / float2(texture_extent(filtered))));
+    const metal::float3x3 frame = basis(octahedral_direction(float2(grid_position()) / float2(texture_extent(filtered) - 1U)));
     const bool diffuse = level.x + 1U == level.y;
     const Microfacets facets = Microfacets::rough(float(level.x) / float(level.y - 2U));
-    const float4 sum = fold(0U, taps, 1U, float4(0.0F), [&](const uint tap, const float4 held) {
+    const float4 sum = fold(Steps<taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
         const float2 random((float(tap) + 0.5F) / float(taps), float(metal::reverse_bits(tap)) * 0x1p-32F);
         const float3 half_vector = facets.visible_normal(view, random.yx);
         const float3 local = diffuse ? cap_direction(bearing(math_tau * random.y), 1.0F - metal::sqrt(1.0F - random.x)) : metal::reflect(-view, half_vector);

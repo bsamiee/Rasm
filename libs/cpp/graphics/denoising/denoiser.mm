@@ -9,6 +9,7 @@
 #import <Metal/MTLDevice.h>
 #import <Metal/MTLHeap.h>
 #include <OpenImageDenoise/oidn.hpp>
+#include <dispatch/dispatch.h>
 #include <os/lock.h>
 #include <os/log.h>
 
@@ -25,6 +26,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -34,14 +36,21 @@
 
 namespace {
 
-using graphics::denoising::boundary;
-using graphics::denoising::contain;
-using graphics::denoising::failure;
+using graphics::denoising::answered;
+using graphics::denoising::Cause;
+using graphics::denoising::Failure;
+using graphics::denoising::Outcome;
+using graphics::scheduling::aligned;
+using graphics::scheduling::contain;
+using graphics::scheduling::each;
+using graphics::scheduling::failure;
+using graphics::scheduling::required;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array planes{&metal_denoise_request::image, &metal_denoise_request::albedo, &metal_denoise_request::normal, &metal_denoise_request::output};
 constexpr auto output_slot = planes.size() - 1U;
+constexpr auto patience = std::int64_t{60} * NSEC_PER_SEC;
 constexpr auto ldr_flags = std::uint32_t{metal_denoise_flags_ldr_srgb} | metal_denoise_flags_ldr_linear;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -138,32 +147,28 @@ struct Request {
     }
 };
 
-auto outcome(oidn::DeviceRef& device) -> std::expected<void, metal_error> {
+auto outcome(oidn::DeviceRef& device) -> Outcome<> {
     const char* message = nullptr;
-    const auto reported = [&](metal_status status) { return failure(message != nullptr ? message : "", status, "Open Image Denoise failed"); };
+    const auto reported = [&](Cause cause) { return failure(cause, message != nullptr ? message : "Open Image Denoise failed"); };
     switch (device.getError(message)) {
     case oidn::Error::None:
         return {};
     case oidn::Error::InvalidArgument:
     case oidn::Error::InvalidOperation:
-        return reported(metal_status_invalid);
+        return reported(Cause::invalid);
     case oidn::Error::UnsupportedHardware:
-        return reported(metal_status_unsupported);
+        return reported(Cause::unsupported);
     case oidn::Error::OutOfMemory:
-        return reported(metal_status_out_of_memory);
+        return reported(Cause::out_of_memory);
     case oidn::Error::Cancelled:
     case oidn::Error::Unknown:
-        return reported(metal_status_failed);
+        return reported(Cause::failed);
     }
-    return reported(metal_status_failed);
+    return reported(Cause::failed);
 }
 
-auto acquired(oidn::DeviceRef& device, const auto& resource, std::string_view message) -> std::expected<void, metal_error> {
-    return outcome(device).and_then([&] { return resource ? std::expected<void, metal_error>{} : failure(message); });
-}
-
-auto each_slot(std::ranges::input_range auto&& slots, auto step) -> std::expected<void, metal_error> {
-    return std::ranges::fold_left(slots, std::expected<void, metal_error>{}, [&](auto held, std::size_t slot) { return std::move(held).and_then([&] { return step(slot); }); });
+auto acquired(oidn::DeviceRef& device, const auto& resource, std::string_view message) -> Outcome<> {
+    return outcome(device).and_then([&] { return resource ? Outcome<>{} : failure(Cause::failed, std::string{message}); });
 }
 
 struct Filter {
@@ -172,7 +177,7 @@ struct Filter {
     float default_scale{};
     int default_budget{};
 
-    auto update(oidn::DeviceRef& device, const Request& request, auto import_buffer) -> std::expected<void, metal_error> {
+    auto update(oidn::DeviceRef& device, const Request& request, auto import_buffer) -> Outcome<> {
         const auto initialize = [&] {
             handle = device.newFilter(request.layout->filter);
             return acquired(device, handle, "Open Image Denoise could not create filter").and_then([&] {
@@ -185,7 +190,7 @@ struct Filter {
             return committed ? committed->images[slot] != request.images[slot] || (request.images[slot] && committed->extent != request.extent) : request.images[slot].has_value();
         };
         const std::array names{request.layout->input, "albedo", "normal", "output"};
-        const auto bind = [&](std::size_t slot) -> std::expected<void, metal_error> {
+        const auto bind = [&](std::size_t slot) -> Outcome<> {
             const auto* const name = names[slot];
             const auto& image = request.images[slot];
             const auto remove = [&] {
@@ -202,7 +207,7 @@ struct Filter {
             handle.commit();
             return outcome(device);
         };
-        return (handle ? std::expected<void, metal_error>{} : initialize()).and_then([&] { return each_slot(std::views::indices(planes.size()) | std::views::filter(changed), bind); }).and_then([&] {
+        return (handle ? Outcome<>{} : initialize()).and_then([&] { return each(std::views::indices(planes.size()) | std::views::filter(changed), bind); }).and_then([&] {
             const auto settings = committed && committed->settings == request.settings ? std::nullopt : std::optional<const Settings&>{request.settings};
             const auto scale = request.scale == committed.and_then(&Request::scale) ? std::nullopt : std::optional{request.scale.value_or(default_scale)};
             std::ranges::for_each(settings, [&](const Settings& next) {
@@ -216,35 +221,30 @@ struct Filter {
     }
 };
 
-auto blit_failure(NSError* _Nullable error) -> std::unexpected<metal_error> {
-    const auto status = [error.domain isEqualToString:MTLCommandBufferErrorDomain] && error.code == MTLCommandBufferErrorOutOfMemory ? metal_status_out_of_memory : metal_status_failed;
-    const auto* const text = error.localizedDescription.UTF8String;
-    return failure(text != nullptr ? text : "", status, "Metal denoising snapshot failed");
-}
-
-auto snapshot(const Plane& source, Extent extent, id<MTLBuffer> _Nullable storage, id<MTLBlitCommandEncoder> encoder) -> std::expected<Plane, metal_error> {
+auto snapshot(const Plane& source, Extent extent, id<MTLBuffer> _Nullable storage, id<MTLBlitCommandEncoder> encoder) -> Outcome<Plane> {
     constexpr auto alignment = 4UZ;
     const auto leading = source.offset % alignment;
-    const auto size = (leading + source.length(extent) + alignment - 1U) / alignment * alignment;
+    const auto size = aligned(leading + source.length(extent), alignment);
     const id<MTLBuffer> buffer = storage.length >= size ? storage : [encoder.device newBufferWithLength:size options:MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeTracked];
-    const auto allocated = buffer != nil ? std::expected<id<MTLBuffer>, metal_error>{buffer} : failure("Metal could not allocate a denoising snapshot", metal_status_out_of_memory);
-    return allocated.transform([&](id<MTLBuffer> staged) {
+    return required(buffer, nil, "Metal could not allocate a denoising snapshot", Cause::out_of_memory).transform([&](id<MTLBuffer> staged) {
         [encoder copyFromBuffer:source.buffer sourceOffset:source.offset - leading toBuffer:staged destinationOffset:0U size:size];
         return Plane{.buffer = staged, .offset = leading, .row_bytes = source.row_bytes, .format = source.format};
     });
 }
 
-enum class Submission : std::uint8_t { idle, pending, invalidated };
+enum class Submission : std::uint8_t { idle, pending, invalidated, endless };
 
 }
 
 struct metal_denoiser {
     oidn::DeviceRef device;
     id<MTLCommandQueue> _Nonnull queue;
+    id<MTLBuffer> _Nullable landing{[queue.device newBufferWithLength:sizeof(std::uint32_t) options:MTLResourceStorageModePrivate]};
+    dispatch_group_t _Nonnull flying{dispatch_group_create()};
     std::array<id<MTLBuffer>, output_slot> snapshots{};
     std::deque<id<MTLCommandBuffer>> copies{};
     std::unordered_map<void*, oidn::BufferRef> imports{};
-    std::optional<metal_error> completion_error{};
+    std::optional<Failure> completion_error{};
     std::array<Filter, layouts.size()> filters{};
     std::optional<NSError* _Nullable> copy_error{};
     os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
@@ -263,53 +263,72 @@ struct metal_denoiser {
         return std::invoke(Operation, *this, std::forward<Args>(arguments)...);
     }
 
-    auto complete() -> std::expected<void, metal_error> {
-        const auto wait = [this] -> std::expected<void, metal_error> {
-            const auto prior = std::exchange(submission, Submission::invalidated);
+    auto commit(id<MTLCommandBuffer> commands) -> void {
+        const dispatch_group_t group = flying;
+        dispatch_group_enter(group);
+        [commands addCompletedHandler:^(id<MTLCommandBuffer>) {
+          dispatch_group_leave(group);
+        }];
+        [commands commit];
+    }
+
+    auto follow(id<MTLBuffer> output) -> Outcome<> {
+        const id<MTLCommandBuffer> commands = [queue commandBuffer];
+        const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
+        return required(encoder, nil, "Metal could not follow the denoiser").transform([&](id<MTLBlitCommandEncoder> blit) {
+            [blit copyFromBuffer:output sourceOffset:0U toBuffer:landing destinationOffset:0U size:landing.length];
+            [blit endEncoding];
+            commit(commands);
+        });
+    }
+
+    auto complete() -> Outcome<> {
+        const auto settle = [this](Submission prior) -> Outcome<> {
             device.sync();
-            const auto in_flight = [](id<MTLCommandBuffer> commands) static -> std::optional<id<MTLCommandBuffer>> {
-                const auto status = commands.status;
-                return status >= MTLCommandBufferStatusCommitted && status < MTLCommandBufferStatusCompleted ? std::optional{commands} : std::nullopt;
-            };
-            std::ranges::for_each(copies | std::views::transform(in_flight) | std::views::join, [](id<MTLCommandBuffer> commands) static { [commands waitUntilCompleted]; });
             reap_copies(copies.end());
             const auto failed = std::exchange(copy_error, std::nullopt);
             submission = Submission::idle;
-            auto result = contain([&] -> std::expected<void, metal_error> {
+            auto result = contain([&] -> Outcome<> {
                 auto denoised = outcome(device);
-                return failed ? blit_failure(*failed) : std::move(denoised);
+                return failed ? failure(*failed, "Metal denoising snapshot failed") : std::move(denoised);
             });
-            prior == Submission::invalidated || !result ? discard() : retire();
+            prior == Submission::pending && result ? retire() : discard();
             return result;
         };
-        return submission == Submission::idle ? std::expected<void, metal_error>{} : contain(wait);
+        const auto wait = [&] -> Outcome<> {
+            const auto prior = std::exchange(submission, Submission::endless);
+            const bool landed = dispatch_group_wait(flying, dispatch_time(DISPATCH_TIME_NOW, prior == Submission::endless ? 0 : patience)) == 0;
+            return landed ? settle(prior) : failure(Cause::endless, "the GPU has not finished denoising. Another program may hold it");
+        };
+        return submission == Submission::idle ? Outcome<>{} : contain(wait);
     }
 
-    auto execute(Request&& request) -> std::expected<void, metal_error> {
+    auto execute(Request&& request) -> Outcome<> {
         auto& filter = filters[static_cast<std::size_t>(request.layout - layouts.data())];
         const auto dispatch = [&](const std::optional<id<MTLCommandBuffer>>& copy) {
             return filter.update(device, request, std::bind_front<&metal_denoiser::import_buffer>(this)).and_then([&] {
                 std::ranges::for_each(copy, [&](id<MTLCommandBuffer> commands) {
                     copies.push_back(commands);
-                    [commands commit];
+                    commit(commands);
                 });
                 filter.committed.emplace(std::move(request));
                 submission = Submission::pending;
                 filter.handle.executeAsync();
-                return outcome(device);
+                const auto followed = follow(filter.committed->images[output_slot]->buffer);
+                return outcome(device).and_then([&] { return followed; });
             });
         };
         const auto ready = [&] {
-            return complete().transform_error([&](metal_error cause) -> metal_error { return completion_error ? std::move(cause) : completion_error.emplace(std::move(cause)); });
+            return complete().transform_error([&](Failure cause) -> Failure { return completion_error ? std::move(cause) : completion_error.emplace(std::move(cause)); });
         };
-        const auto recover = [&](metal_error cause) {
+        const auto recover = [&](Failure cause) {
             submission = Submission::invalidated;
             auto completion = complete();
-            completion_error = std::move(completion_error).or_else([&] -> std::optional<metal_error> { return completion ? std::nullopt : std::optional{std::move(completion).error()}; });
+            completion_error = std::move(completion_error).or_else([&] -> std::optional<Failure> { return completion ? std::nullopt : std::optional{std::move(completion).error()}; });
             return cause;
         };
-        const bool wait = submission == Submission::invalidated || (submission == Submission::pending && (!filter.committed || !request.same_model(*filter.committed)));
-        return (wait ? ready() : std::expected<void, metal_error>{}).and_then([&] {
+        const bool wait = submission == Submission::pending ? !filter.committed || !request.same_model(*filter.committed) : submission != Submission::idle;
+        return (wait ? ready() : Outcome<>{}).and_then([&] {
             return contain([&] {
                 reap_copies(std::ranges::find_if(copies, [](id<MTLCommandBuffer> commands) static { return commands.status < MTLCommandBufferStatusCompleted; }));
                 return record_snapshot(request).and_then(dispatch);
@@ -317,7 +336,7 @@ struct metal_denoiser {
         });
     }
 
-    auto sync() -> std::expected<void, metal_error> {
+    auto sync() -> Outcome<> {
         auto completion = complete();
         auto earlier = std::exchange(completion_error, std::nullopt);
         return earlier ? std::unexpected{std::move(*earlier)} : std::move(completion);
@@ -349,26 +368,25 @@ struct metal_denoiser {
         copies.erase(copies.begin(), first_pending);
     }
 
-    auto import_buffer(id<MTLBuffer> buffer) -> std::expected<std::reference_wrapper<const oidn::BufferRef>, metal_error> {
+    auto import_buffer(id<MTLBuffer> buffer) -> Outcome<std::reference_wrapper<const oidn::BufferRef>> {
         const auto [entry, inserted] = imports.try_emplace((__bridge void*)buffer);
         const auto acquire = [&] {
             entry->second = device.newBuffer(buffer);
             return acquired(device, entry->second, "Open Image Denoise could not import Metal buffer");
         };
-        return (inserted ? acquire() : std::expected<void, metal_error>{}).transform([&] { return std::cref(entry->second); });
+        return (inserted ? acquire() : Outcome<>{}).transform([&] { return std::cref(entry->second); });
     }
 
-    auto record_snapshot(Request& request) -> std::expected<std::optional<id<MTLCommandBuffer>>, metal_error> {
+    auto record_snapshot(Request& request) -> Outcome<std::optional<id<MTLCommandBuffer>>> {
         const auto& target = *request.images[output_slot];
         std::ranges::transform(
             std::span{request.images}.first<output_slot>(), request.snapshots.begin(), [&](const auto& source) { return source && source->shares_storage(target, request.extent); });
         const auto record = [&] {
             const auto commands = [queue commandBuffer];
             const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
-            const auto created = encoder != nil ? std::expected<id<MTLBlitCommandEncoder>, metal_error>{encoder} : failure("Metal could not encode a denoising snapshot");
-            return created.and_then([&](id<MTLBlitCommandEncoder> blit) {
+            return required(encoder, nil, "Metal could not encode a denoising snapshot").and_then([&](id<MTLBlitCommandEncoder> blit) {
                 auto saved = contain([&] {
-                    return each_slot(std::views::indices(output_slot) | std::views::filter([&](std::size_t slot) { return request.snapshots[slot]; }), [&](std::size_t slot) {
+                    return each(std::views::indices(output_slot) | std::views::filter([&](std::size_t slot) { return request.snapshots[slot]; }), [&](std::size_t slot) {
                         auto& plane = *request.images[slot];
                         return import_buffer(plane.buffer).and_then([&](const oidn::BufferRef&) { return snapshot(plane, request.extent, snapshots[slot], blit); }).transform([&](Plane staged) {
                             snapshots[slot] = staged.buffer;
@@ -380,7 +398,7 @@ struct metal_denoiser {
                 return std::move(saved).transform([&] { return std::optional<id<MTLCommandBuffer>>{commands}; });
             });
         };
-        return std::ranges::contains(request.snapshots, true) ? record() : std::expected<std::optional<id<MTLCommandBuffer>>, metal_error>{};
+        return std::ranges::contains(request.snapshots, true) ? record() : Outcome<std::optional<id<MTLCommandBuffer>>>{};
     }
 };
 
@@ -388,7 +406,7 @@ struct metal_denoiser {
 
 namespace {
 
-constexpr auto invalid = [](std::string_view message) static { return failure(message, metal_status_invalid); };
+constexpr auto invalid = [](std::string_view message) static { return failure(Cause::invalid, std::string{message}); };
 
 constexpr std::array formats{Pixel_format{.rgb = oidn::Format::Float3, .scalar_bytes = sizeof(float)}, Pixel_format{.rgb = oidn::Format::Half3, .scalar_bytes = sizeof(_Float16)}};
 constexpr std::array qualities{oidn::Quality::Fast, oidn::Quality::Balanced, oidn::Quality::High};
@@ -400,10 +418,10 @@ constexpr auto coded(const auto& values, auto code) noexcept -> std::optional<st
     return index < values.size() ? std::optional{values[index]} : std::nullopt;
 }
 
-auto plane_of(const metal_denoise_plane& plane, Extent extent) -> std::expected<std::optional<Plane>, metal_error> {
+auto plane_of(const metal_denoise_plane& plane, Extent extent) -> Outcome<std::optional<Plane>> {
     const bool present = plane.buffer != nullptr;
     const auto format = present ? coded(formats, plane.format) : std::nullopt;
-    const auto read = [&](Pixel_format pixel) -> std::expected<std::optional<Plane>, metal_error> {
+    const auto read = [&](Pixel_format pixel) -> Outcome<std::optional<Plane>> {
         const auto buffer = (__bridge id<MTLBuffer>)plane.buffer;
         const auto row = extent.width * pixel.pixel_bytes();
         const auto stride = plane.row_bytes == 0U ? row : plane.row_bytes;
@@ -412,15 +430,15 @@ auto plane_of(const metal_denoise_plane& plane, Extent extent) -> std::expected<
         return plane.byte_offset % pixel.scalar_bytes != 0U || stride % pixel.scalar_bytes != 0U ? invalid("image offset and row stride must align to the scalar component")
                : stride < row                                                                    ? invalid("image row stride is smaller than its four-channel width")
                : !fits ? invalid("Metal buffer is smaller than the requested four-channel image")
-                       : std::expected<std::optional<Plane>, metal_error>{std::in_place, std::in_place, buffer, plane.byte_offset, extent.height == 1U ? row : stride, pixel};
+                       : Outcome<std::optional<Plane>>{std::in_place, std::in_place, buffer, plane.byte_offset, extent.height == 1U ? row : stride, pixel};
     };
     return format                                             ? read(*format)
            : present                                          ? invalid("unknown image format")
            : plane.byte_offset != 0U || plane.row_bytes != 0U ? invalid("image layout supplied without a Metal buffer")
-                                                              : std::expected<std::optional<Plane>, metal_error>{};
+                                                              : Outcome<std::optional<Plane>>{};
 }
 
-auto request_of(const metal_denoise_request& raw) -> std::expected<Request, metal_error> {
+auto request_of(const metal_denoise_request& raw) -> Outcome<Request> {
     const auto layout = std::ranges::find(layouts, raw.kind, &Filter_layout::kind);
     const auto quality = coded(qualities, raw.quality);
     const auto flags = std::to_underlying(raw.flags);
@@ -439,7 +457,7 @@ auto request_of(const metal_denoise_request& raw) -> std::expected<Request, meta
                     .flags = normal ? flags : flags & ~std::uint32_t{metal_denoise_flags_clean_aux}},
             .scale = scale
         };
-        return each_slot(std::views::indices(planes.size()), [&](std::size_t slot) {
+        return each(std::views::indices(planes.size()), [&](std::size_t slot) {
             return plane_of(raw.*planes[slot], request.extent).transform([&](std::optional<Plane> image) { request.images[slot] = std::move(image); });
         }).transform([&] {
             request.images[output_slot] = request.images[output_slot].or_else([&] { return request.images.front(); });
@@ -462,7 +480,7 @@ auto request_of(const metal_denoise_request& raw) -> std::expected<Request, meta
                                                                                           : read();
 }
 
-auto open_device(id<MTLCommandQueue> queue) -> std::expected<std::unique_ptr<metal_denoiser>, metal_error> {
+auto open_device(id<MTLCommandQueue> queue) -> Outcome<std::unique_ptr<metal_denoiser>> {
     oidn::getError();
     auto device = oidn::newMetalDevice(queue);
     return acquired(device, device, "Open Image Denoise could not create Metal device")
@@ -479,40 +497,37 @@ extern "C" uint64_t metal_denoiser_interface_digest() noexcept { return denoisin
 
 extern "C" const char* metal_error_message_read(const metal_error* _Nullable error) noexcept { return error != nullptr ? error->message.c_str() : ""; }
 
-extern "C" void metal_error_destroy(const metal_error* _Nullable error) noexcept {
-    const std::unique_ptr<const metal_error> owned{error != &graphics::denoising::out_of_memory_error ? error : nullptr};
-}
+extern "C" void metal_error_destroy(const metal_error* _Nullable error) noexcept { const std::unique_ptr<const metal_error> owned{error}; }
 
 extern "C" metal_status metal_denoiser_create(
     uint64_t interface_digest, void* _Nullable command_queue, metal_denoiser* _Nullable* _Nullable denoiser, const metal_error* _Nullable* _Nullable error) noexcept {
-    return boundary(error, [&] -> std::expected<void, metal_error> {
-        std::ranges::fill(graphics::denoising::borrowed(denoiser), nullptr);
+    return answered(error, [&] -> Outcome<> {
+        denoiser != nullptr ? void(*denoiser = nullptr) : void();
         return denoiser == nullptr                              ? invalid("missing denoiser output")
                : command_queue == nullptr                       ? invalid("missing Metal command queue")
                : interface_digest != denoising_interface_digest ? invalid("denoiser interface mismatch")
                                                                 : open_device((__bridge id<MTLCommandQueue>)command_queue).transform([&](auto owner) { *denoiser = owner.release(); });
-    }).error_or(metal_status_done);
+    });
 }
 
 extern "C" void metal_denoiser_destroy(metal_denoiser* _Nullable denoiser) noexcept {
     const auto drained = contain([denoiser] {
-        const std::unique_ptr<metal_denoiser> owned{denoiser};
-        return owned ? owned->serialized<&metal_denoiser::sync>() : std::expected<void, metal_error>{};
+        std::unique_ptr<metal_denoiser> owned{denoiser};
+        auto settled = owned ? owned->serialized<&metal_denoiser::sync>() : Outcome<>{};
+        owned && owned->submission == Submission::endless ? void(owned.release()) : void();
+        return settled;
     });
-    const auto refusal = drained ? std::nullopt : std::optional<const metal_error&>{drained.error()};
-    std::ranges::for_each(refusal, [](const metal_error& cause) static noexcept {
-        os_log_error(OS_LOG_DEFAULT, "Unable to synchronize the native denoiser (%u): %{public}s", std::to_underlying(cause.status), cause.message.c_str());
-    });
+    drained ? void() : os_log_error(OS_LOG_DEFAULT, "Unable to synchronize the native denoiser: %{public}s", drained.error().message.c_str());
 }
 
 extern "C" metal_status metal_denoiser_execute(metal_denoiser* _Nullable denoiser, const metal_denoise_request* _Nullable request, const metal_error* _Nullable* _Nullable error) noexcept {
-    return boundary(error, [&] -> std::expected<void, metal_error> {
+    return answered(error, [&] -> Outcome<> {
         return denoiser == nullptr  ? invalid("missing denoiser")
                : request == nullptr ? invalid("missing denoise request")
                                     : request_of(*request).and_then([denoiser](Request&& job) { return denoiser->serialized<&metal_denoiser::execute>(std::move(job)); });
-    }).error_or(metal_status_done);
+    });
 }
 
 extern "C" metal_status metal_denoiser_sync(metal_denoiser* _Nullable denoiser, const metal_error* _Nullable* _Nullable error) noexcept {
-    return boundary(error, [denoiser] { return denoiser != nullptr ? denoiser->serialized<&metal_denoiser::sync>() : invalid("missing denoiser"); }).error_or(metal_status_done);
+    return answered(error, [denoiser] { return denoiser != nullptr ? denoiser->serialized<&metal_denoiser::sync>() : invalid("missing denoiser"); });
 }

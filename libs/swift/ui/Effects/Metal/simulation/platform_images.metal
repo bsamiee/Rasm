@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/shading/accumulation.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"
@@ -18,13 +17,6 @@ static inline auto previous_world(const float4 current, const uint id, const dev
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-INSTANTIATE_KERNEL("pyramid_mean", image_levels, pyramids::Mean);
-INSTANTIATE_KERNEL("pyramid_minimum", image_levels, pyramids::Minimum);
-INSTANTIATE_KERNEL("pyramid_maximum", image_levels, pyramids::Maximum);
-INSTANTIATE_KERNEL("native_pyramid_mean", image_levels, pyramids::Mean, metal::depth2d<float, metal::access::read>);
-INSTANTIATE_KERNEL("native_pyramid_minimum", image_levels, pyramids::Minimum, metal::depth2d<float, metal::access::read>);
-INSTANTIATE_KERNEL("native_pyramid_maximum", image_levels, pyramids::Maximum, metal::depth2d<float, metal::access::read>);
 
 template <typename Depth>
 [[kernel]] void frame_reprojection(metal::texture2d<float, metal::access::write> motion [[texture(0)]],
@@ -108,9 +100,8 @@ INSTANTIATE_KERNEL("frame_inputs_depth", frame_reprojection, metal::depth2d<floa
     const uint2 gid [[thread_position_in_grid]]) {
     const float4 world = position.read(gid);
     const float4 expected = previous_world(float4(world.xyz, 1.0F), objects > 0U ? object_ids.read(gid).r : objects, previous_from_current, objects);
-    constexpr metal::sampler border(metal::coord::pixel, metal::address::clamp_to_zero);
-    const auto agreement = [&](const int2 at) {
-        const float4 stored = previous_position.read(border, at);
+    const auto agreement = [&](const uint2 at) {
+        const float4 stored = previous_position.read(at);
         const float away = metal::fast::distance(expected.xyz / expected.w, stored.xyz);
         return world.w > 0.0F && stored.w > 0.0F && metal::isfinite(away) ? 1.0F - metal::smoothstep(0.5F * tolerance, tolerance, away) : 0.0F;
     };

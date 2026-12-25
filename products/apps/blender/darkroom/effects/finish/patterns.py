@@ -19,12 +19,11 @@ from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
 from rasm.compositing.operations.coordinates import dimensions, PixelGrid, shorter, uv_mapped
 from rasm.compositing.operations.filters import block_mean, blurred
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin, SEED
-from rasm.compositing.operations.shapes import rotated
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.controls.ramps import Ramp
 from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, Scalar, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, rotated, Scalar, vector, xyz
 from rasm.nodes.expressions.textures import MapRange, Noise, Voronoi, WhiteNoise
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
@@ -122,12 +121,8 @@ class Pixelation(CompositorRecord, frozen=True, kw_only=True):
         """Builds mosaic block means and Voronoi cells filled at their sites, each replacing the whole frame."""
         frame = shell.space
         offset, middle, side = vector("FLOOR", drawn(type(self), shell, CELLS)), vector("SCALE", frame.extent, 0.5), shell.input(CELLS, SPACING)
-        site = Voronoi(voronoi_dimensions="2D", distance=self.distance, scale=1.0).node(
-            (frame.point - middle) / side + offset,
-            socket="Position",
-            socket_type=bpy.types.NodeSocketVector,
-            linked={Voronoi.randomness: shell.input(CELLS, SITE_JITTER), Voronoi.exponent: shell.input(CELLS, EXPONENT)}.get,
-        )
+        cell = Voronoi(voronoi_dimensions="2D", distance=self.distance, scale=1.0, randomness=shell.input(CELLS, SITE_JITTER), exponent=shell.input(CELLS, EXPONENT))
+        site = cell.node((frame.point - middle) / side + offset, socket="Position")
         cells = uv_mapped(shell.color, frame.sampled(vector("MULTIPLY_ADD", site - offset, side, middle) / frame.extent), extension=("Extend", "Extend"))
         return Ok(shell.menu(SAMPLING, cases={MOSAIC.item: block_mean(frame, shell.color, shell.input(MOSAIC, BLOCK)), CELLS.item: cells}))
 
@@ -256,13 +251,12 @@ class Pattern(CompositorRecord, frozen=True, kw_only=True):
             above, below = 1.0 - (soft < low), 1.0 - (soft > high)
             band = mixed(low > high, above * below, math("MAXIMUM", above, below))
             grain = WhiteNoise(noise_dimensions="2D").node(frame.point + drawn(type(self), shell, PIXEL_SORT, 0))
-            streak = Noise(noise_dimensions="1D").node(
+            streak = Noise(noise_dimensions="1D", roughness=shell.input(PIXEL_SORT, CLUMP)).node(
                 (0.0, 0.0, 0.0),
                 vector("DOT_PRODUCT", frame.fraction, (1.0, 1.0, 0.0) - axis) + math("MULTIPLY_ADD", toned(source), 2.0, -1.0) + drawn(type(self), shell, PIXEL_SORT, 1)["X"],
-                linked={Noise.roughness: shell.input(PIXEL_SORT, CLUMP)}.get,
             )
             position = vector("DOT_PRODUCT", frame.fraction, axis)
-            fade = MapRange(from_max=0.0, to_min=1.0, to_max=0.0).node(math("MINIMUM", position, 1.0 - position), linked={MapRange.from_min: shell.input(PIXEL_SORT, EDGE_FADE)}.get)
+            fade = MapRange(from_min=shell.input(PIXEL_SORT, EDGE_FADE), from_max=0.0, to_min=1.0, to_max=0.0).node(math("MINIMUM", position, 1.0 - position))
             weight = math("MULTIPLY", block_mean(frame, math("MULTIPLY", along(band, FALLOFF), 1.0 - grain * shell.input(PIXEL_SORT, SCATTER)) * streak, shell.input(PIXEL_SORT, CHUNK)), fade)
             displaced = Expr(
                 kind=bpy.types.CompositorNodeDisplace,
@@ -316,7 +310,7 @@ def halftone_screen(
         Coverage output.
     """
     lattice = rotated(coordinate, angle, inverted=True) / pitch + offset
-    sites = Voronoi(voronoi_dimensions="2D", scale=1.0).node(lattice, socket="Distance", linked={Voronoi.randomness: jitter}.get)
+    sites = Voronoi(voronoi_dimensions="2D", scale=1.0, randomness=jitter).node(lattice, socket="Distance")
     disc = sites * sites * numpy.pi
     radius = math("MAXIMUM", sites, 0.5)
     segment = math("MULTIPLY_ADD", radius * radius, math("ARCCOSINE", 0.5 / radius), math("SQRT", radius * radius - 0.25) * -0.5)

@@ -38,14 +38,13 @@ from rasm.compositing.operations.shapes import (
     profiled,
     radial,
     rectangular,
-    rotated,
     stroke,
     triangle,
     turned,
 )
 from rasm.nodes.controls.ramps import Ramp
 from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import MapRange, Noise
 from rasm.nodes.graphs.groups import Group, grouped
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel

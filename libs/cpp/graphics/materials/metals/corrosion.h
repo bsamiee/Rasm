@@ -73,7 +73,7 @@ typedef struct material_corrosion_system {
     uint32_t reserved[2];
 } material_corrosion_system;
 
-typedef struct material_corrosion {
+typedef struct ROLE(wear, 0.3F) material_corrosion {
     material_corrosion_system system MEANING("Metal, its products and the forms its corrosion takes");
     material_climate climate MEANING("Air the metal stands in");
     float age PARAMETER(parameter_unit_year, 0.0F, 500.0F, "Time in the open, 0 for bright metal");

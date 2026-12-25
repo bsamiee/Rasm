@@ -76,8 +76,9 @@ internal sealed class CommandScope {
     internal IO<MPSTemporaryImage> Scratch(PixelExtent extent, int channels = 4, MPSImageFeatureChannelFormat format = MPSImageFeatureChannelFormat.Float32)
         => Temporary(extent, int.MaxValue, channels, format: format).Bind(static image => use(() => image, static held => IO.lift(held.Free)));
 
-    internal IO<MPSTemporaryImage> Chain(PixelExtent extent, MPSTemporaryImage prior, Func<MPSTemporaryImage, MPSTemporaryImage, IO<Unit>> step)
-        => from next in Scratch(extent, format: prior.FeatureChannelFormat)
+    internal IO<MPSTemporaryImage> Chain(PixelExtent extent, MPSTemporaryImage prior, Func<MPSTemporaryImage, MPSTemporaryImage, IO<Unit>> step,
+        MPSImageFeatureChannelFormat format = MPSImageFeatureChannelFormat.Float32)
+        => from next in Scratch(extent, format: format)
            from encoded in step(prior, next)
            from freed in IO.lift(prior.Free)
            select next;

@@ -208,7 +208,7 @@ extension MaterialLighting {
             let value = context.resolveLinearSRGB(color) * max(environment, 0)
             return PackedFloat3(x: value.x * value.w, y: value.y * value.w, z: value.z * value.w)
         }
-        let studio = StudioRecord(
+        let studio = StudioLight(
             sky: radiance(sky), ground: 0.25, horizon: radiance(horizon), horizonHeight: -0.18, softbox: radiance(strip), softboxSide: -0.37, horizonWidth: 0.12, softboxWidth: 0.11)
         let record = IlluminationRecord(
             studio: studio, roughness: min(max(0.05, roughness), 1), lamps: UInt32(min(lamps.count, Int(shader_most_lamps))), reflectance: pointwiseMax(reflectance, .zero),

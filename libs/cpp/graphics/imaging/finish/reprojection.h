@@ -102,7 +102,7 @@ struct Relight_frame {
         const float3 travel = trail * safe_normalize(offset);
         const float clearance = depth.metric() ? 1.5F : 1.0F;
         const auto project = [&](const float fraction) {
-            const Projected ahead = camera.project(size, point + travel * (fraction * fraction));
+            const Projected ahead = camera.project(size, point + travel * fraction);
             const bool clear = camera.covers(ahead.depth) && metal::length_squared(ahead.point - pixel) > clearance;
             return Projected{present(ahead.point, clear), ahead.depth * depth.range.direction};
         };
@@ -110,7 +110,7 @@ struct Relight_frame {
             const float distance = depth(shading::sample_position(at));
             return shading::Blocker{distance * depth.range.direction, float(depth.covers(distance))};
         };
-        const metal_contact_parameters contact{.bias = shadow_bias, .thickness = limit, .steps = shadow_steps};
+        const metal_contact_parameters contact{.bias = shadow_bias, .thickness = limit, .growth = 2.0F, .steps = shadow_steps};
         return trail > 0.0F && shading::contact_occlusion(size, uint2(pixel), contact, 1.0F, project, blocker) > 0.0F;
     }
 
@@ -184,7 +184,7 @@ static inline auto relight(const float4 original,
             constexpr float measured_smoothness = 0.14F;
             constexpr float drawn_smoothness = 0.05F;
             const float roughness = metal::max(record.roughness, depth.metric() ? measured_smoothness : drawn_smoothness);
-            const auto reflectance = shading::viewed(shading::Base{dielectric_surface(base, roughness), shading::basis(normal)}, facing_view);
+            const auto reflectance = shading::viewed(shading::Base{dielectric_surface(base, roughness), shading::basis(normal)}, {facing_view});
             const float3 illumination = fold(Steps<relight_most_lights>(record.lights), float3(0.0F), [&](const uint index, const float3 sum) { return sum + frame.lit(reflectance, light_at(index)); });
             const float discontinuity = depth.metric() ? nearest : metal::max(metal::max(west.z, east.z), metal::max(north.z, south.z));
             const float edge = 1.0F - metal::smoothstep((depth.metric() ? 0.65F : 0.5F) * limit, limit, discontinuity);

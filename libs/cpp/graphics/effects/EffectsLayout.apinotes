@@ -261,7 +261,10 @@ Tags:
     - { Name: shader_color_field, SwiftName: ColorFieldRecord }
     - { Name: shader_girih, SwiftName: GirihRecord }
     - { Name: shader_studio, SwiftName: StudioRecord }
-    - { Name: shader_aurora, SwiftName: AuroraRecord }
+    - Name: shader_aurora
+      SwiftName: AuroraRecord
+      Fields:
+          - { Name: ripple_rate, SwiftName: rippleRate }
     - { Name: shader_silk, SwiftName: SilkRecord }
     - Name: shader_threads
       SwiftName: ThreadsRecord
@@ -367,7 +370,6 @@ Tags:
           - { Name: angular_radius, SwiftName: angularRadius }
           - { Name: shadow_distance, SwiftName: shadowDistance }
     - { Name: shader_camera_blur, SwiftName: CameraBlurRecord }
-    - { Name: shader_ink_contours, SwiftName: InkContoursRecord }
     - Name: shader_image_hatch
       SwiftName: ImageHatchRecord
       Fields:
@@ -645,6 +647,12 @@ Tags:
     - { Name: fire_line, SwiftName: FireLine }
     - { Name: fire_medium, SwiftName: FireMedium }
     - { Name: fire_layer, SwiftName: FireLayer }
+    - { Name: Volume_density, SwiftName: VolumeDensity }
+    - Name: Volume_layer
+      SwiftName: VolumeLayer
+      Fields:
+          - { Name: shadow_samples, SwiftName: shadowSamples }
+          - { Name: shadow_growth, SwiftName: shadowGrowth }
 
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 

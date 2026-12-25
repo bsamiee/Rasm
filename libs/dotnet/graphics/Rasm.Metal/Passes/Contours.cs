@@ -11,6 +11,8 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Contours {
+    private const MPSImageFeatureChannelFormat Labels = MPSImageFeatureChannelFormat.Unorm16;
+
     internal static IO<Unit> Line(Target target, ImageFilter.Lines lines)
         => (from valid in IO.lift(Fault.Unless(
                 lines.Width.Value is >= 0f and < float.PositiveInfinity && float.IsFinite(lines.Width.Least) && float.IsFinite(lines.Threshold)
@@ -18,7 +20,7 @@ internal static class Contours {
                 ImagingReason.Range, (lines.Width, lines.Threshold, lines.Floor, lines.WidthByStrength)))
             from line in target.Scope.Image(ColorKernels.Lit(lines.Line))
             from under in lines.Underlay.Match(Some: target.Read, None: () => target.Scope.Image(ColorKernels.Lit(lines.Under)))
-            from seeds in target.Scope.Scratch(target.Extent, format: MPSImageFeatureChannelFormat.Unorm16)
+            from seeds in target.Scope.Scratch(target.Extent, format: Labels)
             from marked in target.Scope.Dispatch(new Flood_seeds { threshold = lines.Threshold, first = 0b0111 }, seeds, [target.Source])
             from labels in Flood(target, seeds, 0.5f * lines.Width.Magnitude + 0.5f)
             from strength in lines.Strength.Traverse(target.Scope.Image).As()
@@ -57,7 +59,7 @@ internal static class Contours {
            from claims in target.Scratch
            from claimed in target.Scope.Dispatch(new Outline_claim { first = state.IsNone.Flag }, claims, [marks, state.Map(static previous => previous.Claims).IfNone(marks)])
            from freed in IO.lift(marks.Free)
-           from seeds in target.Scope.Scratch(target.Extent, format: MPSImageFeatureChannelFormat.Unorm16)
+           from seeds in target.Scope.Scratch(target.Extent, format: Labels)
            from seeded in target.Scope.Dispatch(new Flood_seeds { first = 0b0001, second = 0b0010 }, seeds, [claims])
            let reach = stroke.Width.Taper.IsSome
                ? float.PositiveInfinity
@@ -101,6 +103,6 @@ internal static class Contours {
         int levels = 32 - int.LeadingZeroCount(int.Max(0, limit - 1));
         Seq<int> steps = levels is 0 ? [] : toSeq(Range(0, levels)).Rev().Map(static power => 1 << power).Add(1);
         return steps.FoldM(seeds, (prior, step) =>
-            target.Scope.Chain(target.Extent, prior, (read, write) => target.Scope.Dispatch(new Jump_flood { step = step }, write, [read])));
+            target.Scope.Chain(target.Extent, prior, (read, write) => target.Scope.Dispatch(new Jump_flood { step = step }, write, [read]), Labels));
     }
 }

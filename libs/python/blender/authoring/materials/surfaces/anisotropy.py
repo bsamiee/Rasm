@@ -10,7 +10,7 @@ import msgspec
 from rasm.materials.surfaces.closures import Bsdf, bsdf_inputs, bsdf_socket, input_value, socket_name
 from rasm.materials.surfaces.inputs import product, unit_factor, value_or
 from rasm.materials.surfaces.normals import tangent_normal, uv_frame
-from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, Term, vector, xyz
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -88,19 +88,13 @@ def _project(axis: Term, normal: Term, /) -> Expr:
 def _oriented_axis(uv_map: str, tangent: Term, angle: Expr, geometry: Expr, /) -> Expr:
     axis = mixed(abs(geometry["Z"]) < 0.9, (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
     base = _project(value_or(tangent, axis), geometry)
-    rotated = Expr(
-        kind=bpy.types.ShaderNodeVectorRotate,
-        inputs=(("Vector", base), ("Axis", geometry), ("Angle", angle)),
-        socket="Vector",
-        socket_type=bpy.types.NodeSocketVector,
-        members={"rotation_type": "AXIS_ANGLE"},
-    )
+    turned = rotated(base, angle, geometry)
     if tangent is not None:
-        return rotated
+        return turned
 
     chart = tangent_normal(xyz(math("COSINE", angle), math("SINE", angle)), uv_map=uv_map, base="DISPLACED", signed=True)
     _, chart_tangent = uv_frame(uv_map)
-    return mixed(vector("LENGTH", chart_tangent) > 0.0, rotated, chart)
+    return mixed(vector("LENGTH", chart_tangent) > 0.0, turned, chart)
 
 
 def geometry_normal() -> Expr:

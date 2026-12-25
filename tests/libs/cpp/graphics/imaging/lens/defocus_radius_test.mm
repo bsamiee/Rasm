@@ -12,7 +12,7 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/imaging/optics/bokeh.h"
+#include "graphics/imaging/lens/defocus.h"
 }
 
 namespace imaging {
@@ -26,13 +26,13 @@ TEST_CASE("Defocus changes sign through the split focal plane and clips only aft
     with_image(scales.size(), 1, [&](const Image& image) {
         constexpr std::array coverage{std::array<float, 4>{}, std::array{1.0F, 0.0F, 0.0F, 1.0F}};
         const auto mask = image.plane(coverage, coverage.size());
-        const Bokeh_depth_parameters settings{
-            .radius_scale = {.coverage = std::bit_cast<metal_table_texture>(mask.gpuResourceID), .value = 10, .least = 0.2F}, .focus_distance = 4, .focus_distance_residual = 0.5F, .cap = 6, .pad = 0
+        const Defocus_radius settings{
+            .scale = {.coverage = std::bit_cast<metal_table_texture>(mask.gpuResourceID), .value = 10, .least = 0.2F}, .focus = {.focal_length = 0, .f_number = 1, .sensor_height = 0, .distance = 4, .residual = 0.5F}, .limit = 6
         };
-        const auto actual = image.color_program("bokeh_depth", settings, image.solid({distance, 0.0F, 0.0F, 1.0F}, scales.size()), {mask});
+        const auto actual = image.color_program("defocus_radius", settings, image.solid({distance, 0.0F, 0.0F, 1.0F}, scales.size()), {mask});
         image.each_pixel(actual, [&](std::size_t x, std::size_t, const auto& texel) {
             CAPTURE(x);
-            const float radius = std::clamp(scales[x] * ratio, -settings.cap, settings.cap);
+            const float radius = std::clamp(scales[x] * ratio, -settings.limit, settings.limit);
             CHECK_THAT(texel, Catch::Matchers::RangeEquals(std::array{radius, radius, radius, 1.0F}, test::Tolerance{1e-6}));
         });
     });

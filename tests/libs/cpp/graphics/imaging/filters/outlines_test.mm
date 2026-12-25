@@ -6,12 +6,14 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 
 #include "catch2/tolerance.hpp"
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/imaging/optics/outlines.h"
+#include "graphics/imaging/filters/outlines.h"
 }
 
 namespace imaging {
@@ -26,9 +28,10 @@ TEST_CASE("Earlier contour claims retain priority as later strokes ink each pixe
     with_image(width, height, [&](const Image& image) {
         constexpr auto spine = static_cast<float>(width - 1U) / 2.0F;
         constexpr float claimed = 0.25F;
+        constexpr auto label_scale = static_cast<float>(std::numeric_limits<std::uint16_t>::max());
         const auto weight = [](NSUInteger y) static { return static_cast<float>(y) / (height - 1U); };
         const auto mask = image.plane(1, height, [&](NSUInteger, NSUInteger y) { return std::array{weight(y), 0.0F, 0.0F, static_cast<float>(y != 0U)}; });
-        const auto seeds = image.plane(width, height, [](NSUInteger, NSUInteger y) static { return std::array{spine, static_cast<float>(y), -1.0F, -1.0F}; });
+        const auto seeds = image.plane(width, height, [](NSUInteger, NSUInteger y) static { return std::array{(spine + 1.0F) / label_scale, (static_cast<float>(y) + 1.0F) / label_scale, 0.0F, 0.0F}; });
         const auto layer = image.solid({0.0F, claimed, 0.0F, claimed}, width, height);
         const auto ink = image.solid({1.0F, 0.0F, 0.0F, 1.0F});
         const Outlines_parameters settings{

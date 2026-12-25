@@ -31,13 +31,6 @@ internal sealed record Target(CommandScope Scope, MPSImage Source, MPSImage Dest
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Filtering {
-    private static readonly ImageFilter.Correlation s_scharr = EdgeOperator.Scharr.Kernels[0];
-    private static readonly Convolution s_structureWindow = Window(s_scharr);
-    private static readonly float[] s_structure = [
-        .. s_scharr.Weights.Select(static weight => weight * EdgeOperator.Scharr.Gain),
-        .. Range(0, s_scharr.Weights.Length).Select(static at => s_scharr.Weights[at % s_scharr.Height * s_scharr.Width + at / s_scharr.Height] * EdgeOperator.Scharr.Gain),
-    ];
-
     // --- [PLANNING]
 
     internal static Work Plan(PixelPass.Filtered pass) {
@@ -69,9 +62,7 @@ internal static class Filtering {
                 IO.lift(Fault.Unless(
                     sharpen.Amount is >= 0f and < float.PositiveInfinity && sharpen.Radius is >= 0f and < float.PositiveInfinity
                     && sharpen.Onset >= 0f && sharpen.Ceiling >= sharpen.Onset && float.IsFinite(sharpen.Ceiling), ImagingReason.Range, sharpen))
-                .Bind(_ => target.Dispatch(Parameters.Of(new Adaptive_sharpen_parameters {
-                    luminance = sharpen.Working.Luminance, amount = sharpen.Amount, radius = sharpen.Radius, onset = sharpen.Onset, ceiling = sharpen.Ceiling,
-                }).Called(sharpen, taps: 9L), [target.Source]))),
+                .Bind(_ => target.Dispatch(Parameters.Of(sharpen.Parameters(sharpen.Working.Luminance)).Called(sharpen, taps: 9L), [target.Source]))),
             ImageFilter.Dilate dilate => Pass(target =>
                 (from probe in IO.lift(Odd(dilate))
                  from kernel in use(() => new MPSImageDilate(target.Scope.Encoder.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values))
@@ -132,9 +123,7 @@ internal static class Filtering {
                 from restored in target.Scope.Dispatch(denoised ? "denoise_residual" : "apply_residual",
                     target.Destination, [target.Source, reference, estimate])
                 select restored),
-            ImageFilter.Ghosts ghosts => Pass(target => target.Scope.Image(ghosts.Wide).Bind(wide => target.Scope.Dispatch(
-                new Ghost_copies { count = ghosts.Count, first = ghosts.First, last = ghosts.Last, modulation = ghosts.Modulation, shift = ghosts.Shift },
-                target.Destination, [target.Source, wide], ghosts.Count))),
+            ImageFilter.Ghosts ghosts => Pass(target => target.Scope.Image(ghosts.Wide).Bind(wide => target.Scope.Dispatch(ghosts.Parameters(), target.Destination, [target.Source, wide], ghosts.Count))),
             ImageFilter.BokehGather gather => Pass(target => Defocus.Gather(target, gather)),
             ImageFilter.LocalTone tone => Pass(target => LocalContrast.Toned(target, tone)),
             ImageFilter.Equalized equalized => Pass(target => LocalContrast.Equalized(target, equalized)),
@@ -165,6 +154,7 @@ internal static class Filtering {
             ImageFilter.EdgeResponse response => Pass(target => Respond(target, response.Operator)),
             ImageFilter.Canny canny => Pass(target => CoreImageRendering.Canny(target, canny)),
             ImageFilter.Lines lines => Pass(target => Contours.Line(target, lines), lights: lines.Underlay.IsSome ? [lines.Line] : [lines.Line, lines.Under]),
+            ImageFilter.CoherentLines lines => Pass(target => Inked(target, lines)),
             ImageFilter.Outlines outlines => Pass(target => Contours.Outline(target, outlines), lights: outlines.Strokes.Map(static stroke => stroke.Color).Add(outlines.Paper)),
             ImageFilter.Guided guided => Pass(target => Guide(target, guided)),
         };
@@ -234,7 +224,7 @@ internal static class Filtering {
     private static Convolution Window(ImageFilter.Correlation kernel)
         => new() {
             width = (uint)kernel.Width, height = (uint)kernel.Height, origin_x = -(kernel.Width / 2), origin_y = -(kernel.Height / 2),
-            across = kernel.Border.Code(), down = kernel.Border.Code(),
+            across = kernel.Border.Code, down = kernel.Border.Code,
         };
 
     private static IO<Unit> Correlate(Target target, ImageFilter.Correlation kernel)
@@ -284,8 +274,8 @@ internal static class Filtering {
             let prefixReads = 4L * 2L * 4L * 4L
             from chosen in target.Dispatch(
                 Parameters.Of(bind => new Kuwahara_quadrants_varied_parameters {
-                    reach = quadrants.Radius.Parameters(plane => bind(plane)), finish = finish,
-                }).Called(fractional ? "kuwahara_quadrants_fractional" : "kuwahara_quadrants_varied",
+                    reach = quadrants.Radius.Parameters(plane => bind(plane)), finish = finish, fractional = fractional.Flag,
+                }).Called("kuwahara_quadrants_varied",
                     prefixReads + (varied ? 4L : 0L) + (finish.hold > 0f ? 5L : 0L)), [sums, squares, target.Source])
             select chosen).Bracket();
 
@@ -312,9 +302,7 @@ internal static class Filtering {
                 let radius = sectors.Radius with { Value = sectors.Radius.Value * ratio }
                 from tensor in target.Scope.Scratch(reduced.Extent)
                 from structure in target.Scope.Scratch(reduced.Extent)
-                from multiplied in target.Scope.Dispatch(
-                    Parameters.Of(s_structureWindow).Called("convolution_tensor") with { WorkUnits = s_structure.Length },
-                    tensor, [reduced.Image], inlineWeights: s_structure)
+                from multiplied in target.Scope.Dispatch("structure_tensor", tensor, [reduced.Image], 9L)
                 let uniformity = sectors.Uniformity * ratio
                 from smoothed in Blur(new Target(target.Scope, tensor, structure, reduced.Extent), uniformity, uniformity, WrapMode.Clamp)
                 from side in IO.lift(Kuwahara.SectorWidth(radius, sectors.Eccentricity))
@@ -335,11 +323,7 @@ internal static class Filtering {
     private static Kuwahara_finish_parameters Finish(Option<KuwaharaFinish> finish)
         => finish.Map(static settings => new Kuwahara_finish_parameters {
             hold = settings.Hold, low = settings.Band.Low, high = settings.Band.High, relief = settings.Relief, pitch = settings.Pitch,
-            weave = new Canvas_weave_parameters {
-                rotation = (float)double.Ieee754Remainder((double)settings.Weave.Rotation.Radians, double.Tau),
-                pitch_ratio = settings.Weave.PitchRatio, raised_yarn = settings.Weave.RaisedYarn, recessed_yarn = settings.Weave.RecessedYarn,
-                slub = settings.Weave.Slub, tooth = settings.Weave.Tooth, seed = settings.Weave.Seed,
-            },
+            weave = settings.Weave.Parameters() with { rotation = (float)double.Ieee754Remainder(settings.Weave.Rotation.Radians, double.Tau) },
         }).IfNone(default(Kuwahara_finish_parameters));
 
     // --- [EDGES]
@@ -352,6 +336,23 @@ internal static class Filtering {
                    window = Window(first), count = (uint)edge.Kernels.Count, response = new Edge_response_parameters { strongest = edge.Strongest.Flag, gain = edge.Gain },
                }).Called("convolution_edges") with { WorkUnits = weights.Length }, target.Destination, [target.Source], inlineWeights: weights)
            select responded;
+
+    private static IO<Unit> Inked(Target target, ImageFilter.CoherentLines lines) {
+        Coherent_lines settings = new() {
+            ink = lines.Ink, paper = lines.Paper, width = lines.Width, threshold = lines.Threshold, softness = lines.Softness, coherence = lines.Coherence,
+        };
+        return (from valid in IO.lift(Fault.Unless(
+                    lines.Width is > 0f and < float.PositiveInfinity && float.IsFinite(lines.Threshold) && lines.Softness is >= 0f and < float.PositiveInfinity
+                        && lines.Coherence is >= 0f and <= 1f, ImagingReason.Range, lines))
+                from tensor in target.Scratch
+                from structure in target.Scratch
+                from response in target.Scratch
+                from multiplied in target.Scope.Dispatch("structure_tensor", tensor, [target.Source], 9L)
+                from smoothed in Blur(new Target(target.Scope, tensor, structure, target.Extent), lines.Smoothing, lines.Smoothing, WrapMode.Clamp)
+                from measured in target.Scope.Dispatch(Parameters.Of(settings).Called("line_response", 11L), response, [target.Source, structure])
+                from inked in target.Dispatch(KernelPrograms.Kernel(settings, 13L), [target.Source, response])
+                select inked).Bracket();
+    }
 
     private static IO<Unit> Guide(Target target, ImageFilter.Guided guided) {
         PixelExtent extent = target.Extent;

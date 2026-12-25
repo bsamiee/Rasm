@@ -5,8 +5,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_matter {
-    simd_float4 fresh MEANING("Color of a hiding layer as it forms, linear Rec.709");
-    simd_float4 aged MEANING("Color it turns to");
+    simd_float4 fresh COLOR("Color of a hiding layer as it forms, linear Rec.709");
+    simd_float4 aged COLOR("Color it turns to");
     float turning PARAMETER(parameter_unit_year, 0.0F, 500.0F, "Time in which it turns, 0 where it stays");
     float burial PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of a mound whose core turns as its turning time does, as it shuts out air, 0 for none") USUAL(0.00005F, 0.001F);
     float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 1000000.0F, "Light turned back per meter of layer, which sets the thickness that hides what lies beneath") USUAL(2000.0F, 500000.0F);
@@ -26,7 +26,7 @@ typedef struct material_crust {
     float renewal PARAMETER(parameter_unit_year, 0.0F, 500.0F, "Time in which rain renews the skin between mounds, 0 where it stays");
 } material_crust;
 
-typedef struct material_growth {
+typedef struct ROLE(wear, 0.5F) material_growth {
     material_matter matter MEANING("What grows or settles");
     material_fronts fronts MEANING("Its cause and how it spreads, the dose being years");
     material_crust crust MEANING("Texture of its skin");

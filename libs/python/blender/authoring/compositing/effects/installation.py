@@ -1,6 +1,6 @@
 """Editable compositor effects and installation of their node groups."""
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from functools import partial
 import inspect
@@ -17,7 +17,7 @@ from rasm.addons.registration.declarations import acquired_rows, Acquisitions, D
 from rasm.compositing.effects.camera_inputs import FRAMING
 from rasm.compositing.effects.entries import added_entry, marked
 from rasm.compositing.effects.graph_inputs import PreviewFrame
-from rasm.compositing.effects.graphs import effect_graph, STOCK_INPUTS
+from rasm.compositing.effects.graphs import effect_graph
 from rasm.compositing.effects.holds import Holds
 from rasm.compositing.effects.inputs import captured, CompositorOwner, DerivedInputs, entered, grouped, restored
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Entry, Mix
@@ -32,6 +32,7 @@ from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import Stored
 from rasm.editors.layout.rows import RowContent
+from rasm.nodes.graphs.content import SocketMap
 from rasm.nodes.graphs.topology import End, INPUTS, Link, Node, NodeGroup, OUTPUTS
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.keys import InterfaceKeys
@@ -65,7 +66,7 @@ class FromFile(msgspec.Struct, frozen=True, kw_only=True):
 class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True):
     """Declares an editable compositor effect and builds the stored record's graph."""
 
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (*FrameSize.prerequisites, STOCK_INPUTS)
+    prerequisites: ClassVar[tuple[Declaration, ...]] = FrameSize.prerequisites
     _record: type[R]
     interface: Interface = Interface()
     mix: Mix = Mix.INPUT
@@ -319,13 +320,12 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     ) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
         """Builds and stores the revised group, preserving its owned Viewer and feed."""
         scope = Some(rollback)
-        stocks = STOCK_INPUTS.get(identity).default_value(None)
         tree = entry.bind(lambda held: option.of_optional(held.node_group))
 
-        def refreshed(group: NodeGroup, live: bpy.types.NodeTree, keys: Mapping[Key, str]) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
+        def refreshed(group: NodeGroup, live: bpy.types.NodeTree, keys: SocketMap) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
             keyed_nodes = {node: mark.key for node in live.nodes for mark in Mark.read(identity.manifest.id, node).to_list()}
             viewers = tuple(node for node, key in keyed_nodes.items() if key == VIEWER)
-            semantic = {identifier: key for key, identifier in keys.items()}
+            semantic = {identifier: key for side in (keys.inputs, keys.outputs) for key, identifier in side.items()}
 
             def endpoint(node: bpy.types.Node, socket: bpy.types.NodeSocket) -> End:
                 return End(node=keyed_nodes[node], socket=semantic.get(socket.identifier, socket.identifier) if keyed_nodes[node] in {INPUTS, OUTPUTS} else socket.identifier)
@@ -343,7 +343,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                 nodes={**group.graph.nodes, **({VIEWER: Node(kind=bpy.types.CompositorNodeViewer)} if viewers else {})},
                 links=(*group.graph.links, *(link for viewer in viewers for socket in socket_at(viewer.inputs, "Image").to_option().to_list() for link in fed(socket))),
             )
-            return reconcile_tree(msgspec.structs.replace(group, graph=graph), live, identity.manifest.id, scope=scope, stocks=stocks).map(lambda changed: (live, changed))
+            return reconcile_tree(msgspec.structs.replace(group, graph=graph), live, identity.manifest.id, scope=scope).map(lambda changed: (live, changed))
 
         origin = Some(scene)
         codec = self.stored(identity, type(record.record))
@@ -370,7 +370,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                 can_refresh = marked_origin and preview.is_none() and rasters.is_none() and (own.single or target.users <= 1)
                 return codec.read(target).bind(lambda current: refresh(target) if current == Some(record) else copied()) if can_refresh else copied()
 
-            return live.map(adopted).default_with(lambda: install_group(group, identity.manifest.id, of=origin, scope=scope, stocks=stocks).map(lambda made: (made, True)))
+            return live.map(adopted).default_with(lambda: install_group(group, identity.manifest.id, of=origin, scope=scope).map(lambda made: (made, True)))
 
         definition = called(PyOpenColorIO.GetCurrentConfig, scene).bind(
             lambda config: self.grouped(identity, scene, record, config, entry=entry, source=source, preview=preview, rasters=rasters, scope=scope)

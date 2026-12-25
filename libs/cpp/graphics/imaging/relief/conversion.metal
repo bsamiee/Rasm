@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/grid.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/imaging/relief/conversion.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -45,6 +46,11 @@ struct Block_rise {
     }
 };
 
+inline auto statistics_of(const float4 stored, const Relief_level level) -> Relief_statistics {
+    const float own = stored[level.channel & 3U];
+    return level.reduced != 0U ? Relief_statistics{stored.x, stored.y, stored.z, stored.w} : Relief_statistics{own, own, own, 0.0F};
+}
+
 inline auto quarter_turned(const int2 step, const uint quarters) -> int2 {
     const int2 aside = (quarters & 1U) != 0U ? int2(-step.y, step.x) : step;
     return (quarters & 2U) != 0U ? -aside : aside;
@@ -59,7 +65,9 @@ inline auto quarter_turned(const int2 step, const uint quarters) -> int2 {
     metal::texture2d<float, metal::access::write> moments [[texture(2)]],
     constant Relief_domain& domain [[buffer(0)]]) {
     const uint2 pixel = grid_position();
-    const auto summed = fold_footprint(pixel, texture_extent(output), texture_extent(heights), metal::float2x3(0.0F), [&](const uint2 at, const float share, const metal::float2x3 held) {
+    const uint2 extent = texture_extent(heights);
+    const float2 ratio = float2(extent) / float2(texture_extent(output));
+    const auto summed = fold_footprint(Footprint(shading::sample_position(pixel) * ratio, ratio), extent, metal::float2x3(0.0F), [&](const uint2 at, const float share, const metal::float2x3 held) {
         const float3 slope = raster_up(float3(surface_slope(heights, domain, at), 0.0F));
         return held + share * metal::float2x3(slope, slope.xyx * slope.xyy);
     });
@@ -105,9 +113,25 @@ inline auto quarter_turned(const int2 step, const uint quarters) -> int2 {
 [[kernel]] void relief_statistics(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     constant Relief_level& level [[buffer(0)]]) {
+    struct Pool {
+        float3 moments;
+        float2 range;
+        float pivot;
+    };
+
     const uint2 pixel = grid_position();
-    const auto [mean, minimum, maximum, variance] = pooled(pixel, texture_extent(output), texture_extent(source), [&](const uint2 at) { return statistics_of(source.read(at), level); });
-    output.write(float4(mean, minimum, maximum, variance), pixel);
+    const uint2 extent = texture_extent(source);
+    const float2 ratio = float2(extent) / float2(texture_extent(output));
+    const auto [moments, range, pivot] = fold_footprint(
+        Footprint(shading::sample_position(pixel) * ratio, ratio), extent, Pool{float3(0.0F), float2(INFINITY, -INFINITY), 0.0F}, [&](const uint2 at, const float share, const Pool held) {
+            const Relief_statistics part = statistics_of(source.read(at), level);
+            const float origin = held.moments.x > 0.0F ? held.pivot : part.mean;
+            const float offset = part.mean - origin;
+            const float3 counted = share * float3(1.0F, offset, part.variance + offset * offset);
+            return present(offset) ? Pool{held.moments + counted, float2(metal::min(held.range.x, part.minimum), metal::max(held.range.y, part.maximum)), origin} : held;
+        });
+    const float2 mean = moments.yz / moments.x;
+    output.write(float4(pivot + mean.x, range, metal::max(0.0F, mean.y - mean.x * mean.x)), pixel);
 }
 
 [[kernel]] void relief_rises(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -165,7 +189,7 @@ inline auto quarter_turned(const int2 step, const uint quarters) -> int2 {
     const float value = statistics_of(source.read(grid_position()), {0U, level.channel}).mean;
     const Relief_statistics held = statistics_of(range.read(uint2(0U)), {1U, 0U});
     const float place = metal::saturate(safe_div(value - held.minimum, held.maximum - held.minimum)) * float(count);
-    static_cast<void>(present(value) ? metal::atomic_fetch_add_explicit(bins + metal::min(uint(place), count - 1U), 1U, metal::memory_order_relaxed) : 0U);
+    histogram_vote(bins, present(value) ? metal::min(uint(place), count - 1U) : 0U, uint(present(value)));
 }
 
 [[kernel]] void chart_padding(metal::array<metal::texture2d<float, metal::access::write>, relief_planes> outputs [[texture(0)]],

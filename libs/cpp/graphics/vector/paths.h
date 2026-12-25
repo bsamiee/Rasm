@@ -142,6 +142,12 @@ typedef struct vector_tile_bin {
     uint32_t count;
 } vector_tile_bin;
 
+typedef struct vector_tile_row {
+    uint32_t first MEANING("First entry of this row in the list of shapes by row");
+    uint32_t count;
+    uint32_t references MEANING("References of all rows above");
+} vector_tile_row;
+
 typedef struct vector_tile_reference {
     uint32_t shape;
     uint32_t tile;
@@ -158,6 +164,7 @@ typedef struct vector_storage {
     uint32_t curves;
     uint32_t tiles;
     uint32_t references;
+    uint32_t row_shapes;
     uint32_t mask_depth;
     uint32_t dash_count;
 } vector_storage;
@@ -178,9 +185,10 @@ static_assert(sizeof(vector_placement) == 48U && alignof(vector_placement) == 8U
 static_assert(__builtin_offsetof(vector_placement, shown) == 16U && __builtin_offsetof(vector_placement, first_tile) == 32U);
 static_assert(sizeof(vector_tile) == 12U && alignof(vector_tile) == 4U);
 static_assert(sizeof(vector_tile_bin) == 8U && alignof(vector_tile_bin) == 4U);
+static_assert(sizeof(vector_tile_row) == 12U && alignof(vector_tile_row) == 4U);
 static_assert(sizeof(vector_tile_reference) == 8U && alignof(vector_tile_reference) == 4U);
 static_assert(sizeof(vector_segment) == 28U && alignof(vector_segment) == 4U);
-static_assert(sizeof(vector_storage) == 20U && alignof(vector_storage) == 4U);
+static_assert(sizeof(vector_storage) == 24U && alignof(vector_storage) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -284,7 +292,7 @@ static inline bool vector_drawable(const vector_view view, const vector_storage 
 }
 
 static inline vector_storage vector_arrange(const vector_view view, const vector_shape* const shapes, const vector_stroke* const strokes, vector_placement* const placements) {
-    vector_storage storage = {0U, 1U, 0U, 0U, 0U};
+    vector_storage storage = {0U, 1U, 0U, 0U, 0U, 0U};
     for (uint32_t index = 0U; index < view.shape_count; ++index) {
         const vector_shape shape = shapes[index];
         const vector_tile_range outline = vector_outline_tiles(view, shape, strokes);
@@ -297,6 +305,7 @@ static inline vector_storage vector_arrange(const vector_view view, const vector
         const vector_storage next = {storage.curves + shape.curve_count,
             storage.tiles + outline.extent.x * outline.extent.y,
             storage.references + (shape.drawn != 0U ? shown.extent.x * shown.extent.y : 0U),
+            storage.row_shapes + (shape.drawn != 0U ? shown.extent.y : 0U),
             storage.mask_depth > mask_depth ? storage.mask_depth : mask_depth,
             storage.dash_count > dash_count ? storage.dash_count : dash_count};
         placements[index] = placement;

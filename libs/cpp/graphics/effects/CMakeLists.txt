@@ -23,6 +23,7 @@ target_sources(
                 coverage.h
                 environment/stars.h
                 environment/fire.h
+                environment/volumes.h
                 finishing.h
                 glass.h
                 ground_cover.h

@@ -68,17 +68,13 @@ public sealed class ContentBinding<TState>(RenderContent content, ContentDefinit
 
     public Fin<TState> Read() => _fields.FoldM(definition.Default, static (state, bound) => bound.Row.Read(bound.Field, state)).As();
 
-    public IO<RenderContent> Change(Func<TState, Fin<TState>> change) => Contents.Edit(content, RenderContent.ChangeContexts.Program, Step.Then<RenderContent>(_ => Written(change)));
+    public IO<RenderContent> Change(Func<TState, Fin<TState>> change) => IO.lift(() => Changes(change)).OnMainThread.Bind(changes => Contents.Write(content, changes));
 
-    private IO<RenderContent> Written(Func<TState, Fin<TState>> change)
-        => from current in IO.lift(Read)
-           from next in IO.lift(() => change(current))
-           let owner = new ParameterOwner.Content(content)
-           from written in Calls.Each(_fields.Choose(bound => {
-               object value = bound.Row.Value(next);
-               return Conversions.Present(!Equals(bound.Row.Value(current), value), owner.Write(bound.Row.Key, value));
-           }))
-           select content;
+    private Fin<Seq<(string Name, object Value)>> Changes(Func<TState, Fin<TState>> change)
+        => from current in Read()
+           from next in change(current)
+           select _fields.Map(bound => (Name: bound.Row.Key, Value: bound.Row.Value(next), Held: bound.Row.Value(current)))
+               .Filter(static row => !Equals(row.Value, row.Held)).Map(static row => (row.Name, row.Value)).Strict();
 
     internal string TypeName => LocalText.Of(definition.Caption).Local;
 
@@ -93,7 +89,9 @@ public sealed class ContentBinding<TState>(RenderContent content, ContentDefinit
             .Map(section => Calls.Accepted(() => content.AddAutomaticUserInterfaceSection(
                 definition.Sections.At(section).Map(static caption => LocalText.Of(caption).Local).IfNone(TypeName), section))))));
 
-    internal Unit ConvertUnits(LengthUnit from, LengthUnit to) => definition.ConvertUnits.Iter(convert => ignore(Session.Run(Written(state => convert(state, from, to)))));
+    internal Unit ConvertUnits(LengthUnit from, LengthUnit to)
+        => definition.ConvertUnits.Iter(convert => ignore(Session.Run(IO.lift(() => Changes(state => convert(state, from, to)))
+            .Bind(changes => changes.IterM(row => new ParameterOwner.Content(content).Write(row.Name, row.Value))))));
 
     internal Option<bool> AcceptsChild(Guid type, string slot) => definition.AcceptsChild.Map(accepts => Session.Run(IO.lift(() => accepts(type, slot))).IfFail(alternative: false));
 
@@ -112,7 +110,7 @@ public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial, IDefinedC
 
     public ContentBinding<TState> Binding { get; }
 
-    protected abstract Material Simulated(TState state, RenderTexture.TextureGeneration generation);
+    protected abstract IO<Unit> Simulated(TState state, Material simulation, RenderTexture.TextureGeneration generation);
 
     public sealed override string TypeName => Binding.TypeName;
 
@@ -138,12 +136,8 @@ public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial, IDefinedC
     public sealed override string TextureChildSlotName(StandardChildSlots slot) => Binding.SlotName(slot).IfNone(() => base.TextureChildSlotName(slot));
 
     public sealed override void SimulateMaterial(ref Material simulation, RenderTexture.TextureGeneration tg) {
-        Material target = simulation;
-        simulation = Session.Run(Scopes.Acquired(Calls.Of(() => Simulated(Binding.State, tg))).Bind(built => IO.lift(() => target.CopyFrom(built))).Bracket().Map(_ => target))
-            .IfFail(_ => {
-                base.SimulateMaterial(ref target, tg);
-                return target;
-            });
+        base.SimulateMaterial(ref simulation, tg);
+        _ = Session.Run(Simulated(Binding.State, simulation, tg));
     }
 }
 

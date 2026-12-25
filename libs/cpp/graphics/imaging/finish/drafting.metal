@@ -1,7 +1,6 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/finish/drafting.h"
-#include "graphics/imaging/finish/enhancement.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
 
@@ -32,11 +31,9 @@
     };
     const auto gap = [&] {
         constexpr metal_wrap_mode_code edge = metal_wrap_mode_code_clamp;
-        const uint2 frame = texture_extent(output);
-        const uint2 mask = texture_extent(labels);
-        return metal::any(mask > frame)    ? enhancement::pyramid_reduced(labels, frame, p, enhancement::Pyramid_reduction::average).r
-               : metal::all(mask == frame) ? labels.read(p).r
-                                           : bilinear(labels, (float2(p) + 0.5F) * (float2(mask) / float2(frame)), edge, edge).r;
+        const float2 cell = float2(texture_extent(labels)) / float2(texture_extent(output));
+        const float2 place = (float2(p) + 0.5F) * cell;
+        return (metal::any(cell > 1.0F) ? area_average(labels, place, metal::max(cell, 1.0F)) : bilinear(labels, place, edge, edge)).r;
     };
     output.write(shading::isoline_band(at, ramp, settings.style, settings.range, settings.origin, settings.index_width, settings.ink, gap), p);
 }

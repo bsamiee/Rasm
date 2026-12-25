@@ -51,7 +51,7 @@ typedef struct material_packing {
 typedef struct material_particle_kind {
     material_constituent body MEANING("Substance of the particle");
     material_constituent figure MEANING("Substance of the clouds and veins inside it");
-    simd_float4 clear MEANING("Color light keeps over the depth, and the share of light that passes through");
+    simd_float4 clear COLOR("Color light keeps over the depth, and the share of light that passes through");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance over which passing light takes that color") USUAL(0.002F, 0.05F);
     float variety PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of tone between particles") USUAL(0.05F, 0.5F);
     float clouding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share the figure takes as clouds");
@@ -345,16 +345,13 @@ struct Particle_window {
         const float3 cell = first + float3(uint3(visit % count.x, visit / count.x % count.y, visit / (count.x * count.y)));
         const float4 found = site(cell);
         const float3 center = world(found.xyz);
-        const auto sized = [&] {
-            const float limit = occupied(found.xyz);
-            const float size = grade.drawn_size(found.w, limit);
-            const auto settled = [&] {
-                const Particle body = placed(cell, separated(cell, found.xyz, size, limit), size);
-                return column.offset(body.center) < body.reach + margin ? step(visit, body, held) : held;
-            };
-            return size > 0.0F && near(center, size) ? settled() : held;
+        const float limit = near(center, grade.sizes.y) ? occupied(found.xyz) : 0.0F;
+        const float size = grade.drawn_size(found.w, limit);
+        const auto settled = [&] {
+            const Particle body = placed(cell, separated(cell, found.xyz, size, limit), size);
+            return column.offset(body.center) < body.reach + margin ? step(visit, body, held) : held;
         };
-        return near(center, grade.sizes.y) ? sized() : held;
+        return size > 0.0F && near(center, size) ? settled() : held;
     }
 
     template <typename State, typename Step, typename... Continue>
@@ -366,10 +363,9 @@ struct Particle_window {
 static inline auto particle_window(const material_packing stock, const uint index, const Surface_column column, const float3 face, const float margin) -> Particle_window {
     const Particle_grade grade = particle_grade(stock, index);
     const float span = float(particle_span - 1U) * grade.pitch;
-    const float half_length = grade.half_length(grade.sizes.y);
     const float reach = metal::min(grade.reach(grade.sizes.y) + margin, 0.5F * span);
     const float behind = metal::dot(face - column.top, column.normal);
-    const float lift = behind < 2.0F * half_length + stock.film + margin ? metal::clamp(behind, 0.0F, metal::min(grade.reach(grade.sizes.y) + stock.film, span - 2.0F * reach)) : 0.0F;
+    const float lift = behind < 2.0F * grade.half_length(grade.sizes.y) + stock.film + margin ? metal::clamp(behind, 0.0F, metal::min(grade.reach(grade.sizes.y) + stock.film, span - 2.0F * reach)) : 0.0F;
     const Surface_column sought{column.below(-lift), column.normal, metal::min(column.depth + lift, span - 2.0F * reach)};
     const Lattice_point origin = lattice_split(column.top / grade.pitch);
     const float3 bottom = sought.below(sought.depth);
@@ -470,8 +466,8 @@ inline auto material_packing::operator()(const Surface_location at, const materi
         return made.first.distance < INFINITY ? made : held;
     };
     const bool exposed = removed > 0.0F || column.depth > 0.0F;
-    const auto seen_deeper = [&](const Seen held) { return held.first.distance > -2.0F * pixel || held.first.order > -column.depth; };
-    const Seen seen = fold(Steps<material_packing_grades>(), Seen{}, [&](const uint index, const Seen held) { return exposed && resolved[index] > 0.0F ? graded(index, held) : held; }, seen_deeper);
+    const auto open = [&](const Seen held) { return held.first.distance > -2.0F * pixel || held.first.order > -column.depth; };
+    const Seen seen = fold(Steps<material_packing_grades>(), Seen{}, [&](const uint index, const Seen held) { return exposed && resolved[index] > 0.0F ? graded(index, held) : held; }, open);
 
     const auto met = [&]() -> Packed {
         const Particle body = seen.first.body;
@@ -485,13 +481,10 @@ inline auto material_packing::operator()(const Surface_location at, const materi
             return other.distance < INFINITY ? own * (1.0F - part) - next.field<true>(touch) * part + film * part : Dual<3>(-FLT_MAX);
         };
         const Dual<3> bounds = max(max(outline, parted(seen.beside, 0.5F)), parted(seen.coarser, 1.0F));
-        const Dual<3> wall = film - obstacle(touch);
         const float rounding = 4.0F * seating(body);
-        const auto eased = [&] {
-            const Dual<3> meeting = 1.0F - abs(bounds - wall) * (1.0F / rounding);
-            return max(bounds, wall) + meeting * meeting * (0.25F * rounding);
-        };
-        const Dual<2> edge = along(metal::abs(bounds.value - wall.value) < rounding ? eased() : max(bounds, wall), cut) + crack;
+        const Dual<3> wall = max(film - obstacle(touch), bounds - rounding);
+        const Dual<3> meeting = max(1.0F - abs(bounds - wall) * (1.0F / rounding), 0.0F);
+        const Dual<2> edge = along(max(bounds, wall) + meeting * meeting * (0.25F * rounding), cut) + crack;
         const float bottom = metal::max(column.depth, metal::dot(cut.point - body.center, normal) + body.height);
         const float floor = lost ? metal::clamp(column.crossing(body, bottom), column.depth, bottom) : seen.first.top;
         const auto surface = [&]() -> Dual<2> {

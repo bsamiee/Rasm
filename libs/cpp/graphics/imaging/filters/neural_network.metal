@@ -9,7 +9,10 @@
 
 namespace {
 
-inline auto narrowed(const float4 value, const float gain) -> float4 { return gain > 0.0F ? metal::copysign(metal::log2(1.0F + gain * metal::abs(value)), value) : value; }
+inline auto narrowed(const float4 value, const float gain) -> float4 {
+    const float4 known = metal::select(value, 0.0F, metal::isnan(value));
+    return gain > 0.0F ? metal::copysign(metal::log2(1.0F + gain * metal::abs(known)), known) : known;
+}
 
 inline auto widened(const float4 value, const float gain) -> float4 { return gain > 0.0F ? metal::copysign((metal::exp2(metal::abs(value)) - 1.0F) / gain, value) : value; }
 
@@ -18,11 +21,7 @@ inline void activated(const Operation operation, Bias bias, Output output, const
     auto values = operation.template get_destination_cooperative_tensor<Input, Weights, float>();
     values.load(bias);
     accumulate(operation, values);
-    each(Steps<uint(feature_channels * feature_width * feature_height)>(slope == 1.0F ? 0U : uint(values.get_capacity())), [&](const uint lane) {
-        const short index = short(lane);
-        const float value = values.get(index);
-        values.set(index, value < 0.0F ? slope == 0.0F ? 0.0F : value * slope : value);
-    });
+    shading::activate<uint(feature_channels * feature_width * feature_height)>(values, slope);
     values.store(output);
 }
 
@@ -36,19 +35,8 @@ template <typename Format>
 [[kernel]] void neural_weights(const device float* source [[buffer(0)]],
     device uchar* stored [[buffer(1)]],
     constant metal_neural_network& network [[buffer(2)]],
-    const uint2 at [[thread_position_in_grid]]) {
-    using format = shading::Neural_format<Format>;
-    const uint first = at.x * format::block;
-    const device float* const values = source + at.y * (network.inputs + network.hidden * network.width) + first;
-    const uint row = neural_row_bytes(network, format::bits);
-    const auto weights = [&] {
-        format::store(values, stored + at.y * row + first * format::bits / 8U, stored + network.width * row + at.y * neural_scale_bytes(network, format::bits) + at.x);
-    };
-    const auto biases = [&] {
-        device half* const held = reinterpret_cast<device half*>(stored + neural_bias_offset(network, format::bits)) + (at.y - network.width) * network.width + first;
-        each(Steps<format::block>(network.width - metal::min(first, network.width)), [&](const uint index) { held[index] = half(values[index]); });
-    };
-    at.y < network.width ? weights() : biases();
+    const uint block [[thread_position_in_grid]]) {
+    shading::Neural_weights<Format>{network, stored}.store(source, block);
 }
 
 INSTANTIATE_KERNEL("neural_weights_half", neural_weights, half);
@@ -68,18 +56,20 @@ template <typename Format, int Width, bool Weighing>
     threadgroup half4 results[shading::Neural_network<Format, Width>::rows * Width / 4];
     const uint2 at = grid_position();
     const uint taps = settings.side * settings.side;
+    const uint planes = metal::min(settings.pictures, uint(neural_pictures));
+    const uint fours = settings.network.inputs / 4U;
     const auto near = [&](const uint picture, const uint tap) {
         const int2 place = int2(uint2(tap % settings.side, tap / settings.side)) - int(settings.side / 2U);
         return clamped(pictures[picture], int2(at) + place * int(settings.spacing));
     };
     const auto feature = [&](const uint index) {
-        const uint picture = index % settings.pictures;
-        return narrowed(near(picture, index / settings.pictures), picture == 0U ? settings.narrowing : 0.0F);
+        const uint picture = index % planes;
+        const float4 value = narrowed(near(picture, index / planes), picture == 0U ? settings.narrowing : 0.0F);
+        return half4(metal::clamp(value, -float(HALF_MAX), float(HALF_MAX)));
     };
-    const uint fours = settings.network.inputs / 4U;
-    each(Steps<neural_inputs / 4U>(fours), [&](const uint index) { features[row * fours + index] = index < taps * settings.pictures ? half4(feature(index)) : half4(0.0H); });
+    each(Steps<neural_inputs / 4U>(fours), [&](const uint index) { features[row * fours + index] = index < taps * planes ? feature(index) : half4(0.0H); });
     metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
-    shading::Neural_network<Format, Width>{settings.network, weights}(reinterpret_cast<threadgroup half*>(features), reinterpret_cast<threadgroup half*>(results));
+    shading::Neural_network<Format, Width>{{settings.network, weights}}(reinterpret_cast<threadgroup half*>(features), reinterpret_cast<threadgroup half*>(results));
 
     const threadgroup half4* const result = results + row * uint(Width / 4);
     const float4 center = near(0U, taps / 2U);
@@ -87,17 +77,19 @@ template <typename Format, int Width, bool Weighing>
         const auto score = [&](const uint tap) { return float(result[tap / 4U][tap % 4U]); };
         const Steps<uint(Width)> steps(taps);
         const float peak = fold(steps, -INFINITY, [&](const uint tap, const float held) { return metal::max(held, score(tap)); });
-        const auto sum = fold(steps, metal::float2x4(0.0F), [&](const uint tap, const metal::float2x4 held) {
+        const auto [sum, total] = fold(steps, metal::float2x4(0.0F), [&](const uint tap, const metal::float2x4 held) {
+            const float4 color = near(0U, tap);
             const float share = metal::exp(score(tap) - peak);
-            return held + metal::float2x4(share * near(0U, tap), float4(share));
-        });
-        targets[0].write(settings.kept < 1.0F ? metal::mix(sum[0] / sum[1], center, settings.kept) : center, at);
+            return present(color) && present(share) ? held + metal::float2x4(share * color, float4(share)) : held;
+        }).columns;
+        const float4 mean = sum / total;
+        targets[0].write(settings.kept < 1.0F && total.x > 0.0F ? present(center) ? metal::mix(mean, center, settings.kept) : mean : center, at);
     };
     const auto written = [&] {
+        const float4 carried = settings.kept * narrowed(center, settings.narrowing);
         each(Steps<uint(Width) / 4U>(settings.targets), [&](const uint four) {
             const bool leading = four == 0U;
-            const float4 value = float4(result[four]) + (leading ? settings.kept * narrowed(center, settings.narrowing) : 0.0F);
-            targets[four].write(widened(value, leading ? settings.widening : 0.0F), at);
+            targets[four].write(widened(float4(result[four]) + (leading ? carried : 0.0F), leading ? settings.widening : 0.0F), at);
         });
     };
     Weighing ? weighed() : written();

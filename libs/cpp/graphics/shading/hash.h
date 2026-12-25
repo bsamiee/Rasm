@@ -60,20 +60,18 @@ static inline auto mixed_word(const uint word) -> uint {
     return second ^ (second >> 15U);
 }
 
+template <int Axis = 0, int L>
+[[gnu::always_inline]] static inline auto mixed_cell(const uint held, const metal::vec<uint, L> cell) -> uint {
+    if constexpr (Axis < L) {
+        return mixed_cell<Axis + 1>(mixed_word(held + cell[Axis]), cell);
+    } else {
+        return held;
+    }
+}
+
 template <int L>
 [[gnu::always_inline]] static inline auto hashed(const metal::vec<int, L> cell, const uint field) -> uint4 {
-    const metal::vec<uint, L> axes = as_type<metal::vec<uint, L>>(cell);
-    const uint pair = mixed_word(mixed_word(field + axes[0]) + axes[1]);
-    const uint word = [&] {
-        if constexpr (L == 2) {
-            return pair;
-        } else if constexpr (L == 3) {
-            return mixed_word(pair + axes[2]);
-        } else {
-            return mixed_word(mixed_word(pair + axes[2]) + axes[3]);
-        }
-    }();
-    const uint4 lanes = word * uint4(1U, 0x9E3779B9U, 0x85EBCA77U, 0xC2B2AE3DU);
+    const uint4 lanes = mixed_cell(field, as_type<metal::vec<uint, L>>(cell)) * uint4(1U, 0x9E3779B9U, 0x85EBCA77U, 0xC2B2AE3DU);
     return lanes ^ (lanes >> 16U);
 }
 
@@ -103,7 +101,8 @@ static inline auto normal_survival(const float standard) -> float {
 template <typename T>
 [[gnu::always_inline]] static inline auto erfinv(const T x, const T w) -> T {
 #pragma METAL fp math_mode(safe)
-    constexpr metal::array<float2, 9> coefficients{
+    constexpr uint terms = 8U;
+    constexpr metal::array<float2, terms + 1U> coefficients{
         {{2.81022636e-08F, -0.000200214257F},
             {3.43273939e-07F, 0.000100950558F},
             {-3.5233877e-06F, 0.00134934322F},
@@ -117,7 +116,7 @@ template <typename T>
     const auto central = w < 5.0F;
     const T argument = metal::select(metal::fast::sqrt(metal::select(w, T(0.0F), w == INFINITY)) - 3.0F, w - 2.5F, central);
     const auto coefficient = [&](const float2 row) { return metal::select(T(row.y), T(row.x), central); };
-    const T value = fold(1U, uint(coefficients.size()), 1U, coefficient(coefficients[0]), [&](const uint term, const T total) { return metal::fma(total, argument, coefficient(coefficients[term])); });
+    const T value = fold(Steps<terms>(), coefficient(coefficients[0]), [&](const uint term, const T total) { return metal::fma(total, argument, coefficient(coefficients[term + 1U])); });
     return x * metal::select(value, w, w == INFINITY);
 }
 

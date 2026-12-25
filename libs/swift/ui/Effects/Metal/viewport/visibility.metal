@@ -170,7 +170,7 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
             return Projected{present(projected.xy, projected.w > 0.0F), depth(point)};
         };
         const packed_float2 soft(settings.fade.x, 1.0F - settings.fade.y);
-        const metal_contact_parameters contact{.thickness = style.y, .soft = soft, .fade = 1.0F - style.z, .steps = uint(style.w)};
+        const metal_contact_parameters contact{.thickness = style.y, .growth = 1.0F, .soft = soft, .fade = 1.0F - style.z, .steps = uint(style.w)};
         return shading::contact_occlusion(size, p, contact, sample_sequence(p, settings.seed, 0U)(0U).scalar(), project, shading::position_blocker(positions, depth));
     };
     output.write(float4(center.w > 0.0F && metal::dot(normal, light) > 0.0F ? shadow() : 0.0F), p);

@@ -24,9 +24,11 @@ const Group = Schema.Struct({
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const analyze = executor(
-    Schema.Struct({ config: Schema.NonEmptyString.annotate({ description: 'Metal compiler and static analyzer configuration file relative to the workspace root' }), groups: Schema.NonEmptyArray(Group).annotate({ description: 'Shader translation unit groups analyzed with their include paths' }), instructions: executor.defaulted(Schema.Finite, REFRESH_INSTRUCTIONS, 'Most instructions one thread may run, by default what it issues in one 60 Hz refresh at the 1.278 GHz of an M1 GPU') }).annotate({
-        description: 'Runs Metal static analysis and LLVM AIR recursion and instruction limit checks over shader groups',
-    }),
+    Schema.Struct({
+        config: Schema.NonEmptyString.annotate({ description: 'Metal compiler and static analyzer configuration file relative to the workspace root' }),
+        groups: Schema.NonEmptyArray(Group).annotate({ description: 'Shader translation unit groups analyzed with their include paths' }),
+        instructions: executor.defaulted(Schema.Finite, REFRESH_INSTRUCTIONS, 'Most instructions one thread may run, by default what it issues in one 60 Hz refresh at the 1.278 GHz of an M1 GPU'),
+    }).annotate({ description: 'Runs Metal static analysis and LLVM AIR recursion and instruction limit checks over shader groups' }),
     function* ({ config, groups, instructions }, { root, project, parallel }) {
         const packageOptions = Effect.fnUntraced(function* (name: string) {
             const { stdout } = yield* run(['pkg-config', '--cflags', name], { cwd: root });
@@ -50,7 +52,10 @@ const analyze = executor(
                         const heaviest = Object.values(Array.groupBy(excess, at)).map((held) => Array.max(held, Order.mapInput(Order.Number, Struct.get('instructions'))));
                         const errors = [
                             ...recursive.map((place) => `${at(place)} recursion survives compilation of ${unit} and can exceed maxCallStackDepth. Return a scalar or vector from the fold or move the final transformation into its terminal branch.\n`),
-                            ...heaviest.map((held) => `${at(held)} one thread can run ${held.instructions.toLocaleString('en-US')} instructions in ${held.rounds.toLocaleString('en-US')} rounds here, compiled in ${unit}, and one display refresh fits ${instructions.toLocaleString('en-US')}. End the count at a constant with an integer min, or split the work over dispatches.\n`),
+                            ...heaviest.map(
+                                (held) =>
+                                    `${at(held)} one thread can run ${held.instructions.toLocaleString('en-US')} instructions in ${held.rounds.toLocaleString('en-US')} rounds here, compiled in ${unit}, and one display refresh fits ${instructions.toLocaleString('en-US')}. End the count at a constant with an integer min, or split the work over dispatches.\n`,
+                            ),
                         ];
                         return { diagnostics: [compiled.stderr, ...errors].join(''), passed: errors.length === 0 };
                     }),

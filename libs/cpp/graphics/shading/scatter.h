@@ -202,12 +202,6 @@ struct Scatter_everywhere {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <auto... Member, typename Held, typename... Value>
-static inline auto with(Held next, const Value... values) -> Held {
-    ((next.*Member = values), ...);
-    return next;
-}
-
 // --- [RANKS]
 
 [[gnu::noinline]] static inline auto even_strata(const uint2 cell, const uint field) -> float { return sample_sequence(cell, 0U, field)(0U).square.x; }
@@ -583,6 +577,7 @@ struct Population_view {
     float area = 0.0F;
     float crowding = 0.0F;
     float finest = 0.0F;
+    int stratum = -1;
 };
 
 struct Population_still {
@@ -617,8 +612,10 @@ template <typename T, typename Reach, typename Read, typename Paint, typename Av
         const T near = scatter_band_fold(drawn, window(with<&Scatter_lattice::share>(whole, whole.share * share)), view.at, view.finest, read, held, paint, Scatter_everywhere{}, place...);
         return share < 1.0F ? averaged(near, count * (1.0F - share) * whole.share, whole) : near;
     };
-    const auto spread = [&](const uint stratum, const T held) __attribute__((always_inline)) {
-        const Scatter_lattice lattice = scatter_lattice(field.scatter, scatter_start(field.scatter) + int(stratum));
+    const uint strata = scatter_strata(field.scatter);
+    const bool every = view.stratum < 0;
+    const auto spread = [&](const uint index, const T held) __attribute__((always_inline)) {
+        const Scatter_lattice lattice = scatter_lattice(field.scatter, scatter_start(field.scatter) + (every ? int(index) : view.stratum));
         const float reached = spread_at(lattice);
         const float2 swept = sweep(lattice);
         const float4 bounds(metal::min(swept, 0.0F) - reached, metal::max(swept, 0.0F) + reached);
@@ -651,8 +648,8 @@ template <typename T, typename Reach, typename Read, typename Paint, typename Av
         };
         return scatter_fold(population.clusters, view.at, [&](const float radius, const float, const Scatter_lattice) { return rim * radius + margin; }, 0.0F, read, held, members);
     };
-    const T open = fold(Steps<metal_scatter_strata>(scatter_strata(field.scatter)), initial, spread);
-    return field.scatter.levels > 0U && varying_maximum(population.clusters.density) > 0.0F ? clustered(open) : open;
+    const T open = fold(Steps<metal_scatter_strata>(every ? strata : uint(uint(view.stratum) < strata)), initial, spread);
+    return (every || uint(view.stratum) == strata) && field.scatter.levels > 0U && varying_maximum(population.clusters.density) > 0.0F ? clustered(open) : open;
 }
 
 template <typename Read>

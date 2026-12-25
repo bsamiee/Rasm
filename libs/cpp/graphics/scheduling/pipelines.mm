@@ -27,13 +27,7 @@ struct Task {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto url_of(const std::filesystem::path& path) -> NSURL* { return [NSURL fileURLWithPath:@(path.c_str())]; }
-
-auto buffer_at(id<MTLComputePipelineState> state, std::size_t slot) -> id<MTLBufferBinding> _Nullable {
-    NSArray<id<MTLBinding>>* const bindings = state.reflection.bindings;
-    const auto at = [bindings indexOfObjectPassingTest:[slot](id<MTLBinding> held, NSUInteger, BOOL*) -> BOOL { return held.type == MTLBindingTypeBuffer && held.index == slot; }];
-    return at != NSNotFound ? static_cast<id<MTLBufferBinding>>(bindings[at]) : nil;
-}
+auto url_of(const std::filesystem::path& path) -> NSURL* { return [NSURL fileURLWithFileSystemRepresentation:path.c_str() isDirectory:NO relativeToURL:nil]; }
 
 auto reflected(id<MTLComputePipelineState> state) -> Pipeline {
     Pipeline made{.state = state};
@@ -44,7 +38,6 @@ auto reflected(id<MTLComputePipelineState> state) -> Pipeline {
         const auto count = written && image ? std::max<std::size_t>(static_cast<id<MTLTextureBinding>>(binding).arrayLength, 1U) : 0U;
         std::ranges::for_each(std::views::indices(count), [&](std::size_t offset) { made.written_textures.set(binding.index + offset); });
         written && memory ? void(made.written_buffers.set(binding.index)) : void();
-        binding.type == MTLBindingTypeBuffer ? void(made.elements[binding.index] = static_cast<id<MTLBufferBinding>>(binding).bufferDataSize) : void();
         made.reads_origin = made.reads_origin || (memory && binding.used && binding.index == grid_origin_slot);
     }];
     return made;
@@ -54,7 +47,7 @@ auto reflected(id<MTLComputePipelineState> state) -> Pipeline {
 
 // --- [LIFECYCLE] -----------------------------------------------------------------------
 
-auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives) -> Outcome<std::unique_ptr<Pipelines>> {
+auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives, std::optional<std::uint64_t> layout) -> Outcome<std::unique_ptr<Pipelines>> {
     MTL4CompilerDescriptor* const descriptor = [MTL4CompilerDescriptor new];
     MTL4CompilerTaskOptions* const options = [MTL4CompilerTaskOptions new];
     const auto capture = [&] {
@@ -74,7 +67,7 @@ auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives) -> Ou
     const auto compiling = [&] {
         NSError* error = nil;
         const auto made = [device newCompilerWithDescriptor:descriptor error:&error];
-        return required<id<MTL4Compiler>>(made, error, "no Metal 4 compiler").transform([&](id<MTL4Compiler> compiler) { return std::unique_ptr<Pipelines>{new Pipelines{compiler, options, archives}}; });
+        return required<id<MTL4Compiler>>(made, error, "no Metal 4 compiler").transform([&](id<MTL4Compiler> compiler) { return std::unique_ptr<Pipelines>{new Pipelines{compiler, options, archives, layout}}; });
     };
     const bool supported = [device supportsFamily:MTLGPUFamilyMetal4];
     supported && !archives.empty() ? capture() : void();
@@ -100,46 +93,38 @@ auto Pipelines::save() -> Outcome<> {
 
 // --- [LIBRARIES] -----------------------------------------------------------------------
 
-auto Pipelines::add(id<MTLLibrary> library) -> void {
+auto Pipelines::add(id<MTLLibrary> library) -> Outcome<> {
     const std::unique_lock held{lock_};
-    libraries_.push_back(library);
+    const bool alike = !layout_ || [library.functionNames containsObject:named(std::format("layout_{:016x}", *layout_))];
+    alike ? libraries_.push_back(library) : void();
+    return alike ? Outcome<>{} : failure(Cause::unsupported, "the shader library was built from other layout headers than this program");
 }
 
 auto Pipelines::add(NSURL* location) -> Outcome<> {
     NSError* error = nil;
     const auto made = [compiler_.device newLibraryWithURL:location error:&error];
-    return required<id<MTLLibrary>>(made, error, text(location.path), Cause::missing).transform([this](id<MTLLibrary> library) { add(library); });
+    return required<id<MTLLibrary>>(made, error, text(location.path), Cause::missing).and_then([this](id<MTLLibrary> library) { return add(library); });
 }
 
 auto Pipelines::add(std::span<const std::byte> library) -> Outcome<> {
     NSError* error = nil;
     const auto made = [compiler_.device newLibraryWithData:dispatch_data_create(library.data(), library.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT) error:&error];
-    return required<id<MTLLibrary>>(made, error, "a shader library held in memory", Cause::missing).transform([this](id<MTLLibrary> found) { add(found); });
+    return required<id<MTLLibrary>>(made, error, "a shader library held in memory", Cause::missing).and_then([this](id<MTLLibrary> found) { return add(found); });
 }
 
 auto Pipelines::library(const std::string& name) const -> id<MTLLibrary> _Nullable {
     const std::unique_lock held{lock_};
-    NSString* const wanted = @(name.c_str());
+    NSString* const wanted = named(name);
     const auto found = std::ranges::find_if(libraries_, [wanted](id<MTLLibrary> library) -> bool { return [library.functionNames containsObject:wanted]; });
     return found != libraries_.end() ? *found : nil;
 }
 
-auto Pipelines::function(const std::string& name, const std::vector<Constant>& constants, const std::string& entry) const -> Outcome<MTL4FunctionDescriptor*> {
+auto Pipelines::function(const std::string& name) const -> Outcome<MTL4FunctionDescriptor*> {
     return required<id<MTLLibrary>>(library(name), nil, std::format("no shader library holds '{}'", name), Cause::missing).transform([&](id<MTLLibrary> holder) -> MTL4FunctionDescriptor* {
-        NSString* const wanted = @(name.c_str());
         MTL4LibraryFunctionDescriptor* const found = [MTL4LibraryFunctionDescriptor new];
-        found.name = wanted;
+        found.name = named(name);
         found.library = holder;
-        const auto specialized = [&]() -> MTL4FunctionDescriptor* {
-            MTLFunctionConstantValues* const values = [MTLFunctionConstantValues new];
-            std::ranges::for_each(constants, [values](const Constant& constant) { [values setConstantValue:&constant.value type:constant.type atIndex:constant.index]; });
-            MTL4SpecializedFunctionDescriptor* const made = [MTL4SpecializedFunctionDescriptor new];
-            made.functionDescriptor = found;
-            made.specializedName = entry.empty() ? wanted : @(entry.c_str());
-            made.constantValues = values;
-            return made;
-        };
-        return constants.empty() && [holder newFunctionWithName:wanted].functionConstantsDictionary.count == 0U ? found : specialized();
+        return found;
     });
 }
 
@@ -199,33 +184,19 @@ auto Pipelines::archived(MTL4ComputePipelineDescriptor* descriptor) const -> id<
 auto Pipelines::described(const Kernel& kernel) const -> Outcome<MTL4ComputePipelineDescriptor*> {
     NSMutableArray<MTL4FunctionDescriptor*>* const reachable = [NSMutableArray new];
     return each(kernel.reachable, [&](const std::string& name) { return function(name).transform([&](MTL4FunctionDescriptor* found) { [reachable addObject:found]; }); }).and_then([&] {
-        return function(kernel.name, kernel.constants);
+        return function(kernel.name);
     }).transform([&](MTL4FunctionDescriptor* entry) {
         MTL4PipelineOptions* const asked = [MTL4PipelineOptions new];
-        asked.shaderReflection = MTL4ShaderReflectionBindingInfo | MTL4ShaderReflectionBufferTypeInfo;
+        asked.shaderReflection = MTL4ShaderReflectionBindingInfo;
         MTL4StaticLinkingDescriptor* const linking = [MTL4StaticLinkingDescriptor new];
         linking.functionDescriptors = reachable;
-        linking.privateFunctionDescriptors = kernel.linked ? @[kernel.linked->function] : nil;
         MTL4ComputePipelineDescriptor* const descriptor = [MTL4ComputePipelineDescriptor new];
-        descriptor.label = @(kernel.name.c_str());
+        descriptor.label = named(kernel.name);
         descriptor.options = asked;
         descriptor.computeFunctionDescriptor = entry;
-        descriptor.staticLinkingDescriptor = kernel.linked || !kernel.reachable.empty() ? linking : nil;
+        descriptor.staticLinkingDescriptor = kernel.reachable.empty() ? nil : linking;
         return descriptor;
     });
-}
-
-// --- [RECORDS] -------------------------------------------------------------------------
-
-auto laid_out(const Kernel& kernel, Pipeline& pipeline, std::size_t slot, const Layout* _Nullable layout, std::optional<std::size_t> length) -> Outcome<> {
-    const auto element = pipeline.elements[slot];
-    const auto alike = [&](const Layout& stated) {
-        MTLStructType* const type = buffer_at(pipeline.state, slot).bufferStructType;
-        return type != nil ? stated.size == element && agrees(stated, type) : stated.size % element == 0U;
-    };
-    const bool sound = element == 0U || (layout != nullptr ? pipeline.agreed[slot] == layout || alike(*layout) : length.value_or(element) == 0U || length.value_or(element) >= element);
-    pipeline.agreed[slot] = sound ? layout : nullptr;
-    return sound ? Outcome<>{} : failure(Cause::unsupported, std::format("the shader library lays out buffer {} of '{}' unlike this host. Build both from the same sources", slot, kernel.name));
 }
 
 }

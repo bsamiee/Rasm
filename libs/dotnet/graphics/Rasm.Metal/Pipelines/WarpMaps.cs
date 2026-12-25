@@ -51,9 +51,8 @@ internal static class WarpMaps {
         long window = long.Max(1L, 4L * sampling.Reach * sampling.Reach);
         long read = sampling == Sampling.Linear && map.Wrap.Across == map.Wrap.Down && map.Wrap.Across != WrapMode.Black ? 1L : window;
         Map_parameters header = new() {
-            sampling = sampling.Map(
-                nearest: metal_sampling_code.nearest, linear: metal_sampling_code.linear, cubic: metal_sampling_code.cubic, lanczos: metal_sampling_code.lanczos),
-            across = map.Wrap.Across.Code(), down = map.Wrap.Down.Code(), reach = sampling.Reach,
+            sampling = sampling.Code,
+            across = map.Wrap.Across.Code, down = map.Wrap.Down.Code, reach = sampling.Reach,
         };
         return map switch {
             CoordinateMap.Composed composed => Components([composed], []).Run().TraverseM(Lower).As()
@@ -111,7 +110,7 @@ internal static class WarpMaps {
             Displacement.Twirl twirl => (Displacement_code.twirl, Parameters.Of(twirl.Parameters()), 1L),
             Displacement.Bulge bulge => (Displacement_code.bulge, Parameters.Of(bulge.Parameters()), 1L),
             Displacement.Wave wave => (Displacement_code.wave, Parameters.Of(new Wave_parameters {
-                profile = wave.Profile.Code(), count = wave.Count, wavelength = new Vector2(wave.Wavelength.Low, wave.Wavelength.High),
+                profile = wave.Profile.Code, count = wave.Count, wavelength = new Vector2(wave.Wavelength.Low, wave.Wavelength.High),
                 amplitude = new Vector2(wave.Amplitude.Low, wave.Amplitude.High), amount = wave.Amount, direction = wave.Direction, spread = wave.Spread, shift = wave.Shift,
                 decay = wave.Decay, turn = wave.Rings.Map(static ring => (float)ring.Turn.Radians).IfNone(0f),
                 radius = wave.Rings.Map(static ring => (float)ring.Radius).IfNone(0f), seed = wave.Seed.Parameters(),

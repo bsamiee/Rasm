@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 BROADCAST_OPS: Final = frozenset({"ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "POWER"})
 SCALAR_SOCKETS: Final = frozenset({bpy.types.NodeSocketFloat, bpy.types.NodeSocketInt, bpy.types.NodeSocketBool})
-TURNS: Final[Mapping[Term, str]] = MappingProxyType({None: "EULER_XYZ", (1.0, 0.0, 0.0): "X_AXIS", (0.0, 1.0, 0.0): "Y_AXIS", (0.0, 0.0, 1.0): "Z_AXIS"})
+TURNS: Final[Mapping[object, str]] = MappingProxyType({None: "EULER_XYZ", (1.0, 0.0, 0.0): "X_AXIS", (0.0, 1.0, 0.0): "Y_AXIS", (0.0, 0.0, 1.0): "Z_AXIS"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -275,8 +275,8 @@ def rgba(red: Scalar, green: Scalar, blue: Scalar, alpha: Scalar = 1.0) -> Expr:
     return Expr(kind=bpy.types.ShaderNodeCombineColor, inputs=(("Red", red), ("Green", green), ("Blue", blue), *opacity), members={"mode": "RGB"}, socket=0, socket_type=bpy.types.NodeSocketColor)
 
 
-def rotated(value: Term, turn: Term, axis: Term = None, /, *, center: Term = None, inverted: bool = False) -> Expr:
-    """Turns a vector counterclockwise by an angle about an axis, or by three XYZ Euler angles without one."""
+def rotated(value: Term, turn: Term, axis: Term = (0.0, 0.0, 1.0), /, *, center: Term = None, inverted: bool = False) -> Expr:
+    """Turns a vector counterclockwise by an angle about an axis, or by three XYZ Euler angles about none."""
     mode = TURNS.get(axis, "AXIS_ANGLE")
     given = (("Vector", value), ("Center", center), ("Axis", axis if mode == "AXIS_ANGLE" else None), ("Rotation" if mode == "EULER_XYZ" else "Angle", turn))
     return Expr(

@@ -119,7 +119,7 @@ def test_baked_surface_reaches_every_openpbr_input_in_scene_units(identity: Iden
     draw = numpy.random.default_rng(3)
     varying = {
         name: draw.uniform(0.1, 0.9, (4, 4, listing.channels[name].lanes))
-        for name in ("base_color", "height", "specular_roughness", "anisotropy", "coat_roughness", "coat_ior", "coat_height", "subsurface_color", "oxide")
+        for name in ("base_color", "height", "specular_roughness", "anisotropy", "coat_roughness", "coat_ior", "coat_height", "subsurface_color", "oxide", "resolved_roughness")
     }
     maps = stored(
         listing,
@@ -161,6 +161,7 @@ def test_baked_surface_reaches_every_openpbr_input_in_scene_units(identity: Iden
         "Transmission Scatter": (-0.1 * math.log(0.5), -0.2 * math.log(0.6), -0.3 * math.log(0.7), 1.0),
         "Transmission Scatter Anisotropy": -0.4,
         "Subsurface Scatter Anisotropy": 0.25,
+        "Coat Color": (0.3, 0.4, 0.5, 1.0),
         "Coat Darkening": 0.75,
         "Fuzz Weight": 0.4,
         "Fuzz Color": (0.7, 0.6, 0.5, 1.0),
@@ -183,6 +184,7 @@ def test_baked_surface_reaches_every_openpbr_input_in_scene_units(identity: Iden
     output = tree.get_output_node("ALL")
     assert output is not None
     numpy.testing.assert_allclose(default(output.inputs["Thickness"]), thickness / meters_per_unit, rtol=1e-5)
+    assert fields.base_color is placed["base_color"]
     assert fields.element is placed["element"]
     assert "oxide" in placed
 
@@ -213,6 +215,19 @@ def test_lobe_widths_and_medium_survive_the_node_conversion(receiver_uv: Receive
     numpy.testing.assert_allclose(-numpy.log(body) / reach, extinction, rtol=1e-2)
     numpy.testing.assert_allclose(scattered / reach, albedo * extinction, rtol=1e-2)
     assert scattered.max() <= 1.0
+
+
+def test_coat_color_deepens_with_the_height_laid_on_the_body(listing: Listing) -> None:
+    """Absorb by the coat's real depth, and lay a coat of unstated height on the body's own relief."""
+    color, reference, pooled = numpy.array((0.8, 0.5, 0.2)), 0.0005, 0.002
+    maps = stored(listing, coat_color=(*color, 1.0), coat_thickness=reference, height=0.01, coat_height=0.01 + pooled)
+    coat = SurfaceFields.from_maps(maps, uv_map="Chart", name="Glaze").coat
+    assert coat is not None
+    assert coat.thickness_m == pytest.approx(pooled, rel=1e-4)
+    numpy.testing.assert_allclose(numpy.asarray(coat.color)[:3], color ** (pooled / reference), rtol=1e-3)
+    level = SurfaceFields.from_maps(stored(listing, coat_color=(*color, 1.0), height=0.01), uv_map="Chart", name="Glaze")
+    assert level.coat is not None
+    assert level.coat.height_m == level.height_m
 
 
 def test_element_identity_bakes_to_one_exact_value_per_element(receiver_uv: Receiver, listing: Listing) -> None:

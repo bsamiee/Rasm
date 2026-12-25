@@ -127,7 +127,7 @@ public enum ImageQuantization: Sendable {
                 [(\.dither.weights, diffusion.weights.texture)])
             return try Self.wavefront("uniform_diffusion_kernel", from: [source], into: target, record: .value(settings), diffusion: diffusion)
         case .palette(let entries, let strength, let method, let period):
-            try RenderingError.require((0...1).contains(strength) && entries.count == entries.texture.width * entries.texture.height, .parameters)
+            try RenderingError.require((0...1).contains(strength) && entries.count == entries.texture.width * entries.texture.height && entries.count <= Int(PaletteLimit.entries.rawValue), .parameters)
             switch method {
             case .diffusion(let diffusion):
                 let settings = ImageGPU.attach(

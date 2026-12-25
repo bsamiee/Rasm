@@ -23,7 +23,7 @@ typedef enum material_status : uint32_t {
     material_status_unsupported,
     material_status_missing,
     material_status_out_of_memory,
-    material_status_stalled MEANING("A command passed its deadline and still holds the GPU. Every later call returns this too, and only the end of the process frees the GPU")
+    material_status_stalled MEANING("A command ran past the patience of its pace and still holds the GPU. Every later call returns this too. It frees the caller and not the screen, and ending the process may not free the GPU")
 } material_status;
 
 typedef struct material_error material_error;
@@ -93,6 +93,12 @@ typedef struct material_shaders {
     const char* _Nullable listing;
     size_t listing_size;
 } material_shaders;
+
+typedef struct material_usage {
+    double longest MEANING("Seconds of the longest command");
+    double seconds MEANING("Seconds of all commands");
+    uint64_t peak MEANING("Bytes the largest command kept resident");
+} material_usage;
 
 // --- [GRAPH]
 
@@ -171,17 +177,19 @@ typedef struct material_bake {
 
 // --- [LIBRARY]
 
-[[gnu::nothrow]] material_status material_library_open(uint64_t interface_digest,
+[[gnu::nothrow]] MEANING("Opens shader libraries built from the headers of this package. archives names a folder of compiled pipelines the package owns, null to compile them each time") material_status material_library_open(uint64_t interface_digest,
     void* device,
     const material_shaders* shaders,
     size_t count,
-    const char* _Nullable archive,
+    const char* _Nullable archives,
     material_library* _Nullable* _Nonnull library,
     const material_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] size_t material_library_stages_read(const material_library* library, const material_stage* _Nullable* _Nonnull stages);
 
 [[gnu::nothrow]] size_t material_library_channels_read(const material_library* library, const material_channel* _Nullable* _Nonnull channels);
+
+[[gnu::nothrow]] MEANING("Usage since the call before, which starts the next count") material_usage material_library_usage_take(material_library* library);
 
 [[gnu::nothrow]] void material_library_destroy(material_library* _Nullable library);
 
@@ -193,6 +201,9 @@ typedef struct material_bake {
 [[gnu::nothrow]] const material_graph* material_program_graph_read(const material_program* program);
 
 [[gnu::nothrow]] material_status material_program_bake(material_program* program, const material_bake* bake, const material_error* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Adds a bake to the caller's MTLComputeCommandEncoder of serial dispatch. Refuses a material no bake has timed, and a domain longer than one command of the pace, naming the texels that fit") material_status material_program_encode(
+    material_program* program, void* encoder, const material_bake* bake, const material_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] material_status material_program_sample(material_program* program,
     const packed_float3* points,

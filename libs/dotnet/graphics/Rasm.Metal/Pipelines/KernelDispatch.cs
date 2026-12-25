@@ -26,6 +26,7 @@ internal sealed record ArgumentSlots(Action<nint, nuint, nuint> Bytes, Action<IM
 internal sealed record KernelDispatch(Assembly Library, string Function, Parameters Parameters) {
     internal Seq<string> Steps { get; init; }
     internal string Name => Steps.IsEmpty ? Function : string.Join(' ', Steps);
+    internal ReadOnlyMemory<byte> Companion { get; init; }
     internal long WorkUnits { get; init => field = long.Max(1, value); } = 1L;
     internal bool SupportsRegions { get; init; } = Library == typeof(KernelDispatch).Assembly;
     internal Option<MTLSize> GroupLimit { get; init; }
@@ -42,6 +43,7 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
             let pipeline = owner.Value.State
             from pieces in IO.lift(Pieces(stream, pipeline, coverage.IfNone(new MTLRegion(default, destination.DispatchSize)), codedExtent))
             from arguments in Arguments(pipeline.Device, handles)
+            from companion in Companion.IsEmpty ? IO.pure<Action<ArgumentSlots>>(static _ => { }) : Argument(pipeline.Device, () => Companion.Span, 1)
             from weights in inlineWeights.IsEmpty ? IO.pure<Action<ArgumentSlots>>(slots => inputBuffer.Iter(input => slots.Buffer(input, 0, 2)))
                 : Argument(pipeline.Device, () => inlineWeights.Span, 2)
             let slots = Some(destination).Cons(textures).Map(static (texture, index) => texture.Map(image => (Index: (nuint)index, Texture: image)))
@@ -50,7 +52,7 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
             let touched = (slots.Map(slot => ((IMTLResource)slot.Texture, owner.Value.Writes.Contains((MTLBindingType.Texture, slot.Index))))
                 + inputBuffer.ToSeq().Map(buffer => ((IMTLResource)buffer, owner.Value.Writes.Contains((MTLBindingType.Buffer, 2))))
                 + tables.Map(static table => ((IMTLResource)table, false))).ToArray()
-            from issued in IO.lift(() => Issued(slots.Count == textures.Count + 1 ? stream : stream.Settled(), pipeline, pieces, slots, tables, touched, arguments + weights))
+            from issued in IO.lift(() => Issued(slots.Count == textures.Count + 1 ? stream : stream.Settled(), pipeline, pieces, slots, tables, touched, arguments + companion + weights))
             select issued).Bracket();
 
     internal static IO<Unit> Draw(

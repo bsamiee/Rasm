@@ -10,8 +10,12 @@
 #include <cstdint>
 #include <functional>
 #include <numbers>
+#include <numeric>
 #include <ranges>
 #include <span>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "metal/image.hpp"
@@ -53,32 +57,29 @@ auto clustered(float size) -> metal_population_parameters {
 }
 
 auto emitted(const imaging::Image& image, const metal_population_parameters& population, std::uint32_t tiles, float contact = 0) -> std::vector<population_element> {
-    struct Stored {
-        std::uint32_t found;
-        std::vector<population_element> held;
-    };
     const auto emission = image.uniform(
         population_emission{.population = population, .within = centered, .origin = {-1, -1}, .tile = 2.0F / static_cast<float>(tiles), .clearance = 0, .contact = contact, .tiles = tiles});
-    const auto side = std::bit_ceil(tiles);
-    const auto stored = [&](std::uint32_t capacity) {
-        const auto elements = test::metal::checked(image.gpu.buffer(capacity * sizeof(population_element)));
-        const auto draw = image.uniform(population_draw{.count = 0, .capacity = capacity, .groups = {0, 1, 1}});
-        const std::vector<test::metal::Step> steps{test::metal::Dispatch{
-            .entry = "population_emit",
-            .grid = MTLSizeMake(side * side, 1, 1),
-            .buffers = {{.index = 0, .buffer = elements}, {.index = 1, .buffer = draw}, {.index = 2, .buffer = emission}},
-        }};
+    const auto grid = MTLSizeMake(std::bit_ceil(tiles) * std::bit_ceil(tiles), (population.elements.levels * population.elements.layers) + 1, 1);
+    const auto threads = grid.width * grid.height;
+    const auto ranks = test::metal::checked(image.gpu.buffer((threads + 1) * sizeof(std::uint32_t)));
+    const auto run = [&](std::string_view entry, MTLSize size, std::vector<test::metal::Buffer_binding> buffers) {
+        const std::vector<test::metal::Step> steps{test::metal::Dispatch{.entry = std::string{entry}, .grid = size, .buffers = std::move(buffers)}};
         test::metal::checked(image.gpu.run(steps));
-        const auto [found, room, groups] = test::metal::buffer_span<const population_draw>(draw).front();
-        const auto held = std::min(found, room);
-        CHECK(groups[0] == (held + population_batch - 1) / population_batch);
-        return Stored{.found = found, .held = test::metal::buffer_span<const population_element>(elements) | std::views::take(held) | std::ranges::to<std::vector>()};
     };
-    const auto wanted = stored(population_batch).found;
-    REQUIRE(wanted > population_batch);
-    const auto whole = stored(wanted);
-    REQUIRE(whole.found == wanted);
-    return whole.held;
+    run("population_count", grid, {{.index = 0, .buffer = ranks}, {.index = 1, .buffer = emission}});
+    const auto counts = test::metal::buffer_span<std::uint32_t>(ranks);
+    counts.back() = 0;
+    std::exclusive_scan(counts.begin(), counts.end(), counts.begin(), 0U);
+    const auto total = counts.back();
+    REQUIRE(total > population_batch);
+    const auto elements = test::metal::checked(image.gpu.buffer(total * sizeof(population_element)));
+    const auto draw = image.uniform(population_draw{.count = 0, .capacity = total, .groups = {0, 1, 1}});
+    run("population_emit", grid, {{.index = 0, .buffer = elements}, {.index = 1, .buffer = emission}, {.index = 2, .buffer = draw}, {.index = 3, .buffer = ranks}});
+    run("population_drawn", MTLSizeMake(1, 1, 1), {{.index = 0, .buffer = draw}, {.index = 1, .buffer = ranks, .offset = threads * sizeof(std::uint32_t)}});
+    const auto drawn = test::metal::buffer_span<const population_draw>(draw).front();
+    CHECK(drawn.count == total);
+    CHECK(drawn.groups[0] == (total + population_batch - 1) / population_batch);
+    return test::metal::buffer_span<const population_element>(elements) | std::ranges::to<std::vector>();
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -93,6 +94,21 @@ TEST_CASE("Every element belongs to one tile, however finely the region is cut",
         const auto coarse = keys(16);
         CHECK(std::ranges::adjacent_find(coarse) == coarse.end());
         CHECK(coarse == keys(37));
+    });
+}
+
+TEST_CASE("Farther layers are stored first, in the same order every time", "[gpu][effects][populations]") {
+    imaging::with_image(1, 1, [](const imaging::Image& image) {
+        auto population = clustered(0.004F);
+        population.elements.layers = 3;
+        population.elements.recession = 2;
+        const auto held = emitted(image, population, 16);
+        CHECK(std::ranges::equal(held, emitted(image, population, 16), {}, &population_element::key, &population_element::key));
+        const auto unclustered = [&] {
+            population.clusters.density.value = 0;
+            return emitted(image, population, 16);
+        }();
+        CHECK(std::ranges::is_sorted(unclustered, {}, &population_element::scale));
     });
 }
 

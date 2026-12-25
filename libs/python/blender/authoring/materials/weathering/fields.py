@@ -114,13 +114,13 @@ def marked_sites(position_m: Expr | PeriodicChart, pitch_m: tuple[float, float, 
             cell_id, stream = address(cell + vector("FLOOR", center)), 1.0
         case Expr():
             sample = (position_m + displacement) / pitch + shift
-            settings = {Voronoi.randomness: randomness}.get
-            distance = Voronoi(scale=1.0).node(sample, socket="Distance", linked=settings)
+            cells = Voronoi(scale=1.0, randomness=randomness)
+            distance = cells.node(sample, socket="Distance")
             center = distance.at("Position", bpy.types.NodeSocketVector)
             site_m = (center - shift) * pitch
             offset = (sample - center) * pitch
             minimum_pitch = math("MINIMUM", pitch["X"], math("MINIMUM", pitch["Y"], pitch["Z"]))
-            support = Voronoi(scale=1.0, feature="N_SPHERE_RADIUS").node(sample, socket="Radius", linked=settings)
+            support = msgspec.structs.replace(cells, feature="N_SPHERE_RADIUS").node(sample, socket="Radius")
             cell_id, stream = vector("FLOOR", center), math("ADD", seed, 1.0)
     return MarkedSite(
         position=site_m,
@@ -137,7 +137,7 @@ def marked_sites(position_m: Expr | PeriodicChart, pitch_m: tuple[float, float, 
 def profile(value: Scalar, transition: tuple[Scalar, Scalar], /) -> Expr:
     """Remaps a range to zero to one with zero slope at either end."""
     lower, upper = transition
-    return MapRange(interpolation_type="SMOOTHERSTEP").node(value, socket="Result", linked={MapRange.from_min: lower, MapRange.from_max: upper}.get)
+    return MapRange(interpolation_type="SMOOTHERSTEP", from_min=lower, from_max=upper).node(value)
 
 
 def resolved(footprint_m: Scalar, pitch_m: Scalar, /) -> Expr:

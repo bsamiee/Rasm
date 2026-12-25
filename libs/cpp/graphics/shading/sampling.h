@@ -129,7 +129,8 @@ static inline auto same_chart(const metal::texture2d<uint, metal::access::read> 
 
 constexpr constant metal::sampler edge_texels(metal::coord::pixel, metal::address::clamp_to_edge);
 
-static inline auto area_average(const metal::texture2d<float, metal::access::read> image, const float2 center, const float2 footprint, const metal::sampler border = edge_texels) -> float4 {
+template <typename Value, typename Pair>
+static inline auto area_sum(const float2 center, const float2 footprint, const Value none, const Pair pair) -> Value {
     constexpr uint widest = 32U;
     const float2 extent = metal::min(footprint, float(widest - 1U));
     const float2 low = center - 0.5F * extent;
@@ -137,12 +138,45 @@ static inline auto area_average(const metal::texture2d<float, metal::access::rea
     const int2 first = int2(metal::floor(low));
     const uint2 count = uint2(int2(metal::ceil(high)) - first);
     const uint pairs = (count.x + 1U) / 2U;
-    return fold(Steps<widest * widest / 2U>(pairs * count.y), float4(0.0F), [&](const uint index, const float4 held) {
+    return fold(Steps<widest * widest / 2U>(pairs * count.y), none, [&](const uint index, const Value held) {
         const int2 at = first + int2(int(2U * (index % pairs)), int(index / pairs));
         const float3 texels = float3(int3(at, at.x + 1));
         const float3 shares = metal::max(metal::min(high.xyx, texels + 1.0F) - metal::max(low.xyx, texels), 0.0F) / extent.xyx;
+        return held + pair(at, shares.y * shares.xz);
+    });
+}
+
+struct Footprint {
+    static constexpr constant uint side = 32U;
+
+    float2 extent;
+    float2 low;
+    int2 first;
+    uint2 count;
+
+    Footprint(const float2 center, const float2 span)
+        : extent(metal::min(span, float(side - 1U))), low(center - 0.5F * extent), first(int2(metal::floor(low))), count(uint2(int2(metal::ceil(low + extent)) - first)) {}
+
+    auto share(const int2 at) const -> float2 { return metal::max(metal::min(low + extent, float2(at + 1)) - metal::max(low, float2(at)), 0.0F) / extent; }
+};
+
+template <typename State, typename Step>
+[[gnu::always_inline]] static inline auto fold_footprint(const Footprint footprint, const uint2 source, const State initial, const Step step) -> State {
+    return fold(Steps<Footprint::side * Footprint::side>(footprint.count.x * footprint.count.y), initial, [&](const uint index, const State held) {
+        const int2 at = footprint.first + int2(uint2(index % footprint.count.x, index / footprint.count.x));
+        const float2 share = footprint.share(at);
+        return metal::all(at >= 0 && at < int2(source) && share > 0.0F) ? step(uint2(at), share.x * share.y, held) : held;
+    });
+}
+
+static inline auto area_average(const metal::texture2d<float, metal::access::read> image, const float2 center, const float2 footprint, const metal::sampler border = edge_texels) -> float4 {
+    const Footprint covered(center, footprint);
+    const uint pairs = (covered.count.x + 1U) / 2U;
+    return fold(Steps<Footprint::side * Footprint::side / 2U>(pairs * covered.count.y), float4(0.0F), [&](const uint index, const float4 held) {
+        const int2 at = covered.first + int2(int(2U * (index % pairs)), int(index / pairs));
+        const float2 share = covered.share(at);
         const auto read = image.block_read<2, 1>(border, at);
-        return held + shares.y * (shares.x * read.value<0, 0>() + shares.z * read.value<1, 0>());
+        return held + share.y * (share.x * read.value<0, 0>() + covered.share(at + int2(1, 0)).x * read.value<1, 0>());
     });
 }
 

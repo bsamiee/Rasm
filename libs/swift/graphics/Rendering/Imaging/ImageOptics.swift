@@ -182,7 +182,7 @@ public enum ImageOptics: Sendable {
             switch (signedRadii, minimum) {
             case (false, _): ([], adjusted.radius)
             case (true, let provided?): ([], provided)
-            case (true, nil): try minimumValue(in: adjusted.radius)
+            case (true, nil): try ImagePyramid.least(in: adjusted.radius)
             }
         let reads = [source, adjusted.radius, nearest.texture]
         let indirect = depth.map { [$0] } ?? []
@@ -190,30 +190,6 @@ public enum ImageOptics: Sendable {
         let record = ImageGPU.attach(settings, [(\.depth, depth)])
         let gather = ImageGPU.kernel("defocus_gather", into: target, reading: reads, buffers: [.value(record)], indirectReads: indirect)
         return adjusted.passes + nearest.passes + [gather]
-    }
-
-    static func minimumValue(in source: any MTLTexture) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
-        let (slots, threads, reach, texel) = (13, 16, 31, MemoryLayout<SIMD4<Float>>.stride)
-        let level = min(Int.bitWidth - 1 - max(source.width, source.height).leadingZeroBitCount, slots - 1)
-        switch level {
-        case 0: return ([], source)
-        default:
-            let halved = { (length: Int, count: Int) in max(1, length >> count) }
-            let images = try (0..<slots).map { index throws(RenderingError) -> (any MTLTexture)? in
-                index == level || index == 7 && level > index ? try ImageGPU.surface(source, width: halved(source.width, index), height: halved(source.height, index), format: .r32Float) : nil
-            }
-            let least = images[level] ?? source
-            let tiles = MTLSize(width: halved(source.width, 6), height: halved(source.height, 6), depth: 1)
-            let scratch = try source.device.buffer(of: SIMD4<Float>.self, count: 1 + tiles.width * tiles.height, options: .storageModePrivate)
-            let reduction = Pass(
-                "pyramid_minimum",
-                bindings: [
-                    .buffer(0): .buffer(scratch), .texture(0): .textures(images), .texture(slots): .texture(source),
-                    .threadgroupMemory(0): .threadgroupMemory(texel * (reach * reach + threads * threads + 1))
-                ], library: .rendering, grid: .threadgroups(tiles, threadsPerThreadgroup: MTLSize(width: threads, height: threads, depth: 1)))
-            let rest = try minimumValue(in: least)
-            return ([Pass.fill(scratch, range: 0..<texel, value: 0), reduction] + rest.passes, rest.texture)
-        }
     }
 
     public static func exposure(_ meter: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {

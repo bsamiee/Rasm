@@ -11,10 +11,10 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/imaging/atmosphere/volumes.h"
+#include "graphics/effects/environment/volumes.h"
 }
 
-namespace imaging {
+namespace effects {
 
 using Catch::Matchers::WithinRel;
 
@@ -25,10 +25,10 @@ TEST_CASE("A lit box of fog attenuates and scatters by its closed form up to the
     const auto surface = GENERATE(4.0F, 6.5F, 40.0F);
     const auto samples = GENERATE(1U, 24U);
     CAPTURE(surface, samples);
-    with_image(side, side, [surface, samples](const Image& image) {
+    imaging::with_image(side, side, [surface, samples](const imaging::Image& image) {
         Volume_layer layer{};
         layer.density = {.grid = {}, .lower = {-20, -20, -8}, .upper = {20, 20, -3}, .up = {0, 1, 0}, .base = -20, .falloff = 0, .feather = 0, .noise = {}, .seed = {}, .variation = 0};
-        layer.march = {.samples = samples, .octaves = 0, .growth = 1, .cutoff = 0};
+        layer.march = {.samples = samples, .octaves = 0, .growth = 2, .cutoff = 0};
         layer.sun = {.direction = {0, 1, 0}, .irradiance = {2, 2, 2}};
         layer.camera.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
         layer.camera.lens.kind = metal_projection_code_orthographic;
@@ -44,7 +44,7 @@ TEST_CASE("A lit box of fog attenuates and scatters by its closed form up to the
         const auto target = checked(image.gpu.texture(MTLSizeMake(side, side, 1), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead));
         const auto radiance = checked(image.gpu.texture(MTLSizeMake(side, side, 1), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead));
         const auto depth = image.solid({surface, 0, 0, 1}, side, side);
-        const std::array steps{Step{test::metal::Dispatch{
+        const std::array steps{imaging::Step{test::metal::Dispatch{
             .entry = "volume_layer",
             .grid = MTLSizeMake(side, side, 1),
             .buffers = {{.index = 0, .buffer = image.uniform(layer)}, {.index = 2, .buffer = image.uniform(metal_local_light{})}, {.index = 3, .buffer = image.uniform(medium)}},

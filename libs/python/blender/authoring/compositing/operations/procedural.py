@@ -1,12 +1,10 @@
 """Procedural texture bases, their controls, and their graph expressions."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from math import pi, tau
-from types import MemberDescriptorType
 from typing import Annotated, Final, get_args
 
 import bpy
-from expression import Option, Some
 import msgspec
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -16,11 +14,11 @@ from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions import textures
 from rasm.nodes.expressions.choices import menus, switched
-from rasm.nodes.expressions.terms import Expr, math, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, Scalar, vector, xyz
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.records import decoded, item_key
+from rasm.nodes.interfaces.records import bound, controls, decoded, item_key
 from rasm.records.faults import joined, Outcome
 from rasm.records.fields import Case, Positive
 
@@ -125,43 +123,33 @@ def textured(
     """Returns `(density, tone)` per stream of the basis panel's texture menu, every stream switched by one Menu Switch."""
 
     def streamed(case: Basis) -> tuple[Expr, ...]:
-        read = Some(lambda *path: shell.input(panel.socket(type(case), *path)))
-        return tuple(part for stream in streams for part in drawn(case, point, time, origin(seed, float(stream)), read, loss))
+        held = bound(case, {key: shell.input(key) for key, _ in controls(case, panel.key, type(case))}, panel.key, type(case))
+        return tuple(part for stream in streams for part in drawn(held, point, time, origin(seed, float(stream)), loss))
 
     columns: tuple[Expr, ...] = menus(shell.input(panel, TEXTURE_SOCKET), {MenuItem.of(type(case)): streamed(case) for case in cased(BASIS_KINDS, selected_basis)})
     return tuple(zip(columns[::2], columns[1::2]))
 
 
-def drawn(case: Basis, point: Expr, time: Scalar, offset: Expr, read: Option[Callable[[*tuple[object, ...]], Expr]], loss: Scalar = 0.0) -> tuple[Expr, Expr]:
+def drawn(case: Basis, point: Expr, time: Scalar, offset: Expr, loss: Scalar = 0.0) -> tuple[Expr, Expr]:
     """Density and tone of one procedural texture basis case at a decorrelation offset."""
-
-    def operand(held: Scalar, *path: object) -> Scalar:
-        return read.map(lambda reader: reader(*path)).default_value(held)
-
-    def linked(field: object) -> Callable[[MemberDescriptorType, Value], Term]:
-        return lambda member, default: read.map(lambda reader: reader(field, member)).default_value(default)
 
     def sampled() -> Expr:
         match case:
             case Perlin(texture=noise, stretch=stretch):
-                return textures.evolving(noise, (point + offset) / xyz(1.0, operand(stretch, Perlin.stretch), 1.0), time, linked=linked(Perlin.texture))
+                return textures.evolving(noise, (point + offset) / xyz(1.0, stretch, 1.0), time)
             case Voronoi(texture=texture) | Gabor(texture=texture) | Magic(texture=texture):
-                return textures.evolving(texture, point + offset, time, linked=linked(type(case).texture))
+                return textures.evolving(texture, point + offset, time)
             case Wave(texture=wave):
-                phase: object = textures.Wave.phase_offset
-                travel = math("MULTIPLY_ADD", time, -tau, operand(wave.phase_offset, Wave.texture, phase))
-                lookup = linked(Wave.texture)
-                return wave.node(point + vector("MULTIPLY", offset, (0.0, 0.0, 1.0)), linked=lambda field, default: travel if field == phase else lookup(field, default))
+                travel = math("MULTIPLY_ADD", time, -tau, 0.0 if wave.phase_offset is None else wave.phase_offset)
+                return msgspec.structs.replace(wave, phase_offset=travel).node(point + vector("MULTIPLY", offset, (0.0, 0.0, 1.0)))
             case White(texture=noise, spacing=spacing):
-                cell_size = operand(spacing, White.spacing)
-                return textures.evolving(noise, vector("FLOOR", (point + offset) / xyz(cell_size, cell_size, 1.0)), math("FLOOR", time), linked=linked(White.texture))
+                return textures.evolving(noise, vector("FLOOR", (point + offset) / xyz(spacing, spacing, 1.0)), math("FLOOR", time))
 
-    density = case.cut.node(sampled() - loss, linked=linked(type(case).cut))
+    density = case.cut.node(sampled() - loss)
     match case:
         case Voronoi(cell_color=cell_color):
-            color = textures.evolving(case.feature_cells, point + offset, time, socket="Color", socket_type=bpy.types.NodeSocketColor, linked=linked(Voronoi.texture))
-            gate = operand(cell_color, Voronoi.cell_color)
-            return switched(gate, density, density * color["Green"]), switched(gate, density, color["Red"])
+            color = textures.evolving(case.feature_cells, point + offset, time, socket="Color")
+            return switched(cell_color, density, density * color["Green"]), switched(cell_color, density, color["Red"])
         case _:
             return density, density
 

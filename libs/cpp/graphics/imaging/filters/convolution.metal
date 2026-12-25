@@ -14,12 +14,10 @@ using Weights = const device float*;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <uint... Filter, typename Read>
-[[gnu::always_inline]] inline auto convolved(const Read read, const uint2 extent, const Weights weights) {
-    const ulong taps = ulong(extent.x) * extent.y;
-    return fold(Steps<uint(convolution_tap_limit)>(uint(taps)), metal::array<float4, sizeof...(Filter)>{}, [&](const uint tap, const auto sum) {
-        const float4 sample = read(uint2(tap % extent.x, tap / extent.x));
-        return decltype(sum){{metal::fma(sample, float4(weights[Filter * taps + tap]), sum[Filter])...}};
+template <typename Read>
+[[gnu::always_inline]] inline auto convolved(const Read read, const uint2 extent, const Weights weights) -> float4 {
+    return fold(Steps<uint(convolution_tap_limit)>(extent.x * extent.y), float4(0.0F), [&](const uint tap, const float4 sum) {
+        return metal::fma(read(uint2(tap % extent.x, tap / extent.x)), float4(weights[tap]), sum);
     });
 }
 
@@ -28,17 +26,7 @@ struct Weighted_sum {
 
     template <typename Read>
     static auto response(const Convolution, const uint2 extent, const Weights weights, const Read read) -> float4 {
-        return convolved<0U>(read, extent, weights)[0];
-    }
-};
-
-struct Structure_tensor {
-    static auto window(const Convolution record) -> Convolution { return record; }
-
-    template <typename Read>
-    static auto response(const Convolution, const uint2 extent, const Weights weights, const Read read) -> float4 {
-        const auto slopes = convolved<0U, 1U>(read, extent, weights);
-        return float4(metal::length_squared(slopes[0].rgb), metal::dot(slopes[0].rgb, slopes[1].rgb), metal::length_squared(slopes[1].rgb), 0.0F);
+        return convolved(read, extent, weights);
     }
 };
 
@@ -48,7 +36,7 @@ struct Edge_strength {
     template <typename Read>
     static auto response(const Convolution_edges record, const uint2 extent, const Weights weights, const Read read) -> float4 {
         const auto folded = [&](const uint filter, const float3 held) {
-            return edge_folded(held, convolved<0U>(read, extent, weights + ulong(filter) * extent.x * extent.y)[0].rgb, record.response.strongest);
+            return edge_folded(held, convolved(read, extent, weights + ulong(filter) * extent.x * extent.y).rgb, record.response.strongest);
         };
         return edge_resolved(fold(Steps<uint(convolution_filter_limit)>(record.count), float3(0.0F), folded), record.response);
     }
@@ -93,7 +81,6 @@ template <typename Record, typename Filter>
 }
 
 INSTANTIATE_KERNEL("convolution", convolution, Convolution, Weighted_sum);
-INSTANTIATE_KERNEL("convolution_tensor", convolution, Convolution, Structure_tensor);
 INSTANTIATE_KERNEL("convolution_edges", convolution, Convolution_edges, Edge_strength);
 
 [[kernel]] void adaptive_sharpen(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -214,12 +201,12 @@ inline auto packed_channels(const float3 light, const uint slice) -> float4 { re
     constant Fourier_tiles& record [[buffer(0)]],
     const uint3 group [[threadgroup_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
-    constexpr metal::sampler outside(metal::coord::pixel, metal::address::clamp_to_zero);
     threadgroup float4 lines[tile_scratch];
     const uint row = group.y * tile_lines + local.y;
     const int2 origin = int2(tile_origin(record.first + group.x, source.get_width(), tile_side - 2U * record.support)) - int(record.support);
     const Fourier_waves waves = transformed(local.x, Fourier_line::storage(lines, tile_side, local.y), 1.0F, [&](const uint column) {
-        const float4 light = source.read(outside, origin + int2(uint2(column, row)));
+        const int2 at = origin + int2(uint2(column, row));
+        const float4 light = metal::all(at >= 0 && at < int2(texture_extent(source))) ? source.read(uint2(at)) : float4(0.0F);
         return packed_channels(bright_light(light.rgb, record.threshold * light.a, 0.0F), group.z);
     });
     stored(local.x, [&](const uint column) { output.write(waves(column), uint2(group.x * tile_side + column, row), group.z); });

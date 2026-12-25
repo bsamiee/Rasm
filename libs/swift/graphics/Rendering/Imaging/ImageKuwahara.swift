@@ -30,9 +30,7 @@ public enum ImageKuwahara: Sendable {
             radius.isFinite && radius >= 0 && least.isFinite && (0...Float((limit - 1) / 6)).contains(uniformity) && sharpness.isFinite && sharpness >= 0 && stretch.isFinite && stretch > 0
                 && peak * max(stretch, 1 / stretch) <= Float(limit) && finish.isValid, .parameters)
         let tensor = try ImageGPU.surface(target)
-        let scharr = try ImageConvolution(size: SIMD2(3, 3), weights: [3, 0, -3, 10, 0, -10, 3, 0, -3].map { Float($0) / 32 })
-        let derivatives = try target.device.buffer(copying: (scharr.weights + scharr.transposed.weights).span)
-        let gradients = try scharr.sweep(weights: derivatives, into: tensor, reading: source, function: "convolution_tensor")
+        let gradients = ImageGPU.kernel("structure_tensor", into: tensor, reading: [source])
         let smoothing = try ImageConvolution.smooth(Double(uniformity), in: tensor, maximumReach: (limit - 1) / 2)
         let settings = ImageGPU.attach(
             KuwaharaSectorParameters(radius: .init(coverage: .init(), value: radius, least: least), sharpness: sharpness, eccentricity: eccentricity, finish: finish), [(\.radius.coverage, coverage)])
@@ -68,9 +66,8 @@ public enum ImageKuwahara: Sendable {
         try ImageGPU.match([source, integral, squares], target)
         try ImageGPU.requireDisjoint(reads, from: target)
         try RenderingError.require(radius >= 0 && least.isFinite && max(radius, abs(radius * least)) <= Float(Int32.max / 2) && finish.isValid, .parameters)
-        let settings = ImageGPU.attach(KuwaharaQuadrantVariedParameters(reach: .init(coverage: .init(), value: radius, least: least), finish: finish), [(\.reach.coverage, coverage)])
-        return ImageGPU.kernel(
-            fractional ? "kuwahara_quadrants_fractional" : "kuwahara_quadrants_varied", into: target, reading: [integral, squares, source], buffers: [.value(settings)], indirectReads: reads)
+        let settings = ImageGPU.attach(KuwaharaQuadrantVariedParameters(reach: .init(coverage: .init(), value: radius, least: least), finish: finish, fractional: fractional ? 1 : 0, reserved: 0), [(\.reach.coverage, coverage)])
+        return ImageGPU.kernel("kuwahara_quadrants_varied", into: target, reading: [integral, squares, source], buffers: [.value(settings)], indirectReads: reads)
     }
 }
 

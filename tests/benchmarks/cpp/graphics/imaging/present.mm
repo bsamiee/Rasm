@@ -25,7 +25,7 @@ namespace {
 auto presentation(const test::metal::Compute_harness& harness, const benchmark::State& state, bool software) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     const auto extent = extent_of(state);
     const auto storage = harness.device().supports32BitFloatFiltering ? Sample_storage::float32 : Sample_storage::float16;
-    const Present_uniforms parameters{.opacity = 1.0F, .flipped = 0U, .software_linear = static_cast<std::uint32_t>(software), .half_plane = {}, .clip = {0.0F, 0.0F, 1.0F, 1.0F}};
+    const Present_uniforms parameters{.opacity = 1.0F, .flipped = 0U, .software_linear = static_cast<std::uint32_t>(software), .sections = 0U, .half_plane = {}, .clip = {0.0F, 0.0F, 1.0F, 1.0F}, .color = {}};
     constexpr test::metal::Blending over{.rgb = {.destination = MTLBlendFactorOneMinusSourceAlpha}, .alpha = {.destination = MTLBlendFactorOneMinusSourceAlpha}};
     return lift(
         [&](id<MTLBuffer> uniforms, id<MTLTexture> target) {

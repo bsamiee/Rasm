@@ -10,7 +10,7 @@ import msgspec
 from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.inputs import Color, Factor, unit_factor
 from rasm.materials.weathering.fields import metric_noise, profile, transition_above
-from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import Noise, Voronoi, WhiteNoise
 from rasm.nodes.graphs.groups import grouped
 
@@ -304,14 +304,14 @@ def _aggregate(
     section: Annotated[Expr, bpy.types.NodeSocketVector], pitch: Scalar, loading: Scalar, clearance: Scalar, angularity: Scalar, bond: Scalar, footprint: Scalar, step: Scalar, seed: Scalar, /
 ) -> dict[str, Term]:
     lattice = (0.417, 0.569, 0.743)
-    at = _rotate(section / pitch, lattice) + vector("SCALE", (sqrt(2.0), sqrt(3.0), sqrt(5.0)), seed)
+    at = rotated(section / pitch, lattice) + vector("SCALE", (sqrt(2.0), sqrt(3.0), sqrt(5.0)), seed)
     offset, capacity, address, marks = _sites(at, seed, 0.38)
     mineral = WhiteNoise(noise_dimensions="4D").node(address, math("ADD", seed, 1.0), socket="Color", socket_type=bpy.types.NodeSocketColor)
     turning = WhiteNoise(noise_dimensions="4D").node(address, math("ADD", seed, 2.0), socket="Color", socket_type=bpy.types.NodeSocketColor)
     spin = xyz((turning["Red"] - 0.5) * pi, turning["Green"] * tau, (turning["Blue"] - 0.5) * pi)
     axis = xyz(1.0, mixed(marks["Blue"], 0.49, 1.0), mixed(marks["Green"], 0.70, 1.0))
     radius = math("MINIMUM", capacity * 0.95, (math("DIVIDE", loading, 4.0 * pi / 3.0 * 0.70)) ** (1.0 / 3.0) * mixed(marks["Red"], 0.57, 1.28))
-    p, ray = (_rotate(value, spin) / axis for value in (offset, _rotate((0.0, 1.0, 0.0), lattice)))
+    p, ray = (rotated(value, spin) / axis for value in (offset, rotated((0.0, 1.0, 0.0), lattice)))
     inverse = 1.0 / vector("DOT_PRODUCT", ray, ray)
     middle = -vector("DOT_PRODUCT", p, ray) * inverse
     closest = p + ray * middle
@@ -352,12 +352,6 @@ def _aggregate(
         "socket": embedded * resolved,
         "collar": collar,
     }
-
-
-def _rotate(value: Term, rotation: Term, /) -> Expr:
-    return Expr(
-        kind=bpy.types.ShaderNodeVectorRotate, members={"rotation_type": "EULER_XYZ"}, inputs=(("Vector", value), ("Rotation", rotation)), socket="Vector", socket_type=bpy.types.NodeSocketVector
-    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

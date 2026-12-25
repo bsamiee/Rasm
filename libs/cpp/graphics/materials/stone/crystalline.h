@@ -23,11 +23,11 @@ typedef struct material_crystal_planes {
 } material_crystal_planes;
 
 typedef struct material_rock_mineral {
-    simd_float4 color MEANING("Color of the crystal, linear Rec.709, and the spread of its tone between crystals");
-    simd_float4 core MEANING("Color at the nucleus and its mean weight, each crystal zoning outward from it by its own amount");
+    simd_float4 color COLOR("Color of the crystal, linear Rec.709, and the spread of its tone between crystals");
+    simd_float4 core COLOR("Color at the nucleus and its mean weight, each crystal zoning outward from it by its own amount");
     simd_float4 radius MEANING("Mean free path per channel in meters, and the share of light that travels it");
-    simd_float4 luster MEANING("Color of light returned by planes inside the crystal, and the share they return when they face it");
-    simd_float4 luster_core MEANING("Color of that light at the nucleus and its mean weight, drawn again for each crystal");
+    simd_float4 luster COLOR("Color of light returned by planes inside the crystal, and the share they return when they face it");
+    simd_float4 luster_core COLOR("Color of that light at the nucleus and its mean weight, drawn again for each crystal");
     material_crystal_grain grain;
     material_crystal_planes cleavage;
     material_crystal_planes crossing;
@@ -39,7 +39,7 @@ typedef struct material_rock_mineral {
     float rim_width PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of that rim");
 } material_rock_mineral;
 
-typedef struct material_crystalline {
+typedef struct ROLE(substance, 0.3F) material_crystalline {
     material_crystals growth;
     material_rock_mineral minerals[material_crystal_phases];
     material_layering layering;

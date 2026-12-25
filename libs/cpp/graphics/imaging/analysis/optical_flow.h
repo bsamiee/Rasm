@@ -59,11 +59,11 @@ struct Flat_depth {
 
 struct Matcher {
     metal::texture2d<float> target;
-    metal::array<float3, uint(window_side * window_side)> window;
+    metal::array<half3, uint(window_side * window_side)> window;
     float2 at;
     Optical_flow settings;
 
-    auto lightness(const int2 place) const -> float3 { return window[uint((place.y + patch_radius + 1) * window_side + place.x + patch_radius + 1)]; }
+    auto lightness(const int2 place) const -> float3 { return float3(window[uint((place.y + patch_radius + 1) * window_side + place.x + patch_radius + 1)]); }
 
     auto slope(const int2 place) const -> metal::float2x3 {
         const int2 x(1, 0);
@@ -76,28 +76,30 @@ struct Matcher {
 
     auto trust(const float3 difference) const -> float { return 1.0F / (1.0F + metal::length_squared(difference) / (settings.outlier * settings.outlier)); }
 
-    template <int Stride, typename State, typename Step>
-    static auto over(const State start, const Step step) -> State {
-        return fold(Steps<uint((patch_side * patch_side + Stride - 1) / Stride)>(), start, [&](const uint tap, const State held) {
-            const int texel = int(tap) * Stride;
-            return step(int2(texel % patch_side, texel / patch_side) - patch_radius, held);
-        });
+    template <int Stride, typename Value, uint... Tap>
+    static auto summed(const Value value, metal::integer_sequence<uint, Tap...>) {
+        return (... + value(int2(int(Tap) * Stride % patch_side, int(Tap) * Stride / patch_side) - patch_radius));
+    }
+
+    template <int Stride, typename Value>
+    static auto summed(const Value value) {
+        return summed<Stride>(value, metal::make_integer_sequence<uint, uint((patch_side * patch_side + Stride - 1) / Stride)>{});
     }
 
     auto cost(const float2 motion) const -> float {
-        return over<2>(0.0F, [&](const int2 place, const float held) {
+        return summed<2>([&](const int2 place) {
             const float3 difference = error(place, motion);
-            return held + metal::length_squared(difference) * trust(difference);
+            return metal::length_squared(difference) * trust(difference);
         });
     }
 
     auto refined(const float2 start, const float2 prior) const -> float3 {
         const auto measured = [&](const float2 motion) {
-            return over<1>(metal::float2x3(0.0F), [&](const int2 place, const metal::float2x3 held) {
+            return summed<1>([&](const int2 place) {
                 const float3 difference = error(place, motion);
                 const metal::float2x3 change = slope(place);
                 const float3 information(metal::length_squared(change[0]), metal::dot(change[0], change[1]), metal::length_squared(change[1]));
-                return held + metal::float2x3(information, float3(difference * change, 1.0F)) * trust(difference);
+                return metal::float2x3(information, float3(difference * change, 1.0F)) * trust(difference);
             });
         };
         constexpr float texels(patch_side * patch_side);
@@ -119,8 +121,8 @@ struct Matcher {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <uint... Tap>
-static inline auto window_of(const metal::texture2d<float> image, const int2 id, metal::integer_sequence<uint, Tap...>) -> metal::array<float3, sizeof...(Tap)> {
-    return {{metal::sqrt(metal::max(image.read(shading::flow_nearest, id, int2(int(Tap) % window_side, int(Tap) / window_side) - patch_radius - 1).rgb, 0.0F))...}};
+static inline auto window_of(const metal::texture2d<float> image, const int2 id, metal::integer_sequence<uint, Tap...>) -> metal::array<half3, sizeof...(Tap)> {
+    return {{half3(metal::sqrt(metal::max(clamped(image, id, int2(int(Tap) % window_side, int(Tap) / window_side) - patch_radius - 1).rgb, 0.0F)))...}};
 }
 
 static inline auto matched(const metal::texture2d<float> reference, const metal::texture2d<float> target, const metal::texture2d<float> coarse, const Optical_flow settings, const uint2 id) -> float4 {

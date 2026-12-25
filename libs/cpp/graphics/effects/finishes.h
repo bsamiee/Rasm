@@ -13,7 +13,7 @@
 template <typename Layers>
 static inline auto lit_finish(const Illumination illumination, const Layers layers) -> float3 {
     constexpr uint directions = 16U;
-    const auto response = shading::viewed(layers, float3(0.0F, 0.0F, 1.0F));
+    const auto response = shading::viewed(layers, {float3(0.0F, 0.0F, 1.0F)});
     const auto room = [&](const float3 toward, const float solid_angle) {
         return shading::studio_radiance(illumination.held.studio, float3(toward.x, toward.z, -toward.y), metal::sqrt(M_1_PI_F * solid_angle));
     };

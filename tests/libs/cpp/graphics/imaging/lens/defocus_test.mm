@@ -15,7 +15,7 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/imaging/optics/bokeh.h"
+#include "graphics/imaging/lens/defocus.h"
 }
 
 namespace imaging {
@@ -31,18 +31,16 @@ TEST_CASE("Axial aberration conserves point energy independently across sharp an
     with_image(side, side, [&](const Image& image) {
         const auto input = image.plane(side, side, [](std::size_t x, std::size_t y) static { return x == side / 2 && y == side / 2 ? std::array{1.0F, 1.0F, 1.0F, 1.0F} : std::array<float, 4>{}; });
         const std::array radius{sign * cap, 0.0F, 0.0F, 1.0F};
-        const metal_bokeh_gather_parameters settings{
-            .iris = {.blades = 6, .rotation = 0, .roundness = 1, .obstruction = 0, .squeeze = 1, .circumradius = 1},
-            .fringe = 0,
-            .cap = cap,
+        const Defocus_gather settings{
+            .pupil = {.iris = {.blades = 6, .rotation = 0, .roundness = 1, .obstruction = 0, .squeeze = 1, .circumradius = 1}, .axial_color = 0, .spherical = 0, .barrel = 0, .swirl = 0},
             .channel_scale = std::bit_cast<packed_float4>(scales),
-            .cat_eye = 0,
-            .swirl = 0,
+            .limit = cap,
             .highlights = 0,
+            .depth = {},
             .border = metal_wrap_mode_code_clamp,
-            .depth = {}
+            .reserved = 0
         };
-        const auto actual = image.pass("bokeh_gather", {input, image.solid(radius, side, side), image.solid(radius)}, {image.uniform(settings)});
+        const auto actual = image.pass("defocus_gather", {input, image.solid(radius, side, side), image.solid(radius)}, {image.uniform(settings)});
         std::array<double, side * side> distances{};
         std::ranges::transform(std::views::indices(distances.size()), distances.begin(), [](std::size_t pixel) static {
             constexpr auto center = static_cast<double>(side - 1U) / 2.0;

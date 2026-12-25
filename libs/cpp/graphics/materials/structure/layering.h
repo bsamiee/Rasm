@@ -31,6 +31,7 @@ typedef struct material_sequence {
     float extent PARAMETER(parameter_unit_one, 1.0F, 1000.0F, "Distance along a layer over its thickness at which it changes") USUAL(5.0F, 60.0F);
     float pinching PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Greatest change of thickness and concentration along a layer over their deviation between layers, wedging it out") USUAL(0.0F, 1.5F);
     float gradation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thinner half of a group over which its contact with the other half grades") USUAL(0.0F, 0.4F);
+    float fading PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Side a contact grades to: the layer above at 1, sharp at its base, the layer below at -1, both alike at 0");
     uint32_t doublings PARAMETER(parameter_unit_one, 0, material_sequence_doublings, "Halvings from the thickest group down to a layer");
     uint32_t seed MEANING("Draw of the sequence");
 } material_sequence;
@@ -221,14 +222,15 @@ static inline auto grouped(const material_sequence sequence, const Strata_point 
         const Dual<3> contact = held.base + body * share;
         const float offset = depth - contact.value;
         const bool upper = offset >= 0.0F;
-        const float soft = sequence.gradation * metal::min(share.value, 1.0F - share.value) * body.value;
-        const float lower = 1.0F - smootherstep(-soft, soft, offset);
+        const float graded = sequence.gradation * metal::min(share.value, 1.0F - share.value) / (1.0F + metal::abs(sequence.fading));
+        const float2 ramp = graded * body.value * (sequence.fading + float2(-1.0F, 1.0F));
+        const float lower = 1.0F - smootherstep(ramp.x, ramp.y, offset);
         const float4 swing = 2.0F * gain * deviation(mineral) * (standard(unit_draws(int2(0), held.key)) + change.value);
         const float4 enriched = metal::clamp(swing, -1.0F / (1.0F - share.value + FLT_EPSILON), 1.0F / (share.value + FLT_EPSILON));
         const float resolved = shown(body.value);
         return Layer_group{.base = select(held.base, contact, upper),
             .roof = select(contact, held.roof, upper),
-            .grade = held.grade * (1.0F + resolved * enriched * (lower - share.value)),
+            .grade = held.grade * (1.0F + resolved * enriched * (lower - share.value - sequence.fading * graded)),
             .unseen = held.unseen - mineral * (resolved * resolved * (1.0F - gain * gain * change.variance)),
             .resolved = resolved,
             .index = 2 * held.index + int(upper),

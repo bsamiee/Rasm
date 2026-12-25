@@ -93,8 +93,6 @@ auto image_of(const test::metal::Compute_harness& harness,
     metal_pixel_alpha alpha = metal_pixel_alpha_straight,
     Sample_storage storage = Sample_storage::float32) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;
 
-auto r32_plane_of(const test::metal::Compute_harness& harness, Extent extent, std::uint32_t frame, float scale = 1.0F) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;
-
 auto plane_of(const test::metal::Compute_harness& harness, Extent extent, MTLPixelFormat format, MTLTextureUsage usage = sampled_usage) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;
 
 auto ramp_of(const test::metal::Compute_harness& harness, std::uint32_t count, std::uint32_t frame) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;

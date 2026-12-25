@@ -32,9 +32,9 @@
     const int side = int(spread.get_width());
     const Steps<star_instrument_rings> rings(uint(side / 2 + 1) - metal::min(position.x, uint(side / 2)));
     const auto brightest = [&] {
-        constexpr metal::sampler border(metal::coord::pixel, metal::address::clamp_to_zero);
         const auto level = [&](const int across, const int down) {
-            const float3 light = spread.read(border, int2(across, down) + side / 2).rgb;
+            const int2 at = int2(across, down) + side / 2;
+            const float3 light = metal::all(at >= 0 && at < side) ? spread.read(uint2(at)).rgb : float3(0.0F);
             return metal::max3(light.r, light.g, light.b);
         };
         return fold(rings, 0.0F, [&](const uint outward, const float held) {

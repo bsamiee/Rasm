@@ -152,11 +152,10 @@ struct Tile {
 template <typename Kind, typename Texture, typename Map = Sample_identity>
 static inline auto texels(const Tile<Kind> tile, const Texture image, const Map map = {}) {
     return [=](const uint2 at, const uint width) {
-        constexpr metal::sampler border(metal::coord::pixel, metal::address::clamp_to_zero);
         const auto kept = [&](const uint column, const float4 texel) {
             return column < width ? tile.stored(0U, at + uint2(column, 0U), true, Kind::read(map(texel))) : Kind::empty();
         };
-        const auto [left, right] = image.template block_read<2, 1>(border, int2(at));
+        const auto [left, right] = image.template block_read<2, 1>(edge_texels, int2(at));
         return metal::float3x4(kept(0U, float4(left)), kept(1U, float4(right)), kept(2U, width > 2U ? float4(image.read(at + uint2(2U, 0U))) : float4(0.0F)));
     };
 }

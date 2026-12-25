@@ -52,6 +52,8 @@ inline auto text(NSString* _Nullable held) -> std::string_view {
     return found != nullptr ? std::string_view{found} : std::string_view{};
 }
 
+inline auto named(const std::string& name) -> NSString* { return [NSString stringWithFormat:@"%s", name.c_str()]; }
+
 // --- [FAILURES]
 
 inline auto failure(Cause cause, std::string message) -> std::unexpected<Failure> { return std::unexpected{Failure{.cause = cause, .message = std::move(message)}}; }

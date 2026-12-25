@@ -58,7 +58,7 @@ struct material_scene {
     material_library& library;
     id<MTLAccelerationStructure> mesh;
     id<MTLBuffer> parts;
-    id<MTLBuffer> cutouts;
+    id<MTLBuffer> openings;
     std::vector<id<MTLAllocation>> reached;
     std::optional<Screen> screen{};
 };
@@ -71,6 +71,7 @@ struct Layer {
     MTL4AccelerationStructureGeometryDescriptor* geometry;
     material_part part;
     std::vector<id<MTLAllocation>> reached;
+    NSString* shadow{@"material_shadow_cutout"};
 };
 
 struct Formed {
@@ -91,7 +92,7 @@ struct Seen {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto lanes = std::uint32_t{sizeof(simd_float4) / sizeof(float)};
-constexpr auto texel_rows = std::uint32_t{sizeof(material_texel) / sizeof(simd_float4)};
+constexpr auto shaded_rows = std::uint32_t{offsetof(material_texel, pores) / sizeof(simd_float4)};
 constexpr auto filtered_levels = 5UZ;
 constexpr auto plastic_number = 1.324717957244746;
 constexpr auto longest_side = 16384.0F;
@@ -270,7 +271,7 @@ auto formed(material_program& program, const material_maps& maps, scheduling_pac
         Schedule schedule{*library.machine, library.queue, pace};
         const auto kept = [&](id<MTLTexture> rows) {
             const auto copy = [=, varying = survey.varying](id<MTL4ComputeCommandEncoder> encoder) {
-                std::ranges::for_each(std::views::indices(texel_rows), [&](std::uint32_t row) {
+                std::ranges::for_each(std::views::indices(shaded_rows), [&](std::uint32_t row) {
                     std::ranges::for_each(slice_of(varying, row), [&](std::uint32_t slice) {
                         [encoder copyFromTexture:every sourceSlice:row sourceLevel:0U toTexture:rows destinationSlice:slice destinationLevel:0U sliceCount:1U levelCount:1U];
                     });
@@ -288,11 +289,11 @@ auto formed(material_program& program, const material_maps& maps, scheduling_pac
             .and_then(kept);
     };
     const auto refused = texel > 0.0F && std::isfinite(texel) ? laid_out(library) : failure(Cause::invalid, "maps of a program state their extent in meters and the texels along it");
-    return refused.and_then([&] { return stacked(texel_rows); }).and_then([&](id<MTLTexture> every) {
+    return refused.and_then([&] { return stacked(shaded_rows); }).and_then([&](id<MTLTexture> every) {
         const material_domain domain{
             .placement = {.origin = {maps.corner.x, maps.corner.y, 0.0F}, .texel = texel}, .width = width, .height = height, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp
         };
-        return baked(program, {.domain = domain, .rows = (__bridge void*)every, .row_mask = (1U << texel_rows) - 1U, .pace = pace})
+        return baked(program, {.domain = domain, .rows = (__bridge void*)every, .row_mask = (1U << shaded_rows) - 1U, .pace = pace})
             .and_then([&] { return buffer(library.device(), bytes(material_survey{})); })
             .and_then([&](id<MTLBuffer> found) { return compacted(every, found); });
     });
@@ -300,7 +301,7 @@ auto formed(material_program& program, const material_maps& maps, scheduling_pac
 
 // --- [SCENE]
 
-auto light_kernel() -> graphics::scheduling::Kernel { return {.name = "material_light", .reachable = {"material_cutout"}}; }
+auto light_kernel() -> graphics::scheduling::Kernel { return {.name = "material_light", .reachable = {"material_path_opening", "material_shadow_cutout", "material_shadow_pane"}}; }
 
 auto relief_layer(const material_maps& maps, id<MTLBuffer> vertices, id<MTLBuffer> indices) -> Layer {
     auto part = part_of(maps);
@@ -312,8 +313,12 @@ auto relief_layer(const material_maps& maps, id<MTLBuffer> vertices, id<MTLBuffe
     geometry.indexBuffer = MTL4BufferRange{part.indices, indices.length};
     geometry.indexType = MTLIndexTypeUInt32;
     geometry.triangleCount = indices.length / (3U * sizeof(std::uint32_t));
-    geometry.opaque = maps.uniform_texel.surface.opacity >= 1.0F && !slice_of(part.varying, material_property_opacity / lanes);
-    return {.geometry = geometry, .part = part, .reached = {vertices, indices}};
+    const auto& surface = maps.uniform_texel.surface;
+    const auto varies = [&](material_property property) { return slice_of(part.varying, property / lanes).has_value(); };
+    const bool sheet = surface.thin_wall >= 1.0F || varies(material_property_thin_wall);
+    const bool clear = surface.transmission.w >= 1.0F || varies(material_property_transmission);
+    geometry.opaque = surface.opacity >= 1.0F && !varies(material_property_opacity) && !(sheet && clear);
+    return {.geometry = geometry, .part = part, .reached = {vertices, indices}, .shadow = sheet && clear ? @"material_shadow_pane" : @"material_shadow_cutout"};
 }
 
 auto strand_layer(const material_strand_set& set, const Formed& made) -> Layer {
@@ -338,11 +343,19 @@ auto strand_layer(const material_strand_set& set, const Formed& made) -> Layer {
     return {.geometry = geometry, .part = part, .reached = {points, segments}};
 }
 
-auto cutouts_of(material_library& library) -> Outcome<id<MTLBuffer>> {
-    return library.machine->pipelines()
-        .find(light_kernel())
-        .and_then([](const auto* pipeline) static { return required([pipeline->state functionHandleWithName:@"material_cutout"], nil, "the light kernel links no cutout"); })
-        .and_then([&](id<MTLFunctionHandle> cutout) { return buffer(library.device(), bytes(cutout.gpuResourceID)); });
+auto openings_of(material_library& library, const std::vector<Layer>& layers) -> Outcome<id<MTLBuffer>> {
+    return library.machine->pipelines().find(light_kernel()).and_then([&](const auto* pipeline) {
+        const auto entries = [&](const Layer& layer) {
+            std::array<MTLResourceID, material_ray_kinds> functions{};
+            functions[material_ray_path] = [pipeline->state functionHandleWithName:@"material_path_opening"].gpuResourceID;
+            functions[material_ray_shadow] = [pipeline->state functionHandleWithName:layer.shadow].gpuResourceID;
+            return functions;
+        };
+        const auto table = layers | std::views::transform(entries) | std::views::join | std::ranges::to<std::vector>();
+        return std::ranges::all_of(table, [](MTLResourceID entry) static { return std::bit_cast<std::uint64_t>(entry) != 0U; })
+                   ? buffer(library.device(), std::as_bytes(std::span{table}))
+                   : failure(Cause::unsupported, "the light kernel links no openings");
+    });
 }
 
 auto raised(material_library& library, const material_body& body) -> Outcome<material_scene> {
@@ -389,11 +402,11 @@ auto raised(material_library& library, const material_body& body) -> Outcome<mat
             .and_then([&](id<MTLAccelerationStructure> mesh) {
                 return buffer(device, sizes.buildScratchBufferSize)
                     .and_then([&](id<MTLBuffer> scratch) { return built(mesh, scratch); })
-                    .and_then([&] { return cutouts_of(library); })
-                    .and_then([&](id<MTLBuffer> cutouts) {
+                    .and_then([&] { return openings_of(library, layers); })
+                    .and_then([&](id<MTLBuffer> openings) {
                         return buffer(device, std::as_bytes(std::span{parts})).transform([&](id<MTLBuffer> table) {
-                            reached.append_range(std::array<id<MTLAllocation>, 2>{cutouts, mesh});
-                            return material_scene{.library = library, .mesh = mesh, .parts = table, .cutouts = cutouts, .reached = reached};
+                            reached.append_range(std::array<id<MTLAllocation>, 2>{openings, mesh});
+                            return material_scene{.library = library, .mesh = mesh, .parts = table, .openings = openings, .reached = reached};
                         });
                     });
             });
@@ -411,8 +424,8 @@ auto raised(material_library& library, const material_body& body) -> Outcome<mat
 }
 
 auto lighted(const material_scene& scene, const material_studio& studio, Schedule& schedule, const material_shot& shot, MTLSize size, metal_grid_origin corner, const Targets& targets) -> Outcome<> {
-    const MTLIntersectionFunctionBufferArguments cutouts{
-        .intersectionFunctionBuffer = scene.cutouts.gpuAddress, .intersectionFunctionBufferSize = scene.cutouts.length, .intersectionFunctionStride = 0U
+    const MTLIntersectionFunctionBufferArguments openings{
+        .intersectionFunctionBuffer = scene.openings.gpuAddress, .intersectionFunctionBufferSize = scene.openings.length, .intersectionFunctionStride = sizeof(MTLResourceID)
     };
     auto reached = scene.reached;
     reached.append_range(studio.reached);
@@ -430,7 +443,7 @@ auto lighted(const material_scene& scene, const material_studio& studio, Schedul
             .kernel = light_kernel(),
             .grid = size,
             .textures = targets | std::ranges::to<std::vector>(),
-            .arguments = {{0U, scene.mesh}, {1U, Range{scene.parts}}, {2U, bytes(view)}, {3U, Range{studio.lights}}, {4U, bytes(cutouts)}},
+            .arguments = {{0U, scene.mesh}, {1U, Range{scene.parts}}, {2U, bytes(view)}, {3U, Range{studio.lights}}, {4U, bytes(openings)}},
             .reached = reached
         });
     });

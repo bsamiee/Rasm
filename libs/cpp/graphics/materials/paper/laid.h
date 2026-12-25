@@ -16,8 +16,8 @@ typedef struct material_mold {
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the laid wires run in");
 } material_mold;
 
-typedef struct material_paper {
-    simd_float4 color MEANING("Color of a thick stack of sheets, linear Rec.709");
+typedef struct ROLE(substance, 0.1F) material_paper {
+    simd_float4 color COLOR("Color of a thick stack of sheets, linear Rec.709");
     material_strands fibers MEANING("Fibers standing out of the face");
     material_mold mold;
     float thickness PARAMETER(parameter_unit_meter, 0.00001F, 0.01F, "Caliper of the sheet") USUAL(0.00005F, 0.0005F);
@@ -38,7 +38,7 @@ typedef struct material_paper_fold {
     float width PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Distance from the ridge to where the sheet lies flat") USUAL(0.0005F, 0.005F);
 } material_paper_fold;
 
-typedef struct material_folded {
+typedef struct ROLE(substance, 0.3F) material_folded {
     material_paper_fold folds[material_paper_folds];
     uint32_t count PARAMETER(parameter_unit_one, 0.0F, material_paper_folds, "Folds in use");
     float pressing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the finer relief a fold presses flat");

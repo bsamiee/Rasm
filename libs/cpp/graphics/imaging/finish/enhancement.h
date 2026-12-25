@@ -13,25 +13,16 @@ enum : uint32_t { local_tone_references = 64U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Guided_moments {
+typedef struct Guide_light {
     packed_float3 luminance;
-    uint32_t rows;
-    uint32_t channels;
-    uint32_t external_guide;
-} Guided_moments;
+    uint32_t external;
+} Guide_light;
 
 typedef struct Guided_average {
     uint32_t radius;
-    uint32_t rows;
     uint32_t column;
     float tolerance;
 } Guided_average;
-
-typedef struct Guided_reconstruction {
-    packed_float3 luminance;
-    uint32_t rows;
-    uint32_t channels;
-} Guided_reconstruction;
 
 typedef struct Airlight {
     float spread;
@@ -72,9 +63,8 @@ typedef struct Local_tone {
     Haze haze;
 } Local_tone;
 
-static_assert(sizeof(Guided_moments) == 24U && alignof(Guided_moments) == 4U);
-static_assert(sizeof(Guided_average) == 16U && alignof(Guided_average) == 4U);
-static_assert(sizeof(Guided_reconstruction) == 20U && alignof(Guided_reconstruction) == 4U);
+static_assert(sizeof(Guide_light) == 16U && alignof(Guide_light) == 4U);
+static_assert(sizeof(Guided_average) == 12U && alignof(Guided_average) == 4U);
 static_assert(sizeof(Airlight) == 16U && alignof(Airlight) == 4U);
 static_assert(sizeof(Depth_haze) == 16U && alignof(Depth_haze) == 4U);
 static_assert(sizeof(Haze) == 24U && alignof(Haze) == 4U);
@@ -84,38 +74,6 @@ static_assert(sizeof(Local_tone) == 108U && alignof(Local_tone) == 4U);
 
 #ifdef __METAL_VERSION__
 namespace enhancement {
-
-// --- [FOOTPRINTS]
-
-constexpr constant uint widest_side = 16384U;
-
-template <typename Value, typename Step>
-static inline auto footprint_axis(const uint pixel, const uint length, const uint2 sizes, const Value initial, const Step step) -> Value {
-    struct Interval {
-        uint2 texels;
-        uint through;
-        Value sum;
-    };
-
-    const uint2 lower = pixel * sizes;
-    const uint span = sizes.x * sizes.y;
-    const float unit = 1.0F / float(span);
-    const auto crossed = [&](const uint, const Interval held) {
-        const uint2 ends = ((held.texels + 1U) * length - lower) * sizes.yx;
-        const uint next = metal::min(span, metal::min(ends.x, ends.y));
-        return Interval{held.texels + uint2(ends <= next), next, step(held.sum, held.texels, float(next - held.through) * unit)};
-    };
-    return fold(Steps<2U * widest_side>(), Interval{lower / length, 0U, initial}, crossed, [=](const Interval held) { return held.through < span; }).sum;
-}
-
-template <typename Value, typename Step>
-static inline auto footprint(const uint2 position, const uint2 target, const uint2 source, const uint2 guide, const Value initial, const Step step) -> Value {
-    return footprint_axis(position.y, target.y, uint2(source.y, guide.y), initial, [&](const Value held, const uint2 rows, const float height) {
-        return footprint_axis(position.x, target.x, uint2(source.x, guide.x), held, [&](const Value sum, const uint2 columns, const float width) {
-            return step(sum, uint2(columns.x, rows.x), uint2(columns.y, rows.y), width * height);
-        });
-    });
-}
 
 // --- [HAZE]
 
@@ -135,30 +93,6 @@ static inline auto dehazed(const float4 source, const float transmission, const 
         return float4(metal::max(clear, metal::min(0.0F, source.rgb)), source.a);
     };
     return source.a > 0.0F && haze.strength != 0.0F && transmission < 1.0F ? recovered() : source;
-}
-
-// --- [PYRAMIDS]
-
-enum class Pyramid_reduction : uint { average, minimum, maximum };
-
-static inline auto pyramid_reduced(const metal::texture2d<float, metal::access::read> source, const uint2 target, const uint2 position, const Pyramid_reduction reduction) -> float4 {
-    const uint2 dimensions = texture_extent(source);
-    const bool average = reduction == Pyramid_reduction::average;
-    const float sign = reduction == Pyramid_reduction::minimum ? -1.0F : 1.0F;
-    const auto combined = [&](const float4 a, const float4 b) { return average ? a + b : metal::max(a, b); };
-    const auto halved = [&] {
-        const auto row = [&](const int y) {
-            const auto [left, right] = clamped_pair<2, 1>(source, int2(2U * position), int2(0, y));
-            return combined(sign * left, sign * right);
-        };
-        return (average ? 0.25F : sign) * combined(row(0), row(1));
-    };
-    const auto area = [&] {
-        return sign * footprint(position, target, dimensions, dimensions, float4(average ? 0.0F : -INFINITY), [&](const float4 sum, const uint2 at, const uint2, const float weight) {
-            return combined(sum, source.read(at) * (average ? weight : sign));
-        });
-    };
-    return metal::all(dimensions == target) ? source.read(position) : metal::all(dimensions == 2U * target) ? halved() : area();
 }
 
 // --- [LOCAL_TONE]

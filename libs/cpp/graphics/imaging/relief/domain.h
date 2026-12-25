@@ -9,7 +9,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { relief_planes = 8, relief_side = 1 << 14, relief_slices = 64, relief_steps = 256 };
+enum { relief_planes = 8, relief_side = 1 << 15, relief_slices = 64, relief_steps = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,15 +47,22 @@ static inline auto disc_level(const metal::texture2d<float, metal::access::sampl
 
 // --- [SAMPLES]
 
+template <metal::s_address Across, metal::t_address... Down>
+static constexpr auto domain_row() -> metal::array<metal::sampler, 4> {
+    return {{metal::sampler(metal::coord::normalized, Across, Down, metal::filter::linear, metal::mip_filter::linear)...}};
+}
+
+template <metal::s_address... Across>
+static constexpr auto domain_table() -> metal::array<metal::array<metal::sampler, 4>, 4> {
+    return {{domain_row<Across, metal::t_address::clamp_to_zero, metal::t_address::clamp_to_edge, metal::t_address::repeat, metal::t_address::mirrored_repeat>()...}};
+}
+
+constexpr constant auto domain_samplers = domain_table<metal::s_address::clamp_to_zero, metal::s_address::clamp_to_edge, metal::s_address::repeat, metal::s_address::mirrored_repeat>();
+
+static_assert(metal_wrap_mode_code_black == 0U && metal_wrap_mode_code_clamp == 1U && metal_wrap_mode_code_periodic == 2U && metal_wrap_mode_code_mirror == 3U);
+
 static inline auto domain_sample(const metal::texture2d<float, metal::access::sample> image, const Relief_domain domain, const float2 at, const float level) -> float4 {
-    constexpr metal::sampler trilinear(metal::coord::normalized, metal::address::repeat, metal::filter::linear, metal::mip_filter::linear);
-    const float2 extent = float2(texture_extent(image));
-    const float2 point = at / extent;
-    const float2 inset = metal::min(0.5F, 0.5F * metal::fast::exp2(metal::ceil(level)) / extent);
-    const float2 mirrored = 1.0F - metal::abs(1.0F - 2.0F * metal::fract(0.5F * point));
-    const float2 bounded = metal::clamp(metal::select(point, mirrored, wraps(domain, metal_wrap_mode_code_mirror)), inset, 1.0F - inset);
-    const bool outside = metal::any(wraps(domain, metal_wrap_mode_code_black) && (point < 0.0F || point > 1.0F));
-    return outside ? float4(0.0F) : image.sample(trilinear, metal::select(bounded, point, wraps(domain, metal_wrap_mode_code_periodic)), metal::level(level));
+    return image.sample(domain_samplers[domain.across & 3U][domain.down & 3U], at / float2(texture_extent(image)), metal::level(level));
 }
 
 static inline auto spline_basis(const float share) -> metal::float3x4 {

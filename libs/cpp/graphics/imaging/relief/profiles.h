@@ -5,7 +5,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Relief_boundary {
-    Relief_domain domain;
+    Relief_domain domain MEANING("Tile the edge repeats over. A side holds at most 16,384 texels where it is periodic and 32,767 elsewhere");
     float level PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Coverage at the edge") USUAL(0.5F, 0.5F);
     uint32_t channel MEANING("Channel of the mask");
 } Relief_boundary;

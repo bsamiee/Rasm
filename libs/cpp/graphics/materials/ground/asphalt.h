@@ -4,7 +4,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_asphalt {
+typedef struct ROLE(substance, 0.5F) material_asphalt {
     material_bed mastic MEANING("Bitumen, filler and fine sand between the stones, and the swells the roller left");
     material_stones stones;
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Median thickness of the bitumen over a stone") USUAL(0.000006F, 0.00002F);
@@ -12,7 +12,7 @@ typedef struct material_asphalt {
     float stripping PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the stones bitumen never held to") USUAL(0.0F, 0.05F);
     float wear PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth tires took off the highest faces, baring each stone that reached above it") USUAL(0.0F, 0.0005F);
     float tracking PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of that wear between wheel paths and the rest");
-    float track PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Distance between places tires wear most") USUAL(0.3F, 2.0F);
+    float track PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between places tires wear most") USUAL(0.3F, 2.0F);
     material_fractures cracks;
     uint32_t seed MEANING("Draw of the film");
     STAGE
@@ -27,7 +27,7 @@ inline auto material_asphalt::operator()(const Surface_state held) const -> Surf
         const Surface_state bound = ground >> mastic;
         const Surface_state laid = bound >> stones;
         const float4 draw = unit_draws(pcg(uint4(laid.element, seed, 1U, 0U)));
-        const float traffic = tracking > 0.0F && wear > 0.0F ? wear * lognormal(tracking, undulation(ground.stock, track, branch(seed, 2U)).value) : wear;
+        const float traffic = tracking * track * wear > 0.0F ? wear * lognormal(tracking, undulation(ground.stock, track, branch(seed, 2U)).value) : wear;
         const float amplitude = stones.face.amplitude;
         const auto rubbed = [&] {
             const float coated = film * lognormal(adhesion, normal_quantile(draw.x));

@@ -8,11 +8,10 @@ from expression import Some
 import msgspec
 
 from rasm.compositing.operations.coordinates import FrameSpace
-from rasm.compositing.operations.shapes import rotated
 from rasm.datablocks.ids.marks import Key
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import equal, switched
-from rasm.nodes.expressions.terms import Expr, math, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, rotated, Scalar, Term, vector, xyz
 from rasm.nodes.geometry.matrices import inverted, transformed
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel, record_interface
@@ -108,7 +107,7 @@ def tilted(uv: Expr, lens: Expr, heading: Scalar, elevation: Scalar, *, forward:
     """Maps positions through camera lens and YXZ tilt."""
     ray = transformed(vector("MULTIPLY_ADD", uv, (2.0, 2.0, 0.0), (-1.0, -1.0, 1.0)), inverted(lens), kind=bpy.types.FunctionNodeProjectPoint)
     x, y = (elevation, math("MULTIPLY", heading, -1.0)) if forward else (math("MULTIPLY", elevation, -1.0), heading)
-    turned = rotated(rotated(ray, x, axis="X_AXIS"), y, axis="Y_AXIS") if forward else rotated(rotated(ray, y, axis="Y_AXIS"), x, axis="X_AXIS")
+    turned = rotated(rotated(ray, x, (1.0, 0.0, 0.0)), y, (0.0, 1.0, 0.0)) if forward else rotated(rotated(ray, y, (0.0, 1.0, 0.0)), x, (1.0, 0.0, 0.0))
     return seen(turned, lens, uv["Z"])
 
 

@@ -72,7 +72,7 @@ auto charted(const material_relief relief, const metal::texture2d<float, metal::
     const Dual<2> y = -Dual<2>::variable(centered.y, 1);
     return relief.form == material_form_plane    ? plane(relief, place, x, y)
            : relief.form == material_form_sphere ? sphere(relief, place, x, y)
-           : relief.form == material_form_cube   ? cube(relief, face, float2(node - face * cells) / float2(cells - 1U) * width, width)
+           : relief.form == material_form_cube   ? cube(relief, face, float2(metal::min(node - face * cells, cells - 1U)) / float2(cells - 1U) * width, width)
                                                  : given(relief, positions, place);
 }
 
@@ -110,5 +110,5 @@ auto charted(const material_relief relief, const metal::texture2d<float, metal::
     const metal::array<uint, 6> quad{{at, at + whole.x, at + 1U, at + 1U, at + whole.x, at + whole.x + 1U}};
     const metal::array<uint, 6> back{{0U, whole.x - 1U, last + 1U - whole.x, last + 1U - whole.x, whole.x - 1U, last}};
     const uint first = 6U * (cell ? node.y * (whole.x - 1U) + node.x : (whole.x - 1U) * (whole.y - 1U));
-    each(0U, cell || at == last ? 6U : 0U, 1U, [&](const uint corner) { indices[first + corner] = absent ? at : cell ? quad[corner] : back[corner]; });
+    each(Steps<6U>(cell || at == last ? 6U : 0U), [&](const uint corner) { indices[first + corner] = absent ? at : cell ? quad[corner] : back[corner]; });
 }

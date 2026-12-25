@@ -321,7 +321,7 @@ public closed record ProceduralField {
 
     public sealed record VideoReception(PixelPass Picture, Video_path Path, int Copies) : ProceduralField;
 
-    public sealed record TubeFace(PixelPass Picture, Display_tube Tube) : ProceduralField;
+    public sealed record DisplayResponse(PixelPass Picture, Display_response Response = default, Option<PixelPass> Prior = default) : ProceduralField;
 
-    public sealed record PanelFace(PixelPass Picture, Display_panel Panel) : ProceduralField;
+    public sealed record DisplayFace(PixelPass Picture, DisplayMachine Machine, Display_view View, Option<PixelPass> Prior = default) : ProceduralField;
 }

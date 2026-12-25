@@ -38,7 +38,7 @@ typedef struct metal_surface_properties {
     float film_thickness;
     float film_ior;
     float conductor_weight;
-    float reserved;
+    float haze_crossing;
     simd_float4 emission;
 } metal_surface_properties;
 
@@ -73,6 +73,8 @@ PRESET metal_surface_properties metal_surface_properties_dielectric = {
 
 #ifdef __METAL_VERSION__
 
+constexpr constant float least_lobe_distance = 0x1p-16F;
+
 static inline auto normal_reflectance(const float index) -> float {
     const float amplitude = (index - 1.0F) / (index + 1.0F);
     return amplitude * amplitude;
@@ -89,6 +91,12 @@ static inline auto dielectric_surface(const float3 color = metal_surface_propert
     surface.roughness = roughness;
     return surface;
 }
+
+struct Highlight {
+    float share;
+    float roughness;
+    float2 moment;
+};
 
 static inline auto phase_mixed(const metal_surface_properties first, const metal_surface_properties second, const float share) -> metal_surface_properties {
     const float2 split(1.0F - share, share);
@@ -119,18 +127,33 @@ static inline auto phase_mixed(const metal_surface_properties first, const metal
     const float2 conducting = shares([&](const metal_surface_properties at) { return metallic(at) * at.conductor_weight; });
     const float2 mirrored = shares(reflected);
 
-    const float2 hazed = float2(metal::mix(first.roughness, 1.0F, first.haze_spread), metal::mix(second.roughness, 1.0F, second.haze_spread));
-    const float4 widths(first.roughness, second.roughness, hazed);
+    const auto broadened = [](const metal_surface_properties at) { return metal::mix(at.roughness, 1.0F, at.haze_spread); };
+    const auto crossed = [](const metal_surface_properties at) { return (1.0F - 2.0F * at.haze_crossing) * at.anisotropy; };
     const float2 haze(first.haze, second.haze);
     const float4 lobes(mirrored * (1.0F - haze), mirrored * haze);
-    const float4 lit = metal::select(float4(INFINITY), widths, lobes > 0.0F);
-    const float level = metal::max(metal::dot(lobes, widths), metal::min(metal::min3(lit.x, lit.y, lit.z), lit.w));
-    const float4 core = metal::select(float4(0.0F), lobes, widths <= level);
-    const float held = metal::dot(core, float4(1.0F));
-    const float roughness = metal::sqrt(metal::sqrt(safe_div(metal::dot(core, fourth(widths)), held)));
-    const float excluded = metal::dot(lobes - core, float4(1.0F));
-    const float beyond = metal::sqrt(metal::sqrt(safe_div(metal::dot(lobes - core, fourth(widths)), excluded, fourth(roughness))));
-    const float2 turned = core.xy * fourth(widths.xy) + core.zw * fourth(widths.zw);
+    const float4 widths(first.roughness, second.roughness, broadened(first), broadened(second));
+    const metal::float2x4 moments = metal::transpose(metal::float4x2(first.anisotropy, second.anisotropy, crossed(first), crossed(second)));
+    const metal::float3x4 shapes(widths, widths * moments[0], widths * moments[1]);
+    const float3 center = lobes * shapes;
+    const metal::float3x4 offsets(shapes[0] - center.x, shapes[1] - center.y, shapes[2] - center.z);
+    const float4 distances = lobes * (offsets[0] * offsets[0] + offsets[1] * offsets[1] + offsets[2] * offsets[2]);
+    const float2 farther = metal::max(distances.xy, distances.zw);
+    const uint side = farther.x >= farther.y ? 0U : 1U;
+    const uint outlier = distances[side] >= distances[side + 2U] ? side : side + 2U;
+    const bool4 beyond = offsets * float3(offsets[0][outlier], offsets[1][outlier], offsets[2][outlier]) > least_lobe_distance;
+    const bool4 joined = beyond == bool4(beyond.x);
+    const auto gathered = [&](const float4 by) -> Highlight {
+        const float held = metal::dot(by, float4(1.0F));
+        const float3 variance = (by * fourth(widths)) * metal::float3x4(float4(1.0F), moments[0], moments[1]);
+        return {held, metal::sqrt(metal::sqrt(safe_div(variance.x, held))), safe_div(variance.yz, float2(variance.x))};
+    };
+    const Highlight leading = gathered(metal::select(float4(0.0F), lobes, joined));
+    const Highlight following = gathered(metal::select(lobes, float4(0.0F), joined));
+    const bool narrower = following.share > 0.0F && (leading.share <= 0.0F || leading.roughness - following.roughness > least_lobe_distance);
+    const Highlight core = narrower ? following : leading;
+    const Highlight broad = narrower ? leading : following;
+    const bool paired = broad.share > 0.0F;
+    const float along = safe_div(metal::dot(broad.moment, core.moment), metal::length_squared(core.moment), 1.0F);
     const float2 coat_turned = coated * fourth(float2(first.coat_roughness, second.coat_roughness));
 
     const float depth = mean(clear, first.transmission_depth, second.transmission_depth);
@@ -145,11 +168,11 @@ static inline auto phase_mixed(const metal_surface_properties first, const metal
         .edge = mean(conducting, float3(first.edge), float3(second.edge)),
         .diffuse_roughness = mean(diffuse, first.diffuse_roughness, second.diffuse_roughness),
         .specular = tint([](const metal_surface_properties at) { return at.specular.a; }, dielectric, first.specular, second.specular),
-        .roughness = roughness,
+        .roughness = core.roughness,
         .ior = (1.0F + normal) / (1.0F - normal),
-        .anisotropy = safe_div(mean(turned, first.anisotropy, second.anisotropy), float2(turned.x + turned.y)),
-        .haze = excluded,
-        .haze_spread = safe_div(beyond - roughness, 1.0F - roughness),
+        .anisotropy = core.moment,
+        .haze = broad.share,
+        .haze_spread = paired ? metal::saturate(safe_div(broad.roughness - core.roughness, 1.0F - core.roughness)) : 0.0F,
         .retroreflection = mean(mirrored, first.retroreflection, second.retroreflection),
         .opacity = mean(split, first.opacity, second.opacity),
         .transmission = float4(cleared, mean(shares(dielectric), first.transmission.a, second.transmission.a)),
@@ -172,6 +195,7 @@ static inline auto phase_mixed(const metal_surface_properties first, const metal
         .film_thickness = mean(filmed, first.film_thickness, second.film_thickness),
         .film_ior = mean(filmed, first.film_ior, second.film_ior),
         .conductor_weight = mean(shares(metallic), first.conductor_weight, second.conductor_weight),
+        .haze_crossing = paired ? metal::saturate(0.5F - 0.5F * along) : 0.0F,
         .emission = tint([](const metal_surface_properties at) { return at.emission.a; }, whole, first.emission, second.emission),
     };
 }

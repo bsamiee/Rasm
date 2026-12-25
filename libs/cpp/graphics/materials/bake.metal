@@ -27,8 +27,6 @@ auto planar(const float3 point, const float width) -> Surface_location { return 
 
 auto extent_of(const constant Material_region& region) -> uint2 { return uint2(region.extent.x, region.extent.y); }
 
-auto row_slice(const uint mask, const uint row) -> uint { return metal::popcount(mask & ((1U << row) - 1U)); }
-
 // --- [FIELDS]
 
 auto sampled_field(const device material_field& field, const Surface_state held, const constant Material_region& region, const uint2 pixel) -> Field_level {
@@ -56,11 +54,16 @@ auto noise_field(const device material_field& field, const Surface_state held) -
     return along(Dual<3>(noise.value, noise.derivative.xyz / field.scale), held.site);
 }
 
-auto property_field(const device material_field& field, const Surface_state held) -> Dual<2> {
+auto property_field(const device material_field& field, const device Surface_state& state, const Surface_state held) -> Dual<2> {
     const auto measured = [&]() -> Dual<2> {
-        const material_texel texel = texel_of(held, 1.0F);
-        const auto row = [&](const uint wanted) { return each_row(texel, [&](const uint index, const float4 stored) { return metal::select(float4(0.0F), stored, index == wanted); }); };
-        return metal::dot(metal::select(float4(0.0F), property_value(row, field.property), uint4(0U, 1U, 2U, 3U) == field.lane), float4(1.0F));
+        const auto surface = [&](const uint wanted) { return reinterpret_cast<const device float4*>(&state.surface)[wanted]; };
+        const auto whole = [&] {
+            const material_texel texel = texel_of(held, 1.0F);
+            const auto row = [&](const uint wanted) { return each_row(texel, [&](const uint index, const float4 stored) { return metal::select(float4(0.0F), stored, index == wanted); }); };
+            return property_value(row, field.property);
+        };
+        const float4 value = field.property < material_property_height ? property_value(surface, field.property) : whole();
+        return metal::dot(metal::select(float4(0.0F), value, uint4(0U, 1U, 2U, 3U) == field.lane), float4(1.0F));
     };
     return field.property == material_property_height          ? held.height
            : field.property == material_property_coat_height   ? held.coat
@@ -68,9 +71,9 @@ auto property_field(const device material_field& field, const Surface_state held
                                                                : measured();
 }
 
-auto field_share(const device material_field& field, const Surface_state held, const constant Material_region& region, const uint2 pixel) -> Field_level {
+auto field_share(const device material_field& field, const device Surface_state& state, const Surface_state held, const constant Material_region& region, const uint2 pixel) -> Field_level {
     const Field_level found = field.kind == material_field_kind_noise      ? Field_level(noise_field(field, held))
-                              : field.kind == material_field_kind_property ? Field_level(property_field(field, held))
+                              : field.kind == material_field_kind_property ? Field_level(property_field(field, state, held))
                               : metal::is_null_texture(field.image)        ? Field_level(field.least)
                                                                            : sampled_field(field, held, region, pixel);
     const float scale = 1.0F / (field.most - field.least);
@@ -121,7 +124,7 @@ auto own_share(const device float* const cuts, const constant Material_region& r
     shares[texel.index] = Dual<2>(as_type<float>(record[0]));
     each(Steps<material_most_controls>(region.controls), [&](const uint index) {
         const device material_varying& control = controls[index];
-        const Field_level share = field_share(control.field, held, region, texel.pixel);
+        const Field_level share = field_share(control.field, before[texel.index], held, region, texel.pixel);
         const float4 value = metal::mix(float4(control.least), float4(control.most), share.lanes);
         const uint4 stored = control.scalar == material_scalar_float32 ? as_type<uint4>(value) : as_type<uint4>(int4(metal::rint(value)));
         const uint first = control.offset / sizeof(uint);
@@ -170,7 +173,7 @@ auto own_share(const device float* const cuts, const constant Material_region& r
     const float coverage = metal::is_null_texture(positions) ? 1.0F : positions.read(texel.pixel).a;
     const material_texel held = coverage > 0.0F ? texel_of(state[texel.index], coverage) : material_texel{};
     each_row(held, [&](const uint row, const float4 value) {
-        (region.rows >> row & 1U) != 0U ? rows.write(value, texel.stored, row_slice(region.rows, row)) : void();
+        (region.rows >> row & 1U) != 0U ? rows.write(value, texel.stored, material_row_slice(region.rows, row)) : void();
         return 0;
     });
 }
@@ -180,7 +183,7 @@ template <typename Channel>
     metal::texture2d_array<float, metal::access::read> rows [[texture(1)]],
     constant Material_region& region [[buffer(2)]]) {
     const Texel texel{region};
-    const float4 value = property_value([&](const uint row) { return rows.read(texel.stored, row_slice(region.rows, row)); }, region.property);
+    const float4 value = property_value([&](const uint row) { return rows.read(texel.stored, material_row_slice(region.rows, row)); }, region.property);
     if constexpr (metal::is_same_v<Channel, uint>) {
         output.write(uint4(uint(value.x) | (region.property == material_property_element ? uint(value.y) << 16U : 0U), 0U, 0U, 1U), texel.pixel);
     } else {

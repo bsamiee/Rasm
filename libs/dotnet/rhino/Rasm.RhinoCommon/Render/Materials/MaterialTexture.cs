@@ -27,7 +27,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
     public static IO<RenderMaterial> Create(RhinoDoc doc, ContentSource source, Seq<MaterialTexture> textures, Option<string> name = default)
         => Scopes.Transfer(Contents.Create(doc, source, name), content =>
             from material in IO.lift(() => Conversions.Cast<RenderMaterial>(content, source))
-            from edited in Contents.Edit(material, RenderContent.ChangeContexts.Program, textures.Map(texture => texture.Bind(material, doc.ModelUnits)))
+            from edited in Contents.Edit(material, textures.Map(texture => texture.Bind(material, doc.ModelUnits)))
             select material).OnMainThread;
 
     private Step<RenderContent> Bind(RenderMaterial material, LengthUnit units)
@@ -55,9 +55,9 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
                     Step.Of<RenderContent>(static image => image.SetParameter("treat-as-linear", value: true)),
                     Step.Of<RenderContent>(static image => image.SetParameter("use-alpha-channel", value: false)),
                     Step.Write<RenderContent>(image => IO.lift(() => Conversions.Cast<RenderTexture>(image, role)).Bind(texture => IO.lift(() => {
-                        texture.SetProjectionMode(TextureProjectionMode.MappingChannel, RenderContent.ChangeContexts.Program);
-                        texture.SetMappingChannel(channel, RenderContent.ChangeContexts.Program);
-                        texture.SetWrapType(wrap, RenderContent.ChangeContexts.Program);
+                        texture.SetProjectionMode(TextureProjectionMode.MappingChannel, RenderContent.ChangeContexts.Ignore);
+                        texture.SetMappingChannel(channel, RenderContent.ChangeContexts.Ignore);
+                        texture.SetWrapType(wrap, RenderContent.ChangeContexts.Ignore);
                     }))),
                 ],
             });

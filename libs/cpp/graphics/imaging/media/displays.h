@@ -207,7 +207,9 @@ static inline auto monochrome(const Display_primaries primaries) -> bool { retur
 
 static inline auto colored(const Display_primaries primaries, const float3 drive) -> float3 {
     const auto mixed = [&] { return primary_basis(primaries.red, primaries.green, primaries.blue, primaries.white) * drive; };
-    return metal::max(xyz_to_srgb(monochrome(primaries) ? tristimulus(primaries.white) * rec709_luma(drive) : mixed()), 0.0F);
+    const float3 light = monochrome(primaries) ? tristimulus(primaries.white) * rec709_luma(drive) : mixed();
+    const float3 shown = metal::max(xyz_to_srgb(light), 0.0F);
+    return shown * safe_div(light.y, rec709_luma(shown));
 }
 
 // --- [GEOMETRY]

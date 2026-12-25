@@ -8,7 +8,7 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/imaging/optics/flares.h"
+#include "graphics/imaging/lens/flares.h"
 }
 
 namespace imaging {

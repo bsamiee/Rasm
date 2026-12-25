@@ -19,24 +19,15 @@ using graphics::simulation::valid;
 
 constexpr auto prefix_lanes = 32UZ;
 constexpr auto prefix_block = prefix_lanes * sizeof(simd_uint4) / sizeof(std::uint32_t);
-constexpr auto interleaved_bits = 16UZ;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto blocks_of(std::size_t entries) -> std::size_t { return (entries + prefix_block - 1U) / prefix_block; }
 
-constexpr auto spread(std::size_t bits) -> std::size_t {
-    return std::ranges::fold_left(std::views::indices(interleaved_bits), 0UZ, [bits](std::size_t held, std::size_t at) { return held | (((bits >> at) & 1U) << (2U * at)); });
-}
-
 constexpr auto entries_of(const neighbor_grid& grid) -> std::size_t {
-    const std::array<std::size_t, 3> cells{grid.cells[0], grid.cells[1], grid.cells[2]};
-    const auto entries = [&] {
-        const auto rows = cells[2] > 1U ? (spread(cells[1] - 1U) | (spread(cells[2] - 1U) << 1U)) + 1U : cells[1];
-        return cells[0] * rows + 1U;
-    };
-    const bool ordered = std::ranges::min(cells) > 0U && (cells[2] == 1U || std::max(cells[1], cells[2]) <= 1UZ << interleaved_bits);
-    return ordered && entries() <= std::numeric_limits<std::uint32_t>::max() ? entries() : 0U;
+    constexpr std::size_t most = std::numeric_limits<std::uint32_t>::max();
+    const auto cells = std::ranges::fold_left(grid.cells, 1UZ, [](std::size_t held, std::uint32_t side) static { return side <= most / std::max(held, 1UZ) ? held * side : 0U; });
+    return cells > 0U && cells < most ? cells + 1U : 0U;
 }
 
 auto summed(Schedule& schedule, id<MTLBuffer> counts, std::size_t entries) -> Outcome<> {
@@ -70,7 +61,7 @@ auto simulation_neighbors_index(simulation_library* library,
         const auto sorted = borrowed<id<MTLBuffer>>(ordered);
         const auto read = count > 0U ? (count - 1UZ) * grid->stride + std::min(grid->stride, 3U) : 0UZ;
         return valid({
-                         {entries_of(*grid) > 0U, std::format("a grid has cells on every axis, at most {} rows and layers where it is deep, and fewer than 2^32 in all", 1UZ << interleaved_bits)},
+                         {entries_of(*grid) > 0U, "a grid has cells on every axis, and fewer than 2^32 in all"},
                          {grid->reach > 0.0F && grid->stride >= 2U, "a grid states the reach of a neighbor and at least 2 floats a point"},
                          {placed.length >= read * sizeof(float), "the points end before their count"},
                          {starts.length >= simulation_neighbors_size_read(grid), "the offsets need the bytes simulation_neighbors_size_read states"},

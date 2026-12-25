@@ -34,6 +34,7 @@ module EffectsLayout {
     header "simulation/neighbor_grid.h"
     header "simulation/particles.h"
     header "environment/fire.h"
+    header "environment/volumes.h"
     header "simulation/simulation.h"
 
     // --- [EXPORTS] ---------------------------------------------------------------------

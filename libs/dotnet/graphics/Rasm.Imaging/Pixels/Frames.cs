@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Shading;
 using SixLabors.ImageSharp.PixelFormats;
 
 namespace Rasm.Imaging.Pixels;
@@ -61,10 +62,12 @@ public sealed partial class ShortSideLength {
 
 [SmartEnum<string>]
 public sealed partial class WrapMode {
-    public static readonly WrapMode Black = new("black");
-    public static readonly WrapMode Clamp = new("clamp");
-    public static readonly WrapMode Periodic = new("periodic");
-    public static readonly WrapMode Mirror = new("mirror");
+    public static readonly WrapMode Black = new("black", metal_wrap_mode_code.black);
+    public static readonly WrapMode Clamp = new("clamp", metal_wrap_mode_code.clamp);
+    public static readonly WrapMode Periodic = new("periodic", metal_wrap_mode_code.periodic);
+    public static readonly WrapMode Mirror = new("mirror", metal_wrap_mode_code.mirror);
+
+    public metal_wrap_mode_code Code { get; }
 }
 
 [SmartEnum<string>]

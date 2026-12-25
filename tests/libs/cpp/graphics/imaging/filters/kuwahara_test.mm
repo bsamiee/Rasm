@@ -19,7 +19,7 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/imaging/optics/kuwahara.h"
+#include "graphics/imaging/filters/kuwahara.h"
 }
 
 namespace imaging {
@@ -66,7 +66,7 @@ TEST_CASE("Variable quadrants select the least variable clamped neighbourhood at
         const auto reach = [](std::size_t x, std::size_t y) static { return static_cast<int>((5 * (y * width + x) + 2 * y) % maximum_reach); };
         const auto mask = image.plane(width, height, [&](std::size_t x, std::size_t y) { return std::array{(static_cast<float>(reach(x, y)) + 0.75F) / maximum_reach, 0.0F, 0.0F, 1.0F}; });
         const auto original = image.plane(width, height, [&](std::size_t x, std::size_t y) { return color(value(static_cast<int>(x), static_cast<int>(y))); });
-        const Kuwahara_quadrants_varied_parameters settings{.reach = {.coverage = std::bit_cast<metal_table_texture>(mask.gpuResourceID), .value = maximum_reach, .least = 0}, .finish = {}};
+        const Kuwahara_quadrants_varied_parameters settings{.reach = {.coverage = std::bit_cast<metal_table_texture>(mask.gpuResourceID), .value = maximum_reach, .least = 0}, .finish = {}, .fractional = 0, .reserved = 0};
         const auto actual = image.pass("kuwahara_quadrants_varied", {integral(std::identity{}), integral([](int v) static { return v * v; }), original}, {image.uniform(settings)}, {mask});
         image.each_pixel(actual, [&](std::size_t x, std::size_t y, const auto& observed) {
             const int side = reach(x, y) + 1;

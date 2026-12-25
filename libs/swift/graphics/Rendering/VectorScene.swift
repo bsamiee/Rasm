@@ -304,14 +304,23 @@ actor VectorPreparation {
             meshHulls: try device.buffer(of: SIMD4<Float>.self, count: 1, label: "VectorMeshHulls"),
             bins: try device.buffer(of: VectorTileBin.self, count: Int(grid.x) * Int(grid.y), label: "VectorTileBins"),
             references: try device.buffer(of: VectorTileReference.self, count: Int(max(scene.arrangement.storage.references, 1)), label: "VectorTileReferences"))
+        let crossing = try await library.computePipeline(functionName: "vector_tile_rows", reflection: PipelineLibrary.bindingReflection)
+        let rows = try device.buffer(of: VectorTileRow.self, count: Int(grid.y), label: "VectorTileRows")
+        let rowShapes = try device.buffer(of: UInt32.self, count: Int(max(scene.arrangement.storage.rowShapes, 1)), label: "VectorRowShapes")
+        let shared: [Pass.Binding: Pass.Argument] = [
+            .buffer(0): .buffer(buffers.view), .buffer(1): .buffer(buffers.shapes), .buffer(2): .buffer(outlines.placements), .buffer(8): .buffer(rows), .buffer(9): .buffer(rowShapes)
+        ]
+        let tiled: [Pass.Binding: Pass.Argument] = [
+            .buffer(3): .buffer(outlines.tiles), .buffer(5): .buffer(buffers.bins), .buffer(6): .buffer(buffers.references), .buffer(7): .buffer(buffers.paints)
+        ]
         let row = pipeline.requiredThreadsPerThreadgroup
-        let pass = Pass(
-            pipeline: pipeline,
-            bindings: [
-                .buffer(0): .buffer(buffers.view), .buffer(1): .buffer(buffers.shapes), .buffer(2): .buffer(outlines.placements), .buffer(3): .buffer(outlines.tiles), .buffer(5): .buffer(buffers.bins),
-                .buffer(6): .buffer(buffers.references), .buffer(7): .buffer(buffers.paints)
-            ], grid: .threadgroups(MTLSize(width: 1 + (Int(grid.x) - 1) / row.width, height: Int(grid.y), depth: 1), threadsPerThreadgroup: row))
-        let submission = try await ring.submit(label: "VectorTileBins") { graph throws(RenderingError) in try graph.encode(pass) }
+        let passes = [
+            Pass(pipeline: crossing, bindings: shared, grid: .threadgroups(MTLSize(width: Int(grid.y), height: 1, depth: 1), threadsPerThreadgroup: crossing.requiredThreadsPerThreadgroup)),
+            Pass(
+                pipeline: pipeline, bindings: shared.merging(tiled) { first, _ in first },
+                grid: .threadgroups(MTLSize(width: 1 + (Int(grid.x) - 1) / row.width, height: Int(grid.y), depth: 1), threadsPerThreadgroup: row))
+        ]
+        let submission = try await ring.submit(label: "VectorTileBins") { graph throws(RenderingError) in try graph.encode(passes) }
         _ = try await ring.awaitCompletion(submission)
         return buffers
     }

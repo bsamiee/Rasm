@@ -48,7 +48,7 @@
         <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/relief/domain.h;$(NativeIncludeRoot)graphics/imaging/relief/weathering.h;$(NativeIncludeRoot)graphics/materials/**/*.h" Exclude="$(NativeIncludeRoot)graphics/materials/lighting.h;$(NativeIncludeRoot)graphics/materials/materials.h;$(NativeIncludeRoot)graphics/materials/preview.h;$(NativeIncludeRoot)graphics/materials/stage.h"
             MethodClassName="MaterialTypes" Namespace="$(RootNamespace).Materials" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/procedural/shapes.h" MethodClassName="ProceduralTypes" Namespace="$(RootNamespace).Procedural" IncludeDirectory="$(NativeIncludeRoot)" Using="$(RootNamespace).Shading" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/media/displays.h;$(NativeIncludeRoot)graphics/imaging/media/video_signals.h;$(NativeIncludeRoot)graphics/imaging/print/*.h" MethodClassName="MediaTypes" Namespace="$(RootNamespace).Media" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/media/displays.h;$(NativeIncludeRoot)graphics/imaging/media/panels.h;$(NativeIncludeRoot)graphics/imaging/media/tubes.h;$(NativeIncludeRoot)graphics/imaging/media/video_signals.h;$(NativeIncludeRoot)graphics/imaging/print/*.h" MethodClassName="MediaTypes" Namespace="$(RootNamespace).Media" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" />
     </ItemGroup>
 
     <ItemGroup Label="Material Listing">

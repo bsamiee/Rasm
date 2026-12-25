@@ -60,7 +60,7 @@ typedef struct material_lay {
     float tilt PARAMETER(parameter_unit_one, 0.0F, 0.1F, "Steepest slope a spot or lane is cut at, each its own way") USUAL(0.0F, 0.005F);
 } material_lay;
 
-typedef struct material_finish {
+typedef struct ROLE(finish, 0.1F) material_finish {
     material_undulation undulations[material_undulation_count];
     material_blows blows[material_blow_causes];
     material_cut cut;
@@ -274,7 +274,7 @@ PRESET material_undulation material_undulation_uneven = {.amplitude = 1.5e-4F, .
 
 PRESET material_strands material_strands_belt = {.length = 0.06F, .length_spread = 1.0F, .width = 1.2e-4F, .width_spread = 1.0F, .depth = -3.0e-6F, .depth_spread = 1.2F, .curvature_spread = 0.1F, .orientation_spread = 0.03F, .density = 0.12F, .density_spread = 1.0F, .taper = 0.5F, .displaced = 0.5F, .seed = 1U};
 PRESET material_strands material_strands_long_belt = {.length = 0.3F, .length_spread = 1.0F, .width = 1.4e-4F, .width_spread = 1.0F, .depth = -3.6e-6F, .depth_spread = 1.2F, .orientation_spread = 0.002F, .density = 0.12F, .density_spread = 1.0F, .taper = 0.4F, .displaced = 0.5F, .seed = 1U};
-PRESET material_strands material_strands_roll = {.length = 0.8F, .length_spread = 1.0F, .width = 8.0e-5F, .width_spread = 1.0F, .depth = -8.0e-7F, .depth_spread = 1.0F, .orientation_spread = 5.0e-4F, .density = 0.12F, .density_spread = 0.5F, .taper = 0.5F, .displaced = 0.3F, .seed = 1U};
+PRESET material_strands material_strands_roll = {.length = 0.8F, .length_spread = 1.0F, .width = 8.0e-5F, .width_spread = 1.0F, .depth = -2.6e-6F, .depth_spread = 1.0F, .orientation_spread = 5.0e-4F, .density = 0.12F, .density_spread = 0.5F, .taper = 0.5F, .displaced = 0.3F, .seed = 1U};
 PRESET material_strands material_strands_pad = {.length = 0.02F, .length_spread = 1.0F, .width = 1.0e-4F, .width_spread = 1.0F, .depth = -2.4e-6F, .depth_spread = 1.2F, .curvature = 10.0F, .curvature_spread = 40.0F, .orientation_spread = 3.1416F, .density = 0.1F, .density_spread = 0.5F, .taper = 0.7F, .displaced = 0.5F, .seed = 1U};
 PRESET material_strands material_strands_wheel = {.length = 0.035F, .length_spread = 1.0F, .width = 1.2e-4F, .width_spread = 1.0F, .depth = -3.2e-6F, .depth_spread = 1.2F, .orientation_spread = 0.01F, .density = 0.12F, .density_spread = 1.0F, .taper = 0.5F, .displaced = 0.5F, .seed = 1U};
 PRESET material_strands material_strands_crossed = {.length = 0.05F, .length_spread = 1.0F, .width = 1.4e-4F, .width_spread = 1.0F, .depth = -3.2e-6F, .depth_spread = 1.2F, .curvature_spread = 0.3F, .orientation_spread = 0.03F, .crossing = 1.5708F, .density = 0.14F, .density_spread = 1.5F, .taper = 0.5F, .displaced = 0.5F, .seed = 1U};
@@ -301,7 +301,7 @@ PRESET material_finish material_finish_bead_blasted = {.undulations = {material_
 PRESET material_finish material_finish_grit_blasted = {.undulations = {material_undulation_sheet}, .blows = {{.share = 3.0F, .size = 8.0e-4F, .least = 0.3F, .slope = 0.36F, .spread = 0.7F, .softness = 5.0e-6F, .abundance = 0.9F, .grades = 4U}},
     .roughness = 0.34F, .mottle = 0.08F, .mottle_size = 0.03F, .haze = 0.2F, .haze_spread = 0.3F, .seed = 24U};
 PRESET material_finish material_finish_cast = {.undulations = {{.amplitude = 6.0e-4F, .wavelength = 0.12F, .stretch = 1.0F}, material_undulation_uneven, {.amplitude = 5.0e-5F, .wavelength = 0.006F, .stretch = 1.0F}},
-    .blows = {{.share = 2.5F, .size = 6.0e-4F, .least = 0.3F, .slope = -0.42F, .spread = 0.8F, .softness = 1.2e-5F, .abundance = 0.8F, .grades = 3U}, {.share = 0.012F, .size = 0.0022F, .least = 0.15F, .slope = 1.4F, .spread = 0.8F, .softness = 2.0e-5F, .abundance = 1.0F, .grades = 4U}},
+    .blows = {{.share = 2.5F, .size = 6.0e-4F, .least = 0.3F, .slope = -0.34F, .spread = 0.8F, .softness = 1.2e-5F, .abundance = 0.8F, .grades = 3U}, {.share = 0.012F, .size = 0.0022F, .least = 0.15F, .slope = 1.4F, .spread = 0.8F, .softness = 2.0e-5F, .abundance = 1.0F, .grades = 4U}},
     .roughness = 0.34F, .mottle = 0.15F, .mottle_size = 0.01F, .haze = 0.2F, .haze_spread = 0.35F, .etch = 0.05F, .seed = 19U};
 PRESET material_finish material_finish_hammered = {.undulations = {{.amplitude = 8.0e-4F, .wavelength = 0.12F, .stretch = 1.0F}}, .blows = {{.share = 4.0F, .size = 0.019F, .least = 0.75F, .slope = 0.085F, .spread = 0.35F, .softness = 2.5e-5F, .abundance = 1.0F, .grades = 1U}},
     .abrasion = {.grooves = material_strands_sleeks, .pass = 1.0F, .grades = 1U}, .roughness = 0.13F, .mottle = 0.2F, .mottle_size = 0.01F, .haze = 0.08F, .haze_spread = 0.25F, .seed = 20U};

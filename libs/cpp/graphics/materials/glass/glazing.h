@@ -5,7 +5,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_glazing {
+typedef struct ROLE(substance, 1.0F) material_glazing {
     material_units units;
     material_glass glass;
     material_constituent joint MEANING("Mortar or sealant between units");
@@ -18,14 +18,12 @@ typedef struct material_glazing {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_glazing::operator()(const Surface_state held) const -> Surface_state {
-    const Laid_unit unit = units.laid(held);
-    const auto pane = [&] {
-        const Surface_state piece = unit.state.with<&Surface_state::site>(unit.state.stock) >> glass;
-        auto surface = piece.surface;
-        surface.thickness += rim.x > 0.0F ? coverage(-unit.state.edge - rim.x, 0.25F * rim.x).value * rim.y : 0.0F;
-        return piece.with<&Surface_state::surface, &Surface_state::site>(surface, held.site);
-    };
-    return unit.filled(pane(), unit.bed.with<&Surface_state::surface, &Surface_state::constituent>(surfaced(joint), uint(material_glass_constituents)));
+    const Surface_state unit = units.laid(held).state;
+    const Surface_state piece = unit.with<&Surface_state::site>(unit.stock) >> glass;
+    auto surface = piece.surface;
+    surface.thickness += rim.x > 0.0F ? coverage(-unit.edge - rim.x, 0.25F * rim.x).value * rim.y : 0.0F;
+    const Surface_state sealed = bedded(unit).with<&Surface_state::surface, &Surface_state::constituent>(surfaced(joint), uint(material_glass_constituents));
+    return pointed(piece.with<&Surface_state::surface, &Surface_state::site>(surface, held.site), sealed);
 }
 
 #endif

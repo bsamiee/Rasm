@@ -8,9 +8,9 @@ enum { material_molten_waves = 12 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_molten {
-    simd_float4 conductor MEANING("Reflectance at normal incidence, linear Rec.709");
-    simd_float4 edge MEANING("Reflectance at 82 degrees over what Schlick's curve gives, linear Rec.709");
+typedef struct ROLE(substance, 0.3F) material_molten {
+    simd_float4 conductor COLOR("Reflectance at normal incidence, linear Rec.709");
+    simd_float4 edge TINT("Reflectance at 82 degrees over what Schlick's curve gives, linear Rec.709");
     packed_float2 center PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of the pool");
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Width and height of the pool, 0 for metal without a rim");
     float corner PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Radius of the pool's corners");

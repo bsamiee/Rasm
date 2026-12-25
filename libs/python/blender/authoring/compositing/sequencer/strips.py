@@ -23,7 +23,6 @@ from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.registration.forms import Callbacks
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.commands import Choice
-from rasm.compositing.effects.graphs import STOCK_INPUTS
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import Entry
 from rasm.compositing.sequencer.assets import save_effect
@@ -187,7 +186,7 @@ def placed_effect(
             owner = strip_ownership(group.ownership, holder)
             interface = msgspec.structs.replace(group.interface, inputs=(FADER, *group.interface.inputs)) if holder is StripHolder.STRIP else group.interface
             definition = msgspec.structs.replace(group, key=owner.key, interface=interface)
-            return install_group(definition, identity.manifest.id, of=Some(scene), scope=held, stocks=STOCK_INPUTS.get(identity).default_value(None))
+            return install_group(definition, identity.manifest.id, of=Some(scene), scope=held)
 
         return retained(
             called(PyOpenColorIO.GetCurrentConfig, effect.kind)

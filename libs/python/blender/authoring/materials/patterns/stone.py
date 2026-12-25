@@ -10,7 +10,7 @@ from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.inputs import Color, Factor
 from rasm.materials.weathering.fields import marked_sites, metric_noise, profile
 from rasm.materials.weathering.geology import bedding
-from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import Voronoi, WhiteNoise
 from rasm.nodes.graphs.groups import grouped
 
@@ -98,13 +98,7 @@ def limestone(
     sort = mixed(facies, 0.51, 1.0) * mixed(shell_age, 1.0, 0.67)
     habit = _marks(shell.address, math("ADD", seed, 2.0))
     radius = math("MINIMUM", shell.support_m * 0.90, math("MULTIPLY", fossil_radius_m, sort) * mixed(shell.marks["Green"] ** 0.58, 0.35, 1.0))
-    local = Expr(
-        kind=bpy.types.ShaderNodeVectorRotate,
-        inputs=(("Vector", shell.offset_m / radius), ("Rotation", xyz(habit["Red"] * tau, mixed(habit["Green"], -0.68, 0.68), habit["Blue"] * tau))),
-        members={"rotation_type": "EULER_XYZ"},
-        socket="Vector",
-        socket_type=bpy.types.NodeSocketVector,
-    )
+    local = rotated(shell.offset_m / radius, xyz(habit["Red"] * tau, mixed(habit["Green"], -0.68, 0.68), habit["Blue"] * tau), None)
     x, y, z = local["X"], local["Y"], local["Z"]
     bend = z + mixed(habit["Green"], -0.26, 0.26) * (x * x + y * y)
     keel = vector("LENGTH", xyz(x, y * mixed(shell.marks["Blue"], 1.12, 1.73), bend * 2.55))

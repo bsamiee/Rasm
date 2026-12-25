@@ -21,23 +21,22 @@ struct Conductance {
     float3 below;
     float3 above;
 
-    static auto of(const Grid grid, const int3 cell, const Grid_cells faces) -> Conductance {
+    template <typename Openness>
+    static auto between(const Grid grid, const int3 cell, const Openness openness) -> Conductance {
         constexpr float half_cell = 2.0F;
         const auto beyond = [&](const uint axis) {
             const int3 next = grid.wrapped(cell + axis_unit(axis));
-            return grid.holds(next) ? faces.read(uint3(next))[axis] : 1.0F;
+            return grid.holds(next) ? openness(uint3(next))[axis] : 1.0F;
         };
         const auto passing = [&](const float3 open, const bool3 outside, const bool3 opened) {
             const float3 walls = metal::select(metal::select(float3(0.0F), float3(half_cell), opened), float3(1.0F), grid.joined);
             return open * metal::select(float3(1.0F), walls, outside) / (grid.spacing * grid.spacing);
         };
-        const bool free = metal::is_null_texture(faces);
-        return {
-            grid,
-            cell,
-            passing(free ? float3(1.0F) : faces.read(uint3(cell)).xyz, cell == 0, grid.open_below),
-            passing(free ? float3(1.0F) : along_axes(beyond), cell == grid.cells - 1, grid.open_above)
-        };
+        return {grid, cell, passing(openness(uint3(cell)), cell == 0, grid.open_below), passing(along_axes(beyond), cell == grid.cells - 1, grid.open_above)};
+    }
+
+    static auto of(const Grid grid, const int3 cell, const Grid_cells faces) -> Conductance {
+        return between(grid, cell, [&](const uint3 at) { return metal::is_null_texture(faces) ? float3(1.0F) : faces.read(at).xyz; });
     }
 
     auto total() const -> float { return metal::dot(below + above, 1.0F); }
@@ -60,6 +59,7 @@ struct Conductance {
 struct Bottom_cell {
     float value;
     float source;
+    packed_half3 below;
 };
 
 struct Spectral_axis {
@@ -193,7 +193,7 @@ struct Row_bundle {
     coarse.write(float4(along_axes([&](const uint axis) { return block_mean<2U>(blocks.face(axis), index, [&](const uint3 at) { return faces.read(at)[axis]; }); }), 1.0F), index);
 }
 
-[[kernel]] void pressure_bottom(Grid_output pressure [[texture(0)]],
+[[kernel, max_total_threads_per_threadgroup(pressure_bottom_lanes)]] void pressure_bottom(Grid_output pressure [[texture(0)]],
     const Grid_cells source [[texture(1)]],
     const Grid_cells faces [[texture(2)]],
     constant pressure_bottom_solve& solve [[buffer(0)]],
@@ -208,13 +208,19 @@ struct Row_bundle {
     const Grid grid = Grid::of(solve.domain, source);
     const uint3 size = uint3(grid.cells);
     const uint count = metal::min(size.x * size.y * size.z, uint(pressure_bottom_cells));
-    const auto conductance = [&](const uint index) { return Conductance::of(grid, int3(cell_of(index, size)), faces); };
-    const auto held = [&](const int3 at) { return cells[uint(at.x) + size.x * (uint(at.y) + size.y * uint(at.z))].value; };
+    const bool free = metal::is_null_texture(faces);
+    const auto placed = [&](const uint3 at) { return at.x + size.x * (at.y + size.y * at.z); };
+    const auto conductance = [&](const uint index) { return Conductance::between(grid, int3(cell_of(index, size)), [&](const uint3 at) { return float3(half3(cells[placed(at)].below)); }); };
+    const auto held = [&](const int3 at) { return cells[placed(uint3(at))].value; };
+    each_share<pressure_bottom_cells>(count, lane, threads, [&](const uint index) {
+        const uint3 cell = cell_of(index, size);
+        cells[index] = {0.0F, source.read(cell).r, packed_half3(free ? half3(1.0H) : half3(faces.read(cell).xyz))};
+    });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const float2 own = fold_share<pressure_bottom_cells>(count, lane, threads, float2(0.0F), [&](const uint index, const float2 summed) {
         const float wet = float(conductance(index).total() > 0.0F);
-        const float wanted = wet * source.read(cell_of(index, size)).r;
-        new(&cells[index]) threadgroup Bottom_cell{0.0F, wanted};
-        return summed + float2(wanted, wet);
+        cells[index].source *= wet;
+        return summed + float2(cells[index].source, wet);
     });
     const float2 total = group_reduced(own, float2(0.0F), subtotals, whole, part, parts, [](const float2 share) { return metal::simd_sum(share); }, metal::plus<float2>{});
     const float surplus = metal::any(grid.open_below | grid.open_above) ? 0.0F : safe_div(total.x, total.y);

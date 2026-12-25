@@ -55,7 +55,7 @@ typedef struct material_loss {
     float rolling PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Radius a melted rim draws back into, 0 for a rim that broke dry");
 } material_loss;
 
-typedef struct material_coating {
+typedef struct ROLE(finish, 0.2F) material_coating {
     material_film film;
     material_strokes strokes;
     material_runs runs;

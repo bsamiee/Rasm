@@ -4,8 +4,8 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_dye {
-    simd_float4 color MEANING("Color a white surface takes in a full bath, linear Rec.709");
+typedef struct ROLE(finish, 0.3F) material_dye {
+    simd_float4 color COLOR("Color a white surface takes in a full bath, linear Rec.709");
     float depth PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Dye taken up against a full bath") USUAL(0.1F, 2.0F);
     float absorption PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far uptake follows open pores, level at 0 and in proportion to them at 1") USUAL(0.0F, 0.8F);
     float mottling PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of uptake over the surface") USUAL(0.0F, 0.3F);
@@ -14,8 +14,8 @@ typedef struct material_dye {
     STAGE
 } material_dye;
 
-typedef struct material_fading {
-    simd_float4 undyed MEANING("Color of the fiber without its dye, linear Rec.709");
+typedef struct ROLE(wear, 0.3F) material_fading {
+    simd_float4 undyed COLOR("Color of the fiber without its dye, linear Rec.709");
     float exposure PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Light and washing taken, in lifetimes of the dye") USUAL(0.0F, 2.0F);
     float rubbing PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Further loss on the crowns of yarns, in the same lifetimes") USUAL(0.0F, 2.0F);
     float relief PARAMETER(parameter_unit_meter, 0.000001F, 0.1F, "Height over which rubbing fades out below the crowns") USUAL(0.00005F, 0.002F);
@@ -25,8 +25,8 @@ typedef struct material_fading {
     STAGE
 } material_fading;
 
-typedef struct material_stain {
-    simd_float4 color MEANING("Color the liquid leaves on white cloth, linear Rec.709");
+typedef struct ROLE(wear, 0.3F) material_stain {
+    simd_float4 color COLOR("Color the liquid leaves on white cloth, linear Rec.709");
     float spacing PARAMETER(parameter_unit_meter, 0.005F, 10.0F, "Distance between spills") USUAL(0.05F, 1.0F);
     float size PARAMETER(parameter_unit_meter, 0.001F, 2.0F, "Radius of the largest spill") USUAL(0.01F, 0.1F);
     float strength PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Matter left inside a spill against a full stain") USUAL(0.05F, 1.0F);
@@ -39,7 +39,7 @@ typedef struct material_stain {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/gradient_noise.h"
+#include "../../shading/procedural.h"
 #include "../../shading/pigment.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -55,13 +55,12 @@ static inline auto redyed(const Surface_state held, const Absorption absorption)
 }
 
 static inline auto uneven(const Surface_state held, const float deviation, const float reach, const uint seed) -> float {
-    constexpr float unit = 3.0F;
     constexpr float finer = 2.7F;
     const auto swing = [&] {
         const float2 point = held.stock.point.xy / reach;
         const float width = held.stock.footprint() / reach;
-        const auto octave = [&](const float scale, const uint index) { return noise_visibility(width * scale) * gradient_noise(point * scale, branch(seed, index)); };
-        return metal::exp(unit * deviation * (octave(1.0F, 0U) + 0.5F * octave(finer, 1U)));
+        const auto octave = [&](const float scale, const uint index) { return gradient_noise(branch(seed, index))(point * scale, width * scale).value; };
+        return metal::exp(deviation / noise_deviation * (octave(1.0F, 0U) + 0.5F * octave(finer, 1U)));
     };
     return deviation > 0.0F ? swing() : 1.0F;
 }
@@ -87,7 +86,7 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
         const float4 draw = unit_draws(pcg(uint4(as_type<uint2>(int2(cell)), seed, 1U)));
         const float radius = size * metal::mix(0.3F, 1.0F, draw.z * draw.z);
         const float2 offset = (place - cell - draw.xy) * spacing;
-        const float stray = gradient_noise(offset / (0.7F * radius) + 7.0F * draw.xy, seed + 1U) + 0.4F * gradient_noise(offset / (0.15F * radius), seed + 2U);
+        const float stray = gradient_noise(branch(seed, 1U))(offset / (0.7F * radius) + 7.0F * draw.xy).value + 0.4F * gradient_noise(branch(seed, 2U))(offset / (0.15F * radius)).value;
         const float inside = radius * (1.0F + raggedness * stray) - metal::length(offset);
         const float edge = metal::max(0.15F * rim, held.stock.footprint());
         return sum + metal::smoothstep(-edge, edge, inside) * (strength + tide * metal::exp(-metal::max(inside, 0.0F) / rim));

@@ -3,7 +3,6 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint row_waves = 64U;
-constexpr constant uint column_texels = 1U << 14U;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -26,7 +25,10 @@ constexpr constant uint column_texels = 1U << 14U;
     output.write(groups > 1U ? across() : within, position);
 }
 
-[[kernel]] void image_sum_columns(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]]) {
+[[kernel]] void image_sum(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]]) {
     const uint2 position = grid_position();
-    output.write(fold(Steps<column_texels>(input.get_height()), float4(0.0F), [&](const uint row, const float4 sum) { return sum + input.read(uint2(position.x, row)); }), position);
+    const bool across = output.get_width() < input.get_width();
+    const uint2 along(uint(across), uint(!across));
+    const uint count = across ? input.get_width() : input.get_height();
+    output.write(fold(Steps<grid_longest_side>(count), float4(0.0F), [&](const uint index, const float4 sum) { return sum + input.read(position + index * along); }), position);
 }

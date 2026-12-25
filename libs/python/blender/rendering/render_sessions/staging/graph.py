@@ -245,7 +245,7 @@ class StagedScene:
                 sockets = {socket.identifier: socket for socket in target.inputs}
                 return accumulated(
                     read(socket).map(lambda val: (key, val))
-                    for key, identifier in InterfaceKeys.of(tree, self.identity.manifest.id).sockets.items()
+                    for key, identifier in InterfaceKeys.of(tree, self.identity.manifest.id).sockets.inputs.items()
                     if key != COLOR_INPUT.key and (socket := sockets.get(identifier)) is not None
                 ).map(dict[Key, Value])
 
@@ -285,7 +285,7 @@ class StagedScene:
                 def insert(inlet: bpy.types.NodeSocket, outlet: bpy.types.NodeSocket) -> Outcome[None]:
                     return linked_sockets(tree, source, inlet).bind(lambda _: accumulated(relinked(tree, outlet, link) for link in links)).map(lambda _: None)
 
-                return group_set(node, capture).bind(lambda _: joined(insert, socket_at(node.inputs, COLOR_INPUT.key, keys), socket_at(node.outputs, COLOR_RESULT.key, keys)))
+                return group_set(node, capture).bind(lambda _: joined(insert, socket_at(node.inputs, COLOR_INPUT.key, keys.inputs), socket_at(node.outputs, COLOR_RESULT.key, keys.outputs)))
 
             return created(tree, bpy.types.CompositorNodeGroup).bind(wired)
 

@@ -148,7 +148,7 @@ template <typename Step, uint... Row>
 
 template <typename Step>
 [[gnu::always_inline]] static inline auto each_row(const thread material_texel& texel, const Step step) {
-    return each_row(texel, step, metal::make_integer_sequence<uint, sizeof(material_texel) / sizeof(float4)>{});
+    return each_row(texel, step, metal::make_integer_sequence<uint, material_texel_rows>{});
 }
 
 // --- [STAGES]

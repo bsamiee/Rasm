@@ -74,7 +74,7 @@ internal static class CoreImageRendering {
            from means in scope.Scratch(strip)
            from covered in scope.Dispatch(new Color_samples { region = region, stored = stored.Flag }, colors, [input])
            from picked in scope.Execute(new LevelPicks(extent, count), [colors], [seeds])
-           from clustered in stored && count <= 32
+           from clustered in stored && count <= (int)Palette_limit.clusters
                ? scope.Dispatch(Parameters.Of((uint)ClusterPasses).Called("palette_centroids") with {
                    GroupLimit = Some(new MTLSize(nint.MaxValue, 1, 1)),
                    Block = (count, 1),
@@ -89,7 +89,7 @@ internal static class CoreImageRendering {
            select ((MPSImage)colors, (MPSImage)means);
 
     private static IO<MPSImage> Reduce(CommandScope scope, MPSImage input, PixelExtent extent, int count) {
-        long samples = (long)count * 64;
+        long samples = (long)count * (long)Palette_limit.cluster_samples;
         long pixels = (long)extent.Width * extent.Height;
         return from strip in IO.lift(PixelExtent.Validated(count, 1))
                from coarse in IO.lift(() => pixels <= samples ? extent : Sampled(extent, (int)samples))

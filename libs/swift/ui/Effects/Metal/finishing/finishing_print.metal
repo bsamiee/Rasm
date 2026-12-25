@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/finishing.h"
+#include "graphics/imaging/filters/structure_tensor.h"
 #include "graphics/imaging/print/spot_colors.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
@@ -34,13 +35,6 @@ static inline auto ink_shade(const float4 input) -> float { return 1.0F - metal:
 
 static inline auto ink_tone(const float4 ink, const float4 paper, const float coverage, const float alpha) -> float4 { return metal::mix(paper, ink, metal::saturate(coverage)) * alpha; }
 
-static inline auto tensor_direction(const float3 tensor) -> float3 {
-    const float2 principal(tensor.x - tensor.y, 2.0F * tensor.z);
-    const float strength = metal::fast::length(principal);
-    const float2 orientation = strength > FLT_EPSILON ? principal / strength : float2(1.0F, 0.0F);
-    return float3(orientation, metal::saturate(strength / metal::max(tensor.x + tensor.y, FLT_EPSILON)));
-}
-
 static inline auto plate_density(const float3 color, const float3 paper) -> float3 { return -metal::fast::log(metal::clamp(color / metal::max(paper, 1e-5F), 1e-5F, 1.0F)); }
 
 static inline auto region_sample(const metal::texture2d<float> image, const metal::texture2d<uint, metal::access::read> labels, const uint owner, const float2 position, const float4 fallback)
@@ -62,67 +56,6 @@ static inline auto region_sample(const metal::texture2d<float> image, const meta
 
 // --- [INK]
 
-[[kernel]] void ink_tensor(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], const uint2 id [[thread_position_in_grid]]) {
-    const auto luma = [&](const int2 offset) { return straight_luma(source.read(artwork_nearest, int2(id) + offset)); };
-    const float2 gradient(luma(int2(1, 0)) - luma(int2(-1, 0)), luma(int2(0, 1)) - luma(int2(0, -1)));
-    output.write(float4(gradient * gradient, gradient.x * gradient.y, 1.0F), id);
-}
-
-template <uint Column>
-[[kernel]] void ink_tensor_blur(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float> tensor [[texture(1)]],
-    constant float& sigma [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    constexpr float2 direction(1U - Column, Column);
-    const float2 at = texel_center(id);
-    const auto pair = [&](const float near) {
-        const float2 lanes = float2(near, near + 1.0F);
-        const float2 weights = gaussian_weight(lanes * lanes, sigma);
-        const float weight = weights.x + weights.y;
-        const float2 reach = direction * (near + weights.y / metal::max(weight, FLT_MIN));
-        return (tensor.sample(artwork_pixel, at + reach) + tensor.sample(artwork_pixel, at - reach)) * weight;
-    };
-    const float4 result = tensor.read(id) + pair(1.0F) + pair(3.0F);
-    output.write(float4(result.xyz / result.w, 1.0F), id);
-}
-
-INSTANTIATE_KERNEL("ink_tensor_rows", ink_tensor_blur, 0U);
-INSTANTIATE_KERNEL("ink_tensor_columns", ink_tensor_blur, 1U);
-
-[[kernel]] void ink_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float> source [[texture(1)]],
-    metal::texture2d<float, metal::access::read> tensor [[texture(2)]],
-    constant shader_ink_contours& record [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    const float3 form = tensor_direction(tensor.read(id).xyz);
-    const float2 axis = float2(metal::fast::sqrt(metal::saturate(0.5F + 0.5F * form.x)), metal::copysign(metal::fast::sqrt(metal::saturate(0.5F - 0.5F * form.x)), form.y));
-    const float2 p = texel_center(id);
-    const auto shade = [&](const int step) {
-        const float offset = 0.5F * float(step) * record.width;
-        const float2 weights = gaussian_weight(float2(offset * offset, offset * offset / 2.56F), record.width * 0.7F);
-        return float4(weights * metal::saturate(straight_luma(source.sample(artwork_pixel, p + offset * axis))), weights);
-    };
-    const auto sum = [&](const auto... step) { return (... + shade(step)); };
-    const float4 mean = sum(-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5);
-    output.write(float4(mean.y / mean.w - mean.x / mean.z, float2(-axis.y, axis.x), form.z), id);
-}
-
-[[kernel]] void ink_contours(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<float> response [[texture(2)]],
-    constant shader_ink_contours& record [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    const float2 p = texel_center(id);
-    const float4 local = response.read(id);
-    const float reach = record.width * record.coherence * local.w;
-    const auto term = [&](const int step) { return float2(response.sample(artwork_pixel, p + float(step) * reach * local.yz).x, 1.0F) * gaussian_weight(float(step * step), 1.25F); };
-    const auto sum = [&](const auto... step) { return (... + term(step)); };
-    const float2 mean = sum(-3, -2, -1, 0, 1, 2, 3);
-    const float shift = mean.x / mean.y - record.threshold;
-    const float coverage = metal::smoothstep(0.0F, 1.0F, shift / metal::max(record.softness, FLT_MIN));
-    output.write(ink_tone(record.ink, record.paper, coverage, source.read(id).a), id);
-}
-
 [[kernel]] void image_hatch(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> tensor [[texture(2)]],
@@ -131,8 +64,9 @@ INSTANTIATE_KERNEL("ink_tensor_columns", ink_tensor_blur, 1U);
     const uint2 id [[thread_position_in_grid]]) {
     const float4 input = source.read(id);
     const auto orientation = [&] {
-        const float3 form = tensor_direction(tensor.read(id).xyz);
-        const float2 heading = metal::mix(bearing(record.angle * 2.0F), -form.xy, record.orientation_strength * metal::smoothstep(0.05F, 0.4F, form.z));
+        const Orientation form = Orientation::of(tensor.read(id).xyz);
+        const float2 doubled(form.along.x * form.along.x - form.along.y * form.along.y, 2.0F * form.along.x * form.along.y);
+        const float2 heading = metal::mix(bearing(record.angle * 2.0F), doubled, record.orientation_strength * metal::smoothstep(0.05F, 0.4F, form.coherence));
         return metal::length_squared(heading) > FLT_EPSILON ? record.angle - 0.5F * metal::precise::atan2(heading.y, heading.x) : 0.0F;
     };
     const metal::float2x2 turned = rotation(metal::is_null_texture(tensor) ? 0.0F : orientation());

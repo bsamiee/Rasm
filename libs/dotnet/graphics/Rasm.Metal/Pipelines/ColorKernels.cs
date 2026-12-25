@@ -202,17 +202,13 @@ internal static class ColorKernels {
 
     private static Parameters Shaped(ColorTransform.ToneCurve curve, PixelPass input)
         => (curve.Shape, new Tone_curve_parameters { preserve_hue = curve.PreserveHue }, input) switch {
-            (ToneCurveShape.Sigmoid sigmoid, var tone, _) => Parameters.Of(new Tone_curve_sigmoid_parameters {
-                tone_curve = tone, white = sigmoid.White, offset = sigmoid.Offset, exponent = sigmoid.Exponent, skew = sigmoid.Skew, middle_gray = Metering.MiddleGray,
-            }),
+            (ToneCurveShape.Sigmoid sigmoid, var tone, _) => Parameters.Of(sigmoid.Parameters(tone, Metering.MiddleGray)),
             (ToneCurveShape.Segmented segmented, var tone, _) => Parameters.Of(segmented.Parameters(tone)),
             (ToneCurveShape.Drago drago, var tone, var pass) => Parameters.Of(bind => {
                 (metal_table_texture statistic, float white) = Leveled(drago.White, pass, bind);
                 return new Tone_curve_drago_parameters { statistic = statistic, tone_curve = tone, white = white, bias = drago.Bias, scale = drago.Scale };
             }),
-            (ToneCurveShape.Peak peak, var tone, _) => Parameters.Of(new Tone_curve_peak_parameters {
-                tone_curve = tone, middle_gray = Metering.MiddleGray, shown_gray = peak.ShownGray, contrast = peak.Contrast, peak = peak.White,
-            }),
+            (ToneCurveShape.Peak peak, var tone, _) => Parameters.Of(peak.Parameters(tone, Metering.MiddleGray)),
             (ToneCurveShape.Reinhard, var tone, _) => Parameters.Of(tone),
             (ToneCurveShape.ReinhardExtended extended, var tone, var pass) => Parameters.Of(bind => {
                 (metal_table_texture statistic, float white) = Leveled(extended.White, pass, bind);
@@ -220,9 +216,7 @@ internal static class ColorKernels {
             }),
             (ToneCurveShape.Hable hable, var tone, var pass) => Parameters.Of(bind => {
                 (metal_table_texture statistic, float white) = Leveled(hable.White, pass, bind);
-                return new Tone_curve_hable_parameters {
-                    statistic = statistic, tone_curve = tone, white = white, a = hable.A, b = hable.B, c = hable.C, d = hable.D, e = hable.E, f = hable.F,
-                };
+                return hable.Parameters(statistic, tone, white);
             }),
         };
 

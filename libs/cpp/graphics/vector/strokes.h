@@ -102,14 +102,24 @@ struct Cubic_curve {
         return straight() ? metal::length(at(t) - start) : part(0.0F, 0.5F * t) + part(0.5F * t, t);
     }
 
-    auto parameter(const float share, const float whole) const -> float {
+    auto lengths(const float whole) const -> metal::array<float, 9> {
+        const auto until = [&](const uint eighth) { return length(float(eighth) / 8.0F); };
+        return {{0.0F, until(1U), until(2U), until(3U), until(4U), until(5U), until(6U), until(7U), whole}};
+    }
+
+    auto parameter(const float share, const metal::array<float, 9> traveled) const -> float {
+        constexpr float settled = 0x1p-18F;
+        constexpr uint pieces = 8U;
+        const float wanted = share * traveled[pieces];
         const auto solved = [&] {
-            return fold(Steps<6U>(), share, [&](const uint, const float t) {
-                const float speed = metal::length(velocity(t));
-                return speed > 0.0F ? metal::saturate(t - (length(t) - share * whole) / speed) : t;
-            });
+            const uint piece = partition_point(0U, pieces - 1U, [&](const uint index) { return traveled[index + 1U] <= wanted; });
+            const float inside = safe_div(wanted - traveled[piece], traveled[piece + 1U] - traveled[piece]);
+            return fold(Steps<6U>(), float2((float(piece) + inside) / float(pieces), 1.0F), [&](const uint, const float2 held) {
+                const float next = metal::saturate(held.x - safe_div(length(held.x) - wanted, metal::length(velocity(held.x))));
+                return float2(next, metal::abs(next - held.x));
+            }, [](const float2 held) { return held.y > settled; }).x;
         };
-        return share <= 0.0F ? 0.0F : share >= 1.0F ? 1.0F : solved();
+        return share <= 0.0F ? 0.0F : share >= 1.0F ? 1.0F : straight() ? share : solved();
     }
 };
 
@@ -610,7 +620,8 @@ static inline auto stroke_outline(const Outline_source source,
         const bool continuous = !dashed && !varying && stroke.offset == 0.0F;
         const bool2 joined = continuous ? bool2(seen(previous), seen(next)) : bool2(false);
         const uint seed = pcg(uint3(shape, index, 0U)).x;
-        const auto parameter_at = [&](const float distance) { return distance <= before ? 0.0F : distance >= after ? 1.0F : curve.parameter((distance - before) / (after - before), length); };
+        const metal::array<float, 9> lengths = broken && !curve.straight() ? curve.lengths(length) : metal::array<float, 9>{};
+        const auto parameter_at = [&](const float distance) { return distance <= before ? 0.0F : distance >= after ? 1.0F : curve.parameter((distance - before) / (after - before), lengths); };
         each(Steps<most_dashes>(broken ? count : 1.0F), [&](const uint slot) {
             const float2 span = broken ? dash(cycles.x + float(slot / pairs), slot % pairs) : float2(-INFINITY, INFINITY);
             const float2 kept(metal::max(span.x, 0.0F), metal::min(span.y, whole));

@@ -4,7 +4,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_nap {
+typedef struct ROLE(finish, 0.1F) material_nap {
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the fibers lean toward");
     float lean PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Angle of the fibers from upright") USUAL(0.1F, 1.0F);
     float disorder PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of one tuft's lean, as a slope") USUAL(0.05F, 0.6F);
@@ -24,7 +24,7 @@ typedef struct material_nap {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/gradient_noise.h"
+#include "../../shading/procedural.h"
 
 struct Nap_lie {
     float2 lean;
@@ -45,13 +45,12 @@ struct Nap_lie {
 inline auto material_nap::lying(const float2 point, const float width) const -> Nap_lie {
     constexpr float steepest = 3.0F;
     constexpr float fan = 0.9F;
-    const float resolved = noise_visibility(width / metal::min(stroke_length, stroke_width));
     const auto stroked = [&](const uint layer) {
         const float angle = direction + fan * (float(layer) - 0.5F);
         const float2 local = point * rotation(angle) / float2(stroke_length, stroke_width);
-        return bearing(angle) * (2.0F * metal::smoothstep(-0.3F, 0.3F, gradient_noise(local, branch(seed, layer))) - 1.0F);
+        return bearing(angle) * (2.0F * metal::smoothstep(-0.3F, 0.3F, gradient_noise(branch(seed, layer))(local, width / metal::min(stroke_length, stroke_width)).value) - 1.0F);
     };
-    const float2 swept = strokes * resolved > 0.0F ? 0.5F * strokes * resolved * (stroked(0U) + stroked(1U)) : float2(0.0F);
+    const float2 swept = strokes > 0.0F ? 0.5F * strokes * (stroked(0U) + stroked(1U)) : float2(0.0F);
     const float2 slope = bearing(direction) * metal::tan(lean) + swept;
     const float2 held = slope * metal::min(1.0F, steepest / metal::max(metal::length(slope), FLT_MIN));
     const float stand = metal::rsqrt(1.0F + metal::length_squared(held));
@@ -62,8 +61,8 @@ inline auto material_nap::operator()(const Surface_state held) const -> Surface_
     const auto raised = [&] {
         const Surface_location at = held.stock;
         const float width = at.footprint();
-        const auto tufted = gradient_noise_slope(at.point.xy / clump, branch(seed, 2U)) * noise_visibility(width / clump);
-        const Nap_lie lie = lying(at.point.xy, width).leaned(disorder * tufted.xy);
+        const Dual<2> tufted = gradient_noise(branch(seed, 2U))(at.point.xy / clump, width / clump);
+        const Nap_lie lie = lying(at.point.xy, width).leaned(disorder * tufted.slope);
         auto surface = held.surface;
         surface.base = float4(held.surface.base.rgb * metal::mix(1.0F, lie.tone, cover), held.surface.base.a);
         surface.subsurface = float4(held.surface.subsurface.rgb * metal::mix(1.0F, lie.tone, cover), held.surface.subsurface.a);
@@ -72,8 +71,8 @@ inline auto material_nap::operator()(const Surface_state held) const -> Surface_
         surface.fuzz = float4(metal::sqrt(held.surface.base.rgb), cover);
         surface.fuzz_roughness = metal::mix(0.8F, 0.25F, lie.upright);
         const float level = cover * length * lie.upright;
-        const float2 slope = cover * (0.5F * length * tufted.xy / clump - 0.3F * lie.lean * lie.upright);
-        return held.raised(Dual<2>(level * (1.0F + 0.5F * tufted.w), at.differential(float3(slope, 0.0F)))).with<&Surface_state::surface>(surface);
+        const float2 slope = cover * (0.5F * length * tufted.slope / clump - 0.3F * lie.lean * lie.upright);
+        return held.raised(Dual<2>(level * (1.0F + 0.5F * tufted.value), at.differential(float3(slope, 0.0F)))).with<&Surface_state::surface>(surface);
     };
     return cover > 0.0F ? raised() : held;
 }

@@ -202,8 +202,7 @@ public sealed class PassEncoder : IDisposable {
 
     private unsafe IO<HashMap<UInt128, UInt128>> Digested(Seq<(Seq<UInt128> Keys, IMTLTexture Texture)> bound)
         => (from pipeline in use(Pipelines.Kernel(Parameters.NoArguments.Called("texture_digest")))
-            from sums in use(IO.lift(() => Optional(Device.CreateBuffer((nuint)(bound.Count * Unsafe.SizeOf<UInt128>()), MTLResourceOptions.StorageModeShared))
-                .ToFin(Fault.Of(MetalReason.Refused, bound.Count))))
+            from sums in CommandStream.Shared(Device, (nuint)(bound.Count * Unsafe.SizeOf<UInt128>()))
             from buffer in use(IO.lift(() => CommandStream.Opened(Queue)))
             from dispatched in CommandStream.Encoded(() => buffer.ComputeCommandEncoderDispatch(MTLDispatchType.Concurrent), pass => {
                 new Span<UInt128>((void*)sums.Contents, bound.Count).Clear();
@@ -332,7 +331,7 @@ public sealed class PassEncoder : IDisposable {
         => from metric in IO.lift(() => Fault.Unless(float.IsNormal(texelSizeInMeters.X) && texelSizeInMeters.X > 0f
                && float.IsNormal(texelSizeInMeters.Y) && texelSizeInMeters.Y > 0f, ImagingReason.Unsupported, texelSizeInMeters))
            let wrap = edges.IfNone((WrapMode.Clamp, WrapMode.Clamp))
-           let parameters = new Height_normals { texel_size = texelSizeInMeters, across = wrap.Across.Code(), down = wrap.Down.Code() }
+           let parameters = new Height_normals { texel_size = texelSizeInMeters, across = wrap.Across.Code, down = wrap.Down.Code }
            from drawn in HeightNormals(Parameters.Of(parameters).Called(parameters, taps: 4L), [heights], destination)
            select drawn;
 
@@ -365,61 +364,56 @@ public sealed class PassEncoder : IDisposable {
 
     public IO<IMTLBuffer> AtlasDonors(IMTLTexture properties, PixelExtent extent, float radius) {
         nuint bytes = (nuint)extent.Width * (nuint)extent.Height * sizeof(uint);
-        return from donors in use(IO.lift(() => Optional(Device.CreateBuffer(bytes, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, bytes))))
-               from built in AtlasDonors(properties, extent, radius, bytes, donors)
+        uint squared = uint.CreateSaturating((double)radius * radius);
+        return from donors in CommandStream.Shared(Device, bytes)
+               from built in (from stream in use(Opened())
+                              from offsets in use(IO.lift(() => Textures.Private(bytes)))
+                              from sites in use(IO.lift(() => Textures.Private(bytes)))
+                              from swept in Threads(stream, "atlas_rows", new MTLSize(extent.Height, 2, 1), squared, 3, [(offsets, 0u)], Some(properties))
+                              from located in Threads(stream, "atlas_nearest", new MTLSize(extent.Width, 1, 1), squared, 3,
+                                  [(offsets, 0u), (sites, 1u), (donors, 2u)], Some(properties))
+                              from completed in Completed(stream).Uninterrupted
+                              select completed).Bracket()
                select donors;
     }
 
-    private IO<Unit> AtlasDonors(IMTLTexture properties, PixelExtent extent, float radius, nuint bytes, IMTLBuffer donors)
-        => (from stream in use(Opened())
-            from offsets in use(IO.lift(() => Textures.Private(bytes)))
-            from sites in use(IO.lift(() => Textures.Private(bytes)))
-            from rows in use(Pipelines.Kernel(Parameters.NoArguments.Called("atlas_rows")))
-            from columns in use(Pipelines.Kernel(Parameters.NoArguments.Called("atlas_nearest")))
-            from swept in CommandStream.Encoded(() => stream.RootCommandBuffer.ComputeCommandEncoder, pass => {
-                pass.SetTexture(properties, 0);
-                pass.SetBuffer(offsets, 0, 0);
-                AtlasPass(pass, rows.Value.State, extent.Height, 2);
-            }, properties)
-            from located in CommandStream.Encoded(() => stream.RootCommandBuffer.ComputeCommandEncoder, pass => {
-                pass.SetTexture(properties, 0);
-                pass.SetBuffer(offsets, 0, 0);
-                pass.SetBuffer(sites, 0, 1);
-                pass.SetBuffer(donors, 0, 2);
-                ArgumentSlots.Of(pass).Inline([uint.CreateSaturating((double)radius * radius)], 3);
-                AtlasPass(pass, columns.Value.State, extent.Width, 1);
-            }, properties)
-            from completed in Completed(stream).Uninterrupted
-            select completed).Bracket();
-
-    private static void AtlasPass(IMTLComputeCommandEncoder pass, IMTLComputePipelineState pipeline, int lines, int directions) {
-        pass.SetComputePipelineState(pipeline);
-        pass.DispatchThreads(new MTLSize(lines, directions, 1), new MTLSize((nint)pipeline.ThreadExecutionWidth, 1, 1));
-    }
+    private static IO<Unit> Threads<T>(
+        CommandStream stream, string kernel, MTLSize threads, T values, nuint slot, Seq<(IMTLBuffer Buffer, uint Slot)> buffers, Option<IMTLTexture> read = default) where T : unmanaged
+        => (from pipeline in use(stream.Pipelines.Kernel(Parameters.NoArguments.Called(kernel)))
+            from issued in CommandStream.Encoded(() => stream.RootCommandBuffer.ComputeCommandEncoder, pass => {
+                pass.SetComputePipelineState(pipeline.Value.State);
+                read.Iter(texture => pass.SetTexture(texture, 0));
+                buffers.Iter(bound => pass.SetBuffer(bound.Buffer, 0, bound.Slot));
+                ArgumentSlots.Of(pass).Inline([values], slot);
+                pass.DispatchThreads(threads, KernelDispatch.Group(pipeline.Value.State));
+            }, kernel)
+            select issued).Bracket();
 
     // --- [POPULATIONS]
 
-    internal unsafe IO<ReadOnlyMemory<population_element>> Emitted(population_emission emission, uint capacity) {
-        return (from stored in use(Shared((nuint)capacity * (nuint)sizeof(population_element)))
-                from draw in use(Shared((nuint)sizeof(population_draw)))
-                from pipeline in use(Pipelines.Kernel(Parameters.NoArguments.Called("population_emit")))
-                from stream in use(Opened())
-                from emitted in CommandStream.Encoded(() => stream.RootCommandBuffer.ComputeCommandEncoder, pass => {
-                    nint side = (nint)BitOperations.RoundUpToPowerOf2(emission.tiles);
-                    *(population_draw*)draw.Contents = new population_draw { capacity = capacity };
-                    pass.SetComputePipelineState(pipeline.Value.State);
-                    pass.SetBuffer(stored, 0, 0);
-                    pass.SetBuffer(draw, 0, 1);
-                    ArgumentSlots.Of(pass).Inline([emission], 2);
-                    pass.DispatchThreads(new MTLSize(side * side, 1, 1), KernelDispatch.Group(pipeline.Value.State));
-                }, capacity)
-                from completed in Completed(stream).Uninterrupted
-                let found = ((population_draw*)draw.Contents)->count
-                select (Found: found, Held: (ReadOnlyMemory<population_element>)new ReadOnlySpan<population_element>((void*)stored.Contents, (int)uint.Min(found, capacity)).ToArray()))
-            .Bracket()
-            .Bind(emitted => emitted.Found <= capacity ? IO.pure(emitted.Held) : Emitted(emission, emitted.Found));
+    internal unsafe IO<ReadOnlyMemory<population_element>> Emitted(population_emission emission, int strata) {
+        int codes = (int)BitOperations.RoundUpToPowerOf2(emission.tiles) * (int)BitOperations.RoundUpToPowerOf2(emission.tiles);
+        return (from ranks in CommandStream.Shared(Device, (nuint)codes * (nuint)strata * sizeof(uint))
+                from counted in Run("population_count", [(ranks, 0u)])
+                let found = Offsets(new Span<uint>((void*)ranks.Contents, codes * strata))
+                from stored in CommandStream.Shared(Device, nuint.Max(1u, found) * (nuint)sizeof(population_element))
+                from draw in CommandStream.Shared(Device, (nuint)sizeof(population_draw))
+                from prepared in IO.lift(() => ignore(*(population_draw*)draw.Contents = new population_draw { capacity = found }))
+                from written in Run("population_emit", [(stored, 0u), (draw, 2u), (ranks, 3u)])
+                select (ReadOnlyMemory<population_element>)new ReadOnlySpan<population_element>((void*)stored.Contents, (int)found).ToArray()).Bracket();
 
-        IO<IMTLBuffer> Shared(nuint bytes) => IO.lift(() => Optional(Device.CreateBuffer(bytes, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, bytes)));
+        IO<Unit> Run(string kernel, Seq<(IMTLBuffer Buffer, uint Slot)> buffers)
+            => (from stream in use(Opened())
+                from issued in Threads(stream, kernel, new MTLSize(codes, strata, 1), emission, 1, buffers)
+                from completed in Completed(stream).Uninterrupted
+                select completed).Bracket();
+
+        static uint Offsets(Span<uint> counts) {
+            uint total = 0u;
+            foreach (ref uint count in counts)
+                (count, total) = (total, checked(total + count));
+            return total;
+        }
     }
 
     // --- [CLEANUP]

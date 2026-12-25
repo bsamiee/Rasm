@@ -1,4 +1,5 @@
 #include "graphics/effects/simulation/waves.h"
+#include "graphics/shading/numerics/iteration.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,15 +19,22 @@ struct Wave_field {
     }
 
     auto curvature(const float2 held) const -> float {
+        constexpr uint3 sides(3U);
         const float3 steepness = grid.steepness();
+        const auto read = [&](const uint at) {
+            const int3 step = int3(cell_of(at, sides)) - 1;
+            return metal::all(step != 0) ? float2(0.0F) : water(step);
+        };
+        const auto around = collected(read, metal::make_integer_sequence<uint, 27U>{});
+        const auto met = [&](const int3 step) { return around[uint(13 + step.x + 3 * step.y + 9 * step.z)]; };
         const auto edge = [&](const int3 step) {
-            const float2 beside = water(step);
+            const float2 beside = met(step);
             return (beside.x - held.x) * safe_div(2.0F * beside.y * held.y, beside.y + held.y);
         };
         const auto square = [&](const int3 first, const int3 second) {
-            const float2 a = water(first);
-            const float2 b = water(second);
-            const float2 c = water(first + second);
+            const float2 a = met(first);
+            const float2 b = met(second);
+            const float2 c = met(first + second);
             return metal::min(metal::min(held.y, a.y), metal::min(b.y, c.y)) * (held.x - a.x - b.x + c.x);
         };
         const auto along = [&](const uint axis) {

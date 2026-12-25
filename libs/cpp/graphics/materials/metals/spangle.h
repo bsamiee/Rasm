@@ -5,12 +5,12 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_spangle {
+typedef struct ROLE(finish, 0.1F) material_spangle {
     material_crystals growth;
     material_dendrite dendrite;
-    simd_float4 conductor MEANING("Reflectance of the metal at normal incidence, linear Rec.709, and the spread of tone between crystals");
-    simd_float4 edge MEANING("Reflectance at 82 degrees");
-    simd_float4 oxide MEANING("Color of the film that dulls the metal and its share of a crystal lying steepest");
+    simd_float4 conductor COLOR("Reflectance of the metal at normal incidence, linear Rec.709, and the spread of tone between crystals");
+    simd_float4 edge COLOR("Reflectance at 82 degrees");
+    simd_float4 oxide COLOR("Color of the film that dulls the metal and its share of a crystal lying steepest");
     simd_float2 roughness MEANING("Roughness of a crystal lying flat and of one standing steepest");
     float anisotropy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Stretch of a highlight across ridges too fine to see");
     float ripple PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Height of the waves the bath leaves as it drains");

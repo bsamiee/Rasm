@@ -7,20 +7,6 @@ public import simd
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum PlatformImagePass: Sendable {
-    public enum PyramidReduction: Sendable {
-        case average
-        case minimum
-        case maximum
-
-        fileprivate var kernel: String {
-            switch self {
-            case .average: "pyramid_mean"
-            case .minimum: "pyramid_minimum"
-            case .maximum: "pyramid_maximum"
-            }
-        }
-    }
-
     private struct BounceHistory: Sendable {
         let previous: any MTLTexture
         let state: any MTLTexture
@@ -37,31 +23,8 @@ public enum PlatformImagePass: Sendable {
         let pyramid = try session.pyramid(of: Self.self, width: source.width, height: source.height, pixelFormat: pixelFormat, levels: levels, in: &graph)
         let base = pyramid.levels[0]
         try base.validateField(inputs: [source], device: graph.commandQueue.device)
-        try EffectLibrary.encode(pyramidPasses(source: source, levels: pyramid.levels, reduction: reduction), into: &graph)
+        try EffectLibrary.encode(ImagePyramid.passes(of: source, into: pyramid.levels, reduction: reduction), into: &graph)
         return pyramid.texture
-    }
-
-    internal static func pyramidPasses(
-        source: any MTLTexture, levels: [(any MTLTexture)?], reduction: PyramidReduction, kernel: String? = nil, settings: [Pass.Argument] = []
-    ) throws(RenderingError) -> [Pass] {
-        let (slots, threads, reach, texel) = (13, 16, 31, MemoryLayout<SIMD4<Float>>.stride)
-        let tiles = MTLSize(width: max(1, source.width >> 6), height: max(1, source.height >> 6), depth: 1)
-        let scratch = try source.device.buffer(of: SIMD4<Float>.self, count: 1 + tiles.width * tiles.height, options: .storageModePrivate, label: "Effects.Pyramid")
-        let images: [(any MTLTexture)?] = levels.prefix(slots) + Array(repeating: nil, count: max(0, slots - levels.count))
-        let bindings = Pass.bindings(buffers: [.buffer(scratch)] + settings).merging([
-            .texture(0): .textures(images), .texture(slots): .texture(source), .threadgroupMemory(0): .threadgroupMemory(texel * (reach * reach + threads * threads + 1))
-        ]) { _, bound in bound }
-        let coarser: [Pass] =
-            switch levels.count > slots ? levels[slots - 1] : nil {
-            case let last?: try pyramidPasses(source: last, levels: [nil] + levels.dropFirst(slots), reduction: reduction)
-            case nil: []
-            }
-        return [
-            Pass.fill(scratch, range: 0..<texel, value: 0),
-            Pass(
-                kernel ?? (source.pixelFormat.proceduralDepth ? "native_\(reduction.kernel)" : reduction.kernel), bindings: bindings, library: .bundle(EffectLibrary.bundle),
-                grid: .threadgroups(tiles, threadsPerThreadgroup: MTLSize(width: threads, height: threads, depth: 1)))
-        ] + coarser
     }
 
     public static func frameInputs(

@@ -24,7 +24,6 @@ struct Voids {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel, max_total_threads_per_threadgroup(group_threads)]] void noise_mask_ranks(metal::texture2d<float, metal::access::read_write> state [[texture(0)]],
-    metal::texture2d<float, metal::access::read> held [[texture(1)]],
     constant Noise_mask_parameters& parameters [[buffer(0)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint lanes [[threads_per_threadgroup]],
@@ -32,42 +31,34 @@ struct Voids {
     const uint waves [[simdgroups_per_threadgroup]]) {
     threadgroup Voids found[64];
     threadgroup Voids widest;
-    const uint2 stored = texture_extent(state);
-    const uint3 extent(stored.x, stored.y / parameters.frames, parameters.frames);
-    const auto apart = [](const uint4 sites, const uint at, const uint period) {
-        const uint4 direct = metal::absdiff(sites, uint4(at));
+    const uint width = state.get_width();
+    const uint texels = width * state.get_height();
+    const uint frame = texels / parameters.frames;
+    const float2 precision = 0.5F / float2(parameters.spread * parameters.spread, parameters.persistence * parameters.persistence);
+    const auto apart = [](const uint4 sites, const uint index, const uint stride, const uint period) {
+        const uint4 direct = metal::absdiff(sites / stride % period, uint4(index / stride % period));
         const float4 nearest = float4(metal::min(direct, period - direct));
         return nearest * nearest;
-    };
-    const auto placed = [&](const uint4 sites, const uint rank) {
-        const metal::array<uint4, 3> places{{sites % stored.x, sites / stored.x % extent.y, sites / stored.x / extent.y}};
-        return fold_share<noise_mask_limit_texels>(stored.x * stored.y, lane, lanes, Voids::none(), [&](const uint index, const Voids low) {
-            const uint2 at(index % stored.x, index / stored.x);
-            const float4 crowding = state.read(at);
-            const float4 across = apart(places[0], at.x, extent.x) + apart(places[1], at.y % extent.y, extent.y);
-            const float4 later = apart(places[2], at.y / extent.y, extent.z);
-            const float4 near = metal::exp(-0.5F * (across / (parameters.spread * parameters.spread) + later / (parameters.persistence * parameters.persistence)));
-            const float4 added = metal::select(float4(0.0F), near, sites != ~0U && (across == 0.0F || later == 0.0F));
-            const float4 next = metal::select(metal::select(crowding + added, float4(-float(rank)), sites == index), crowding, crowding < 0.0F);
-            state.write(next, at);
-            return low.wider({metal::select(next, float4(INFINITY), next < 0.0F), uint4(index)});
-        });
     };
     const auto across_lanes = [](const Voids low) -> Voids {
         const float4 least = metal::simd_min(low.crowding);
         return {least, metal::simd_min(metal::select(uint4(~0U), low.sites, low.crowding == least))};
     };
-    each_share<noise_mask_limit_texels>(stored.x * stored.y, lane, lanes, [&](const uint index) {
-        const uint2 at(index % stored.x, index / stored.x);
-        state.write(metal::is_null_texture(held) ? FLT_EPSILON * FLT_EPSILON * unit_draws(pcg(uint4(at, parameters.seed, 0U))) : held.read(at), at);
-    });
-    state.fence();
-    const uint4 last = fold(Steps<noise_mask_limit_steps>(parameters.steps), uint4(~0U), [&](const uint step, const uint4 sites) {
-        const Voids low = placed(sites, parameters.first + step);
+    fold(Steps<noise_mask_limit_steps + 1U>(parameters.steps + 1U), uint4(~0U), [&](const uint step, const uint4 sites) {
+        const uint rank = parameters.first + step;
+        const Voids low = fold_share<noise_mask_limit_texels>(texels, lane, lanes, Voids::none(), [&](const uint index, const Voids held) {
+            const uint2 at(index % width, index / width);
+            const float4 crowding = rank == 0U ? FLT_EPSILON * FLT_EPSILON * unit_draws(pcg(uint4(at, parameters.seed, 0U))) : state.read(at);
+            const float4 across = apart(sites, index, 1U, width) + apart(sites, index, width, frame / width);
+            const float4 later = apart(sites, index, frame, parameters.frames);
+            const float4 near = metal::select(float4(0.0F), metal::exp(-precision.x * across - precision.y * later), sites != ~0U && (across == 0.0F || later == 0.0F));
+            const float4 next = metal::select(metal::select(crowding + near, float4(-float(rank)), sites == index), crowding, crowding < 0.0F);
+            state.write(next, at);
+            return held.wider({metal::select(next, float4(INFINITY), next < 0.0F), uint4(index)});
+        });
         state.fence();
         return group_reduced(low, Voids::none(), &found[0], widest, wave, waves, across_lanes, [](const Voids a, const Voids b) { return a.wider(b); }).sites;
     });
-    placed(last, parameters.first + parameters.steps);
 }
 
 [[kernel]] void noise_mask_values(metal::texture2d<float, metal::access::write> output [[texture(0)]],

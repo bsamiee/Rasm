@@ -27,7 +27,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.image_data.color.views import ColorSpace, EXPOSURE
 from rasm.nodes.expressions.choices import where
 from rasm.nodes.expressions.placement import place_group
-from rasm.nodes.expressions.terms import Expr, math, mixed, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, vector, xyz
 from rasm.nodes.geometry.matrices import composed, inverted, matrix, transformed
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.graphs.topology import RESULT
@@ -250,13 +250,7 @@ def rendering_gamut(shell: GraphInputs, basis: NDArray[numpy.float64], /) -> tup
 
     def primary(offset: NDArray[numpy.float64], panel: InterfacePanel, /) -> tuple[Expr, Expr]:
         inset, rotation = panel.inputs
-        turned = Expr(
-            kind=bpy.types.ShaderNodeVectorRotate,
-            inputs=(("Vector", (*map(float, offset), 0.0)), ("Angle", shell.input(rotation) * limit)),
-            members={"rotation_type": "Z_AXIS"},
-            socket="Vector",
-            socket_type=bpy.types.NodeSocketVector,
-        )
+        turned = rotated((*map(float, offset), 0.0), shell.input(rotation) * limit)
         first, second, third = (vector("DOT_PRODUCT", turned, (*map(float, normal), 0.0)) for normal in normals)
         edge = vector("MULTIPLY_ADD", turned, 1.0 / math("MAXIMUM", math("MAXIMUM", first, second), third), planar)
         share = shell.input(inset)

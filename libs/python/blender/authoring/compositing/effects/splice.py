@@ -52,10 +52,10 @@ def inserted(
         keys = InterfaceKeys.of(owned_tree, namespace).sockets
 
         def rerouted(source: bpy.types.NodeSocket) -> Outcome[None]:
-            def socket(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, address: str | int | None) -> Outcome[bpy.types.NodeSocket]:
+            def socket(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, address: str | int | None, named: Mapping[str, str]) -> Outcome[bpy.types.NodeSocket]:
                 if address is None:
                     return Block.of_seq(sockets).filter(lambda each: each.enabled and each.type == source.type).try_head().to_result_with(partial(Fault.of, Reason.ABSENT, sockets, member=source.type))
-                return socket_at(sockets, address, keys)
+                return socket_at(sockets, address, named)
 
             def rewire(inlet: bpy.types.NodeSocket, outlet: bpy.types.NodeSocket) -> Outcome[None]:
                 targets = dict.fromkeys(endpoints(link)[3] for link in links_of(source) if link.is_valid)
@@ -67,7 +67,7 @@ def inserted(
                 preserve_links(tree, rollback)
                 return reconcile_links(tree, ((source, inlet, False), *consumers), current, lambda _: True, restore=True, handle_dynamic_sockets=True).map(lambda _: None)
 
-            return joined(rewire, socket(node.inputs, group_input), socket(node.outputs, group_output))
+            return joined(rewire, socket(node.inputs, group_input, keys.inputs), socket(node.outputs, group_output, keys.outputs))
 
         def output(lead: bpy.types.Node) -> Outcome[None]:
             if source_output is None:
@@ -80,7 +80,7 @@ def inserted(
 
         return (
             group_set(node, owned_tree)
-            .bind(lambda _: valued(node.inputs, inputs, keys))
+            .bind(lambda _: valued(node.inputs, inputs, keys.inputs))
             .bind(lambda _: after.map(output).default_value(Ok(None)))
             .bind(lambda _: LOCATION.write(node, at))
             .bind(lambda _: accumulated(written(each, ("select",), each == node) for each in tree.nodes))

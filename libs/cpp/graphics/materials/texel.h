@@ -82,6 +82,7 @@ typedef enum material_property : uint32_t {
     material_property_film_thickness STORED(surface.film_thickness) EXCHANGE(0U, "thin_film_thickness", "") PARAMETER(parameter_unit_micrometer, 0.0F, __FLT_MAX__, "Thickness of the interference film") = 60U,
     material_property_film_ior STORED(surface.film_ior) EXCHANGE(0U, "thin_film_ior", "") PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of that film") = 61U,
     material_property_conductor_weight STORED(surface.conductor_weight) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight of the light the metal reflects") = 62U,
+    material_property_haze_crossing STORED(surface.haze_crossing) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Turn of the wider lobe, 0 stretched along the highlight, 0.5 round, 1 across it") = 63U,
     material_property_emission STORED(surface.emission) EXCHANGE(1U, "emission_color", "emission_luminance") PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, __FLT_MAX__, "Color of emitted light, linear Rec.709, and its luminance") = 64U,
 
     // --- [RELIEF]
@@ -133,7 +134,15 @@ static_assert(sizeof(material_texel) == 400U && alignof(material_texel) == 16U);
 static_assert(__builtin_offsetof(material_texel, height) == 272U && __builtin_offsetof(material_texel, pores) == 304U);
 static_assert(__builtin_offsetof(material_texel, sky) == 336U && __builtin_offsetof(material_texel, element) == 368U);
 
+enum { material_texel_rows = sizeof(material_texel) / sizeof(packed_float4) };
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+static inline uint material_row_slice(const uint rows, const uint row) { return metal::popcount(rows & ((1U << row) - 1U)); }
+#else
+static inline uint32_t material_row_slice(const uint32_t rows, const uint32_t row) { return (uint32_t)__builtin_popcount(rows & ((1U << row) - 1U)); }
+#endif
 
 static inline material_texel material_texel_unformed(void) {
     const material_texel texel = {.surface = metal_surface_properties_dielectric, .edge_distance = -__FLT_MAX__, .coverage = 1.0F, .sky = {0.0F, 0.0F, 1.0F}, .visibility = 1.0F};

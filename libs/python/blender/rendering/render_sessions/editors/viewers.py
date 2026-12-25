@@ -217,7 +217,7 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             entering = (
                 option
                 .of_optional(keyed_nodes.nodes.get(OUTPUTS))
-                .bind(lambda output: option.of_optional(keyed_nodes.sockets[OUTPUTS].get(chosen.socket)).bind(lambda identifier: socket_at(output.inputs, identifier).to_option()))
+                .bind(lambda output: option.of_optional(keyed_nodes.sockets[OUTPUTS].inputs.get(chosen.socket)).bind(lambda identifier: socket_at(output.inputs, identifier).to_option()))
                 .bind(lambda socket: Block.of_seq(links_of(socket)).try_head().map(lambda link: endpoints(link)[1]))
                 .to_result_with(partial(Fault.of, Reason.ABSENT, keyed_nodes.interface.tree.links, member=chosen.socket))
                 if chosen.node == OUTPUTS

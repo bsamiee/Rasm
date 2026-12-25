@@ -5,8 +5,8 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_spots {
-    simd_float4 color MEANING("Color of what gathered in the spot, linear Rec.709, and the share of it that reflects as metal");
+typedef struct ROLE(finish, 0.05F) material_spots {
+    simd_float4 color COLOR("Color of what gathered in the spot, linear Rec.709, and the share of it that reflects as metal");
     float cover PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light the middle of a spot stops");
     float spacing PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance between the largest spots") USUAL(0.002F, 0.02F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the places that hold one");
@@ -21,7 +21,7 @@ typedef struct material_spots {
     STAGE
 } material_spots;
 
-typedef struct material_glaze {
+typedef struct ROLE(finish, 0.15F) material_glaze {
     material_coating melt;
     material_spots spots MEANING("Crystals that gathered where bubbles broke");
     material_spots pinholes MEANING("Bubbles that broke as the melt set");
@@ -33,7 +33,7 @@ typedef struct material_glaze {
 #endif
 } material_glaze;
 
-typedef struct material_glazed_tile {
+typedef struct ROLE(substance, 0.6F) material_glazed_tile {
     material_units units;
     material_matrix clay;
     material_forming forming;

@@ -117,7 +117,7 @@ Tags:
     - { Name: metal_lens_distortion_parameters, SwiftName: LensDistortionParameters }
     - { Name: metal_lens_glass, SwiftName: LensGlass }
     - Name: metal_studio
-      SwiftName: StudioRecord
+      SwiftName: StudioLight
       Fields:
           - { Name: horizon_height, SwiftName: horizonHeight }
           - { Name: softbox_side, SwiftName: softboxSide }
@@ -192,6 +192,7 @@ Tags:
           - { Name: coat_thickness, SwiftName: coatThickness }
           - { Name: conductor_weight, SwiftName: conductorWeight }
           - { Name: haze_spread, SwiftName: hazeSpread }
+          - { Name: haze_crossing, SwiftName: hazeCrossing }
           - { Name: fuzz_roughness, SwiftName: fuzzRoughness }
           - { Name: film_weight, SwiftName: filmWeight }
           - { Name: film_thickness, SwiftName: filmThickness }

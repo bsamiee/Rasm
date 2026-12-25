@@ -25,7 +25,7 @@ typedef struct material_fasteners {
     float wander PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a fastener from its line") USUAL(0.001F, 0.008F);
 } material_fasteners;
 
-typedef struct material_profile {
+typedef struct ROLE(finish, 1.0F) material_profile {
     material_section section MEANING("Section of one rib in meters");
     material_fasteners fasteners;
     packed_float2 sheet PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length a sheet covers along its ribs, 0 for one without end laps, and the width it covers") USUAL(0.3F, 12.0F);
@@ -41,7 +41,7 @@ typedef struct material_profile {
     STAGE
 } material_profile;
 
-typedef struct material_stamping {
+typedef struct ROLE(finish, 0.2F) material_stamping {
     material_section section MEANING("Section across an outline, outside at its right, over the gauge");
     float gauge PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Size that section is formed at: height of a lug or thickness of the sheet cut through, 0 for a plain sheet") USUAL(0.0005F, 0.006F);
     packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Distance between shapes along a row and between rows") USUAL(0.002F, 0.06F);
@@ -76,14 +76,14 @@ typedef struct material_mesh_direction {
     float tolerance PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a strand from its place") USUAL(0.0F, 0.0005F);
 } material_mesh_direction;
 
-typedef struct material_mesh {
+typedef struct ROLE(substance, 0.1F) material_mesh {
     material_mesh_direction directions[material_mesh_directions];
     float coil PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the wire strands are cut from, 0 for strands of one sheet") USUAL(0.0F, 10.0F);
     uint32_t seed MEANING("Draw of the strands");
     STAGE
 } material_mesh;
 
-typedef struct material_dents {
+typedef struct ROLE(wear, 0.5F) material_dents {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area under dents, 0 for none") USUAL(0.0F, 0.05F);
     float size PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Diameter of the largest dent") USUAL(0.01F, 0.15F);
     float least PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Smallest dent over the largest");
@@ -108,7 +108,7 @@ typedef struct material_spatter {
     float reach PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance from the bead over which drops thin out by 2.72") USUAL(0.01F, 0.05F);
 } material_spatter;
 
-typedef struct material_weld {
+typedef struct ROLE(finish, 0.1F) material_weld {
     material_section crown MEANING("Section across the bead over its width, dipping beside it where the toes are undercut");
     material_section ripple MEANING("Section of one ripple along the bead over the distance between ripples");
     material_heat_tint tint;
@@ -127,7 +127,7 @@ typedef struct material_weld {
     STAGE
 } material_weld;
 
-typedef struct material_sheet_metal {
+typedef struct ROLE(substance, 1.0F) material_sheet_metal {
     material_profile profile;
     material_stamping stamping MEANING("Shapes pressed or cut before the ribs were rolled");
     material_mesh mesh;

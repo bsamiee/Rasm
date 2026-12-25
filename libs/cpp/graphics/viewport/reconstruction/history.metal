@@ -17,18 +17,16 @@
     metal::texture2d<float> state [[texture(8)]],
     metal::texture2d<uint> surface [[texture(9)]],
     constant metal_accumulation& settings [[buffer(0)]]) {
-    constexpr metal::sampler border(metal::coord::pixel, metal::address::clamp_to_zero);
-    constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
     const uint2 id = grid_position();
     const float4 moved = motion.read(id);
     const shading::Surface here{depth.read(id).r, metal::is_null_texture(normal) ? float4(0.0F) : normal.read(id)};
     const auto rise = [&](const int2 axis) {
-        const float2 sides(depth.read(edge, int2(id), axis).r - here.distance, here.distance - depth.read(edge, int2(id), -axis).r);
+        const float2 sides(clamped(depth, int2(id), axis).r - here.distance, here.distance - clamped(depth, int2(id), -axis).r);
         return sides.x * sides.y > 0.0F ? metal::min(metal::abs(sides.x), metal::abs(sides.y)) : 0.0F;
     };
     const float slope = rise(int2(1, 0)) + rise(int2(0, 1));
     const shading::Surface before{here.distance + moved.w, here.normal};
-    const auto agreement = [&](const int2 at) { return moved.z * before.agreement(shading::Surface::from(surface.read(border, at).xy), slope, settings); };
+    const auto agreement = [&](const uint2 at) { return moved.z * before.agreement(shading::Surface::from(surface.read(at).xy), slope, settings); };
     const shading::History history = shading::accumulated(settings, current, mean, state, id, shading::sample_position(id) + moved.xy, agreement);
     output.write(history.mean, id);
     output_state.write(history.state(), id);
@@ -52,7 +50,7 @@
     const float4 world = transform(settings.current.view_to_world) * float4(sight.origin + sight.direction * reached, 1.0F);
     const Projected seen = camera_pixel(previous, world);
     const float travelled = previous.lens.kind == metal_projection_code_orthographic ? seen.depth : metal::distance(world.xyz, transform(previous.view_to_world)[3].xyz);
-    const float3 place(seen.point / extent_of(previous.lens), shading::step_share(travelled / settings.reach, settings.growth) - 0.5F / size.z);
+    const float3 place(seen.point / extent_of(previous.lens), shading::step_edge(travelled / settings.reach, 1.0F / settings.growth) - 0.5F / size.z);
     const bool inside = metal::all(metal::abs(place.xy - 0.5F) <= 0.5F) && place.z <= 1.0F;
     const auto stored = [&](const metal::texture3d<float> volume, const float2 offset) { return volume.sample(linear, place + float3(offset / size.xy, 0.0F)); };
     const shading::History prior = inside ? shading::History::from(stored(mean, float2(0.0F)), stored(state, float2(0.0F)).xyz) : shading::History{};

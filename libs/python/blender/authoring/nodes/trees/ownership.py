@@ -10,10 +10,10 @@ from expression import option
 import msgspec
 
 from rasm.datablocks.ids.marks import Key, Mark
-from rasm.nodes.graphs.content import Content, ItemContent
+from rasm.nodes.graphs.content import Content, ItemContent, SocketMap
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.sockets import socket_index
-from rasm.nodes.interfaces.zones import ZONE_INPUTS, ZoneItems
+from rasm.nodes.interfaces.zones import is_zone, ZoneItems
 from rasm.nodes.trees.editing import group_tree
 from rasm.records.faults import Fault, Outcome, Reason
 
@@ -35,34 +35,34 @@ class OwnedNodes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return cls(interface=InterfaceKeys.of(tree, namespace), nodes=owned(tree, namespace), namespace=namespace, contents=contents)
 
     @property
-    def sockets(self) -> Mapping[Key, Mapping[str, str]]:
-        """Aliases shared for both sides, with ambiguous keys favoring inputs."""
-        return {key: {**sides[True], **sides[False]} for key, node in self.nodes.items() for sides in (self._aliases(key, node),)}
+    def sockets(self) -> Mapping[Key, SocketMap]:
+        """Socket identifiers of every node by declared address."""
+        return {key: self._aliases(key, node) for key, node in self.nodes.items()}
 
     @cached_property
-    def _aliases(self) -> Callable[[Key, bpy.types.Node], Mapping[bool, Mapping[str, str]]]:
+    def _aliases(self) -> Callable[[Key, bpy.types.Node], SocketMap]:
         interface, nodes, contents, namespace = self.interface, self.nodes, self.contents, self.namespace
         zones = {nodes[key]: content for key, content in contents.items() if key in nodes and isinstance(content, ZoneItems)}
 
         @cache
-        def group_sockets(tree: bpy.types.NodeTree) -> Mapping[bool, Mapping[str, str]]:
-            return InterfaceKeys.of(tree, namespace).directed_sockets
+        def group_sockets(tree: bpy.types.NodeTree) -> SocketMap:
+            return InterfaceKeys.of(tree, namespace).sockets
 
         @cache
-        def addressed(key: Key, node: bpy.types.Node) -> Mapping[bool, Mapping[str, str]]:
+        def addressed(key: Key, node: bpy.types.Node) -> SocketMap:
             match node, contents.get(key):
                 case bpy.types.NodeGroupInput(), _:
-                    return {False: {}, True: interface.directed_sockets[False]}
+                    return SocketMap(outputs=interface.sockets.inputs)
                 case bpy.types.NodeGroupOutput(), _:
-                    return {False: interface.directed_sockets[True], True: {}}
+                    return SocketMap(inputs=interface.sockets.outputs)
                 case bpy.types.ShaderNodeGroup() | bpy.types.GeometryNodeGroup() | bpy.types.CompositorNodeGroup(), _:
-                    return group_tree(node).map(group_sockets).default_value({False: {}, True: {}})
+                    return group_tree(node).map(group_sockets).default_value(SocketMap())
                 case (_, ItemContent() as content):
-                    return content.directed_sockets(node, namespace)
-                case _, _ if isinstance(node, ZONE_INPUTS) and (holder := node.paired_output) is not None and holder in zones:
-                    return zones[holder].directed_sockets(node, namespace)
+                    return content.sockets(node, namespace)
+                case _ if is_zone(node) and (holder := node.paired_output) is not None and holder in zones:
+                    return zones[holder].sockets(node, namespace)
                 case _:
-                    return {False: {}, True: {}}
+                    return SocketMap()
 
         return addressed
 
@@ -81,7 +81,7 @@ class OwnedNodes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             key, node, output = side
             tree = self.interface.tree if isinstance(node, bpy.types.NodeGroupInput | bpy.types.NodeGroupOutput) else group_tree(node).to_optional()
             excluded = self.excluded.get(tree, frozenset()) if tree is not None else frozenset()
-            return socket_index((socket for socket in (node.outputs if output else node.inputs) if socket.identifier not in excluded), self._aliases(key, node)[output])
+            return socket_index((socket for socket in (node.outputs if output else node.inputs) if socket.identifier not in excluded), self._aliases(key, node).side(output=output))
 
         return indexed
 

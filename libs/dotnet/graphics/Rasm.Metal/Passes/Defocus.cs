@@ -16,7 +16,7 @@ internal static class Defocus {
         => (from support in IO.lift(Bokeh.Taps(gather))
             let aperture = new Defocus_gather {
                 pupil = new Lens_pupil { iris = gather.Iris.Parameters(), axial_color = (float)gather.Fringe, barrel = gather.CatEye, swirl = gather.Swirl },
-                limit = (float)gather.Cap, channel_scale = gather.ChannelScale.IfNone(Vector4.One), highlights = gather.Highlights, border = gather.Border.Code(),
+                limit = (float)gather.Cap, channel_scale = gather.ChannelScale.IfNone(Vector4.One), highlights = gather.Highlights, border = gather.Border.Code,
             }
             from radius in target.Read(gather.Radius)
             from depth in gather.Depth.Traverse(target.Read).As()

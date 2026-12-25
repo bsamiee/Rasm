@@ -20,8 +20,8 @@ typedef struct material_spin {
 #endif
 } material_spin;
 
-typedef struct material_wires {
-    simd_float4 color MEANING("Reflectance of the metal head-on, linear Rec.709, and its roughness");
+typedef struct ROLE(finish, 0.2F) material_wires {
+    simd_float4 color COLOR("Reflectance of the metal head-on, linear Rec.709, and its roughness");
     packed_float2 spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between wires across and down, 0 for none") USUAL(0.0F, 0.025F);
     float diameter PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Diameter of a wire") USUAL(0.0004F, 0.001F);
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the mesh in the sheet");
@@ -32,10 +32,10 @@ typedef struct material_wires {
     STAGE
 } material_wires;
 
-typedef struct material_glass_coating {
-    simd_float4 color MEANING("Color of an enamel or reflectance of a metal, linear Rec.709, and the share of light it stops, 0 for none");
-    simd_float4 spoiled MEANING("The same once air and water reached it, and its roughness then");
-    packed_float3 backing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color behind it, seen where it came away");
+typedef struct ROLE(finish, 0.5F) material_glass_coating {
+    simd_float4 color COLOR("Color of an enamel or reflectance of a metal, linear Rec.709, and the share of light it stops, 0 for none");
+    simd_float4 spoiled COLOR("The same once air and water reached it, and its roughness then");
+    packed_float3 backing COLOR("Color behind it, seen where it came away");
     float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Enamel at 0, metal at 1");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the sound coating");
     float behind PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 on the near face, 1 seen through the sheet");
@@ -51,7 +51,7 @@ typedef struct material_glass_coating {
     STAGE
 } material_glass_coating;
 
-typedef struct material_glass {
+typedef struct ROLE(substance, 0.5F) material_glass {
     material_solid sheet;
     material_spin spin;
     material_wires wires;

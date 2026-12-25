@@ -1,9 +1,10 @@
 #include "graphics/scheduling/schedule.hpp"
 
+#include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <limits>
 #include <numeric>
+#include <thread>
 #include <tuple>
 
 #include "graphics/scheduling/transients.hpp"
@@ -36,7 +37,7 @@ auto paced(scheduling_pace pace) -> scheduling_pace {
     return {.command = within(given.command, 0.0F, 0.1F), .share = within(given.share, 0.05F, 1.0F), .patience = within(given.patience, 0.1F, 60.0F)};
 }
 
-auto lasting(double seconds) -> std::chrono::steady_clock::duration { return std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>{seconds}); }
+auto after(double seconds) -> dispatch_time_t { return dispatch_time(DISPATCH_TIME_NOW, static_cast<std::int64_t>(seconds * static_cast<double>(NSEC_PER_SEC))); }
 
 auto unsettled(const Cost& cost, double work) -> bool { return cost.measured < settled_probe && work > cost.measured; }
 
@@ -64,12 +65,11 @@ auto accesses(const Pass& pass, const Pipeline& pipeline) -> std::vector<Access>
     std::ranges::for_each(pass.arguments, [&](const Argument& argument) {
         argument.value.visit(Overloaded{
             [&](const Range& range) { found.push_back({.resource = range.buffer, .written = pipeline.written_buffers.test(argument.slot)}); },
-            [](const Inlined&) static {},
+            [](const std::vector<std::byte>&) static {},
             [&](id<MTLAccelerationStructure> structure) { found.push_back({.resource = structure, .written = false}); }
         });
     });
     found.append_range(pass.reached | std::views::transform([](id<MTLAllocation> resource) static { return Access{.resource = resource, .written = false}; }));
-    pass.groups ? found.push_back({.resource = pass.groups->buffer, .written = false}) : void();
     return found;
 }
 
@@ -187,15 +187,10 @@ auto Machine::usage() const -> Usage {
     return usage_;
 }
 
-auto Machine::take_usage() -> Usage {
-    const std::unique_lock counting{counting_};
-    return std::exchange(usage_, Usage{});
-}
-
 // --- [LIFECYCLE] -----------------------------------------------------------------------
 
-Schedule::Schedule(Machine& machine, id<MTL4CommandQueue> queue, scheduling_pace pace, std::stop_token stop)
-    : machine_{machine}, recording_{machine.recording_, std::defer_lock}, queue_{queue}, pace_{paced(pace)}, stop_{std::move(stop)} {}
+Schedule::Schedule(Machine& machine, id<MTL4CommandQueue> queue, scheduling_pace pace)
+    : machine_{machine}, recording_{machine.recording_, std::defer_lock}, queue_{queue}, pace_{paced(pace)} {}
 
 Schedule::~Schedule() {
     const auto discard = [this] {
@@ -209,7 +204,7 @@ Schedule::~Schedule() {
 // --- [WORK] ----------------------------------------------------------------------------
 
 auto Schedule::run(const Pass& pass) -> Outcome<> {
-    const Region whole{.origin = sides_of(pass.origin), .extent = pass.groups ? std::array{1UZ, 1UZ, 1UZ} : sides_of(pass.grid)};
+    const Region whole{.origin = sides_of(pass.origin), .extent = sides_of(pass.grid)};
     const auto launched = [&](Pipeline* pipeline) {
         return group_of(pass, pipeline->state).and_then([&](MTLSize group) { return divided(pass, *pipeline, group, whole); });
     };
@@ -256,15 +251,6 @@ auto Schedule::fill(Range range, std::uint8_t value) -> Outcome<> {
     }});
 }
 
-auto Schedule::map(id<MTLTexture> sparse, id<MTLHeap> _Nullable heap, std::span<const MTL4UpdateSparseTextureMappingOperation> tiles) -> Outcome<> {
-    return submit().and_then([&] { return begin(); }).transform([&] {
-        const id<MTLHeap> backing = heap;
-        [queue_ updateTextureMappings:sparse heap:heap operations:tiles.data() count:tiles.size()];
-        frame_->keep(sparse);
-        backing != nil ? frame_->keep(backing) : void();
-    });
-}
-
 auto Schedule::finish() -> Outcome<> {
     const auto outcome = frame_ != nullptr ? submit(true) : claim().and_then([&] { return release(0UZ); });
     std::ignore = machine_.pipelines().save();
@@ -275,7 +261,7 @@ auto Schedule::finish() -> Outcome<> {
 
 auto Schedule::divided(const Pass& pass, Pipeline& pipeline, MTLSize group, const Region& region) -> Outcome<> {
     return begin().and_then([&] {
-        auto& cost = pass.groups ? pipeline.indirect : pipeline.direct;
+        auto& cost = pipeline.cost;
         const auto work = pass.weight * static_cast<double>(product(region.extent));
         const auto grains = sides_of(group);
         const auto cuts = std::array{(region.extent[0] - 1U) / grains[0], (region.extent[1] - 1U) / grains[1], (region.extent[2] - 1U) / grains[2]};
@@ -385,12 +371,8 @@ auto Schedule::bind(const Pass& pass, Pipeline& pipeline) -> Outcome<> {
     return each(pass.arguments, [&](const Argument& argument) {
         slots.set(argument.slot);
         return argument.value.visit<Outcome<>>(Overloaded{
-            [&](const Range& range) { return laid_out(pass.kernel, pipeline, argument.slot, range.layout); },
-            [&](const Inlined& inlined) {
-                return laid_out(pass.kernel, pipeline, argument.slot, inlined.layout, inlined.bytes.size()).and_then([&] { return store(inlined.bytes); }).transform([&](MTLGPUAddress address) {
-                    [table setAddress:address atIndex:argument.slot];
-                });
-            },
+            [](const Range&) static { return Outcome<>{}; },
+            [&](const std::vector<std::byte>& inlined) { return store(inlined).transform([&](MTLGPUAddress address) { [table setAddress:address atIndex:argument.slot]; }); },
             [&](id<MTLAccelerationStructure> structure) {
                 [table setResource:structure.gpuResourceID atBufferIndex:argument.slot];
                 return Outcome<>{};
@@ -415,7 +397,7 @@ auto Schedule::encode(const Pass& pass, Pipeline& pipeline, MTLSize group, const
         std::ranges::for_each(pass.arguments, [&](const Argument& argument) {
             argument.value.visit(Overloaded{[&](const Range& range) { [table setAddress:address_of(range, region.origin[0]) atIndex:argument.slot]; }, [](const auto&) static {}});
         });
-        pass.groups ? [encoder_ dispatchThreadgroupsWithIndirectBuffer:address_of(*pass.groups, 0U) threadsPerThreadgroup:group] : launch(encoder_, pipeline.state, region.extent, group);
+        launch(encoder_, pipeline.state, region.extent, group);
     });
 }
 
@@ -423,30 +405,23 @@ auto Schedule::encode(const Pass& pass, Pipeline& pipeline, MTLSize group, const
 
 auto Schedule::claim() -> Outcome<> {
     const auto claimed = [&] {
-        const auto patience = lasting(static_cast<double>(pace_.patience));
+        const auto patience = std::chrono::duration<float>{pace_.patience};
         const std::unique_lock<std::timed_mutex> turn{machine_.turn_, patience};
         return turn.owns_lock() && recording_.try_lock_for(patience);
     };
     return recording_.owns_lock() || claimed() ? Outcome<>{} : failure(Cause::failed, std::format("another schedule of this machine kept its command open for {} s", pace_.patience));
 }
 
-auto Schedule::rest() -> Outcome<> {
-    std::mutex still{};
-    std::condition_variable_any woken{};
-    std::unique_lock<std::mutex> resting{still};
-    const bool stopped = woken.wait_until(resting, stop_, machine_.rested_, [this] { return stop_.stop_requested(); });
-    return stopped ? failure(Cause::failed, "the caller stopped this work") : Outcome<>{};
-}
-
 auto Schedule::begin() -> Outcome<> {
     const auto opened = [&] {
+        std::ignore = dispatch_semaphore_wait(machine_.resting_, machine_.rested_);
         frame_ = machine_.ring_[machine_.begun_ % Machine::frames];
         [frame_->allocator reset];
         [frame_->commands beginCommandBufferWithAllocator:frame_->allocator];
         frame_->keep(frame_->constants);
         return enter();
     };
-    return frame_ != nullptr ? *fate_ : claim().and_then([&] { return settle(machine_.endless_ ? 0UZ : Machine::frames - 1U); }).and_then([&] { return rest(); }).and_then(opened);
+    return frame_ != nullptr ? *fate_ : claim().and_then([&] { return settle(machine_.endless_ ? 0UZ : Machine::frames - 1U); }).and_then(opened);
 }
 
 auto Schedule::enter() -> Outcome<> {
@@ -502,8 +477,7 @@ auto Schedule::settle(std::size_t remaining) -> Outcome<> {
     const auto pending = machine_.begun_ - machine_.landed_;
     return each(std::views::indices(pending - std::min(pending, remaining)), [&](std::size_t) -> Outcome<> {
         auto& frame = *machine_.ring_[machine_.landed_ % Machine::frames];
-        const auto patience = machine_.endless_ ? 0.0 : static_cast<double>(pace_.patience) * static_cast<double>(NSEC_PER_SEC);
-        machine_.endless_ = dispatch_semaphore_wait(frame.landed, dispatch_time(DISPATCH_TIME_NOW, static_cast<std::int64_t>(patience))) != 0;
+        machine_.endless_ = dispatch_semaphore_wait(frame.landed, after(machine_.endless_ ? 0.0 : static_cast<double>(pace_.patience))) != 0;
         machine_.endless_ ? void() : land(frame);
         return machine_.endless_ ? failure(Cause::endless, std::format("a command has not ended after {} s. Another program may hold the GPU. If the display stays frozen, only closing this process frees it", pace_.patience)) : Outcome<>{};
     }).and_then([&] { return *fate_; });
@@ -521,7 +495,7 @@ auto Schedule::land(Machine::Frame& frame) -> void {
         measured = std::max(measured, share.work);
     };
     sound ? void(std::ranges::for_each(frame.shares, learned)) : void(*frame.fate = failure(frame.error, "the GPU stopped"));
-    machine_.rested_ = std::chrono::steady_clock::now() + lasting(std::min(took * (1.0 / static_cast<double>(pace_.share) - 1.0), static_cast<double>(pace_.patience)));
+    machine_.rested_ = after(std::min(took * (1.0 / static_cast<double>(pace_.share) - 1.0), static_cast<double>(pace_.patience)));
     {
         const std::unique_lock counting{machine_.counting_};
         auto& [longest, seconds, peak] = machine_.usage_;
@@ -531,41 +505,6 @@ auto Schedule::land(Machine::Frame& frame) -> void {
     }
     frame.clear();
     ++machine_.landed_;
-}
-
-// --- [HOST_ENCODERS] -------------------------------------------------------------------
-
-auto encode(const Pass& pass, Pipelines& pipelines, id<MTLComputeCommandEncoder> encoder) -> Outcome<> {
-    return pipelines.find(pass.kernel).and_then([&](Pipeline* pipeline) {
-        return each(pass.arguments, [&](const Argument& argument) {
-            return argument.value.visit<Outcome<>>(Overloaded{
-                [&](const Range& range) { return laid_out(pass.kernel, *pipeline, argument.slot, range.layout); },
-                [&](const Inlined& inlined) { return laid_out(pass.kernel, *pipeline, argument.slot, inlined.layout, inlined.bytes.size()); },
-                [](id<MTLAccelerationStructure>) static { return Outcome<>{}; }
-            });
-        }).and_then([&] { return group_of(pass, pipeline->state); }).transform([&](MTLSize group) {
-            const auto corner = corner_of(sides_of(pass.origin));
-            const auto extent = sides_of(pass.grid);
-            const auto launched = [&] { launch(encoder, pipeline->state, extent, group); };
-            [encoder setComputePipelineState:pipeline->state];
-            std::ranges::for_each(std::views::indices(pass.textures.size()), [&](std::size_t index) { [encoder setTexture:pass.textures[index] atIndex:index]; });
-            std::ranges::for_each(pass.arguments, [&](const Argument& argument) {
-                argument.value.visit(Overloaded{
-                    [&](const Range& range) { [encoder setBuffer:range.buffer offset:range.offset + range.stride * pass.origin.width atIndex:argument.slot]; },
-                    [&](const Inlined& inlined) { [encoder setBytes:inlined.bytes.data() length:inlined.bytes.size() atIndex:argument.slot]; },
-                    [&](id<MTLAccelerationStructure> structure) { [encoder setAccelerationStructure:structure atBufferIndex:argument.slot]; }
-                });
-            });
-            [encoder setBytes:corner.data() length:sizeof corner atIndex:grid_origin_slot];
-            pass.scratch > 0U ? [encoder setThreadgroupMemoryLength:aligned(pass.scratch, constant_alignment) atIndex:0U] : void();
-            std::ranges::for_each(pass.reached, [&](id<MTLAllocation> resource) {
-                [resource conformsToProtocol:@protocol(MTLHeap)] ? [encoder useHeap:static_cast<id<MTLHeap>>(resource)] : [encoder useResource:static_cast<id<MTLResource>>(resource) usage:MTLResourceUsageRead];
-            });
-            pass.groups                 ? [encoder dispatchThreadgroupsWithIndirectBuffer:pass.groups->buffer indirectBufferOffset:pass.groups->offset threadsPerThreadgroup:group]
-            : product(extent) > 0U ? launched()
-                                        : void();
-        });
-    });
 }
 
 }

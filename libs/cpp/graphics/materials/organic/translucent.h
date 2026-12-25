@@ -4,10 +4,10 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_pearl {
+typedef struct ROLE(substance, 0.05F) material_pearl {
     float weight PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face that keeps its tablets in order, 0 for a body without them");
     float tablet PARAMETER(parameter_unit_micrometer, 0.05F, 2.0F, "Mean thickness of a tablet") USUAL(0.25F, 0.6F);
-    float spread PARAMETER(parameter_unit_micrometer, 0.0F, 1.0F, "Change of that thickness from place to place") USUAL(0.01F, 0.1F);
+    float spread PARAMETER(parameter_unit_micrometer, 0.0F, 1.0F, "Deviation of that thickness from place to place") USUAL(0.01F, 0.1F);
     float reach PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance between places of one color");
     float terrace PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance between the growth lines a cut through the tablets shows, 0 for none");
     float step PARAMETER(parameter_unit_micrometer, 0.0F, 1.0F, "Change of thickness across one growth line");
@@ -21,7 +21,7 @@ typedef struct material_pearl {
     STAGE
 } material_pearl;
 
-typedef struct material_translucent {
+typedef struct ROLE(substance, 0.1F) material_translucent {
     material_solid body;
     material_pearl pearl;
     STAGE
@@ -36,6 +36,7 @@ inline auto material_pearl::operator()(const Surface_state held) const -> Surfac
     const auto grown = [&] {
         const float pixel = held.stock.footprint();
         const Wander flowed = wander(held.stock.point, reach, 0.9F, 1.0F, metal::max(pixel, 0.02F * reach), branch(seed, 1U));
+        const float4 standard = flowed.standard();
         const float level = safe_div(flowed.shift.y * reach, terrace);
         const float line = metal::floor(level);
         const float edge = metal::smoothstep(0.0F, 0.25F, level - line);
@@ -43,9 +44,9 @@ inline auto material_pearl::operator()(const Surface_state held) const -> Surfac
         const float seen = terrace > 0.0F ? noise_visibility(rate) : 0.0F;
         const auto terraced = [&](const float index) { return drawn(int4(int(index), 0, 0, 8), seed).x - 0.5F; };
         auto surface = held.surface;
-        const float ordered = weight * metal::saturate(1.0F + 0.5F * flowed.shift.z);
+        const float ordered = weight * metal::saturate(1.0F + 0.25F * standard.z);
         surface.film_weight = ordered;
-        surface.film_thickness = tablet + spread * 2.0F * flowed.shift.x + seen * step * metal::mix(terraced(line), terraced(line + 1.0F), edge);
+        surface.film_thickness = tablet + spread * standard.x + seen * step * metal::mix(terraced(line), terraced(line + 1.0F), edge);
         surface.film_ior = ior;
         const float path = 2.0F * (ior * surface.film_thickness + organic_ior * organic);
         const float3 half_turns = path / channel_wavelengths;
@@ -102,7 +103,7 @@ PRESET material_translucent material_translucent_soap = {.body = {
 PRESET material_translucent material_translucent_jade = {.body = {
     .matrix = {.absorption = {48.0F, 14.0F, 34.0F}, .scattering = {420.0F, 480.0F, 540.0F}, .ior = 1.62F},
     .zoning = {.layers = {.folds = {{.amplitude = 0.006F, .wavelength = 0.06F, .hinge = 0.1F, .persistence = 0.03F, .roughness = 0.5F, .octaves = 3U}}, .beds = {.contrast = {1.1F, 0.0F, 0.0F, 0.0F}, .coherence = {0.4F, 0.0F, 0.0F, 0.0F}, .thickness = 0.003F, .variation = 0.8F, .correlation = 0.3F, .extent = 15.0F, .pinching = 1.4F, .gradation = 0.8F, .doublings = 4U}, .inclination = 1.2F, .azimuth = 0.7F}, .second = {.absorption = {330.0F, 62.0F, 300.0F}, .scattering = {380.0F, 430.0F, 480.0F}, .ior = 1.62F}, .share = 1.2F, .clouding = 1.5F, .cloud = 0.011F, .stretch = 1.5F, .hurst = 0.5F},
-    .inclusions = {{.color = {0.62F, 0.66F, 0.58F, 1.0F}, .content = 0.0076F, .diameter = 9.0e-4F, .spread = 1.2F, .elongation = 1.0F, .direction = 0.7F, .disorder = 0.8F, .depth = {0.0F, 0.08F}, .clustering = 1.6F, .cluster = 0.02F, .raggedness = 0.7F}, {.color = {0.03F, 0.035F, 0.03F, 1.0F}, .content = 0.0011F, .diameter = 6.0e-4F, .spread = 1.0F, .elongation = 0.6F, .disorder = 3.1416F, .depth = {0.0F, 0.06F}, .clustering = 2.0F, .cluster = 0.03F, .raggedness = 0.6F, .seed = 1U}},
+    .inclusions = {{.color = {0.62F, 0.66F, 0.58F, 1.0F}, .content = 0.0076F, .diameter = 9.0e-4F, .spread = 1.2F, .elongation = 1.0F, .direction = 0.7F, .disorder = 0.8F, .depth = {0.0F, 0.08F}, .clustering = 1.6F, .cluster = 0.02F, .raggedness = 0.35F}, {.color = {0.03F, 0.035F, 0.03F, 1.0F}, .content = 0.0011F, .diameter = 6.0e-4F, .spread = 1.0F, .elongation = 0.6F, .disorder = 3.1416F, .depth = {0.0F, 0.06F}, .clustering = 2.0F, .cluster = 0.03F, .raggedness = 0.3F, .seed = 1U}},
     .faces = {material_face_buffed, material_face_buffed},
     .thickness = 0.014F
 }};
@@ -110,7 +111,7 @@ PRESET material_translucent material_translucent_jade = {.body = {
 PRESET material_translucent material_translucent_alabaster = {.body = {
     .matrix = {.absorption = {0.16F, 0.34F, 1.36F}, .scattering = {260.0F, 290.0F, 330.0F}, .ior = 1.523F},
     .zoning = {.layers = {.folds = {{.amplitude = 0.012F, .wavelength = 0.14F, .hinge = 0.2F, .persistence = 0.06F, .roughness = 0.55F, .octaves = 4U}}, .beds = {.contrast = {2.0F, 0.0F, 0.0F, 0.0F}, .coherence = {0.3F, 0.0F, 0.0F, 0.0F}, .thickness = 0.004F, .variation = 1.1F, .correlation = 0.35F, .extent = 30.0F, .pinching = 1.4F, .gradation = 0.6F, .doublings = 4U}, .inclination = 1.4F, .azimuth = 0.4F}, .second = {.absorption = {30.0F, 72.0F, 170.0F}, .scattering = {520.0F, 560.0F, 620.0F}, .ior = 1.523F}, .share = 0.5F, .clouding = 1.8F, .cloud = 0.008F, .stretch = 4.0F, .hurst = 0.35F},
-    .clefts = {{.cracks = {.walls = {.amplitude = 0.004F, .reach = 0.05F, .hurst = 0.8F, .ductility = 0.6F}, .spacing = {0.07F, 0.12F, 0.05F}, .orientation = {0.4F, 0.7F, 0.0F}, .turn = 0.5F, .spread = 0.9F, .bend = 0.4F, .share = 0.16F, .aperture = 1.0e-4F, .aperture_spread = 0.7F, .scaling = 0.5F, .sheets = 2U, .ratio = 0.5F, .taper = 0.5F, .segment = 1.0F}, .depth = 0.003F, .air = 0.12F, .hackle = 0.001F, .contrast = 1.5F}},
+    .clefts = {{.cracks = {.walls = {.amplitude = 0.004F, .reach = 0.05F, .hurst = 0.8F, .ductility = 0.6F}, .spacing = {0.07F, 0.12F, 0.05F}, .orientation = {0.4F, 0.7F, 0.0F}, .turn = 0.5F, .spread = 0.9F, .bend = 0.4F, .share = 0.16F, .aperture = 1.0e-4F, .aperture_spread = 0.7F, .scaling = 0.5F, .sheets = 2U, .ratio = 0.5F, .taper = 0.5F, .segment = 1.0F}, .depth = 0.003F, .air = 0.12F, .hackle = 0.001F, .contrast = 1.2F}},
     .faces = {material_face_buffed, material_face_buffed},
     .thickness = 0.018F
 }};
@@ -118,8 +119,8 @@ PRESET material_translucent material_translucent_alabaster = {.body = {
 PRESET material_translucent material_translucent_amber = {.body = {
     .matrix = {.absorption = {7.0F, 48.0F, 240.0F}, .scattering = {1.5F, 1.7F, 2.0F}, .ior = 1.54F, .dispersion = 0.018F},
     .zoning = {.layers = {.folds = {{.amplitude = 0.004F, .wavelength = 0.05F, .hinge = 0.06F, .persistence = 0.02F, .roughness = 0.5F, .octaves = 3U}}, .beds = {.contrast = {1.4F, 0.0F, 0.0F, 0.0F}, .coherence = {0.3F, 0.0F, 0.0F, 0.0F}, .thickness = 0.004F, .variation = 0.9F, .correlation = 0.3F, .extent = 15.0F, .pinching = 1.2F, .gradation = 0.9F, .doublings = 3U}, .inclination = 1.1F, .azimuth = 1.9F}, .second = {.absorption = {26.0F, 130.0F, 420.0F}, .scattering = {60.0F, 75.0F, 95.0F}, .ior = 1.54F, .dispersion = 0.018F}, .share = 0.67F, .clouding = 1.8F, .cloud = 0.01F, .stretch = 1.0F, .hurst = 0.7F},
-    .inclusions = {{.content = 0.0036F, .diameter = 8.0e-4F, .spread = 1.5F, .depth = {0.05F, 0.9F}, .elongation = 0.3F, .disorder = 3.1416F, .clustering = 1.8F, .cluster = 0.015F}, {.color = {0.045F, 0.018F, 0.006F, 1.0F}, .content = 0.0024F, .diameter = 8.0e-4F, .spread = 1.6F, .elongation = 1.4F, .disorder = 3.1416F, .depth = {0.1F, 0.8F}, .clustering = 2.0F, .cluster = 0.02F, .raggedness = 0.8F, .seed = 1U}},
-    .clefts = {{.cracks = {.walls = {.amplitude = 0.0015F, .reach = 0.02F, .hurst = 0.9F, .ductility = 1.0F}, .spacing = {0.012F, 0.02F, 0.012F}, .orientation = {0.9F, 0.95F, 0.0F}, .turn = 0.7F, .spread = 1.0F, .bend = 0.6F, .share = 0.16F, .aperture = 1.0e-5F, .aperture_spread = 0.4F, .scaling = 0.5F, .sheets = 1U, .ratio = 0.5F, .taper = 0.5F, .segment = 1.0F}, .depth = 0.009F, .air = 0.22F, .hackle = 8.0e-4F, .contrast = 1.2F}},
+    .inclusions = {{.content = 0.0036F, .diameter = 8.0e-4F, .spread = 1.5F, .depth = {0.05F, 0.9F}, .elongation = 0.3F, .disorder = 3.1416F, .clustering = 1.8F, .cluster = 0.015F}, {.color = {0.045F, 0.018F, 0.006F, 1.0F}, .content = 0.0024F, .diameter = 8.0e-4F, .spread = 1.6F, .elongation = 1.4F, .disorder = 3.1416F, .depth = {0.1F, 0.8F}, .clustering = 2.0F, .cluster = 0.02F, .raggedness = 0.4F, .seed = 1U}},
+    .clefts = {{.cracks = {.walls = {.amplitude = 0.0015F, .reach = 0.02F, .hurst = 0.9F, .ductility = 1.0F}, .spacing = {0.012F, 0.02F, 0.012F}, .orientation = {0.9F, 0.95F, 0.0F}, .turn = 0.7F, .spread = 1.0F, .bend = 0.6F, .share = 0.16F, .aperture = 1.0e-5F, .aperture_spread = 0.4F, .scaling = 0.5F, .sheets = 1U, .ratio = 0.5F, .taper = 0.5F, .segment = 1.0F}, .depth = 0.009F, .air = 0.22F, .hackle = 8.0e-4F, .contrast = 1.0F}},
     .faces = {material_face_poured, material_face_poured},
     .cords = {1.2e-4F, 0.01F},
     .thickness = 0.012F
@@ -128,7 +129,7 @@ PRESET material_translucent material_translucent_amber = {.body = {
 PRESET material_translucent material_translucent_bone = {.body = {
     .matrix = {.absorption = {0.84F, 0.93F, 4.65F}, .scattering = {820.0F, 900.0F, 1050.0F}, .ior = 1.555F},
     .zoning = {.layers = {.beds = {.contrast = {0.7F, 0.0F, 0.0F, 0.0F}, .thickness = 9.0e-4F, .variation = 0.8F, .correlation = 0.3F, .extent = 50.0F, .pinching = 1.2F, .gradation = 0.6F, .doublings = 3U}, .inclination = 1.5F}, .second = {.absorption = {22.0F, 62.0F, 190.0F}, .scattering = {700.0F, 780.0F, 900.0F}, .ior = 1.555F}, .share = 0.46F, .clouding = 1.3F, .cloud = 0.0022F, .stretch = 8.0F, .hurst = 0.4F},
-    .inclusions = {{.color = {0.16F, 0.09F, 0.045F, 1.0F}, .content = 0.026F, .diameter = 1.1e-4F, .spread = 0.8F, .elongation = 6.0F, .direction = 1.5708F, .disorder = 0.12F, .depth = {0.0F, 0.02F}, .clustering = 1.2F, .cluster = 0.01F, .raggedness = 0.3F}, {.color = {0.10F, 0.05F, 0.03F, 1.0F}, .content = 0.013F, .diameter = 4.0e-4F, .spread = 0.8F, .elongation = 1.2F, .direction = 1.5708F, .disorder = 0.3F, .depth = {0.0F, 0.03F}, .clustering = 2.2F, .cluster = 0.02F, .raggedness = 0.4F, .seed = 1U}},
+    .inclusions = {{.color = {0.16F, 0.09F, 0.045F, 1.0F}, .content = 0.026F, .diameter = 1.1e-4F, .spread = 0.8F, .elongation = 6.0F, .direction = 1.5708F, .disorder = 0.12F, .depth = {0.0F, 0.02F}, .clustering = 1.2F, .cluster = 0.01F, .raggedness = 0.15F}, {.color = {0.10F, 0.05F, 0.03F, 1.0F}, .content = 0.013F, .diameter = 4.0e-4F, .spread = 0.8F, .elongation = 1.2F, .direction = 1.5708F, .disorder = 0.3F, .depth = {0.0F, 0.03F}, .clustering = 2.2F, .cluster = 0.02F, .raggedness = 0.2F, .seed = 1U}},
     .faces = {{.swell = {4.0e-4F, 0.03F}, .roughness = 0.36F}, {.swell = {4.0e-4F, 0.03F}, .roughness = 0.36F}},
     .thickness = 0.008F
 }};

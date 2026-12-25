@@ -67,11 +67,13 @@ Tags:
           - { Name: mask_depth, SwiftName: maskDepth }
     - { Name: vector_tile, SwiftName: VectorTile }
     - { Name: vector_tile_bin, SwiftName: VectorTileBin }
+    - { Name: vector_tile_row, SwiftName: VectorTileRow }
     - { Name: vector_tile_reference, SwiftName: VectorTileReference }
     - { Name: vector_segment, SwiftName: VectorTileSegment }
     - Name: vector_storage
       SwiftName: VectorStorage
       Fields:
+          - { Name: row_shapes, SwiftName: rowShapes }
           - { Name: mask_depth, SwiftName: maskDepth }
           - { Name: dash_count, SwiftName: dashCount }
     - Name: vector_paint

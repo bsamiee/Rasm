@@ -9,7 +9,6 @@ add_executable(
     analysis/qualifiers_test.mm
     analysis/sorting_test.mm
     analysis/statistics_test.mm
-    atmosphere/volumes_test.mm
     color/channels_test.mm
     color/composite_test.mm
     color/gamuts_test.mm
@@ -18,23 +17,24 @@ add_executable(
     color/overlays_test.mm
     color/tone_test.mm
     color/transfers_test.mm
+    filters/convolution_test.mm
+    filters/edges_test.mm
+    filters/kuwahara_test.mm
     filters/morphology_test.mm
+    filters/outlines_test.mm
     filters/neural_network_test.mm
     finish/drafting_test.mm
     finish/enhancement_test.mm
     finish/glitch_test.mm
     finish/reprojection_test.mm
     finish/visibility_test.mm
+    lens/bloom_test.mm
+    lens/defocus_radius_test.mm
+    lens/defocus_test.mm
+    lens/flares_test.mm
+    lens/point_spread_test.mm
     media/displays_test.mm
     media/video_signals_test.mm
-    optics/bloom_test.mm
-    optics/bokeh_depth_test.mm
-    optics/bokeh_test.mm
-    optics/convolution_test.mm
-    optics/edges_test.mm
-    optics/flares_test.mm
-    optics/kuwahara_test.mm
-    optics/outlines_test.mm
     present/present_test.mm
     procedural/atmosphere_test.mm
     procedural/cells_test.mm

@@ -1,10 +1,8 @@
 #pragma once
 
 #include <array>
-#include <chrono>
 #include <cstddef>
 #include <span>
-#include <stop_token>
 #include <variant>
 
 #include "graphics/scheduling/pace.h"
@@ -20,12 +18,11 @@ struct Range {
     id<MTLBuffer> buffer;
     std::size_t offset{};
     std::size_t stride{};
-    const Layout* _Nullable layout{};
 };
 
 struct Argument {
     std::size_t slot;
-    std::variant<Range, Inlined, id<MTLAccelerationStructure>> value;
+    std::variant<Range, std::vector<std::byte>, id<MTLAccelerationStructure>> value;
 };
 
 struct Pass {
@@ -36,7 +33,6 @@ struct Pass {
     std::vector<Argument> arguments{};
     std::vector<id<MTLAllocation>> reached{};
     std::optional<MTLSize> group{};
-    std::optional<Range> groups{};
     std::size_t scratch{};
     double weight{1.0};
     bool whole{};
@@ -72,7 +68,6 @@ public:
     auto pipelines() -> Pipelines& { return *pipelines_; }
 
     auto usage() const -> Usage;
-    auto take_usage() -> Usage;
 
 private:
     friend class Schedule;
@@ -91,7 +86,8 @@ private:
     std::size_t bound_textures_{};
     std::size_t begun_{};
     std::size_t landed_{};
-    std::chrono::steady_clock::time_point rested_{};
+    dispatch_time_t rested_{DISPATCH_TIME_NOW};
+    dispatch_semaphore_t resting_{dispatch_semaphore_create(0)};
     Cost moving_{};
     Usage usage_{};
     bool endless_{};
@@ -102,7 +98,7 @@ private:
 
 class Schedule {
 public:
-    Schedule(Machine& machine, id<MTL4CommandQueue> queue, scheduling_pace pace = scheduling_pace_shared, std::stop_token stop = {});
+    Schedule(Machine& machine, id<MTL4CommandQueue> queue, scheduling_pace pace = scheduling_pace_shared);
 
     ~Schedule();
 
@@ -114,7 +110,6 @@ public:
     auto run(const Framework& framework) -> Outcome<>;
     auto copy(id<MTLTexture> from, id<MTLTexture> into) -> Outcome<>;
     auto fill(Range range, std::uint8_t value = 0U) -> Outcome<>;
-    auto map(id<MTLTexture> sparse, id<MTLHeap> _Nullable heap, std::span<const MTL4UpdateSparseTextureMappingOperation> tiles) -> Outcome<>;
     auto finish() -> Outcome<>;
 
 private:
@@ -144,7 +139,6 @@ private:
     auto store(std::span<const std::byte> held) -> Outcome<MTLGPUAddress>;
 
     auto claim() -> Outcome<>;
-    auto rest() -> Outcome<>;
     auto begin() -> Outcome<>;
     auto enter() -> Outcome<>;
     auto leave() -> void;
@@ -157,7 +151,6 @@ private:
     std::unique_lock<std::timed_mutex> recording_;
     id<MTL4CommandQueue> queue_;
     scheduling_pace pace_;
-    std::stop_token stop_;
     std::shared_ptr<Outcome<>> fate_{std::make_shared<Outcome<>>()};
     std::shared_ptr<Machine::Frame> frame_{};
     id<MTL4ComputeCommandEncoder> _Nullable encoder_{};
@@ -167,7 +160,11 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto encode(const Pass& pass, Pipelines& pipelines, id<MTLComputeCommandEncoder> encoder) -> Outcome<>;
+template <typename Value>
+    requires std::is_trivially_copyable_v<Value>
+auto bytes(const Value& value) -> std::vector<std::byte> {
+    return std::as_bytes(std::span{&value, 1UZ}) | std::ranges::to<std::vector>();
+}
 
 }
 

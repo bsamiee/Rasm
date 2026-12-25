@@ -7,7 +7,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_grains {
+typedef struct ROLE(finish, 0.05F) material_grains {
     material_crystal_phase crystal MEANING("Size, spread and outline of a grain");
     float slope PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Steepest slope a bared grain weathers or etches to, telling grains apart by the light they catch") USUAL(0.02F, 0.2F);
     float twinning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the grains crossed by annealing twins");
@@ -16,8 +16,8 @@ typedef struct material_grains {
     STAGE
 } material_grains;
 
-typedef struct material_tarnish {
-    simd_float4 color MEANING("Share of the light each channel keeps after a pass in and out of the film at its depth, linear Rec.709");
+typedef struct ROLE(wear, 0.2F) material_tarnish {
+    simd_float4 color COLOR("Share of the light each channel keeps after a pass in and out of the film at its depth, linear Rec.709");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.000001F, "Thickness at which the film reaches that color");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.000001F, "Mean thickness grown in air, 0 leaving the metal bright") USUAL(0.0F, 0.00000003F);
     float dulling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the film adds at its depth") USUAL(0.0F, 0.5F);
@@ -28,14 +28,14 @@ typedef struct material_tarnish {
     STAGE
 } material_tarnish;
 
-typedef struct material_alloy {
+typedef struct ROLE(substance, 0.2F) material_alloy {
     metal_conductor metal MEANING("Measured index and extinction by wavelength");
     material_grains grains MEANING("Crystals of the ingot, seen where the finish bares them");
     material_tarnish tarnish MEANING("Film the alloy grows indoors");
     STAGE
 } material_alloy;
 
-typedef struct material_metal {
+typedef struct ROLE(substance, 0.2F) material_metal {
     material_alloy alloy;
     material_finish finish;
     material_scratches marks MEANING("Stray scratches left by handling, 0 dense for none");

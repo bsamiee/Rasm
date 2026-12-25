@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+#include "fields.h"
 #include "gradient_noise.h"
 #include "procedural.h"
 #include "surface_location.h"
@@ -65,31 +66,40 @@ static inline auto disc_moments(const float2 at, const float2 dx, const float2 d
     const metal::float2x2 sides(dx + (wide ? float2(0.0F) : pad), dy + (wide ? pad : float2(0.0F)));
     const metal::float2x2 turned = handed > 0.0F ? sides : metal::float2x2(sides[1], sides[0]);
     const Disc_moments none{pixel, float2(0.0F), float2(0.0F), 0.0F, 0.0F};
-    const auto corner = [&](const uint index) { return at + turned * (float2(((index + 1U) >> 1U) & 1U, (index >> 1U) & 1U) - 0.5F); };
-    const auto triangle = [&](const float2 a, const float2 b) {
-        const float doubled = wedge(a, b);
-        return Disc_moments{pixel, doubled * (a + b) / 6.0F, float2(0.0F), 0.5F * doubled, doubled * (metal::dot(a, a + b) + metal::length_squared(b)) / 12.0F};
+    const auto corner = [&](const uint index) { return turned * (float2(((index + 1U) >> 1U) & 1U, (index >> 1U) & 1U) - 0.5F); };
+    const auto triangle = [&](const float2 u, const float2 v) {
+        const float doubled = wedge(u, v);
+        const float2 offset = doubled * (u + v) / 6.0F;
+        const float area = 0.5F * doubled;
+        return Disc_moments{pixel, at * area + offset, float2(0.0F), area, metal::length_squared(at) * area + 2.0F * metal::dot(at, offset) + doubled * (metal::dot(u, u + v) + metal::length_squared(v)) / 12.0F};
     };
-    const auto sector = [&](const float2 a, const float2 b) {
-        const float angle = metal::precise::atan2(wedge(a, b), metal::dot(a, b));
-        const float2 chord = safe_normalize(b) - safe_normalize(a);
-        const float2 normal(chord.y, -chord.x);
-        return Disc_moments{pixel, normal / 3.0F, -normal, 0.5F * angle, 0.25F * angle};
+    const auto arc = [&](const float2 a, const float2 b) {
+        constexpr float narrow = 0.25F;
+        const float2 from = safe_normalize(a);
+        const float2 to = safe_normalize(b);
+        const float2 normal(to.y - from.y, from.x - to.x);
+        const float angle = metal::precise::atan2(wedge(from, to), metal::dot(from, to));
+        const float squared = angle * angle;
+        const float sine = metal::sin(angle);
+        const float2 segment = metal::abs(angle) < narrow ? angle * squared * (float2(1.0F / 12.0F) - squared / float2(240.0F, 80.0F))
+                                                         : float2(0.5F * (angle - sine), 0.25F * angle - sine * (2.0F + metal::cos(angle)) / 12.0F);
+        return triangle(from - at, to - at) + Disc_moments{pixel, normal * metal::length_squared(normal) / 12.0F, -normal, segment.x, segment.y};
     };
     const auto walked = [&](const uint index, const Disc_moments sum) {
-        const float2 a = corner(index);
-        const float2 b = corner(index + 1U);
-        const float2 edge = b - a;
+        const float2 start = corner(index);
+        const float2 edge = corner(index + 1U) - start;
+        const float2 a = at + start;
+        const float2 b = a + edge;
         const float squared = metal::length_squared(edge);
         const float middle = -metal::dot(a, edge) / squared;
         const float miss = wedge(a, edge);
         const float half_chord = metal::sqrt(metal::max(squared - miss * miss, 0.0F)) / squared;
         const float first = metal::saturate(middle - half_chord);
         const float last = metal::saturate(middle + half_chord);
-        const float2 enter = a + first * edge;
-        const float2 leave = a + last * edge;
-        const auto crossed = [&] { return (first > 0.0F ? sector(a, enter) : none) + triangle(enter, leave) + (last < 1.0F ? sector(leave, b) : none); };
-        return sum + (last > first ? crossed() : sector(a, b));
+        const float2 enter = start + first * edge;
+        const float2 leave = start + last * edge;
+        const auto crossed = [&] { return (first > 0.0F ? arc(a, at + enter) : none) + triangle(enter, leave) + (last < 1.0F ? arc(at + leave, b) : none); };
+        return sum + (last > first ? crossed() : arc(a, b));
     };
     const float reach = 0.5F * (metal::length(turned[0]) + metal::length(turned[1]));
     const float distance = metal::length(at);

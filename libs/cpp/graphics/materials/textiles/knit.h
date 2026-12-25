@@ -33,9 +33,9 @@ typedef struct material_cable {
     float lift PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Height the upper strand rises, in yarn diameters") USUAL(0.8F, 2.0F);
 } material_cable;
 
-typedef struct material_knit {
+typedef struct ROLE(substance, 0.05F) material_knit {
     material_yarn yarn;
-    simd_float4 contrast MEANING("Color of the second yarn, linear Rec.709");
+    simd_float4 contrast COLOR("Color of the second yarn, linear Rec.709");
     material_loop loop;
     material_chart chart;
     material_cable cable;

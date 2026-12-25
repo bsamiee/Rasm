@@ -1,8 +1,6 @@
 """Compositor effect evaluation graphs."""
 
-from contextlib import nullcontext
 from functools import partial
-from typing import Final
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
@@ -10,7 +8,6 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.resources import Resource
 from rasm.compositing.color import transforms
 from rasm.compositing.color.transforms import associated_color, COLOR_INPUT, COLOR_RESULT, converted_color, pointwise_color, with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
@@ -30,7 +27,6 @@ from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
-from rasm.nodes.interfaces.stock import StockInput, StockSpec
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import joined, Outcome
@@ -70,7 +66,6 @@ def effect_graph(
     straight = mix is Mix.STRAIGHT
     derived = tuple(msgspec.structs.replace(socket, hide_in_modifier=True) for part in framing for socket in part.sockets)
     interface = Interface(outputs=(COLOR_RESULT,), inputs=(COLOR_INPUT, *inputs.inputs, *derived), panels=(*inputs.panels, *((record.blend.panel,) if mix is not Mix.REPLACE else ())))
-    stocks = STOCK_INPUTS.get(identity).default_value(None)
     layer = request.map(lambda held: held.layer).default_value(layer)
     render = render_layer(scene, layer).keyed("render")
     kept = (render,) if request.filter(lambda held: bool(held.for_engine(scene.render.engine))).is_some() else ()
@@ -124,19 +119,15 @@ def effect_graph(
         return joined(finished, result, base)
 
     def assembled(result: Expr) -> Outcome[NodeGroup]:
-        return build_group(ownership.key, interface, {COLOR_RESULT.key: result.keeping(*kept)}, bpy.types.CompositorNodeTree, name=Some(title), stocks=stocks).map(
+        return build_group(ownership.key, interface, {COLOR_RESULT.key: result.keeping(*kept)}, bpy.types.CompositorNodeTree, name=Some(title)).map(
             lambda group: msgspec.structs.replace(
                 group, single=ownership.single, graph=msgspec.structs.replace(group.graph, members=option.of_optional(description).map(lambda text: {"description": text}).default_value({}))
             )
         )
 
-    return interface.resolved(stocks=stocks).bind(graph).bind(mixed).bind(assembled)
+    return interface.resolved().bind(graph).bind(mixed).bind(assembled)
 
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-STOCK_INPUTS: Final = Resource[dict[StockInput, StockSpec]](made=lambda _: nullcontext({}))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["STOCK_INPUTS", "effect_graph"]
+__all__ = ["effect_graph"]

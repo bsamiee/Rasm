@@ -27,19 +27,25 @@ typedef struct material_wales {
     float crown PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How round a ridge is, level at 0") USUAL(0.4F, 1.0F);
 } material_wales;
 
-typedef struct material_pile {
+typedef struct ROLE(substance, 0.1F) material_pile {
     material_yarn yarn MEANING("Yarn of a strand");
     material_tufts tufts;
     material_nap nap MEANING("Length and lie of the pile, strands beyond its cover trodden flat and those of a clump leaning together");
     material_wales wales;
     material_hairs hairs;
-    simd_float4 backing MEANING("Color of the ground cloth, linear Rec.709");
-    simd_float4 heather MEANING("Color of a second yarn, then the share of clumps made of it");
+    simd_float4 backing COLOR("Color of the ground cloth, linear Rec.709");
+    simd_float4 heather COLOR("Color of a second yarn, then the share of clumps made of it");
     uint32_t seed MEANING("Draw of the pile");
     STAGE
 } material_pile;
 
 #ifdef __METAL_VERSION__
+
+struct Pile_strand {
+    Yarn_section section;
+    float tone;
+    uint clump;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -68,7 +74,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const float2 cell = metal::floor((point - tipped * lie.lean * lie.upright * nap.length) / pitch);
         const float reach = nap.length * ((1.0F - tipped) * metal::length(lie.lean) + nap.disorder) * lie.upright + (0.5F * tufts.looped * tufts.reach + tufts.bow + tufts.scatter) * narrow + 0.5F * tufts.gathering * nap.clump + 0.5F * yarn.diameter * (1.0F + tufts.splay);
         const uint window = 2U * metal::clamp(uint(metal::min(metal::ceil(reach / narrow), float(material_tuft_reach))), 1U, uint(material_tuft_reach)) + 1U;
-        const auto grown = [&](const uint index, const Yarn_section top) {
+        const auto grown = [&](const uint index, const Pile_strand top) {
             const float2 place = cell + float2(float(index % window), float(index / window)) - float(window / 2U);
             const float2 clump = metal::floor(place / members);
             const uint4 key = grid.key(place, seed, 1U);
@@ -90,31 +96,28 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
                 return float4(root + tilt * (stand * length * swing) + tufts.gathering * apart * u + tufts.looped * tufts.reach * narrow * (u - 0.5F) * way + curl * arch, stand * length * rise, 0.5F * yarn.diameter * (1.0F + tufts.splay * u * (1.0F - tufts.looped)));
             };
             const auto cut = [&] {
-                Yarn_section next = yarn_swept<6U>(yarn, curve, point, float2(0.0F, 1.0F), length, 1.0F, key.x, pixel);
-                next.path.crest = lie.leaned(tilt - lie.lean).tone;
-                next.path.key = grid.key(members * clump, seed, 3U).x;
-                return next.cover > 0.5F && next.height > top.height ? next : top;
+                const Yarn_section next = yarn_swept<6U>(yarn, curve, point, float2(0.0F, 1.0F), length, 1.0F, key.x, pixel);
+                return next.cover > 0.5F && next.height > top.section.height ? Pile_strand{next, lie.leaned(tilt - lie.lean).tone, grid.key(members * clump, seed, 3U).x} : top;
             };
             return length > 0.0F ? cut() : top;
         };
-        Yarn_section bare{};
-        bare.height = -INFINITY;
-        const Yarn_section top = fold(Steps<widest * widest>(nap.length > 0.0F ? window * window : 0U), bare, grown);
+        Pile_strand bare{};
+        bare.section.height = -INFINITY;
+        const Pile_strand top = fold(Steps<widest * widest>(nap.length > 0.0F ? window * window : 0U), bare, grown);
         const auto lit = [&] {
-            const float depth = metal::mix(1.0F, metal::saturate(top.height / nap.length), tipped * nap.hollow);
-            const bool second = unit_draws(pcg(uint3(top.path.key, 9U, 0U))).x < heather.a;
-            return yarn_shaded(yarn, top, (second ? heathered : yarn.color.rgb) * (top.path.crest * depth), pixel);
+            const float depth = metal::mix(1.0F, metal::saturate(top.section.height / nap.length), tipped * nap.hollow);
+            const bool second = unit_draws(uint2(top.clump)).x < heather.a;
+            return yarn_shaded(yarn, top.section, (second ? heathered : yarn.color.rgb) * (top.tone * depth), pixel);
         };
         const auto ground = [&] { return Cloth_sample::lying(yarn.fiber, backing.rgb * (1.0F - nap.hollow), float3(1.0F, 0.0F, 0.0F), float4(0.0F, 0.0F, 1.0F, 0.0F), 1.0F, 0U); };
-        return top.height > 0.0F ? lit() : ground();
+        return top.section.height > 0.0F ? lit() : ground();
     };
     const auto far = [&](const float width) {
         constexpr float parted = 0.8F;
-        constexpr float noise_deviation = 0.35F;
         const float2 point = held.stock.point.xy;
         const Nap_lie lie = nap.lying(point, width);
         const float2 band = ridge(point.x);
-        const float grain = gradient_noise(point / (3.0F * width), branch(seed, 4U)) / noise_deviation * metal::min(1.0F, metal::max(nap.clump, narrow) / width);
+        const float grain = gradient_noise(branch(seed, 4U))(point / (3.0F * width)).value / noise_deviation * metal::min(1.0F, metal::max(nap.clump, narrow) / width);
         const float3 color = metal::mix(metal::mix(yarn.color.rgb, yarn.blend.rgb, yarn.blend.a), heathered, heather.a) * (lie.tone * (1.0F - 0.5F * tipped * nap.hollow) * metal::exp(yarn.shade * grain));
         const float3 normal = metal::normalize(float3(-band.y * nap.length - tipped * lie.lean.x * lie.upright, -tipped * lie.lean.y * lie.upright, 1.0F));
         const Cloth_sample standing = Cloth_sample::lying(yarn.fiber, color, lie.axis(), float4(normal, nap.length * band.x * lie.upright), parted, 0U);

@@ -32,7 +32,7 @@ def group_outputs(groups: Mapping[bpy.types.Material, bpy.types.ShaderNodeGroup]
     """Index the selected shader group or the unambiguous outputs of all material groups."""
 
     def indexed(node: bpy.types.ShaderNodeGroup, /) -> dict[str | int, bpy.types.NodeSocket]:
-        keys = InterfaceKeys.of(node.node_tree, namespace).directed_sockets[True] if node.node_tree is not None and namespace is not None else {}
+        keys = InterfaceKeys.of(node.node_tree, namespace).sockets.outputs if node.node_tree is not None and namespace is not None else {}
         return socket_index(node.outputs, keys)
 
     tree = material.node_tree if material is not None else None

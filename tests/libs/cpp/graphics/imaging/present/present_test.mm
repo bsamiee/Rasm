@@ -44,7 +44,7 @@ TEST_CASE("The viewport intersects four crop edges with a directed half plane be
     const auto flipped = GENERATE(0U, 1U);
     constexpr auto side = 8UZ;
     with_image(side, side, [&](const Image& image) {
-        const Present_uniforms settings{.opacity = 0.5F, .flipped = flipped, .software_linear = 1, .half_plane = {.start = {0, 0.25F}, .end = {1, 0.75F}}, .clip = {0.125F, 0.125F, 0.875F, 0.625F}};
+        const Present_uniforms settings{.opacity = 0.5F, .flipped = flipped, .software_linear = 1, .sections = 0, .half_plane = {.start = {0, 0.25F}, .end = {1, 0.75F}}, .clip = {0.125F, 0.125F, 0.875F, 0.625F}, .color = {}};
         const auto uniforms = image.uniform(settings);
         const auto input = std::views::indices(side * side) | std::views::transform([](std::size_t pixel) static {
             constexpr auto step = 1.0F / static_cast<float>(side);
@@ -127,16 +127,18 @@ TEST_CASE("Projected sheets obey source clipping and scene depth while discardin
                 .opacity = 0.5F,
                 .flipped = flipped,
                 .software_linear = software,
+                .sections = 0,
                 .half_plane = clipped ? Present_half_plane{.start = {0, 0.25F}, .end = {1, 0.875F}} : Present_half_plane{},
-                .clip = clipped ? packed_float4{0.125F, 0.125F, 0.875F, 0.625F} : packed_float4{0, 0, 1, 1}
+                .clip = clipped ? packed_float4{0.125F, 0.125F, 0.875F, 0.625F} : packed_float4{0, 0, 1, 1},
+                .color = {}
             }
         };
         const auto parameters = image.uniform(uniforms);
         const auto actual = presented(image,
             {.vertex_entry = "present_projected_vertex",
-                .fragment_entry = "present_projected_fragment",
+                .fragment_entry = "present_fragment",
                 .vertex_buffers = {{.buffer = parameters}},
-                .fragment_buffers = {{.buffer = parameters}},
+                .fragment_buffers = {{.buffer = image.uniform(uniforms.presentation)}},
                 .fragment_textures = {{.texture = source}},
                 .vertex_count = 6UZ * uniforms.columns * uniforms.rows,
                 .vertex_textures = {{.texture = surface}},

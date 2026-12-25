@@ -22,7 +22,7 @@ public sealed record AnalogVideo(
     public EffectNeeds Needs => Clock.Needs;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Path.Samples.Map(size => Some<EffectResult>(input.Recolored(context.Encoded(new PixelPass.Filtered(
+        => Path.Samples().Map(size => Some<EffectResult>(input.Recolored(context.Encoded(new PixelPass.Filtered(
             new PixelPass.Generated(size, new ProceduralField.VideoReception(context.Decoded(input), Path.After(Clock.At(context).Held), Copies)),
             new ImageFilter.Scale(context.Extent, Sampling.Cubic))))));
 }

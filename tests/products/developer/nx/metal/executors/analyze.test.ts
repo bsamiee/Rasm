@@ -10,7 +10,8 @@ import { describe, expect, vi } from 'vitest';
 const BROKEN = '[[kernel]] void broken(device float* output [[buffer(0)]]) { output[0] = undeclared; }\n';
 const RECURSIVE = 'static int depth(device const int* tree, int node) { return node < 0 ? 0 : 1 + depth(tree, tree[node]) + depth(tree, tree[node + 1]); }\n[[kernel]] void walk(device const int* tree [[buffer(0)]], device int* output [[buffer(1)]]) { output[0] = depth(tree, 0); }\n';
 
-const LOOPS = `#include <metal_stdlib>
+const swept = (rows: string, columns: string) => ({
+    'shaders/swept.metal': `#include <metal_stdlib>
 struct Record { uint count; uint inner; };
 [[gnu::always_inline]] static inline float swept(uint count, float held) { for (uint index = 0U; index < count; ++index) { held = metal::sin(held + float(index)); } return held; }
 [[kernel]] void swept_grid(constant Record& record [[buffer(0)]], device float* output [[buffer(1)]], uint at [[thread_position_in_grid]]) {
@@ -23,8 +24,10 @@ struct Record { uint count; uint inner; };
     for (uint step = 0U; step < 64U && link != ~0U; ++step) { link = links[link]; }
     output[at] = link;
 }
-`;
-const swept = (rows: string, columns: string) => ({ 'shaders/swept.metal': LOOPS.replace('ROWS', rows).replace('COLUMNS', columns) });
+`
+        .replace('ROWS', rows)
+        .replace('COLUMNS', columns),
+});
 
 const it = Workspace.it.extend('analyzing', ({ workspace }) => async (files: Readonly<Record<string, string>>) => {
     const graph = await workspace

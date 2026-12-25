@@ -4,6 +4,7 @@ using System.Text.Json;
 using MathNet.Numerics.Integration;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 
 namespace Rasm.Imaging.Warping;
@@ -12,12 +13,13 @@ namespace Rasm.Imaging.Warping;
 
 [SmartEnum<string>]
 public sealed partial class Sampling {
-    public static readonly Sampling Nearest = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Nearest)), 0);
-    public static readonly Sampling Linear = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Linear)), 1);
-    public static readonly Sampling Cubic = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Cubic)), 2);
-    public static readonly Sampling Lanczos = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Lanczos)), 4);
+    public static readonly Sampling Nearest = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Nearest)), 0, metal_sampling_code.nearest);
+    public static readonly Sampling Linear = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Linear)), 1, metal_sampling_code.linear);
+    public static readonly Sampling Cubic = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Cubic)), 2, metal_sampling_code.cubic);
+    public static readonly Sampling Lanczos = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Lanczos)), 4, metal_sampling_code.lanczos);
 
     public int Reach { get; }
+    public metal_sampling_code Code { get; }
 }
 
 [ComplexValueObject(SkipFactoryMethods = true)]

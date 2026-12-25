@@ -58,8 +58,7 @@ public static class RenderEnvironments {
         => Preference.Of(
             Gain(environment, parameters).Map(static gain => gain.Value),
             intensity => Gain(environment, parameters)
-                .Bind(gain => Contents.Edit(gain.Texture, RenderContent.ChangeContexts.Program,
-                    Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write(gain.Parameter, intensity))))
+                .Bind(gain => Contents.Write(gain.Texture, (gain.Parameter, intensity)))
                 .Map(static _ => unit),
             Some(HostEvent.Of<RenderContentChangedEventArgs>(static handler => RenderContent.ContentChanged += handler, static handler => RenderContent.ContentChanged -= handler)
                 .Choose(args => Optional(args.Content)

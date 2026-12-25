@@ -90,6 +90,7 @@ public closed record ImageFilter {
     public sealed record Lines(
         float Threshold, VaryingNumber Width, SignalLight Line, SignalLight Under, float Floor, float WidthByStrength = 0f,
         Option<PixelPass> Strength = default, Option<PixelPass> Underlay = default) : ImageFilter;
+    public sealed record CoherentLines(float Width, float Threshold, float Softness, float Coherence, Vector4 Ink, Vector4 Paper, double Smoothing = 1.5d) : ImageFilter;
     public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;
     public sealed record Guided(PixelPass Guide, int Diameter, float Epsilon, Option<PixelPass> Weights = default) : ImageFilter;
 }

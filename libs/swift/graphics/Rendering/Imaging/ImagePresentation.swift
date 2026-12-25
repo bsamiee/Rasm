@@ -9,11 +9,13 @@ public struct ImagePresentation: Sendable {
         public var source: PixelEncoding
         public var destination: PixelEncoding
         public var highlights: HighlightMapping?
+        public var frame: UInt32
 
-        public init(from source: PixelEncoding, to destination: PixelEncoding, highlights: HighlightMapping? = nil) {
+        public init(from source: PixelEncoding, to destination: PixelEncoding, highlights: HighlightMapping? = nil, frame: UInt32 = 0) {
             self.source = source
             self.destination = destination
             self.highlights = highlights
+            self.frame = frame
         }
 
         fileprivate func record(from texture: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> PresentationColor {
@@ -28,7 +30,14 @@ public struct ImagePresentation: Sendable {
                 }
             try RenderingError.require(highlights == nil || allowed.contains(peaks.destination) && (peaks.source == 0 || allowed.contains(peaks.source)), .headroom(allowed))
             let peak = peaks.source == 0 || peaks.source > peaks.destination ? peaks.destination : 0
-            return PresentationColor(source: source.stored(in: texture.pixelFormat), destination: destination.stored(in: target.pixelFormat), sourcePeak: peaks.source, destinationPeak: peak)
+            let levels: Float =
+                switch target.pixelFormat {
+                case .rgba8Unorm, .bgra8Unorm: 255
+                case .rgb10a2Unorm, .bgr10a2Unorm: 1023
+                default: 0
+                }
+            return PresentationColor(
+                source: source.stored(in: texture.pixelFormat), destination: destination.stored(in: target.pixelFormat), sourcePeak: peaks.source, destinationPeak: peak, levels: levels, frame: frame)
         }
     }
 
@@ -54,8 +63,8 @@ public struct ImagePresentation: Sendable {
     public func pass(_ source: any MTLTexture, into target: any MTLTexture, color: ColorMapping? = nil, load: MTLLoadAction = .clear) throws(RenderingError) -> Pass {
         let conversion = try colorRecord(color, from: source, to: target)
         return Pass(
-            vertex: "present_vertex", fragment: conversion == nil ? "present_fragment" : "present_color_fragment", into: target, vertexCount: 3, blend: blend, load: load, library: .rendering,
-            fragmentBindings: Pass.bindings([source], buffers: [.value(try uniforms(for: source)), conversion.map { .value($0) }]))
+            vertex: "present_vertex", fragment: "present_fragment", into: target, vertexCount: 3, blend: blend, load: load, library: .rendering,
+            fragmentBindings: Pass.bindings([source], buffers: [.value(try uniforms(for: source, color: conversion))]))
     }
 
     public func projected(
@@ -77,12 +86,10 @@ public struct ImagePresentation: Sendable {
         record.columns = grid.columns
         record.rows = grid.rows
         record.worn = depth == nil ? 0 : 1
-        record.presentation = try uniforms(for: source)
-        let fragment = "present_projected_\(conversion == nil ? "fragment" : "color_fragment")"
-        let fragmentBindings: [Pass.Binding: Pass.Argument] = [.texture(0): .texture(source), .buffer(1): conversion.map { .value($0) }].compactMapValues(\.self)
+        record.presentation = try uniforms(for: source, color: conversion)
         return Pass(
-            vertex: "present_projected_vertex", fragment: fragment, into: target, vertexCount: 6 * Int(grid.columns) * Int(grid.rows), blend: blend, load: load, library: .rendering,
-            vertexBindings: [.texture(0): .texture(depth ?? source)], fragmentBindings: fragmentBindings, sharedBindings: [.buffer(0): .value(record)])
+            vertex: "present_projected_vertex", fragment: "present_fragment", into: target, vertexCount: 6 * Int(grid.columns) * Int(grid.rows), blend: blend, load: load, library: .rendering,
+            vertexBindings: Pass.bindings([depth ?? source], buffers: [.value(record)]), fragmentBindings: Pass.bindings([source], buffers: [.value(record.presentation)]))
     }
 
     private func colorRecord(_ mapping: ColorMapping?, from source: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> PresentationColor? {
@@ -97,13 +104,14 @@ public struct ImagePresentation: Sendable {
         }
     }
 
-    private func uniforms(for source: any MTLTexture) throws(RenderingError) -> PresentationUniforms {
+    private func uniforms(for source: any MTLTexture, color: PresentationColor?) throws(RenderingError) -> PresentationUniforms {
         let plane = halfPlane ?? HalfPlane()
         try RenderingError.require(
             (0...1).contains(opacity) && (0..<4).allSatisfy { clip[$0].isFinite } && clip.x <= clip.z && clip.y <= clip.w
                 && [plane.start.x, plane.start.y, plane.end.x, plane.end.y].allSatisfy(\.isFinite), .parameters)
         let filterable = source.device.supports32BitFloatFiltering || ![.r32Float, .rg32Float, .rgba32Float].contains(source.pixelFormat)
-        return PresentationUniforms(opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation || !filterable ? 1 : 0, halfPlane: plane, clip: clip)
+        return PresentationUniforms(opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation || !filterable ? 1 : 0, sections: 0, halfPlane: plane, clip: clip,
+            color: color ?? PresentationColor())
     }
 
     public static func copy(_ source: any MTLTexture, into target: any MTLTexture, color: ColorMapping? = nil) throws(RenderingError) -> Pass {

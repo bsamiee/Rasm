@@ -213,7 +213,4 @@ public sealed record PointPopulation(PointScatter Elements, Option<PointClusters
                 held.Places.Size.Value * double.Sqrt(double.Pi * Elements.Density.Value * Elements.Places.Strata / held.Places.Gain.Value)
                     * Enumerable.Range(0, Elements.Places.Levels).Min(level => double.ScaleB(held.Shape.Pitch(level), level))))
             .IfNone(Elements.Places.Spacing) * double.Pow(Elements.Places.Recession, 1 - Elements.Places.Layers);
-
-    public double CountOver(double area)
-        => Elements.Places.CountOver(area) + Clusters.Map(held => held.Places.Places.CountOver(area) * held.Places.Gain.Value).IfNone(0d);
 }

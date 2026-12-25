@@ -92,7 +92,7 @@ internal static class Statistics {
                 Rectangle frame = Whole(target.Extent);
                 return Tabulate(target, Seq((Level: clipping.Levels.Low, Above: false), (Level: clipping.Levels.High, Above: true),
                     (Level: float.NegativeInfinity, Above: true)).Map<Fin<(KernelDispatch, Rectangle)>>(limit => (
-                        Parameters.Of(new Clipping_samples { level = limit.Level, above = limit.Above.Flag, stored = true.Flag, tallied = true.Flag }).Called("clipping_samples"), frame)));
+                        KernelPrograms.Kernel(new Clipping_samples { level = limit.Level, above = limit.Above.Flag, stored = true.Flag, tallied = true.Flag }), frame)));
             }),
             Measurement.Palette palette => At(Strip(Clusters(palette.Size), 2), target =>
                 IO.lift(Fault.Unless(palette.Size > 0, ImagingReason.Range, palette.Size))

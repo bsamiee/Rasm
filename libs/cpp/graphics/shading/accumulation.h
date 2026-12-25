@@ -90,17 +90,21 @@ static inline auto accumulated(const metal_accumulation settings, const metal::a
 
 template <typename Agreement>
 static inline auto recalled(const metal::texture2d<float> mean, const metal::texture2d<float> state, const float2 at, const Agreement agreement) -> History {
-    constexpr metal::sampler border(metal::coord::pixel, metal::address::clamp_to_zero);
     constexpr uint headings = 8U;
     constexpr uint rings = 3U;
     const float2 foot = at - 0.5F;
     const int2 first = int2(metal::floor(foot));
     const float2 phase = foot - float2(first);
-    const auto taken = [&](const int2 texel, const float share) {
-        const float4 level = mean.read(border, texel);
-        const float3 stored = metal::is_null_texture(state) ? float3(float(HALF_MAX), 0.0F, 0.0F) : state.read(border, texel).xyz;
-        const float weight = present(level) && present(stored) ? share * agreement(texel) * metal::min(stored.x, 1.0F) : 0.0F;
-        return weight > 0.0F ? metal::float2x4(level, float4(stored, 1.0F)) * weight : metal::float2x4(0.0F);
+    const uint2 extent = texture_extent(mean);
+    const auto taken = [&](const int2 place, const float share) {
+        const uint2 texel = uint2(place);
+        const auto held = [&] {
+            const float4 level = mean.read(texel);
+            const float3 stored = metal::is_null_texture(state) ? float3(float(HALF_MAX), 0.0F, 0.0F) : state.read(texel).xyz;
+            const float weight = present(level) && present(stored) ? share * agreement(texel) * metal::min(stored.x, 1.0F) : 0.0F;
+            return weight > 0.0F ? metal::float2x4(level, float4(stored, 1.0F)) * weight : metal::float2x4(0.0F);
+        };
+        return metal::all(texel < extent) ? held() : metal::float2x4(0.0F);
     };
     const auto corner = [&](const int2 step) {
         const float2 share = metal::select(1.0F - phase, phase, step == 1);
@@ -125,15 +129,9 @@ static inline auto accumulated(const metal_accumulation settings,
     const uint2 id,
     const float2 at,
     const Agreement agreement) -> History {
-    constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
     constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     const auto level = [&](const auto... corner) { return (... + rec709_luma(mean.sample(linear, at + float2(corner & 1, corner >> 1) - 0.5F).rgb)) * 0.25F; };
-    const int2 texel = int2(id);
-    const auto [nw, n] = current.block_read<2, 1>(edge, texel, int2(-1, -1));
-    const auto [ne, e] = current.block_read<1, 2>(edge, texel, int2(1, -1));
-    const auto [s, se] = current.block_read<2, 1>(edge, texel, int2(0, 1));
-    const auto [w, sw] = current.block_read<1, 2>(edge, texel, int2(-1, 0));
-    return accumulated(settings, {{nw, n, ne, w, current.read(id), e, sw, s, se}}, recalled(mean, state, at, agreement), level(0, 1, 2, 3));
+    return accumulated(settings, clamped_window(current, int2(id), current.read(id)), recalled(mean, state, at, agreement), level(0, 1, 2, 3));
 }
 
 }

@@ -49,15 +49,6 @@ static_assert(sizeof(shader_camera_blur) == 128U && alignof(shader_camera_blur) 
 
 // --- [PRINT]
 
-typedef struct shader_ink_contours {
-    simd_float4 ink;
-    simd_float4 paper;
-    float width;
-    float threshold;
-    float softness;
-    float coherence;
-} shader_ink_contours;
-
 typedef struct shader_image_hatch {
     simd_float4 ink;
     simd_float4 paper;
@@ -121,7 +112,6 @@ typedef struct shader_stipple {
     float faint_dot_threshold;
 } shader_stipple;
 
-static_assert(sizeof(shader_ink_contours) == 48U && alignof(shader_ink_contours) == 16U);
 static_assert(sizeof(shader_image_hatch) == 48U && alignof(shader_image_hatch) == 16U);
 static_assert(sizeof(shader_hatch_layer) == 28U && alignof(shader_hatch_layer) == 4U);
 static_assert(sizeof(shader_ink_plate) == 48U && alignof(shader_ink_plate) == 16U);

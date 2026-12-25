@@ -7,7 +7,7 @@ from itertools import count
 from typing import ClassVar, NotRequired, override, TYPE_CHECKING, TypedDict
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, try_downcast
+from expression import Error, Ok, Option, option, try_downcast
 from expression.collections import seq
 from idprop.types import IDPropertyGroup
 import msgspec
@@ -20,7 +20,7 @@ from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import converted_value, Value
 from rasm.datablocks.rna.writes import differing
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.nodes.graphs.content import ItemContent
+from rasm.nodes.graphs.content import ItemContent, SocketMap
 from rasm.nodes.interfaces.collections import ordered_items
 from rasm.nodes.trees.links import links_of, reconcile_links, SocketAddress, top_first
 from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason
@@ -103,16 +103,16 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
         return _file_node(live).bind(lambda output: combined(partial(held, output), _read_labels(output, namespace), _bindings(output, namespace)))
 
     @override
-    def sockets(self, live: bpy.types.Node, namespace: str, /) -> Mapping[str, str]:
+    def sockets(self, live: bpy.types.Node, namespace: str, /) -> SocketMap:
         match live:
             case bpy.types.CompositorNodeOutputFile() as output:
                 native = _socket_items(output)
-                return _bindings(output, namespace).map(lambda held: {key: row["identifier"] for key, row in held.items() if row["identifier"] in native}).default_value({})
+                return SocketMap(inputs=_bindings(output, namespace).map(lambda held: {key: row["identifier"] for key, row in held.items() if row["identifier"] in native}).default_value({}))
             case _:
-                return {}
+                return SocketMap()
 
     @override
-    def write(self, live: bpy.types.Node, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+    def apply(self, live: bpy.types.Node, namespace: str, _scope: Option[ExitStack], _rollback: ExitStack, /) -> Outcome[None]:
         return _file_node(live).bind(lambda output: _bindings(output, namespace).bind(partial(self._reconcile, output, namespace)))
 
     def _reconcile(self, output: bpy.types.CompositorNodeOutputFile, namespace: str, saved: Mapping[str, ItemBinding]) -> Outcome[None]:

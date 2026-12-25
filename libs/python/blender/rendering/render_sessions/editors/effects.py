@@ -404,7 +404,7 @@ def effect_inputs(identity: Identity, wheels: tuple[InterfacePanel, ...], layout
                 column.prop(color, "value")
                 column.prop(luma, "value", slider=True)
             if include_inputs:
-                wheel_identifiers = frozenset(keys.stored[key] for key in wheel_sockets if key in keys.stored)
+                wheel_identifiers = frozenset(native for key, native in keys.sockets.inputs.items() if key in wheel_sockets)
                 values = (
                     (socket, owner)
                     for socket in islice(interface_sockets(group), 1, None)

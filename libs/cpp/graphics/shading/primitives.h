@@ -118,6 +118,14 @@ static_assert(sizeof(metal_step_window) == 8U && alignof(metal_step_window) == 4
 
 #ifdef __METAL_VERSION__
 
+// --- [RECORDS]
+
+template <auto... Member, typename Held, typename... Value>
+static inline auto with(Held next, const Value... values) -> Held {
+    ((next.*Member = values), ...);
+    return next;
+}
+
 // --- [ARITHMETIC]
 
 template <typename T>

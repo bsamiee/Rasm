@@ -7,6 +7,12 @@
 #include <stdint.h>
 #endif
 
+#include "../shading/noise.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { shader_most_tile_sides = 6, shader_most_curtains = 12, shader_most_strands = 64, shader_most_hex_waves = 64, shader_most_ridges = 16 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shader_color_point {
@@ -68,7 +74,11 @@ typedef struct shader_aurora {
     float ripple;
     float drift;
     float attenuation;
-    uint32_t curtains;
+    uint32_t curtains PARAMETER(parameter_unit_one, 1.0F, shader_most_curtains, "Sheets behind each other");
+    metal_octaves_parameters octaves;
+    float ripple_rate;
+    float flow MEANING("Change of the folds per unit of phase");
+    packed_float2 rays MEANING("Rays per fold, and how far they darken the sheet between them");
 } shader_aurora;
 
 typedef struct shader_silk {
@@ -87,6 +97,9 @@ typedef struct shader_silk {
     float anisotropy;
     float ambient;
     float limit;
+    packed_float2 warp MEANING("Waves of the wide and of the narrow bend over the short side");
+    packed_float2 drift MEANING("Change of either bend per unit of phase");
+    float contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way between shadow and light the folds cover");
 } shader_silk;
 
 typedef struct shader_threads {
@@ -105,6 +118,10 @@ typedef struct shader_threads {
     float core;
     float halo;
     float halo_width;
+    packed_float2 waves MEANING("Bends across the width of the first and of the last strand");
+    packed_float2 drift MEANING("Change of either per unit of phase");
+    float ripple MEANING("Radians of sway across the width");
+    float stagger MEANING("Radians between neighboring strands");
 } shader_threads;
 
 typedef struct shader_hex_wave {
@@ -137,6 +154,7 @@ typedef struct shader_truchet {
     uint32_t seed;
     float contrast;
     float bevel;
+    float lip PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the path its bright edge takes");
 } shader_truchet;
 
 typedef struct shader_ridges {
@@ -162,9 +180,9 @@ static_assert(sizeof(shader_color_point) == 24U && alignof(shader_color_point) =
 static_assert(sizeof(shader_color_field) == 20U && alignof(shader_color_field) == 4U);
 static_assert(sizeof(shader_girih) == 80U && alignof(shader_girih) == 16U);
 static_assert(sizeof(shader_studio) == 80U && alignof(shader_studio) == 16U);
-static_assert(sizeof(shader_aurora) == 112U && alignof(shader_aurora) == 16U);
-static_assert(sizeof(shader_silk) == 112U && alignof(shader_silk) == 16U);
-static_assert(sizeof(shader_threads) == 96U && alignof(shader_threads) == 16U);
+static_assert(sizeof(shader_aurora) == 144U && alignof(shader_aurora) == 16U);
+static_assert(sizeof(shader_silk) == 128U && alignof(shader_silk) == 16U);
+static_assert(sizeof(shader_threads) == 128U && alignof(shader_threads) == 16U);
 static_assert(sizeof(shader_hex_wave) == 16U && alignof(shader_hex_wave) == 8U);
 static_assert(sizeof(shader_hex_pulse) == 64U && alignof(shader_hex_pulse) == 16U);
 static_assert(sizeof(shader_truchet) == 80U && alignof(shader_truchet) == 16U);

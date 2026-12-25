@@ -36,14 +36,14 @@ typedef struct material_yarns {
     float bloom PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Width a yarn gains in the middle of a float") USUAL(0.0F, 0.6F);
 } material_yarns;
 
-typedef struct material_weave {
+typedef struct ROLE(substance, 0.02F) material_weave {
     material_yarns warp MEANING("Yarns along y");
     material_yarns weft MEANING("Yarns along x");
     material_draft ground MEANING("Interlacing of the cloth");
     material_draft pattern MEANING("Interlacing inside the figure");
     material_figure figure;
     material_hairs hairs;
-    simd_float4 dyes MEANING("Colors the setts name, linear Rec.709")[material_sett_dyes];
+    simd_float4 dyes COLOR("Colors the setts name, linear Rec.709")[material_sett_dyes];
     float rise PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Height a long float gains over its cloth, in yarn diameters per yarn it passes") USUAL(0.0F, 0.4F);
     float distortion PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of the grid from straight lines") USUAL(0.0F, 0.001F);
     float distortion_reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance over which the grid strays") USUAL(0.01F, 0.2F);
@@ -156,7 +156,6 @@ static inline auto weave_bend(const float at, const float pitch, const bool floa
 inline auto material_weave::operator()(const Surface_state held) const -> Surface_state {
     constexpr float settled = 0.6F;
     constexpr float arch_mean = 2.0F / 3.0F;
-    constexpr float noise_deviation = 0.35F;
     const metal::array<material_yarns, 2> systems{{warp, weft}};
     const metal::array<float3, material_sett_dyes> palette{{dyes[0].rgb, dyes[1].rgb, dyes[2].rgb, dyes[3].rgb, dyes[4].rgb, dyes[5].rgb}};
     const auto unit = [](const uint yarns, const uint ends) { return float(yarns == 0U ? ends : yarns % ends == 0U ? yarns : yarns * ends); };
@@ -175,7 +174,7 @@ inline auto material_weave::operator()(const Surface_state held) const -> Surfac
     const float2 pressed = thickness * metal::sqrt(squash);
     const float2 crimps = float2(warp.crimp, weft.crimp) / metal::max(warp.crimp + weft.crimp, FLT_MIN);
     const float2 bending = 0.5F * (pressed.x + pressed.y) * crimps;
-    const float2 strayed = distortion > 0.0F ? distortion / noise_deviation * float2(gradient_noise(held.stock.point.xy / distortion_reach, branch(seed, 1U)), gradient_noise(held.stock.point.xy / distortion_reach, branch(seed, 2U))) : float2(0.0F);
+    const float2 strayed = distortion > 0.0F ? distortion / noise_deviation * float2(gradient_noise(branch(seed, 1U))(held.stock.point.xy / distortion_reach).value, gradient_noise(branch(seed, 2U))(held.stock.point.xy / distortion_reach).value) : float2(0.0F);
     const auto over = [&](const float2 cell) {
         const bool inside = drawn && figure_share(drawing, (cell + 0.5F) * pitch) > 0.5F;
         return draft_lifts(inside ? pattern : ground, cell) ? facing : -facing;
@@ -228,7 +227,7 @@ inline auto material_weave::operator()(const Surface_state held) const -> Surfac
             const float2 step = side == 0U ? pitch.yx : pitch;
             const float2 place = side == 0U ? point.yx : point;
             const float count = width / step.y;
-            const float streak = gradient_noise(float2(place.y / (2.0F * width), place.x / (10.0F * system.yarn.reach + width)), branch(seed, side + 3U)) / noise_deviation;
+            const float streak = gradient_noise(branch(seed, side + 3U))(float2(place.y / (2.0F * width), place.x / (10.0F * system.yarn.reach + width))).value / noise_deviation;
             const float3 color = sett_mean(system, palette, place.y / step.y - 0.5F * count, place.y / step.y + 0.5F * count) * metal::exp(system.yarn.shade * streak * metal::rsqrt(count));
             const float climb = M_PI_F * M_SQRT1_2_F * bending[side] / step.x;
             const auto along = [&](const float way) { return yarn_averaged(system.yarn, color, side == 0U ? float2(0.0F, 1.0F) : float2(1.0F, 0.0F), way * climb, system.compression); };

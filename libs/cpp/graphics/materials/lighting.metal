@@ -79,30 +79,28 @@ struct Shading_point {
     metal::float3x3 frame;
     metal::float3x3 coat_frame;
     metal_surface_properties surface;
-    float slope_variance;
+    float variance;
 
     auto lifted(const float3 direction) const -> float3 { return ::shading::lifted(point, metal::copysign(1.0F, metal::dot(direction, outward)) * outward, shortest_step * extent); }
 
     auto agrees(const float3 direction) const -> bool { return metal::dot(direction, frame[2]) * metal::dot(direction, outward) > 0.0F; }
 
     auto passage(const float3 toward, const float exterior_ior) const -> Passage {
-        return {.view = toward, .ior = exterior_ior, .variance = slope_variance, .within = !front && surface.thin_wall < 0.5F, .walked = front};
+        return {.view = toward, .ior = exterior_ior, .variance = variance, .within = !front && surface.thin_wall < 0.5F, .walked = front};
     }
 
     auto pane() const -> bool {
         const bool bare = metal::max3(surface.coat.a, surface.fuzz.a, surface.film_weight) <= 0.0F && metal::max(surface.haze, surface.conductor.a) <= 0.0F;
         const float squared = surface.roughness * surface.roughness;
-        return bare && metal::min(surface.thin_wall, surface.transmission.a) >= 1.0F && squared * squared + slope_variance <= clearest_variance;
+        return bare && metal::min(surface.thin_wall, surface.transmission.a) >= 1.0F && squared * squared + variance <= clearest_variance;
     }
-};
 
-struct Guide {
-    float3 normal;
-    float roughness;
-    float3 diffuse;
-    float3 specular;
-    float3 point;
-    bool seen;
+    auto reflectances() const -> metal::float2x3 {
+        const float3 opaque = metal::mix(surface.base.rgb * surface.base.a, surface.subsurface.rgb, surface.subsurface.a);
+        const float3 dielectric = normal_reflectance(surface.ior) * surface.specular.a * surface.specular.rgb;
+        return {metal::mix(opaque, float3(1.0F), surface.transmission.a) * (1.0F - surface.conductor.a),
+            metal::mix(dielectric, surface.conductor_weight * surface.conductor.rgb, surface.conductor.a) + surface.coat.a * normal_reflectance(surface.coat_ior)};
+    }
 };
 
 using Ray_hit = metal::raytracing::intersection_result<metal::raytracing::triangle_data, metal::raytracing::curve_data, metal::raytracing::intersection_function_buffer, metal::raytracing::user_data>;
@@ -114,12 +112,6 @@ struct Flight {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <auto... Member, typename Record, typename... Values>
-auto with(Record next, const Values... values) -> Record {
-    ((next.*Member = values), ...);
-    return next;
-}
 
 // --- [PARTS]
 
@@ -193,6 +185,8 @@ auto shaded_by(const device material_part& part, const Patch patch, const float3
     const float film = texel.coat_height - texel.height;
     const float3 tint = surface.coat_thickness > 0.0F && film > 0.0F ? metal::powr(surface.coat.rgb, float3(film / surface.coat_thickness)) : surface.coat.rgb;
     const float2 upward(1.0F, -side);
+    const float smooth = metal::powr(surface.roughness, 4.0F);
+    const float widened = smooth + metal::fdim(texel.slope_variance, texel.coat_slope_variance);
     return {
         .point = patch.point,
         .outward = side * patch.outward,
@@ -200,9 +194,9 @@ auto shaded_by(const device material_part& part, const Patch patch, const float3
         .front = side > 0.0F,
         .frame = framed(float2(texel.slope)),
         .coat_frame = framed(float2(texel.coat_slope)),
-        .surface = with<&metal_surface_properties::coat, &metal_surface_properties::anisotropy, &metal_surface_properties::coat_anisotropy>(
-            surface, float4(tint, surface.coat.a), surface.anisotropy * upward, surface.coat_anisotropy * upward),
-        .slope_variance = texel.slope_variance,
+        .surface = with<&metal_surface_properties::coat, &metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::coat_anisotropy>(
+            surface, float4(tint, surface.coat.a), metal::sqrt(metal::sqrt(widened)), safe_div(smooth, widened) * surface.anisotropy * upward, surface.coat_anisotropy * upward),
+        .variance = texel.coat_slope_variance,
     };
 }
 
@@ -353,9 +347,8 @@ struct Scene {
     auto shaded(const Path path, const Ray_hit hit, const Draws draws, const Record record) const -> Path {
         const bool emerging = path.body.diffusing;
         const Shading_point found = surface(hit, path, emerging ? float3(0.0F) : -path.direction);
-        const Shading_point at = emerging ? with<&Shading_point::surface, &Shading_point::slope_variance>(found, matte(), 0.0F) : found;
-        path.bounce == 0U ? record(guide_of(at)) : void();
-
+        const Shading_point at = emerging ? with<&Shading_point::surface, &Shading_point::variance>(found, matte(), 0.0F) : found;
+        path.bounce == 0U ? record(at) : void();
         const uint first = 3U * path.bounce + 1U;
         const float4 choice = draws(first);
         const float4 placed = draws(first + 1U);
@@ -386,20 +379,6 @@ struct Scene {
             .body = next.enters ? Body::of(base.flesh(), true) : passes && at.front && !emerging ? Body::of(base.glass(), false) : passes || emerging ? Body{} : path.body,
             .bounce = path.bounce + 1U,
             .alive = strongest > 0.0F && choice.y < survival,
-        };
-    }
-
-    static auto guide_of(const Shading_point at) -> Guide {
-        const metal_surface_properties surface = at.surface;
-        const float3 mirror = metal::mix(normal_reflectance(surface.ior) * surface.specular.a * surface.specular.rgb, surface.conductor_weight * surface.conductor.rgb, surface.conductor.a);
-        const float3 opaque = metal::mix(surface.base.rgb * surface.base.a, surface.subsurface.rgb, surface.subsurface.a);
-        return {
-            .normal = at.frame[2],
-            .roughness = surface.roughness,
-            .diffuse = metal::mix(opaque, float3(1.0F), surface.transmission.a) * (1.0F - surface.conductor.a),
-            .specular = mirror + surface.coat.a * normal_reflectance(surface.coat_ior),
-            .point = at.point,
-            .seen = true,
         };
     }
 
@@ -510,19 +489,23 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
     constant metal::raytracing::intersection_function_buffer_arguments& openings [[buffer(4)]]) {
     const uint2 pixel = grid_position();
     const uint2 target = pixel + uint2(view.corner.x, view.corner.y);
-    const auto guided = [&](const Guide guide) {
-        const float3 now = guide.seen ? projected(view.shot.camera, guide.point) : float3(0.0F);
-        const float3 then = guide.seen ? projected(view.shot.previous, guide.point) : float3(0.0F);
-        normals.write(float4(guide.normal, 0.0F), target);
-        diffuse.write(float4(guide.diffuse, 1.0F), target);
-        specular.write(float4(guide.specular, 1.0F), target);
-        depths.write(float4(now.z), target);
-        motions.write(float4((then.xy - now.xy) * float2(0.5F, -0.5F) * float2(uint2(view.size.x, view.size.y)), 0.0F, 0.0F), target);
-        roughness.write(float4(guide.roughness), target);
+    const auto record = [&](const Shading_point at) {
+        const auto guided = [&] {
+            const bool found = at.extent > 0.0F;
+            const float3 now = found ? projected(view.shot.camera, at.point) : float3(0.0F);
+            const float3 then = found ? projected(view.shot.previous, at.point) : float3(0.0F);
+            const metal::float2x3 colors = at.reflectances();
+            normals.write(float4(at.frame[2], 0.0F), target);
+            diffuse.write(float4(colors[0], 1.0F), target);
+            specular.write(float4(colors[1], 1.0F), target);
+            depths.write(float4(now.z), target);
+            motions.write(float4((then.xy - now.xy) * float2(0.5F, -0.5F) * float2(uint2(view.size.x, view.size.y)), 0.0F, 0.0F), target);
+            roughness.write(float4(at.surface.roughness), target);
+        };
+        metal::is_null_texture(normals) ? void() : guided();
     };
-    const auto record = [&](const Guide guide) { metal::is_null_texture(normals) ? void() : guided(guide); };
     const Path path = Scene{&view, parts, lights, mesh, openings}.traced(pixel, record);
-    path.bounce == 0U ? record(Guide{}) : void();
+    path.bounce == 0U ? record(Shading_point{}) : void();
     const float4 seen(path.radiance, float(path.bounce > 0U));
     const float4 before = view.shot.frame > 0U ? gathered.read(target) : float4(0.0F);
     gathered.write(before + ((present(seen) ? seen : float4(0.0F)) - before) / (float(view.shot.frame) + 1.0F), target);

@@ -9,7 +9,7 @@ enum { material_vein_generations = 5, material_fleck_kinds = 2, material_fleck_l
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_ground {
+typedef struct ROLE(substance, 0.3F) material_ground {
     material_layering foliation MEANING("Layers that carry the impurity");
     material_constituent matrix MEANING("Mineral of the body");
     material_constituent impurity MEANING("Mineral dispersed in it");
@@ -28,7 +28,7 @@ typedef struct material_ground {
     STAGE
 } material_ground;
 
-typedef struct material_flecks {
+typedef struct ROLE(finish, 0.3F) material_flecks {
     material_constituent body MEANING("Mineral of a fleck, or the wall of a shell");
     float share PARAMETER(parameter_unit_one, 0.0F, 0.6F, "Share of the rock taken by the balls that hold the flecks");
     float size PARAMETER(parameter_unit_meter, 0.00001F, 0.5F, "Length of the largest fleck");
@@ -46,7 +46,7 @@ typedef struct material_flecks {
     STAGE
 } material_flecks;
 
-typedef struct material_veined {
+typedef struct ROLE(substance, 1.5F) material_veined {
     material_slabs slabs;
     material_flow flow MEANING("Motion of the rock");
     material_ground ground;

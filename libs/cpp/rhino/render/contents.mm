@@ -120,7 +120,7 @@ extern "C" rhino_status rhino_content_data_write(const void* content, rhino_cont
                 return values::build_from(
                     [&](int size, std::span<const std::uint8_t> text) {
                         auto supplied = std::make_unique<Content_data>(asked, text.empty() ? ON_wString{} : ON_wString{text.data(), size});
-                        const CRhRdkContent::Change<CRhRdkContent> edited{target, RhRdkChangeContext::Program};
+                        const CRhRdkContent::Change<CRhRdkContent> edited{target, target.RdkDocumentOwner() == nullptr ? RhRdkChangeContext::Ignore : RhRdkChangeContext::Program};
                         return values::require(edited().AttachCustomUserData(supplied.get()), values::Rhino_error::declined).transform([&] {
                             static_cast<void>(supplied.release());
                             edited().Changed();

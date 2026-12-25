@@ -4,7 +4,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_slabs {
+typedef struct ROLE(finish, 2.0F) material_slabs {
     simd_float2 extent PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width and height of a slab, 0 for one that covers the wall");
     simd_float2 mirrored PARAMETER(parameter_unit_one, 0.0F, 1.0F, "1 where neighbors across and down open like the pages of a book, 0 where they follow each other");
     packed_float3 orientation MEANING("Strike and dip of the saw through the block, then the turn of the slab in its plane, in radians");
@@ -12,7 +12,7 @@ typedef struct material_slabs {
     STAGE
 } material_slabs;
 
-typedef struct material_stone_finish {
+typedef struct ROLE(finish, 0.1F) material_stone_finish {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the last abrasive leaves on every mineral");
     float relief PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief between constituents that remains, 0 cutting them to one plane");
     float wear PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Depth the softest mineral recedes") USUAL(0.0F, 0.0005F);

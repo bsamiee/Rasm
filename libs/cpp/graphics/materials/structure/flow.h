@@ -17,7 +17,7 @@ typedef struct material_shear {
     float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the travel between bands");
 } material_shear;
 
-typedef struct material_flow {
+typedef struct ROLE(finish, 1.0F) material_flow {
     material_fold folds[material_flow_folds];
     material_shear shear;
     packed_float3 orientation MEANING("Strike of the bands on the face, lean from upright through it and rake of the travel along them, in radians");

@@ -69,7 +69,7 @@ def upstream(inputs: Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, b
             case bpy.types.NodeReroute():
                 return occurrence.inputs()
             case bpy.types.Node(mute=True) as node:
-                return tuple(SocketOccurrence(outlet, groups) for link in node.internal_links for _, outlet, _, inlet in (endpoints(link),) if inlet == socket)
+                return tuple(SocketOccurrence(link.from_socket, groups) for link in node.internal_links if link.to_socket == socket and link.from_socket is not None)
             case bpy.types.NodeGroupInput() if groups:
                 return tuple(SocketOccurrence(inlet, groups[:-1]) for inlet in socket_at(groups[-1].inputs, socket.identifier).to_option().to_list())
             case node:

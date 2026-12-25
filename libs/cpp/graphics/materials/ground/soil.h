@@ -4,7 +4,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_soil {
+typedef struct ROLE(substance, 1.0F) material_soil {
     material_bed bed;
     material_stones stones MEANING("Stones and crumbs in the soil");
     material_rind crust MEANING("Thin skin of settled fines, gone in places");

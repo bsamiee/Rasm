@@ -395,6 +395,7 @@ Enumerators:
     - { Name: material_property_edge_tint, SwiftName: edgeTint }
     - { Name: material_property_diffuse_roughness, SwiftName: diffuseRoughness }
     - { Name: material_property_haze_spread, SwiftName: hazeSpread }
+    - { Name: material_property_haze_crossing, SwiftName: hazeCrossing }
     - { Name: material_property_transmission_depth, SwiftName: transmissionDepth }
     - { Name: material_property_thin_wall, SwiftName: thinWall }
     - { Name: material_property_subsurface_radius, SwiftName: subsurfaceRadius }

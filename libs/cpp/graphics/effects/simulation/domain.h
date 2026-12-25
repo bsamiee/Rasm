@@ -9,11 +9,11 @@
 
 typedef enum simulation_side : uint32_t { simulation_side_closed, simulation_side_open, simulation_side_periodic } simulation_side;
 
-typedef enum simulation_shape_kind : uint32_t { simulation_shape_kind_solid, simulation_shape_kind_distance, simulation_shape_kind_coverage } simulation_shape_kind;
+typedef enum simulation_shape_kind : uint32_t { simulation_shape_kind_solid, simulation_shape_kind_distance, simulation_shape_kind_coverage, simulation_shape_kind_picture } simulation_shape_kind;
 
 typedef struct simulation_shape {
-    metal_table_texture_3d field MEANING("Signed meters to a surface, or coverage from 0 to 1, over the box of this shape");
-    simulation_shape_kind kind MEANING("Rounded box, distance field or coverage");
+    metal_table_texture_3d field MEANING("Signed meters to a surface, coverage from 0 to 1, or a picture over the box of this shape. A picture holds coverage in its fourth value and scales each carried quantity by the four, premultiplied by coverage");
+    simulation_shape_kind kind MEANING("Rounded box, distance field, coverage or picture");
     float radius PARAMETER("m", 0.0F, __FLT_MAX__, "Rounding of a solid. Half the extent on every axis gives a sphere");
     packed_float3 center PARAMETER("m", -__FLT_MAX__, __FLT_MAX__, "Middle of the shape in the domain");
     packed_float3 extent PARAMETER("m", 0.0F, __FLT_MAX__, "Half the size of its box");
@@ -159,11 +159,28 @@ static inline auto laplacian(const Grid grid, const Read read) {
 
 // --- [SHAPES]
 
-static inline auto occupied(const simulation_shape shape, const float3 point, const float width) -> float {
+static inline auto shape_local(const simulation_shape shape, const float3 point) -> float3 { return rotated(float4(shape.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F), point - float3(shape.center)); }
+
+static inline auto shape_texel(const simulation_shape shape, const float3 local) -> float4 {
     constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    return shape.field.sample(bounded, 0.5F + 0.5F * safe_div(local, float3(shape.extent)), metal::level(0.0F));
+}
+
+static inline auto tinted(const simulation_shape shape, const float3 point) -> float4 {
+    const auto pictured = [&] {
+        const float4 texel = shape_texel(shape, shape_local(shape, point));
+        return safe_div(texel, float4(texel.a));
+    };
+    return shape.kind == simulation_shape_kind_picture ? pictured() : float4(1.0F);
+}
+
+static inline auto occupied(const simulation_shape shape, const float3 point, const float width) -> float {
     const float3 extent(shape.extent);
-    const float3 local = rotated(float4(shape.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F), point - float3(shape.center));
-    const auto stored = [&] { return shape.field.sample(bounded, 0.5F + 0.5F * safe_div(local, extent), metal::level(0.0F)).r; };
+    const float3 local = shape_local(shape, point);
+    const auto stored = [&] {
+        const float4 texel = shape_texel(shape, local);
+        return shape.kind == simulation_shape_kind_picture ? texel.a : texel.r;
+    };
     const auto rounded = [&](const float radius) {
         const float3 beyond = metal::abs(local) - (extent - radius);
         return metal::length(metal::max(beyond, 0.0F)) + metal::min(metal::max3(beyond.x, beyond.y, beyond.z), 0.0F) - radius;

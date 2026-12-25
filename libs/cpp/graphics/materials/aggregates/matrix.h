@@ -8,9 +8,9 @@ enum { material_spot_sizes = 6 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_spots {
-    simd_float4 color MEANING("Color of the palest spot, linear Rec.709, and the share of it that reflects as metal");
-    simd_float4 dark MEANING("Color of the darkest spot, linear Rec.709, and the share of the ground a spot hides");
+typedef struct ROLE(finish, 0.05F) material_spots {
+    simd_float4 color COLOR("Color of the palest spot, linear Rec.709, and the share of it that reflects as metal");
+    simd_float4 dark COLOR("Color of the darkest spot, linear Rec.709, and the share of the ground a spot hides");
     float size PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Diameter of the largest spot across the way it ran") USUAL(0.0003F, 0.006F);
     float share PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Area all of them take") USUAL(0.0F, 0.6F);
     float relief PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Rise of a spot over its radius, a pit below 0") USUAL(-0.6F, 0.6F);
@@ -28,8 +28,8 @@ typedef struct material_spots {
     STAGE
 } material_spots;
 
-typedef struct material_matrix {
-    simd_float4 color MEANING("Color of the matrix, linear Rec.709, and its porosity");
+typedef struct ROLE(substance, 0.1F) material_matrix {
+    simd_float4 color COLOR("Color of the matrix, linear Rec.709, and its porosity");
     material_spots sand;
     material_spots grit;
     float relief PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Standard deviation of a broken face") USUAL(0.0F, 0.002F);

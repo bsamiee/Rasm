@@ -5,7 +5,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_snow {
+typedef struct ROLE(substance, 1.0F) material_snow {
     material_bed bed MEANING("Drifts, ripples the wind cut, crystals of the face and feet that sank in. Its body gives the gloss, while ice, air and dirt give the color");
     material_layer cover MEANING("Snow over the ground it fell on, matter that piled up adding to its thickness");
     packed_float2 packing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the volume that is ice, as it lies and under a foot") USUAL(0.05F, 0.6F);
@@ -24,7 +24,7 @@ inline auto material_snow::operator()(const Surface_state held) const -> Surface
     const material_medium ice = material_medium_ice;
     const Surface_state fallen = held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::wear>(Dual<2>(), Dual<2>(), 0.0F) >> bed;
     const float solid = metal::mix(packing.x, packing.y, fallen.wear);
-    const float gathered = bed.mottle > 0.0F ? lognormal(bed.mottle, undulation(held.stock, bed.patch, branch(bed.seed, 4U)).value) : 1.0F;
+    const float gathered = bed.mottle * bed.patch > 0.0F ? lognormal(bed.mottle, undulation(held.stock, bed.patch, branch(bed.seed, 4U)).value) : 1.0F;
     const float3 absorption = float3(ice.absorption) * solid + float3(dirt) * gathered;
     const float scattering = shadow * solid / radius * (1.0F - bed.moisture * bed.porosity);
     const float depth = metal::max(cover.thickness + fallen.height.value, 0.0F);
@@ -57,7 +57,7 @@ PRESET material_snow material_snow_trodden = {
 };
 PRESET material_snow material_snow_melting = {
     .bed = {.body = CRYSTALS(0.3F), .swell = DRIFT(0.012F, 0.4F), .treads = {.sole = {0.11F, 0.3F}, .lugs = {0.015F, 0.003F}, .spacing = 0.8F, .share = 0.5F, .depth = 0.02F, .steepness = 2.0F, .crumbling = 0.004F, .disorder = 3.1416F, .seed = 6U}, .grain = 0.008F, .relief = 0.0008F, .persistence = 0.6F, .mottle = 1.4F, .patch = 0.35F, .moisture = 0.35F, .porosity = 0.5F, .seed = 7U},
-    .cover = LYING(0.018F), .packing = {0.5F, 0.65F}, .radius = 0.0007F, .dirt = {3.0F, 4.6F, 8.0F}
+    .cover = LYING(0.018F), .packing = {0.5F, 0.65F}, .radius = 0.0007F, .dirt = {7.0F, 9.5F, 15.0F}
 };
 
 #undef CRYSTALS

@@ -18,11 +18,10 @@ from rasm.datablocks.rna.paths import Native, rna, rna_definition, RnaPath, Stru
 from rasm.datablocks.rna.values import converted_value, Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.interfaces.declarations import InterfacePanel
-from rasm.nodes.interfaces.keys import InterfaceKeys
+from rasm.nodes.interfaces.keys import InterfaceKeys, runtime_properties, runtime_socket
 from rasm.nodes.interfaces.menus import Choice, MenuItem
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
-from rasm.nodes.interfaces.runtime import runtime_properties, runtime_socket
 from rasm.nodes.trees.writes import written_member
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.trees import Owner, Tree
@@ -63,7 +62,8 @@ def grouped(entry: CompositorOwner) -> Outcome[bpy.types.NodeTree]:
 
 def input_sockets(keys: InterfaceKeys) -> dict[Key, bpy.types.NodeTreeInterfaceSocket]:
     """Returns live input sockets by declared key, including panel toggles."""
-    return {key: socket for key, identifier in keys.sockets.items() if isinstance(socket := keys.live.get(identifier), bpy.types.NodeTreeInterfaceSocket) and socket.in_out == "INPUT"}
+    live = keys.live
+    return {key: socket for key, identifier in keys.sockets.inputs.items() if isinstance(socket := live[identifier], bpy.types.NodeTreeInterfaceSocket)}
 
 
 def inputs_of(entry: CompositorOwner) -> Outcome[Struct]:

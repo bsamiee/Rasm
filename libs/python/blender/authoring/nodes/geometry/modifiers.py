@@ -17,9 +17,7 @@ from rasm.datablocks.operators import called
 from rasm.datablocks.rna.values import Scalar, Value
 from rasm.datablocks.rna.writes import written
 from rasm.nodes.graphs.topology import NodeGroup
-from rasm.nodes.interfaces.keys import InterfaceKeys
-from rasm.nodes.interfaces.runtime import runtime_socket
-from rasm.nodes.interfaces.stock import StockInput, StockSpec
+from rasm.nodes.interfaces.keys import InterfaceKeys, runtime_socket
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.records.faults import completed, Fault, Outcome, typed
 
@@ -38,7 +36,6 @@ def attach_modifier(
     *,
     name: str | None = None,
     scope: Option[ExitStack] = NOTHING,
-    stocks: dict[StockInput, StockSpec] | None = None,
 ) -> Outcome[bpy.types.NodesModifier]:
     """Attach a Geometry Nodes modifier with values by group input key."""
 
@@ -64,7 +61,7 @@ def attach_modifier(
             with ExitStack() as resources:
                 return retained(use(group, resources), resources, scope)
         case _:
-            return install_group(group, namespace, use=use, scope=scope, stocks=stocks)
+            return install_group(group, namespace, use=use, scope=scope)
 
 
 def execute_tool(

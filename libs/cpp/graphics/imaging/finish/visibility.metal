@@ -74,7 +74,7 @@ inline auto shaded_color(const float4 color, const float coverage, const float o
         const float4 tracing = settings.tracing;
         const float3 start = camera.view(shading::lifted(world.xyz, normal, tracing.z));
         const metal_contact_parameters contact{
-            .bias = metal::max(tracing.z, FLT_EPSILON * metal::length(start)), .thickness = tracing.y, .soft = settings.soft, .fade = settings.fade, .steps = settings.steps
+            .bias = metal::max(tracing.z, FLT_EPSILON * metal::length(start)), .thickness = tracing.y, .growth = 1.0F, .soft = settings.soft, .fade = settings.fade, .steps = settings.steps
         };
         const auto blocker = shading::position_blocker(positions, [&](const float3 at) { return view_depth(camera.lens, camera.view(at)); });
         const metal::float3x3 sun = shading::basis(settings.sun.xyz);

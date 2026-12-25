@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack
 from functools import cache, cached_property, partial
 from itertools import chain
-from typing import overload, TypeIs
+from typing import overload
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -22,11 +22,10 @@ from rasm.nodes.errors import NodeReason
 from rasm.nodes.graphs.topology import Graph, Link, NodeGroup, ZonePair
 from rasm.nodes.interfaces.collections import matched_items
 from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.edits import InterfaceEdit
+from rasm.nodes.interfaces.edits import edited_interface
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.sockets import socket_at, socket_index
-from rasm.nodes.interfaces.stock import StockInput, StockSpec
-from rasm.nodes.interfaces.zones import ZONE_INPUTS, ZoneInput
+from rasm.nodes.interfaces.zones import is_zone
 from rasm.nodes.trees.editing import created, group_set, group_tree, new_group, tree_of
 from rasm.nodes.trees.layout import arrange_tree
 from rasm.nodes.trees.links import endpoints, preserve_links, reconcile_links, SocketAddress, top_first
@@ -40,10 +39,9 @@ from rasm.records.trees import reached
 
 
 class _Reconciliation:
-    def __init__(self, namespace: str, resources: ExitStack, links: ExitStack, rollback: ExitStack, stocks: dict[StockInput, StockSpec], /) -> None:
+    def __init__(self, namespace: str, resources: ExitStack, links: ExitStack, rollback: ExitStack, /) -> None:
         self.namespace = namespace
         self.resources = resources
-        self.stocks = stocks
         self.links = links
         self.rollback = rollback
         self.updated: dict[bpy.types.NodeTree, NodeGroup] = {}
@@ -65,7 +63,7 @@ class _Reconciliation:
         match self.updated.get(tree):
             case None:
                 self.updated[tree] = group
-                return group.interface.resolved(stocks=self.stocks).bind(lambda interface: self.graph(group.graph, tree, interface))
+                return group.interface.resolved().bind(lambda interface: self.graph(group.graph, tree, interface))
             case current if current is group or current.digest_form == group.digest_form:
                 return Ok(False)
             case _:
@@ -146,8 +144,6 @@ class _Reconciliation:
                 for parent in tree_of(owner).to_option().to_list():
                     self._watch(parent)
 
-        ports = () if interface is None else (InterfaceEdit(InterfaceKeys.of(tree, self.namespace), interface, self.rollback, watch_users),)
-
         def keyed() -> OwnedNodes:
             return OwnedNodes(interface=InterfaceKeys.of(tree, self.namespace), nodes=selected, namespace=self.namespace, contents=contents, excluded=self.excluded)
 
@@ -160,12 +156,13 @@ class _Reconciliation:
 
         def changes() -> Iterator[Outcome[bool]]:
             yield _assign(tree, graph.paths, self.rollback)
-            for edit in ports:
-                yield edit.prepare()
-                if edit.obsolete:
+            ports = tuple(edited_interface(InterfaceKeys.of(tree, self.namespace), wanted, self.rollback, watch_users) for wanted in option.of_optional(interface).to_list())
+            yield from (port.map(lambda edit: edit.changed) for port in ports)
+            edits = tuple(edit for port in ports for edit in port.to_option().to_list())
+            for edit in edits:
+                if edit.retiring:
                     self.excluded[tree] = frozenset(item.identifier for item in edit.retiring if isinstance(item, bpy.types.NodeTreeInterfaceSocket))
                     self.retired.append(edit.prune)
-                    yield Ok(True)
             yield from (add(key) for key in graph.nodes if key not in selected)
             live = keyed()
             yield from (_pair(pair, live, self.rollback) for pair in graph.zones)
@@ -182,7 +179,7 @@ class _Reconciliation:
             wires = self._links(graph.links, keyed(), original)
             yield wires.map(lambda result: result[1])
             yield _defaults(graph, keyed(), self.rollback)
-            yield from (edit.restate() for edit in ports)
+            yield from (edit.restate() for edit in edits)
             additions = tuple(node for key, node in selected.items() if original.get(key) != node and all(path[0] not in {"location", "location_absolute"} for path in graph.nodes[key].paths))
             if additions and not tree.is_runtime_data:
                 yield arrange_tree(tree, self.namespace, nodes=additions)
@@ -258,14 +255,14 @@ class _Reconciliation:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def reconcile_tree(desired: Graph | NodeGroup, tree: bpy.types.NodeTree, namespace: str, /, *, scope: Option[ExitStack] = NOTHING, stocks: dict[StockInput, StockSpec] | None = None) -> Outcome[bool]:
+def reconcile_tree(desired: Graph | NodeGroup, tree: bpy.types.NodeTree, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bool]:
     """Apply a graph in place under its saved mark namespace. Keep retained nodes, ports, and link occurrences."""
-    return _edited(namespace, lambda edit: edit.define(desired, tree) if isinstance(desired, NodeGroup) else edit.graph(desired, tree), scope, stocks)
+    return _edited(namespace, lambda edit: edit.define(desired, tree) if isinstance(desired, NodeGroup) else edit.graph(desired, tree), scope)
 
 
-def _edited[T](namespace: str, run: Callable[["_Reconciliation"], Outcome[T]], scope: Option[ExitStack], stocks: dict[StockInput, StockSpec] | None, /) -> Outcome[T]:
+def _edited[T](namespace: str, run: Callable[["_Reconciliation"], Outcome[T]], scope: Option[ExitStack], /) -> Outcome[T]:
     with ExitStack() as resources, ExitStack() as links, ExitStack() as rollback:
-        edit = _Reconciliation(namespace, resources, links, rollback, {} if stocks is None else stocks)
+        edit = _Reconciliation(namespace, resources, links, rollback)
 
         def commit(value: T) -> Outcome[T]:
             rollback.pop_all()
@@ -277,7 +274,7 @@ def _edited[T](namespace: str, run: Callable[["_Reconciliation"], Outcome[T]], s
 
 @overload
 def install_group(
-    group: NodeGroup, namespace: str, *, of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING, stocks: dict[StockInput, StockSpec] | None = None
+    group: NodeGroup, namespace: str, *, of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING
 ) -> Outcome[bpy.types.NodeTree]: ...
 
 
@@ -289,7 +286,6 @@ def install_group[T](
     use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]],
     of: Option[bpy.types.ID] = NOTHING,
     scope: Option[ExitStack] = NOTHING,
-    stocks: dict[StockInput, StockSpec] | None = None,
 ) -> Outcome[T]: ...
 
 
@@ -300,7 +296,6 @@ def install_group[T](
     use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]] | None = None,
     of: Option[bpy.types.ID] = NOTHING,
     scope: Option[ExitStack] = NOTHING,
-    stocks: dict[StockInput, StockSpec] | None = None,
 ) -> Outcome[bpy.types.NodeTree | T]:
     """Install a group under its saved namespace, keeping any resources the consumer acquires in the same scope."""
 
@@ -308,12 +303,12 @@ def install_group[T](
         made = edit.make(group, of=of)
         return made.map(lambda result: result[0]) if use is None else made.bind(lambda result: use(result[0], edit.resources))
 
-    return _edited(namespace, install, scope, stocks)
+    return _edited(namespace, install, scope)
 
 
-def install_instance(group: NodeGroup, node: bpy.types.Node, namespace: str, /, *, scope: Option[ExitStack] = NOTHING, stocks: dict[StockInput, StockSpec] | None = None) -> Outcome[bool]:
+def install_instance(group: NodeGroup, node: bpy.types.Node, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bool]:
     """Reconcile the definition attached to a live group node."""
-    return _edited(namespace, lambda edit: edit.place(group, node), scope, stocks)
+    return _edited(namespace, lambda edit: edit.place(group, node), scope)
 
 
 def valued(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, values: Mapping[str, Value] | Mapping[str | int, Value], keyed: Mapping[str, str]) -> Outcome[None]:
@@ -351,9 +346,6 @@ def _defaults(graph: Graph, keyed: OwnedNodes, rollback: ExitStack, /) -> Outcom
 
 
 def _pair(pair: ZonePair, keyed: OwnedNodes, rollback: ExitStack, /) -> Outcome[bool]:
-    def is_zone(node: bpy.types.Node) -> TypeIs[ZoneInput]:
-        return isinstance(node, ZONE_INPUTS)
-
     def connect(source: bpy.types.Node, target: bpy.types.Node) -> Outcome[bool]:
         if not is_zone(source) or not isinstance(target, bpy.types.NodeInternal):
             return Error(Fault.of(Reason.INVALID, source.name, target.name, member="zone endpoints"))

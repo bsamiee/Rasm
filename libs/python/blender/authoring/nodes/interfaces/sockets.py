@@ -56,14 +56,10 @@ def base_socket(kind: type[bpy.types.NodeSocket]) -> type[bpy.types.NodeSocket]:
     rna = rna_definition(kind)
     prop = catch(rna.properties.__getitem__, exception=KeyError)("default_value").to_option() if kind not in DATA_TYPES and rna.base == rna_definition(bpy.types.NodeSocketStandard) else NOTHING
     match prop:
-        case Some(bpy.types.FloatProperty(is_array=True)):
-            return bpy.types.NodeSocketVector
-        case Some(bpy.types.FloatProperty()):
-            return bpy.types.NodeSocketFloat
-        case Some(bpy.types.IntProperty(is_array=True)):
-            return bpy.types.NodeSocketIntVector3D
-        case Some(bpy.types.IntProperty()):
-            return bpy.types.NodeSocketInt
+        case Some(bpy.types.FloatProperty(is_array=array)):
+            return bpy.types.NodeSocketVector if array else bpy.types.NodeSocketFloat
+        case Some(bpy.types.IntProperty(is_array=array)):
+            return bpy.types.NodeSocketIntVector3D if array else bpy.types.NodeSocketInt
         case Some(bpy.types.StringProperty()):
             return bpy.types.NodeSocketString
         case _:

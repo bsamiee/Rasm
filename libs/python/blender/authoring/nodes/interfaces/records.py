@@ -1,6 +1,5 @@
 """Controls of records and of tuples of records, read as sockets and set from values or expressions."""
 
-from collections import Counter
 from collections.abc import Iterator, Mapping
 from enum import EnumType
 from functools import partial
@@ -8,7 +7,7 @@ from itertools import starmap
 from types import MemberDescriptorType
 from typing import get_args, get_origin, NamedTuple, Protocol, runtime_checkable
 
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option
 from expression.extra.result import catch
 import msgspec.structs
 
@@ -70,19 +69,19 @@ def parts(held: object, annotation: object = None, /) -> tuple[Part, ...]:
     match held:
         case Content():
             return ()
-        case Socketed(sockets=sockets):
-            declared = {socket.key: socket for socket in sockets}
-            return tuple(Part(name, value, None, option.of_optional(declared.get(name))) for name, value in msgspec.structs.asdict(held).items()) if isinstance(held, msgspec.Struct) else ()
         case msgspec.Struct():
-            fields = ((field.name, getattr(held, field.name), field.type) for field in msgspec.structs.fields(held))
-            return tuple(Part(name, value, kind, Socket.of(name, kind, value)) for name, value, kind in fields)
+            declared = {socket.key: socket for socket in held.sockets} if isinstance(held, Socketed) else None
+            return tuple(
+                Part(field.name, value, field.type, Socket.of(field.name, field.type, value) if declared is None else option.of_optional(declared.get(field.name)))
+                for field in msgspec.structs.fields(held)
+                for value in (getattr(held, field.name),)
+            )
         case tuple():
             lanes = next((get_args(kind) for kind, _ in union_members(annotation) if get_origin(kind) is tuple), ())
             if len(lanes) == len(held) and Ellipsis not in lanes:
                 return tuple(Part(str(index), value, lane, Socket.of(str(index), lane, value)) for index, (value, lane) in enumerate(zip(held, lanes, strict=True), 1))
             names = tuple(item_key(type(value)) for value in held)
-            earlier = (Counter(names[:index])[name] for index, name in enumerate(names))
-            return tuple(Part(f"{name}_{count + 1}" if count else name, value, None, NOTHING) for name, value, count in zip(names, held, earlier, strict=True) if isinstance(value, msgspec.Struct))
+            return tuple(Part(f"{name}_{count}" if (count := names[:index].count(name)) > 1 else name, value, None, NOTHING) for index, (name, value) in enumerate(zip(names, held, strict=True), 1))
         case _:
             return ()
 
@@ -98,20 +97,15 @@ def controls(held: object, /, *path: object, annotation: object = None) -> Itera
 
 def bound[T](held: T, values: Mapping[Key, object], /, *path: object, annotation: object = None) -> T:
     """Returns the same record or tuple with each control `values` holds set to it, whether a value or the expression that reads its socket."""
-    changes = {
-        part.name: value
-        for part in parts(held, annotation)
-        for value in (values.get(item_key(*path, part.name), part.value) if part.socket.is_some() else bound(part.value, values, *path, part.name, annotation=part.annotation),)
-        if value is not part.value
-    }
+    rows = tuple(
+        (part, values.get(item_key(*path, part.name), part.value) if part.socket.is_some() else bound(part.value, values, *path, part.name, annotation=part.annotation)) for part in parts(held, annotation)
+    )
+    changes = {part.name: value for part, value in rows if value is not part.value}
     match held:
-        case _ if not changes:
-            return held
-        case msgspec.Struct():
+        case msgspec.Struct() if changes:
             return msgspec.structs.replace(held, **changes)
-        case tuple():
-            named = {id(part.value): changes.get(part.name, part.value) for part in parts(held, annotation)}
-            return type(held)(named.get(id(value), value) for value in held)
+        case tuple() if changes:
+            return type(held)(value for _, value in rows)
         case _:
             return held
 
@@ -125,7 +119,10 @@ def decoded[T: msgspec.Struct](record: T, values: Mapping[Key, Value], /, *path:
         return catch(msgspec.convert, exception=msgspec.ValidationError)(value, part.annotation).map_error(partial(Fault.of, Reason.INVALID, type(record), member=key)).map(lambda held: (key, held))
 
     def rebuilt(rows: tuple[tuple[Key, object], ...]) -> Outcome[T]:
-        return catch(catch(lambda: bound(record, dict(rows), *path), exception=TypeError), exception=ValueError)().map_error(partial(Fault.of, Reason.INVALID, type(record)))
+        try:
+            return Ok(bound(record, dict(rows), *path))
+        except (TypeError, ValueError) as error:
+            return Error(Fault.of(Reason.INVALID, type(record), error))
 
     return accumulated(starmap(read, ((key, part) for key, part in controls(record, *path) if key in values))).bind(rebuilt) if values else Ok(record)
 

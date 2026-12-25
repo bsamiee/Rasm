@@ -5,9 +5,9 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_paste {
+typedef struct ROLE(substance, 0.5F) material_paste {
     material_constituent cement MEANING("Hardened paste of the skin");
-    simd_float4 shade MEANING("Color of paste that kept less water, and the mean share of the face it takes");
+    simd_float4 shade COLOR("Color of paste that kept less water, and the mean share of the face it takes");
     float cloud PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Size of the largest patch of one shade") USUAL(0.1F, 1.5F);
     float stretch PARAMETER(parameter_unit_one, 0.05F, 20.0F, "Height of a patch over its width") USUAL(0.3F, 3.0F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Sharpness of the border between shades") USUAL(0.0F, 0.7F);
@@ -19,7 +19,7 @@ typedef struct material_paste {
     STAGE
 } material_paste;
 
-typedef struct material_lifts {
+typedef struct ROLE(finish, 3.0F) material_lifts {
     float height PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Mean height placed at once, 0 for a single pour") USUAL(0.3F, 1.0F);
     float variation PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Spread of that height over the mean");
     float slump PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height of the swells along the top of a lift") USUAL(0.02F, 0.15F);
@@ -32,7 +32,7 @@ typedef struct material_lifts {
     STAGE
 } material_lifts;
 
-typedef struct material_form {
+typedef struct ROLE(finish, 1.5F) material_form {
     material_units panels MEANING("Boards or sheets of the form, with the fin or groove cast between them");
     material_constituent fin MEANING("Paste that ran into the joints");
     float grain PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Relief of the wood printed in the face") USUAL(0.0F, 0.001F);
@@ -49,7 +49,7 @@ typedef struct material_form {
     STAGE
 } material_form;
 
-typedef struct material_ties {
+typedef struct ROLE(finish, 3.0F) material_ties {
     simd_float2 spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between ties across and up, 0 for none") USUAL(0.3F, 1.2F);
     simd_float2 origin PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place of the first tie");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Radius of the cone at the face") USUAL(0.01F, 0.02F);
@@ -58,11 +58,15 @@ typedef struct material_ties {
     float halo PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance over which water lost at the hole darkened the face");
     float tone PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Change of tone at the rim of the hole");
     float tolerance PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a tie's place");
+    float sleeve PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the hole behind the shelf over that at the bottom of the cone, 0 for none") USUAL(0.4F, 0.8F);
+    float sleeve_depth PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Depth of that hole behind the shelf") USUAL(0.0F, 0.05F);
+    material_breaks breaks MEANING("Chips the cone tore from its mouth");
+    material_constituent plug MEANING("Mortar pressed into the hole, its alpha the share of holes it closes and its relief where its face sits, negative behind the cast face");
     uint32_t seed MEANING("Draw of the ties");
     STAGE
 } material_ties;
 
-typedef struct material_trowel {
+typedef struct ROLE(finish, 1.0F) material_trowel {
     float radius PARAMETER(parameter_unit_meter, 0.0F, 3.0F, "Reach of the arm that turns the blades, 0 for a face left as cast") USUAL(0.3F, 0.6F);
     float pitch PARAMETER(parameter_unit_meter, 0.0001F, 0.1F, "Distance between marks of a blade") USUAL(0.002F, 0.02F);
     float relief PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Height of those marks");
@@ -73,7 +77,7 @@ typedef struct material_trowel {
     STAGE
 } material_trowel;
 
-typedef struct material_dressing {
+typedef struct ROLE(finish, 0.5F) material_dressing {
     material_aggregate aggregate MEANING("Stone and sand in the paste");
     material_exposure exposure MEANING("Paste washed from between them and what falls out");
     material_packing air MEANING("Bubbles trapped against the form");
@@ -89,7 +93,7 @@ typedef struct material_dressing {
     STAGE
 } material_dressing;
 
-typedef struct material_concrete {
+typedef struct ROLE(substance, 1.5F) material_concrete {
     material_paste paste;
     material_lifts lifts;
     material_form form;
@@ -208,7 +212,7 @@ inline auto material_form::operator()(const Surface_state held) const -> Surface
         const Surface_state face = panel.state.with<&Surface_state::surface>(retoned(panel.state.surface, tone, release)).raised(print * grain + sawn * saw);
         auto run = surfaced(fin, held.surface);
         run.base.rgb = metal::mix(face.surface.base.rgb, fin.color.rgb, fin.color.a);
-        return panel.filled(face, panel.bed.with<&Surface_state::surface>(run)).with<&Surface_state::stock>(held.stock);
+        return pointed(face, bedded(panel.state).with<&Surface_state::surface>(run)).with<&Surface_state::stock>(held.stock);
     };
     return metal::all(panels.module > 0.0F) ? printed() : held;
 }
@@ -220,10 +224,19 @@ inline auto material_ties::operator()(const Surface_state held) const -> Surface
         const float2 place = metal::rint((held.site.point.xy - origin) / spacing);
         const float4 set = normal_quantile(unit_draws(int4(int2(place), 0, 0), seed));
         const float2 center = origin + place * spacing + metal::clamp(set.xy, -farthest, farthest) * tolerance;
-        const Dual<2> distance = length(plane_axis(held.site, float2(1.0F, 0.0F)) - center.x, plane_axis(held.site, float2(0.0F, 1.0F)) - center.y);
+        const Dual<2> x = plane_axis(held.site, float2(1.0F, 0.0F)) - center.x;
+        const Dual<2> y = plane_axis(held.site, float2(0.0F, 1.0F)) - center.y;
+        const Dual<2> distance = length(x, y);
+        const Dual<2> mouth = coverage(distance - radius);
         const Dual<2> cone = saturate((radius - distance) * (1.0F / metal::max(radius * (1.0F - taper), metal::length(distance.slope))));
+        const Dual<2> bored_out = cone * depth + (sleeve > 0.0F ? coverage(distance - radius * taper * sleeve) * sleeve_depth : Dual<2>());
+        const uint key = hashed(int4(int2(place), 1, 0), seed).x;
+        const bool torn = breaks.share * breaks.size > 0.0F && distance.value < radius + breaks.size;
+        const Dual<2> rise = -max(bored_out, torn ? breaks.lost(radius - distance, -safe_normalize(float2(x.value, y.value)), held.site, key) : Dual<2>());
+        const Dual<2> filled = unit_draws(uint2(key, 0U)).x < plug.color.a ? min(mouth, coverage(rise - plug.relief)) : Dual<2>();
         const float lost = tone * metal::exp(-metal::max(distance.value - radius, 0.0F) / metal::max(halo, FLT_MIN)) * lognormal(unevenness, set.z);
-        return held.with<&Surface_state::surface>(retoned(held.surface, 1.0F + lost * coverage(radius - distance).value)).raised(cone * -depth);
+        const Surface_state open = held.with<&Surface_state::surface>(retoned(held.surface, 1.0F + lost * (1.0F - mouth.value))).raised(mix(rise, plug.relief, filled));
+        return filled.value > 0.0F ? open.replaced(surfaced(plug), filled, 2U + uint(material_packing_grades)) : open;
     };
     return metal::all(spacing > 0.0F) ? bored() : held;
 }
@@ -283,7 +296,6 @@ inline auto material_dressing::operator()(const Surface_state held) const -> Sur
     const Dual<2> above = here.level - held.height;
     const bool cutting = depth + relief > 0.0F;
     const Dual<2> reached = cutting ? coverage(above) : Dual<2>(1.0F);
-    const float bare = here.bare * reached.value;
     const float bruised = 1.0F + bruise * metal::saturate(0.5F + safe_div(here.blow.value, 2.0F * relief));
     const auto finished = [&](const metal_surface_properties surface) { return retoned(surface, bruised, polish); };
     const auto washed = [&](const float3 place) {
@@ -296,7 +308,8 @@ inline auto material_dressing::operator()(const Surface_state held) const -> Sur
         const Surface_state body = left.with<&Surface_state::surface, &Surface_state::wear>(phase_mixed(held.surface, finished(held.surface), here.bare), metal::max(held.wear, here.bare)).raised(cutting ? min(above, 0.0F) * here.bare : Dual<2>());
         return aggregate(body, at, exposure, washed, unobstructed, finished, here.level);
     };
-    return bare <= 0.0F ? left : reached.value >= 1.0F ? dressed() : blended(left, dressed(), reached);
+    const Surface_state opened = here.bare * reached.value > 0.0F ? dressed() : left;
+    return reached.value < 1.0F ? blended(left, opened, reached) : opened;
 }
 
 inline auto material_concrete::operator()(const Surface_state held) const -> Surface_state { return held >> paste >> lifts >> form >> ties >> trowel >> dressing; }
@@ -310,6 +323,8 @@ inline auto material_concrete::operator()(const Surface_state held) const -> Sur
 #define AIR(amount) {.grading = material_grading_trapped_air, .shape = material_particle_shape_bubble, .volume = amount, .patch = 0.25F, .segregation = 0.8F, .seed = 8U}
 #define SKIN .flour = 0.04F, .grain = 0.0006F, .relief = 0.00002F
 
+PRESET material_ties material_ties_plugged = {.spacing = {0.6F, 0.6F}, .origin = {0.3F, 0.3F}, .radius = 0.014F, .taper = 0.85F, .depth = 0.02F, .halo = 0.01F, .tone = -0.12F, .tolerance = 0.001F, .plug = {.color = {0.42F, 0.41F, 0.39F, 0.95F}, .roughness = 0.8F, .ior = 1.52F, .relief = -0.004F}, .seed = 7U};
+
 PRESET material_concrete material_concrete_steel_formed = {
     .paste = {.cement = PASTE(0.545F, 0.535F, 0.512F), .shade = {0.40F, 0.365F, 0.325F, 0.33F}, .cloud = 0.7F, .stretch = 1.8F, .contrast = 0.35F, SKIN, .laitance = 0.25F, .seed = 1U},
     .lifts = {.height = 0.8F, .variation = 0.3F, .slump = 0.05F, .reach = 0.7F, .tone = 0.025F, .bleed = -0.05F, .depth = 0.05F, .seed = 2U},
@@ -320,7 +335,7 @@ PRESET material_concrete material_concrete_plywood_formed = {
     .paste = {.cement = PASTE(0.49F, 0.094F, 0.041F), .shade = {0.35F, 0.058F, 0.025F, 0.3F}, .cloud = 0.9F, .stretch = 1.6F, .contrast = 0.3F, SKIN, .laitance = 0.08F, .seed = 5U},
     .lifts = {.height = 0.9F, .variation = 0.3F, .slump = 0.06F, .reach = 0.8F, .tone = 0.02F, .bleed = -0.06F, .depth = 0.05F, .seed = 6U},
     .form = {.panels = SHEETS(material_cell_stack, 0.9F, 1.8F, 0.0015F, 0.0005F), .fin = {.color = {0.36F, 0.06F, 0.027F, 0.6F}, .roughness = 0.9F, .ior = 1.52F}, .ring = 0.012F, .thirst = 0.03F, .batch = 0.05F, .leakage = 0.012F, .leak = -0.15F, .release = 0.18F},
-    .ties = {.spacing = {0.45F, 0.6F}, .origin = {0.225F, 0.3F}, .radius = 0.0125F, .taper = 0.8F, .depth = 0.012F, .halo = 0.012F, .tone = -0.2F, .tolerance = 0.001F, .seed = 7U},
+    .ties = {.spacing = {0.45F, 0.6F}, .origin = {0.225F, 0.3F}, .radius = 0.0125F, .taper = 0.8F, .depth = 0.012F, .halo = 0.012F, .tone = -0.2F, .tolerance = 0.001F, .sleeve = 0.65F, .sleeve_depth = 0.02F, .breaks = {.share = 0.2F, .size = 0.006F, .slope = 0.3F, .jag = 0.2F, .raggedness = 0.6F, .halvings = 1U}, .seed = 7U},
     .dressing = {.air = AIR(0.002F)}
 };
 PRESET material_concrete material_concrete_board_marked = {

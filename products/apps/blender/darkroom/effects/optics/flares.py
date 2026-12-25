@@ -22,7 +22,7 @@ from rasm.compositing.operations.filters import glare, highlight, HIGHLIGHTS
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, hashed, SEED
 from rasm.compositing.operations.optics import Sighted
 from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
-from rasm.compositing.operations.shapes import coverage, rotated
+from rasm.compositing.operations.shapes import coverage
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.conditions import Present
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -30,7 +30,7 @@ from rasm.nodes.controls.ramps import Ramp, Stop
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems

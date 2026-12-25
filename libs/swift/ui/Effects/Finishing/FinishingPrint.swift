@@ -1,4 +1,5 @@
 internal import EffectsLayout
+internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
@@ -27,8 +28,9 @@ public struct FinishingStructureTensor: Equatable, Sendable {
         return (
             fields.tensor,
             [
-                EffectLibrary.pass("ink_tensor", textures: [fields.tensor, source]), EffectLibrary.pass("ink_tensor_rows", textures: [fields.smoothed, fields.tensor], buffers: [.value(sigma)]),
-                EffectLibrary.pass("ink_tensor_columns", textures: [fields.tensor, fields.smoothed], buffers: [.value(sigma)])
+                Pass("structure_tensor", bindings: Pass.bindings([fields.tensor, source]), library: .rendering),
+                Pass("structure_blur", bindings: Pass.bindings([fields.smoothed, fields.tensor], buffers: [.value(SIMD2<Float>(sigma, 0))]), library: .rendering),
+                Pass("structure_blur", bindings: Pass.bindings([fields.tensor, fields.smoothed], buffers: [.value(SIMD2<Float>(0, sigma))]), library: .rendering)
             ]
         )
     }
@@ -64,13 +66,13 @@ public struct FinishingContours: ComputeEffect, Equatable {
         }
         let (tensor, preparation) = try structure.passes(source: source, session: session, in: graph)
         let record = Pass.Argument.value(
-            InkContoursRecord(
+            CoherentLineParameters(
                 ink: EffectDraw.stored(context.resolveRGBA(ink), in: context, for: destination.pixelFormat),
                 paper: EffectDraw.stored(context.resolveRGBA(paper), in: context, for: destination.pixelFormat), width: simd_clamp(lineWidth, 0.25, Float(max(width, height))), threshold: threshold,
                 softness: softness, coherence: structure.coherence))
         let draw = [
-            EffectLibrary.pass("ink_response", textures: [response, source, tensor], buffers: [record]),
-            EffectLibrary.pass("ink_contours", textures: [destination, source, response], buffers: [record])
+            Pass("line_response", bindings: Pass.bindings([response, source, tensor], buffers: [record]), library: .rendering),
+            Pass("coherent_lines", bindings: Pass.bindings([destination, source, response], buffers: [record]), library: .rendering)
         ]
         try EffectLibrary.encode(preparation + draw, into: &graph)
     }

@@ -147,7 +147,7 @@ def test_stock_node_links_keep_unlisted_field_values(identity: Identity) -> None
     """Keep the declared values of unlinked stock node inputs."""
     values = numpy.array([-0.5, 0.5, 2.5], dtype=numpy.float32)
     limits = numpy.array([8.0, 6.0, 4.0], dtype=numpy.float32)
-    mapped = MapRange(from_max=2.0, to_min=2.0).node(column("values"), linked={MapRange.to_max: column("limits")}.get)
+    mapped = MapRange(from_max=2.0, to_min=2.0, to_max=column("limits")).node(column("values"))
     (output,) = settled(sampled(identity.manifest.id, {"values": values, "limits": limits}, mapped))
     numpy.testing.assert_allclose(output, 2.0 + (limits - 2.0) * numpy.clip(values / 2.0, 0.0, 1.0))
 

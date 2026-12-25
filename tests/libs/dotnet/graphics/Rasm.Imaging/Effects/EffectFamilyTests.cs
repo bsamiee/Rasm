@@ -37,10 +37,10 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
 
     [Fact]
     public void ADisplayKeepsEveryOpeningOfItsMaskThroughASavedChain() {
-        Display_layout mask = CrtDisplay.HomeComputer.Tube.layout;
+        Display_layout mask = MediaTypes.display_tube_1084s.screen.layout;
         Display_layout read = JsonSerializer.Deserialize<Display_layout>(JsonSerializer.Serialize(mask, s_fields), s_fields);
         Assert.Equal(mask, read);
-        Assert.NotEqual(CrtDisplay.Default, CrtDisplay.HomeComputer);
+        Assert.NotEqual(ScreenDisplay.Default, ScreenDisplay.Of(MediaTypes.display_tube_1084s));
     }
 
     [Theory]

@@ -108,10 +108,7 @@ internal static class Restoration {
                                             select (Previous: (MPSImage)still, Next: (MPSImage)still),
             }
             from found in target.Scratch
-            from marked in target.Scope.Dispatch(Parameters.Of(new Defect_repair {
-                luminance = filter.Working.Luminance, threshold = filter.Threshold, softness = filter.Softness, reach = filter.Reach, isolation = filter.Isolation,
-                dark = filter.Dark, bright = filter.Bright,
-            }).Called("defects_found", 96L), found, [target.Source, bounds.Previous, bounds.Next])
+            from marked in target.Scope.Dispatch(Parameters.Of(filter.Parameters(filter.Working.Luminance)).Called("defects_found", 96L), found, [target.Source, bounds.Previous, bounds.Next])
             from grown in target.Scratch
             from widened in Extreme(new Target(target.Scope, found, grown, target.Extent), new ImageFilter.Extremum(filter.Growth, ExtremumShape.Square))
             from repaired in target.Scope.Dispatch("defects_repaired", target.Destination, [target.Source, bounds.Previous, bounds.Next, grown], 4L)
@@ -120,15 +117,13 @@ internal static class Restoration {
     internal static IO<Unit> Defringed(Target target, ImageFilter.FringeRemoval filter)
         => IO.lift(Fault.Unless(filter.Radius is > 0f and < float.PositiveInfinity && filter.Contrast is > 0f and < float.PositiveInfinity && filter.Amount is >= 0f and <= 1f
                 && float.IsFinite(filter.Hue) && filter.HueWidth is > 0f and <= 0.5f, ImagingReason.Range, filter))
-            .Bind(_ => target.Dispatch(Parameters.Of(new Fringe_removal {
-                luminance = filter.Working.Luminance, radius = filter.Radius, contrast = filter.Contrast, amount = filter.Amount, hue = filter.Hue, width = filter.HueWidth,
-            }).Called("fringes_removed", 17L), [target.Source]));
+            .Bind(_ => target.Dispatch(Parameters.Of(filter.Parameters(filter.Working.Luminance)).Called("fringes_removed", 17L), [target.Source]));
 
     internal static IO<Unit> Steadied(Target target, ImageFilter.FlickerRemoval filter)
         => from valid in IO.lift(Fault.Unless(filter.Amount is >= 0f and <= 1f && filter.Limit is >= 0f and < float.PositiveInfinity, ImagingReason.Range, filter))
            from levels in target.Scope.Image(filter.Levels)
            from steady in target.Scope.Image(filter.Steady)
-           from steadied in target.Dispatch(Parameters.Of(new Flicker_removal { amount = filter.Amount, limit = filter.Limit }).Called("flicker_removed", 8L), [target.Source, levels, steady])
+           from steadied in target.Dispatch(Parameters.Of(filter.Parameters()).Called("flicker_removed", 8L), [target.Source, levels, steady])
            select steadied;
 
     // --- [MATTES]
@@ -144,9 +139,7 @@ internal static class Restoration {
                     from extent in IO.lift(PixelExtent.Validated(int.Max(1, target.Extent.Width >> sweep.Level), int.Max(1, target.Extent.Height >> sweep.Level)))
                     from front in target.Scope.Scratch(extent)
                     from back in target.Scope.Scratch(extent)
-                    from estimated in target.Scope.Dispatch(Parameters.Of(new Foreground_estimate {
-                        smoothness = filter.Smoothness, edge_weight = filter.EdgeWeight, refined = sweep.Refined.Flag,
-                    }).Called("foreground_estimate", 14L), front, [target.Source, matte, held.Front, held.Back], additionalDestinations: [back])
+                    from estimated in target.Scope.Dispatch(KernelPrograms.Kernel(filter.Parameters(sweep.Refined.Flag), 14L), front, [target.Source, matte, held.Front, held.Back], additionalDestinations: [back])
                     from freed in IO.lift(() => (Freed(held.Front), Freed(held.Back)))
                     select (Front: (MPSImage)front, Back: (MPSImage)back))
                 from matted in target.Scope.Dispatch("foreground_matted", target.Destination, [solved.Front, matte])

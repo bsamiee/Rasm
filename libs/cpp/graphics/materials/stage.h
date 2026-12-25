@@ -6,6 +6,16 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef enum material_role : uint32_t {
+    material_role_part MEANING("Part of a stage, never run by itself"),
+    material_role_substance MEANING("Forms what a surface is made of"),
+    material_role_finish MEANING("Shapes, treats or coats a surface as its maker does"),
+    material_role_wear MEANING("Changes a surface as use and weather do"),
+    material_role_join MEANING("Makes one surface of two")
+} material_role;
+
+#define ROLE(role, width) [[clang::annotate("role", material_role_##role, width)]]
+
 #ifdef __METAL_VERSION__
 struct Surface_state;
 #define STAGE auto operator()(const Surface_state held) const -> Surface_state;

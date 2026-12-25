@@ -285,14 +285,13 @@ auto trusted(const Appearance& look, const Appearance* shine) -> Appearance {
     Appearance found = look;
     found.levels_of[3] = gloss.levels_of[3];
     found.roughness_from_color = gloss.roughness_from_color;
-    std::ranges::for_each(std::views::zip(found.octave, gloss.octave, relief.octave), [](const auto& rows) static {
-        const auto& [octave, shining, raised] = rows;
-        octave.roughness = shining.roughness;
-        octave.gloss_agreement = shining.gloss_agreement;
-        octave.slope = raised.slope;
-        octave.relief_sparsity = raised.relief_sparsity;
-        octave.relief_asymmetry = raised.relief_asymmetry;
-        octave.relief_agreement = raised.relief_agreement;
+    std::ranges::for_each(std::views::indices(octaves), [&](std::size_t at) {
+        found.octave[at].roughness = gloss.octave[at].roughness;
+        found.octave[at].gloss_agreement = gloss.octave[at].gloss_agreement;
+        found.octave[at].slope = relief.octave[at].slope;
+        found.octave[at].relief_sparsity = relief.octave[at].relief_sparsity;
+        found.octave[at].relief_asymmetry = relief.octave[at].relief_asymmetry;
+        found.octave[at].relief_agreement = relief.octave[at].relief_agreement;
     });
     return found;
 }

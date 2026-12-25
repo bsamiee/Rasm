@@ -7,7 +7,6 @@
 #include <array>
 #include <cfloat>
 #include <cstddef>
-#include <expected>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -19,8 +18,9 @@
 
 namespace {
 
-using graphics::denoising::boundary;
-using graphics::denoising::failure;
+using graphics::denoising::Cause;
+using graphics::denoising::Outcome;
+using graphics::scheduling::failure;
 
 struct Arithmetic {
     float primary{1.0F};
@@ -74,7 +74,7 @@ struct metal_illumination_filter {
     MPSImageMultiply* _Nonnull product{Arithmetic{.secondary = 1.0F}.kernel<MPSImageMultiply>(device)};
     id<MTLTexture> _Nullable previous{};
 
-    auto encode(const metal_illumination_request& request) -> std::expected<void, metal_error> {
+    auto encode(const metal_illumination_request& request) -> Outcome<> {
         const auto commands = (__bridge id<MTLCommandBuffer>)request.commands;
         const id<MTLTexture> first = texture(request.layers[0].light);
         const id<MTLTexture> depth = channels(texture(request.depth), MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed, MTLTextureSwizzleZero, MTLTextureSwizzleZero, MTLTextureSwizzleZero));
@@ -91,7 +91,7 @@ struct metal_illumination_filter {
         const bool paired = layers[1].light != nil;
         const auto each_layer = [&](auto step) { std::ranges::for_each(std::views::indices(paired ? 2UZ : 1UZ), step); };
         const auto complete = [](const Lit& held) static { return held.light == nil || (held.reflectance != nil && held.irradiance != nil); };
-        const auto filtered = [&] -> std::expected<void, metal_error> {
+        const auto filtered = [&] -> Outcome<> {
             const bool resized = previous != nil && (previous.width != seen.width || previous.height != seen.height);
             const bool anew = resized || request.reset != 0U;
             std::array<id<MTLTexture> __autoreleasing, 2> smooth{};
@@ -120,29 +120,29 @@ struct metal_illumination_filter {
         };
         return depth != nil && normal != nil && seen != nil && std::ranges::all_of(layers, complete)
                    ? filtered()
-                   : failure("Metal could not allocate a texture for the light filter", metal_status_out_of_memory);
+                   : failure(Cause::out_of_memory, "Metal could not allocate a texture for the light filter");
     }
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 extern "C" metal_illumination_filter* _Nullable metal_illumination_filter_create(void* _Nullable device, const metal_error* _Nullable* _Nullable error) noexcept {
-    return boundary(error, [&] -> std::expected<metal_illumination_filter*, metal_error> {
+    return graphics::denoising::made(error, [&] -> Outcome<metal_illumination_filter*> {
         const auto gpu = (__bridge id<MTLDevice>)device;
-        return gpu != nil && MPSSupportsMTLDevice(gpu) ? std::expected<metal_illumination_filter*, metal_error>{std::make_unique<metal_illumination_filter>(gpu).release()}
-                                                       : failure("Metal Performance Shaders filter no light on this device", metal_status_unsupported);
-    }).value_or(nullptr);
+        return gpu != nil && MPSSupportsMTLDevice(gpu) ? Outcome<metal_illumination_filter*>{std::make_unique<metal_illumination_filter>(gpu).release()}
+                                                       : failure(Cause::unsupported, "Metal Performance Shaders filter no light on this device");
+    });
 }
 
 extern "C" void metal_illumination_filter_destroy(metal_illumination_filter* _Nullable filter) noexcept { const std::unique_ptr<metal_illumination_filter> owned{filter}; }
 
 extern "C" metal_status metal_illumination_filter_encode(
     metal_illumination_filter* _Nullable filter, const metal_illumination_request* _Nullable request, const metal_error* _Nullable* _Nullable error) noexcept {
-    return boundary(error, [&] -> std::expected<void, metal_error> {
+    return graphics::denoising::answered(error, [&] -> Outcome<> {
         const bool whole = filter != nullptr && request != nullptr && request->commands != nullptr && request->layers[0].light != nullptr && request->depth != nullptr && request->normal != nullptr
                            && request->output != nullptr;
-        return !whole                                            ? failure("missing filter, commands, light, depth, normal or output", metal_status_invalid)
-               : request->renewal < 0.0F || request->renewal > 1.0F ? failure("share of the new frame lies outside 0 to 1", metal_status_invalid)
+        return !whole                                            ? failure(Cause::invalid, "missing filter, commands, light, depth, normal or output")
+               : request->renewal < 0.0F || request->renewal > 1.0F ? failure(Cause::invalid, "share of the new frame lies outside 0 to 1")
                                                                  : filter->encode(*request);
-    }).error_or(metal_status_done);
+    });
 }

@@ -134,7 +134,7 @@ def test_interface_keys_exceed_63_bytes_and_preserve_nested_panels_and_toggles(i
     assert value.identifier != other.identifier
     assert toggle.default_value
     socket_ids = keys.sockets
-    assert socket_ids[inner.key] == toggle.identifier
+    assert socket_ids.inputs[inner.key] == toggle.identifier
 
     reordered = replace(inner, inputs=(opacity, strength))
     changed = replace(group, interface=replace(group.interface, panels=(replace(outer, panels=(reordered,)),)))

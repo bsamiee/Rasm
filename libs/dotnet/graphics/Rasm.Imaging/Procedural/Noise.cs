@@ -49,15 +49,17 @@ public sealed partial class NoiseDimensions {
 
 [SmartEnum<string>]
 public sealed partial class Fractal {
-    public static readonly Fractal Fbm = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Fbm)), static (_, peak, _) => peak);
-    public static readonly Fractal Multifractal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Multifractal)),
+    public static readonly Fractal Fbm = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Fbm)), metal_fractal_code.fbm, static (_, peak, _) => peak);
+    public static readonly Fractal Multifractal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Multifractal)), metal_fractal_code.multifractal,
         static (folds, _, reach) => folds.Fold(1d, (product, fold) => product * (1d + fold.Weight * fold.Amplitude * reach)));
-    public static readonly Fractal HeteroTerrain = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(HeteroTerrain)),
+    public static readonly Fractal HeteroTerrain = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(HeteroTerrain)), metal_fractal_code.hetero_terrain,
         static (folds, peak, reach) => reach * Multifractal.Bound(folds.Tail, peak, reach));
-    public static readonly Fractal HybridMultifractal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(HybridMultifractal)),
+    public static readonly Fractal HybridMultifractal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(HybridMultifractal)), metal_fractal_code.hybrid_multifractal,
         static (folds, _, reach) => folds.Sum(static fold => fold.Weight * fold.Amplitude) * reach);
-    public static readonly Fractal RidgedMultifractal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(RidgedMultifractal)),
+    public static readonly Fractal RidgedMultifractal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(RidgedMultifractal)), metal_fractal_code.ridged_multifractal,
         static (folds, _, reach) => folds.Filter(static fold => fold.Weight >= 1d).Sum(static fold => fold.Amplitude) * reach * reach);
+
+    public metal_fractal_code Code { get; }
 
     [UseDelegateFromConstructor]
     internal partial double Bound(Seq<(double Weight, double Amplitude)> folds, double peak, double reach);
@@ -65,24 +67,30 @@ public sealed partial class Fractal {
 
 [SmartEnum<string>]
 public sealed partial class VoronoiFeature {
-    public static readonly VoronoiFeature F1 = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(F1)));
-    public static readonly VoronoiFeature F2 = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(F2)));
-    public static readonly VoronoiFeature DistanceToEdge = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(DistanceToEdge)));
-    public static readonly VoronoiFeature NSphereRadius = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(NSphereRadius)));
+    public static readonly VoronoiFeature F1 = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(F1)), metal_voronoi_feature_code.f1);
+    public static readonly VoronoiFeature F2 = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(F2)), metal_voronoi_feature_code.f2);
+    public static readonly VoronoiFeature DistanceToEdge = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(DistanceToEdge)), metal_voronoi_feature_code.distance_to_edge);
+    public static readonly VoronoiFeature NSphereRadius = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(NSphereRadius)), metal_voronoi_feature_code.n_sphere_radius);
+
+    public metal_voronoi_feature_code Code { get; }
 }
 
 [SmartEnum<string>]
 public sealed partial class WaveProfile {
-    public static readonly WaveProfile Sine = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Sine)));
-    public static readonly WaveProfile Saw = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Saw)));
-    public static readonly WaveProfile Triangle = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Triangle)));
-    public static readonly WaveProfile Square = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Square)));
+    public static readonly WaveProfile Sine = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Sine)), metal_wave_profile_code.sine);
+    public static readonly WaveProfile Saw = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Saw)), metal_wave_profile_code.saw);
+    public static readonly WaveProfile Triangle = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Triangle)), metal_wave_profile_code.triangle);
+    public static readonly WaveProfile Square = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Square)), metal_wave_profile_code.square);
+
+    public metal_wave_profile_code Code { get; }
 }
 
 [SmartEnum<string>]
 public sealed partial class WaveType {
-    public static readonly WaveType Bands = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Bands)));
-    public static readonly WaveType Rings = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Rings)));
+    public static readonly WaveType Bands = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Bands)), metal_wave_type_code.bands);
+    public static readonly WaveType Rings = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Rings)), metal_wave_type_code.rings);
+
+    public metal_wave_type_code Code { get; }
 }
 
 [ComplexValueObject]

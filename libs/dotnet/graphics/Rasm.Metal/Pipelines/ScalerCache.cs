@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -60,37 +61,25 @@ internal sealed class AccumulatedFrames(Seq<IMTLTexture> prior, Seq<IMTLTexture>
 
 internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
     private sealed class History : IDisposable {
-        internal HistorySlot<TemporalKey, IMTLFXTemporalScaler> Temporal { get; } = new();
-        internal HistorySlot<TemporalDenoisedKey, IMTLFXTemporalDenoisedScaler> Denoised { get; } = new();
-        internal HistorySlot<InterpolationKey, IMTLFXFrameInterpolator> Interpolated { get; } = new();
-        internal HistorySlot<PixelExtent, AccumulatedFrames> Accumulated { get; } = new();
-
-        public void Dispose() {
-            using HistorySlot<TemporalKey, IMTLFXTemporalScaler> prior = Temporal;
-            using HistorySlot<TemporalDenoisedKey, IMTLFXTemporalDenoisedScaler> denoised = Denoised;
-            using HistorySlot<InterpolationKey, IMTLFXFrameInterpolator> interpolated = Interpolated;
-            Accumulated.Dispose();
-        }
-    }
-
-    private sealed class HistorySlot<TKey, T> : IDisposable where TKey : IEquatable<TKey> where T : IDisposable {
         private readonly Lock _gate = new();
-        private (TKey Key, Scoped<LockedScaler<T>> Scaler)? _current;
+        private readonly Dictionary<Type, (object Key, IDisposable Scaler)> _held = [];
 
-        internal Fin<Lifetime<LockedScaler<T>>> Open(TKey key, Func<TKey, Fin<LockedScaler<T>>> create) {
-            lock (_gate)
-                return _current is { } held && held.Key.Equals(key) ? held.Scaler.CreateLifetime() : create(key).Map(created => {
-                    Scoped<LockedScaler<T>> next = new(created);
-                    using Scoped<LockedScaler<T>>? prior = _current?.Scaler;
-                    _current = (key, next);
+        internal Fin<Lifetime<LockedScaler<T>>> Open<TKey, T>(TKey key, Func<TKey, Fin<T>> create) where TKey : notnull where T : IDisposable {
+            lock (_gate) {
+                (object? stated, IDisposable? scaler) = _held.GetValueOrDefault(typeof(T));
+                return scaler is Scoped<LockedScaler<T>> current && key.Equals(stated) ? current.CreateLifetime() : create(key).Map(made => {
+                    using IDisposable? replaced = scaler;
+                    Scoped<LockedScaler<T>> next = new(new LockedScaler<T>(made));
+                    _held[typeof(T)] = (key, next);
                     return next.CreateLifetime();
                 });
+            }
         }
 
         public void Dispose() {
             lock (_gate) {
-                using Scoped<LockedScaler<T>>? prior = _current?.Scaler;
-                _current = null;
+                _held.Values.AsIterable().Iter(static held => held.Scaler.Dispose());
+                _held.Clear();
             }
         }
     }
@@ -103,22 +92,23 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
 
     static ScalerCache() => _ = NativeLibrary.TryLoad(Constants.MetalFXLibrary, out _);
 
-    internal Fin<Lifetime<LockedScaler<IMTLFXSpatialScaler>>> Spatial(SpatialKey key) => PipelineCache.Cached(_spatial, key, CreatedSpatial);
+    internal Fin<Lifetime<LockedScaler<IMTLFXSpatialScaler>>> Spatial(SpatialKey key)
+        => PipelineCache.Cached(_spatial, key, missing => CreatedSpatial(missing).Map(static made => new LockedScaler<IMTLFXSpatialScaler>(made)));
 
     internal Fin<Lifetime<LockedScaler<IMTLFXTemporalScaler>>> Temporal(TemporalHistory history, TemporalKey key)
-        => _histories.GetValue(history, static _ => new()).Temporal.Open(key, CreatedTemporal);
+        => _histories.GetValue(history, static _ => new()).Open(key, CreatedTemporal);
 
     internal Fin<Lifetime<LockedScaler<IMTLFXTemporalDenoisedScaler>>> TemporalDenoised(TemporalHistory history, TemporalDenoisedKey key)
-        => _histories.GetValue(history, static _ => new()).Denoised.Open(key, CreatedTemporalDenoised);
+        => _histories.GetValue(history, static _ => new()).Open(key, CreatedTemporalDenoised);
 
     internal Fin<Lifetime<LockedScaler<IMTLFXFrameInterpolator>>> Interpolated(TemporalHistory history, InterpolationKey key)
-        => _histories.GetValue(history, static _ => new()).Interpolated.Open(key, CreatedInterpolator);
+        => _histories.GetValue(history, static _ => new()).Open(key, CreatedInterpolator);
 
     internal Fin<Lifetime<LockedScaler<AccumulatedFrames>>> Accumulated(TemporalHistory history, PixelExtent extent)
-        => _histories.GetValue(history, static _ => new()).Accumulated.Open(extent, CreatedFrames);
+        => _histories.GetValue(history, static _ => new()).Open(extent, CreatedFrames);
 
-    private Fin<LockedScaler<AccumulatedFrames>> CreatedFrames(PixelExtent extent) {
-        return (Frame(), Frame()).Apply(static (prior, next) => new LockedScaler<AccumulatedFrames>(new AccumulatedFrames(prior, next))).As();
+    private Fin<AccumulatedFrames> CreatedFrames(PixelExtent extent) {
+        return (Frame(), Frame()).Apply(static (prior, next) => new AccumulatedFrames(prior, next)).As();
 
         Fin<Seq<IMTLTexture>> Frame() => Seq(MTLPixelFormat.RGBA16Float, MTLPixelFormat.RGBA16Float, MTLPixelFormat.RG32Uint).Traverse(format => {
             using MTLTextureDescriptor descriptor = new() {
@@ -129,17 +119,17 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
         }).As().Map(static textures => textures.Strict());
     }
 
-    private Fin<LockedScaler<IMTLFXFrameInterpolator>> CreatedInterpolator(InterpolationKey key)
+    private Fin<IMTLFXFrameInterpolator> CreatedInterpolator(InterpolationKey key)
         => Fault.Unless(MTLFXFrameInterpolatorDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name).Bind(_ => {
             using MTLFXFrameInterpolatorDescriptor descriptor = new() {
                 InputWidth = (nuint)key.Input.Width, InputHeight = (nuint)key.Input.Height, OutputWidth = (nuint)key.Output.Width, OutputHeight = (nuint)key.Output.Height,
                 ColorTextureFormat = key.ColorFormat, DepthTextureFormat = key.DepthFormat, MotionTextureFormat = key.MotionFormat, OutputTextureFormat = key.OutputFormat,
                 UITextureFormat = key.OverlayFormat.IfNone(MTLPixelFormat.Invalid),
             };
-            return Locked(descriptor.Create(device), key);
+            return PipelineCache.Refused(descriptor.Create(device), error: null, key);
         });
 
-    private Fin<LockedScaler<IMTLFXSpatialScaler>> CreatedSpatial(SpatialKey key)
+    private Fin<IMTLFXSpatialScaler> CreatedSpatial(SpatialKey key)
         => Fault.Unless(MTLFXSpatialScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
             .Bind(_ => Descriptor<MTLFXSpatialScalerDescriptor>(NativeMethods.metal_fx_spatial_descriptor_create, key)).Bind(made => {
                 using MTLFXSpatialScalerDescriptor descriptor = made;
@@ -147,10 +137,10 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
                 (descriptor.OutputWidth, descriptor.OutputHeight) = ((nuint)key.Output.Width, (nuint)key.Output.Height);
                 (descriptor.ColorTextureFormat, descriptor.OutputTextureFormat) = (key.ColorFormat, key.OutputFormat);
                 descriptor.ColorProcessingMode = key.Mode;
-                return Locked(descriptor.Create(device), key);
+                return PipelineCache.Refused(descriptor.Create(device), error: null, key);
             });
 
-    private Fin<LockedScaler<IMTLFXTemporalScaler>> CreatedTemporal(TemporalKey key)
+    private Fin<IMTLFXTemporalScaler> CreatedTemporal(TemporalKey key)
         => (from supported in Fault.Unless(MTLFXTemporalScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
             from bounded in InRange(key.Input, key.Output, MTLFXTemporalScalerDescriptor.GetSupportedInputContentMinScale(device),
                 MTLFXTemporalScalerDescriptor.GetSupportedInputContentMaxScale(device))
@@ -163,17 +153,17 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
                 (descriptor.DepthTextureFormat, descriptor.MotionTextureFormat) = (key.DepthFormat, key.MotionFormat);
                 (descriptor.AutoExposureEnabled, descriptor.RequiresSynchronousInitialization) = (key.AutoExposure, true);
                 (descriptor.ReactiveMaskTextureEnabled, descriptor.ReactiveMaskTextureFormat) = (key.ReactiveFormat.IsSome, key.ReactiveFormat.IfNone(MTLPixelFormat.Invalid));
-                return Locked(descriptor.Create(device), key);
+                return PipelineCache.Refused(descriptor.Create(device), error: null, key);
             });
 
-    private Fin<LockedScaler<IMTLFXTemporalDenoisedScaler>> CreatedTemporalDenoised(TemporalDenoisedKey key)
+    private Fin<IMTLFXTemporalDenoisedScaler> CreatedTemporalDenoised(TemporalDenoisedKey key)
         => from supported in Fault.Unless(MTLFXTemporalDenoisedScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
            from bounded in InRange(key.Base.Input, key.Base.Output, MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMinScale(device),
                MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMaxScale(device))
            from scaler in CreatedDenoised(key)
            select scaler;
 
-    private Fin<LockedScaler<IMTLFXTemporalDenoisedScaler>> CreatedDenoised(TemporalDenoisedKey key) {
+    private Fin<IMTLFXTemporalDenoisedScaler> CreatedDenoised(TemporalDenoisedKey key) {
         using MTLFXTemporalDenoisedScalerDescriptor descriptor = new() {
             InputWidth = (nuint)key.Base.Input.Width,
             InputHeight = (nuint)key.Base.Input.Height,
@@ -198,7 +188,7 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
             TransparencyOverlayTextureEnabled = key.TransparencyFormat.IsSome,
             TransparencyOverlayTextureFormat = key.TransparencyFormat.IfNone(MTLPixelFormat.Invalid),
         };
-        return Locked(descriptor.Create(device), key);
+        return PipelineCache.Refused(descriptor.Create(device), error: null, key);
     }
 
     private static Fin<T> Descriptor<T>(DescriptorFactory create, object key) where T : NSObject
@@ -206,9 +196,6 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
             Option<T> made = Optional(Runtime.GetNSObject<T>((nint)create(error), owns: true));
             return (made.IsSome ? metal_status.done : metal_status.failed, made);
         }, key).Bind(made => made.ToFin(Fault.Of(MetalReason.Refused, key)));
-
-    private static Fin<LockedScaler<T>> Locked<T>(T? scaler, object key) where T : class, IDisposable
-        => Optional(scaler).ToFin(Fault.Of(MetalReason.Refused, key)).Map(static created => new LockedScaler<T>(created));
 
     private static Fin<Unit> InRange(PixelExtent input, PixelExtent output, float min, float max) {
         float scaleX = (float)output.Width / input.Width;

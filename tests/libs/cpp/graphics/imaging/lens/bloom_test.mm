@@ -11,7 +11,7 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/imaging/optics/bloom.h"
+#include "graphics/imaging/lens/bloom.h"
 }
 
 namespace imaging {

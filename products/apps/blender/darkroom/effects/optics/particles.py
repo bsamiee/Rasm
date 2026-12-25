@@ -268,7 +268,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             numpy.divide(flux * light * (1.0 - self.incandescence + self.incandescence * thermal), numpy.square(aperture[:, None] * channels), out=emitted, where=channels > 0.0)
 
         fade = self.fade * (opening != closing)
-        wind = tuple(drawn(self.wind, POSITION, W, origin(float(self.seed), float(stream(Particles.wind, axis))), NOTHING)[0] for axis in range(2)) if self.turbulence else ()
+        wind = tuple(drawn(self.wind, POSITION, W, origin(float(self.seed), float(stream(Particles.wind, axis))))[0] for axis in range(2)) if self.turbulence else ()
         flicker = Noise(noise_dimensions="4D", scale=1.0, detail=0.0).node(POSITION, W) if twinkle else None
 
         def moved(indices: NDArray[numpy.int32 | numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:

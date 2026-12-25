@@ -5,7 +5,7 @@ from enum import Enum
 import functools
 from itertools import starmap
 from math import pi, tau
-from typing import Final, get_args, Literal, Self, TYPE_CHECKING
+from typing import Final, get_args, Self, TYPE_CHECKING
 
 import bpy
 from expression import Option, option
@@ -15,7 +15,7 @@ from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import equal, menus, switched, where
-from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, vector, xyz
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.ports import Socket
@@ -87,17 +87,6 @@ class Bounded(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [ROTATION]
-
-
-def rotated(direction: Expr, angle: Scalar, *, axis: Literal["X_AXIS", "Y_AXIS", "Z_AXIS"] = "Z_AXIS", inverted: bool = False) -> Expr:
-    """Turns a vector about one axis through Vector Rotate, clockwise when inverted."""
-    return Expr(
-        kind=bpy.types.ShaderNodeVectorRotate,
-        inputs=(("Vector", direction), ("Angle", angle)),
-        members={"rotation_type": axis, "invert": inverted},
-        socket="Vector",
-        socket_type=bpy.types.NodeSocketVector,
-    )
 
 
 def turned(frame: FrameSpace, origin: Expr, angle: Scalar) -> Expr:
@@ -278,7 +267,6 @@ __all__ = [
     "profiled",
     "radial",
     "rectangular",
-    "rotated",
     "stroke",
     "triangle",
     "turned",

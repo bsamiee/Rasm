@@ -4,7 +4,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_mixture {
+typedef struct ROLE(join, 1.0F) material_mixture {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area the second material takes");
     float contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Sharpness of the border, from a gradual blend at 0 to a cut at 1");
     float relief PARAMETER(parameter_unit_per_meter, 0.0F, 100000.0F, "Share the higher surface gains per meter it stands above the other") USUAL(0.0F, 1000.0F);
@@ -12,7 +12,7 @@ typedef struct material_mixture {
     JOIN
 } material_mixture;
 
-typedef struct material_layer {
+typedef struct ROLE(join, 1.0F) material_layer {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area the second material covers");
     float thickness PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Height of the second material over what it lies on") USUAL(-0.02F, 0.02F);
     float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the second material fills the relief below, from following it at 0 to a level surface at 1");

@@ -1,6 +1,7 @@
 public import CoreGraphics
 public import EffectsLayout
 internal import Interface
+internal import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -135,7 +136,7 @@ public enum SurfaceFinishEffect: DrawnEffect {
             let record = FoilRecord(
                 stars: scatter, light: light.bearing(), center: orientation.resolve(context), hue: SIMD2(hue.lowerBound, hue.upperBound - hue.lowerBound), scale: Float(max(0.25, scale)),
                 intensity: Float(min(max(intensity, 0), 1)), phase: Self.turn(Double(shift) + rate * context.time), depth: depth.isFinite ? depth : 0, roughness: min(max(roughness, 0.02), 1),
-                seed: seed, pattern: variant, softness: min(max(softness, 0), 1))
+                seed: seed, pattern: variant, softness: min(max(softness, 0), 1), grating: Grating(period: Float(min(max(scale, 0.3), 1000)), depth: 0.14, duty: 0.5), motif: variant.motif, rocking: 0.15)
             return EffectDraw(FinishFunction.foil, record, colors: [beam(light, ink(tint))], images: active?.pictures ?? [], reach: samples(scatter))
         case .glitter(let flakes, let tint, let opacity, let orientation, let tilt, let roughness, let light, let softness, let spikeGain, let spikeReach, let spikeAngle):
             let scatter = flakes.record(at: context.time)
@@ -145,13 +146,15 @@ public enum SurfaceFinishEffect: DrawnEffect {
             return EffectDraw(FinishFunction.glitter, record, colors: [beam(light, ink(tint))], images: flakes.pictures, reach: samples(scatter))
         case .metallicCoat(let preset, let roughness, let metalness, let brush, let tint, let specular, let highlight, let frequency, let angle, let strength, let light, let seed):
             let base = preset?.parameters
+            let roughness = Float(min(max(roughness ?? base?.roughness ?? 0.28, 0.02), 1))
+            let tinted = beam(light, specular.map(context.resolveRGBA) ?? base?.specular ?? SIMD4(repeating: 1))
+            let lamp = MaterialLighting.Light(direction: light.direction, intensity: 1, color: EffectContext.color(inLinearDisplayP3: tinted), angularRadius: light.angularRadius)
+            let room = MaterialLighting(roughness: roughness, environment: 1, lights: [lamp]).illumination(in: context)
             let record = CoatRecord(
-                light: light.bearing(), center: highlight.resolve(context), pitch: pointwiseMax(.zero, frequency), angle: Float(angle.radians),
-                roughness: Float(min(max(roughness ?? base?.roughness ?? 0.28, 0.02), 1)), metalness: Float(min(max(metalness ?? base?.metalness ?? 0.75, 0), 1)),
-                brush: Float(min(max(brush ?? base?.brushAmount ?? 0.35, 0), 0.99)), intensity: max(0, strength), seed: seed)
-            return EffectDraw(
-                FinishFunction.coat, record,
-                colors: [tint.map(context.resolveRGBA) ?? base?.tint ?? SIMD4(repeating: 1), beam(light, specular.map(context.resolveRGBA) ?? base?.specular ?? SIMD4(repeating: 1))])
+                room: room.record, center: highlight.resolve(context), pitch: pointwiseMax(.zero, frequency), angle: Float(angle.radians), roughness: roughness,
+                metalness: Float(min(max(metalness ?? base?.metalness ?? 0.75, 0), 1)), brush: Float(min(max(brush ?? base?.brushAmount ?? 0.35, 0), 0.99)), intensity: max(0, strength), dome: 0.55,
+                relief: 0.28, seed: seed)
+            return EffectDraw(FinishFunction.coat, record, payload: room.lamps, colors: [tint.map(context.resolveRGBA) ?? base?.tint ?? SIMD4(repeating: 1)])
         case .specularSweep(let angle, let progress, let width, let intensity, let tint, let rate, let pause):
             let duty = 1 / (1 + abs(rate) * max(0, pause))
             let phase = rate.isFinite && duty > 0 ? min(1, Double(Self.turn(context.time * abs(rate) * duty)) / duty) : 0
@@ -159,7 +162,8 @@ public enum SurfaceFinishEffect: DrawnEffect {
             let record = SweepRecord(axis: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), progress: Float(travelled), width: Float(max(0.02, width)), intensity: Float(max(0, intensity)))
             return EffectDraw(FinishFunction.sweep, record, colors: [ink(tint)])
         case .pointGlare(let radius, let position, let intensity, let tint):
-            let record = GlareRecord(center: position.resolve(context), radius: radius.isFinite ? Float(max(radius, 0)) : 0, intensity: intensity.isFinite ? Float(min(max(intensity, 0), 1)) : 0)
+            let record = GlareRecord(center: position.resolve(context), radius: radius.isFinite ? Float(max(radius, 0)) : 0, intensity: intensity.isFinite ? Float(max(intensity, 0)) : 0, arms: 6, sharpness: 18,
+                core: 1 / 6, star: 0.6)
             return EffectDraw(FinishFunction.glare, record, colors: [ink(tint)])
         }
     }
@@ -173,4 +177,15 @@ extension FoilPattern {
     public static let allCases: [Self] = [.rainbow, .etched, .liquid, .crackedIce, .cosmos, .galaxy, .sunburst]
 
     fileprivate var hasStars: Bool { self == .cosmos || self == .galaxy }
+
+    fileprivate var motif: SIMD4<Float> {
+        switch self {
+        case .rainbow, .cosmos: .zero
+        case .etched: SIMD4(24, 0, 0, 0.25)
+        case .liquid: SIMD4(6, 0, 0, 0.35)
+        case .crackedIce: SIMD4(5, 0, 0, 1)
+        case .galaxy: SIMD4(2, 3, 0.015, 0.3)
+        case .sunburst: SIMD4(0, 24, 0.1, 0.44)
+        }
+    }
 }

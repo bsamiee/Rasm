@@ -6,7 +6,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_most_bounces = 64, material_most_scatterings = 1024, material_most_lights = 256 };
+enum { material_most_bounces = 64, material_most_scatterings = 64, material_most_lights = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,8 +27,6 @@ typedef struct metal_layered_texture {
 typedef enum material_form : uint32_t { material_form_plane, material_form_sphere, material_form_cube, material_form_positions } material_form;
 
 typedef enum material_ray : uint32_t { material_ray_path, material_ray_shadow, material_ray_kinds } material_ray;
-
-typedef enum material_opening : uint32_t { material_opening_cutout, material_opening_pane, material_opening_kinds } material_opening;
 
 typedef struct material_relief {
     material_form form;
@@ -86,7 +84,7 @@ typedef struct material_shot {
     uint32_t frame MEANING("Samples already gathered in the picture");
     uint32_t samples PARAMETER(parameter_unit_one, 1.0F, 65536.0F, "Paths through every pixel in this pass, one for each dispatch");
     uint32_t bounces PARAMETER(parameter_unit_one, 0.0F, material_most_bounces, "Surfaces a path meets after the first") USUAL(2.0F, 12.0F);
-    uint32_t scatterings PARAMETER(parameter_unit_one, 1.0F, material_most_scatterings, "Scattering events along a path before diffusion takes over") USUAL(8.0F, 64.0F);
+    uint32_t scatterings PARAMETER(parameter_unit_one, 1.0F, material_most_scatterings, "Scattering events along a path before diffusion takes over") USUAL(8.0F, 32.0F);
     uint32_t seed;
     float brightest MEANING("Most light one bounced path may add, in W/(m² sr). Infinity removes nothing");
     float white_luminance PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Luminance of a radiance of 1") USUAL(1.0F, 1000.0F);

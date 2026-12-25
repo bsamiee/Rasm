@@ -108,8 +108,8 @@ static inline auto flow_tile_position(const uint2 tile, const uint index, const 
 
 static inline auto flow_camera_maximum(const metal::texture2d<float, metal::access::read> velocity, const metal_motion_blur record, const uint2 id, const uint lane, const uint lanes) -> float4 {
     const uint2 extent = texture_extent(velocity);
-    const uint texels = record.tile * record.tile;
-    return fold(Steps<metal_motion_most_tile * metal_motion_most_tile>((texels + lanes - 1U - metal::min(lane, texels)) / lanes), float4(0.0F), [&](const uint step, const float4 held) __attribute__((always_inline)) {
+    const Steps<metal_motion_most_tile * metal_motion_most_tile> steps((metal::subsat(record.tile * record.tile, lane) + lanes - 1U) / lanes);
+    return fold(steps, float4(0.0F), [&](const uint step, const float4 held) __attribute__((always_inline)) {
         const uint texel = lane + step * lanes;
         const uint2 at = flow_tile_position(id, texel, record.tile);
         const float4 candidate = metal::all(at < extent) ? float4(velocity.read(at).xyz, float(texel)) : float4(0.0F);

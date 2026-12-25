@@ -14,7 +14,7 @@ from msgspec.structs import replace
 from rasm.materials.surfaces.closures import mix_shader
 from rasm.materials.surfaces.inputs import product
 from rasm.materials.surfaces.normals import bump, tangent_normal, uv_frame
-from rasm.nodes.expressions.terms import Expr, math, rgba, Scalar, Term, typed_mix, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, rotated, Scalar, Term, vector, xyz
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.graph import component_count, component_index
 
@@ -209,7 +209,7 @@ def mixed_values(factor: Term, back: Term, front: Term, /) -> Term:
         case None, None:
             return None
         case _:
-            native = typed_mix(bpy.types.NodeSocketFloat, factor, back, front, blend="MIX")
+            native = mixed(factor, back, front, socket_type=bpy.types.NodeSocketFloat)
             return replace(native, members={**native.members, "clamp_factor": False})
 
 
@@ -276,7 +276,8 @@ def native_operation(name: str, output: str, kind: str, inputs: Mapping[str, Por
         case ("normal", {"space": "world"}) | ("tangent" | "bitangent", {"space": "world", "index": 0}):
             return PortValue(shading_frame(name), coordinates=unidentified)
         case (("rotate2d" | "rotate3d"), _):
-            return carried(PortValue(rotated(*values.values())))
+            value, clockwise_degrees, *axis = values.values()
+            return carried(PortValue(rotated(value, product(clockwise_degrees, -pi / 180.0), *axis)))
         case "transformnormal" | "transformvector" | "transformpoint", {"in": term, "fromspace": str(origin), "tospace": str(target)} if {origin, target} <= {"world", "object"}:
             return carried(
                 PortValue(
@@ -297,17 +298,6 @@ def native_operation(name: str, output: str, kind: str, inputs: Mapping[str, Por
             return carried(packed_value(tuple(scalar_term(_scalar(name, *row)) for row in rows), color=color))
         case _:
             raise MaterialXError("unsupported MaterialX operation", name, output, widths)
-
-
-def rotated(value: Term, amount: Term, axis: Term = (0.0, 0.0, 1.0), /) -> Expr:
-    """Rotates a vector by MaterialX's clockwise degrees."""
-    return Expr(
-        kind=bpy.types.ShaderNodeVectorRotate,
-        inputs=(("Vector", value), ("Axis", axis), ("Angle", product(amount, -pi / 180.0))),
-        members={"rotation_type": "AXIS_ANGLE"},
-        socket=0,
-        socket_type=bpy.types.NodeSocketVector,
-    )
 
 
 def _scalar(name: str, *terms: Term) -> Term:

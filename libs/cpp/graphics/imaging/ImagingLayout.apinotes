@@ -251,6 +251,7 @@ Tags:
     # --- [FINISHING]
 
     - { Name: Dither_tile, SwiftName: DitherTile, EnumKind: CFClosedEnum }
+    - { Name: Palette_limit, SwiftName: PaletteLimit, EnumKind: CFClosedEnum }
     - { Name: Noise_mask_parameters, SwiftName: NoiseMaskParameters }
     - { Name: Code_curve_code, SwiftName: CodeCurveKind, EnumKind: CFClosedEnum }
     - { Name: Code_curve, SwiftName: CodeCurve }
@@ -660,15 +661,6 @@ Tags:
           - { Name: silhouette_threshold, SwiftName: silhouetteThreshold }
     - { Name: Depth_meters, SwiftName: DepthMeters }
     - { Name: World_position_parameters, SwiftName: WorldPositionParameters }
-
-    # --- [ATMOSPHERE]
-
-    - { Name: Volume_density, SwiftName: VolumeDensity }
-    - Name: Volume_layer
-      SwiftName: VolumeLayer
-      Fields:
-          - { Name: shadow_samples, SwiftName: shadowSamples }
-          - { Name: shadow_growth, SwiftName: shadowGrowth }
 
     # --- [PROCEDURAL]
 

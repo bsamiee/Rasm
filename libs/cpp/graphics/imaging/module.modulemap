@@ -14,10 +14,6 @@ module ImagingLayout {
     header "analysis/sorting.h"
     header "analysis/statistics.h"
 
-    // --- [ATMOSPHERE]
-
-    header "atmosphere/volumes.h"
-
     // --- [COLOR]
 
     header "color/aces.h"

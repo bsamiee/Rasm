@@ -1,6 +1,9 @@
+using System.Numerics;
+using MathNet.Numerics;
 using MetalPerformanceShaders;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pipelines;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
@@ -27,4 +30,20 @@ internal static class Resampling {
             : from temporary in scope.Scratch(extent, (int)source.FeatureChannels)
               from sampled in Bilinear(scope, source, temporary)
               select (MPSImage)temporary;
+
+    // --- [AREA_MEANS]
+
+    internal static Fin<PixelPass> AreaMean(PixelPass input, PixelExtent extent)
+        => toSeq(Range(0, BitOperations.Log2((uint)int.Max(extent.Width, extent.Height))))
+            .FoldM((Picture: input, Extent: extent), static (held, _) => Halved(held.Picture, held.Extent)).As().Map(static held => held.Picture);
+
+    internal static Fin<(PixelPass Picture, PixelExtent Extent)> Halved(PixelPass picture, PixelExtent extent)
+        => PixelExtent.Validated(int.Max(1, extent.Width / 2), int.Max(1, extent.Height / 2)).Map(size => (
+            (PixelPass)new PixelPass.Kernel(KernelPrograms.Unary("image_pyramid", FootprintReads(extent, size)), [picture], size), size));
+
+    internal static long FootprintReads(PixelExtent source, PixelExtent target)
+        => (long)Segments(source.Width, target.Width) * Segments(source.Height, target.Height);
+
+    private static int Segments(int source, int target)
+        => 1 + (target + source - (int)Euclid.GreatestCommonDivisor(source, target) - 1) / target;
 }

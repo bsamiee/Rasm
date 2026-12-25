@@ -34,9 +34,15 @@ public static class MaterialTexels {
     }
 
     extension(metal_surface_properties surface) {
-        public RoughnessLobe SpecularLobe
-            => RoughnessLobe.Of(float.RootN(float.Lerp(
-                float.Pow(surface.roughness, 4f), float.Pow(float.Lerp(surface.roughness, 1f, surface.haze_spread), 4f), surface.haze), 4), surface.anisotropy);
+        public RoughnessLobe SpecularLobe {
+            get {
+                float narrow = (1f - surface.haze) * float.Pow(surface.roughness, 4f);
+                float broad = surface.haze * float.Pow(float.Lerp(surface.roughness, 1f, surface.haze_spread), 4f);
+                float variance = narrow + broad;
+                float stretch = variance > 0f ? (narrow + (broad * (1f - (2f * surface.haze_crossing)))) / variance : 1f;
+                return RoughnessLobe.Of(float.RootN(variance, 4), surface.anisotropy * stretch);
+            }
+        }
 
         public RoughnessLobe CoatLobe => RoughnessLobe.Of(surface.coat_roughness, surface.coat_anisotropy);
     }

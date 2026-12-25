@@ -9,7 +9,7 @@ enum { material_fracture_divisions = 24, material_fracture_sheets = 6, material_
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_constituent {
-    simd_float4 color MEANING("Color light leaves with, linear Rec.709");
+    simd_float4 color COLOR("Color light leaves with, linear Rec.709");
     simd_float4 radius MEANING("Mean free path per channel in meters, and the share of light that scatters inside");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the constituent takes under the finish of its host");
     float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of its surface");
@@ -28,7 +28,7 @@ typedef struct material_fracture_filling {
     material_constituent body MEANING("Mineral that filled the opening");
     material_constituent core MEANING("Mineral that filled what was left");
     material_constituent margin MEANING("Residue along the walls");
-    simd_float4 alteration MEANING("Color the walls keep after alteration, and its strength");
+    simd_float4 alteration COLOR("Color the walls keep after alteration, and its strength");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the host color a filling hides, 0 leaving a healed line the polish alone shows");
     float core_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the opening the core takes");
     float band PARAMETER(parameter_unit_meter, 0.0001F, 0.1F, "Thickness of one band parallel to the walls");
@@ -42,7 +42,7 @@ typedef struct material_fracture_filling {
     float feathering PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Share of the opening over which the filling splits into laminae that leave slivers of the host");
 } material_fracture_filling;
 
-typedef struct material_fractures {
+typedef struct ROLE(finish, 1.0F) material_fractures {
     material_fracture_filling filling;
     material_fracture_walls walls;
     packed_float3 spacing MEANING("Distance in meters between the oldest fractures across the set, along it and down it, 0 down for a surface alone");

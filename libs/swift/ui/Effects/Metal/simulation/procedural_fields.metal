@@ -189,7 +189,7 @@ struct Lightning {
             const auto sweep = [&](const uint step, const float4 held) {
                 const int index = int(step);
                 const float2 next = node(index + 1);
-                const Field_sample joined = bolt_nearer({held.z, held.w}, field_capsule(point, held.xy, next, radius(index), radius(index + 1)));
+                const Field_sample joined = bolt_nearer({held.z, held.w}, field_sample(capsule(held.xy, next, radius(index), radius(index + 1)), point));
                 return float4(next, joined.distance, joined.width);
             };
             const Field_sample empty = field_empty();

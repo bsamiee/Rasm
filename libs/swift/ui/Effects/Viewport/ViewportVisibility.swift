@@ -115,7 +115,8 @@ public struct ViewportVisibility: Sendable {
         }
         graph.residency.retain(pyramid)
         try EffectLibrary.encode(
-            PlatformImagePass.pyramidPasses(source: positions, levels: levels, reduction: .minimum, kernel: "viewport_depth_pyramid", settings: [.value(camera.uniforms)]), into: &graph,
+            ImagePyramid.passes(
+                of: positions, into: levels, reduction: .minimum, by: (name: "viewport_depth_pyramid", library: .bundle(EffectLibrary.bundle), settings: [.value(camera.uniforms)])), into: &graph,
             label: "viewport_depth_pyramid")
         return pyramid
     }

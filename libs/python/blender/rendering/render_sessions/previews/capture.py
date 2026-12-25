@@ -23,7 +23,7 @@ from rasm.datablocks.ids.blocks import tracked
 from rasm.datablocks.ids.ownership import Saved
 from rasm.datablocks.ids.references import IdName
 from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr, typed_mix
+from rasm.nodes.expressions.terms import Expr, mixed
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.sockets import DATA_TYPES
@@ -62,7 +62,7 @@ def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[obje
     image = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
     colorspace = bpy.data.colorspace.working_space
     domain = Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", size),), socket="Image", socket_type=bpy.types.NodeSocketColor, key=Some("domain"))
-    fitted = with_alpha(typed_mix(bpy.types.NodeSocketColor, 1.0, domain, image, blend="MIX"), image["Alpha"])
+    fitted = with_alpha(mixed(1.0, domain, image, socket_type=bpy.types.NodeSocketColor), image["Alpha"])
 
     try:
         with TemporaryDirectory(dir=bpy.app.tempdir) as directory, ExitStack() as release:

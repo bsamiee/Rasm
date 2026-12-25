@@ -20,9 +20,9 @@ typedef struct material_fiber {
 } material_fiber;
 
 typedef struct material_yarn {
-    simd_float4 color MEANING("Color of a mass of the fibers, linear Rec.709");
-    simd_float4 blend MEANING("Color of a second fiber spun among them, then its share");
-    simd_float4 core MEANING("Color of the fibers dye never reached, then the share of a crest wear laid bare");
+    simd_float4 color COLOR("Color of a mass of the fibers, linear Rec.709");
+    simd_float4 blend COLOR("Color of a second fiber spun among them, then its share");
+    simd_float4 core COLOR("Color of the fibers dye never reached, then the share of a crest wear laid bare");
     material_fiber fiber;
     float diameter PARAMETER(parameter_unit_meter, 0.00001F, 0.05F, "Mean diameter of the round, unpressed yarn") USUAL(0.0001F, 0.003F);
     uint32_t plies PARAMETER(parameter_unit_one, 0, 8, "Strands twisted into the yarn, a single one below 2");
@@ -38,9 +38,9 @@ typedef struct material_yarn {
     float wander PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of a yarn's place over its diameter") USUAL(0.0F, 0.2F);
 } material_yarn;
 
-typedef struct material_hairs {
+typedef struct ROLE(finish, 0.05F) material_hairs {
     material_strands strands MEANING("Loose fibers over the cloth");
-    simd_float4 color MEANING("Color of a loose fiber, linear Rec.709, then its share against the color of the cloth under it");
+    simd_float4 color COLOR("Color of a loose fiber, linear Rec.709, then its share against the color of the cloth under it");
     float lift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the farthest loose fiber stands at") USUAL(0.0F, 0.002F);
     float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cloth under fibers too fine to see one by one") USUAL(0.0F, 0.4F);
     float lie PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How flat those fibers lie, upright at 0") USUAL(0.2F, 0.7F);
@@ -49,7 +49,7 @@ typedef struct material_hairs {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/gradient_noise.h"
+#include "../../shading/procedural.h"
 #include "../../shading/microflake.h"
 
 struct Cloth_sample {
@@ -165,6 +165,8 @@ struct Lattice_repeat {
 
 // --- [VARIATION]
 
+static inline auto fiber_visibility(const float span) -> float { return 1.0F - metal::smoothstep(0.5F, 1.0F, span); }
+
 static inline auto undulation(const uint key, const float at) -> Undulation {
     constexpr float deviation = 0.4915F;
     const float whole = metal::floor(at);
@@ -205,7 +207,6 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
     constexpr float overlap = 1.3F;
     constexpr float tuft = 3.0F;
     constexpr float aspect = 0.25F;
-    constexpr float deviation = 0.35F;
     const Undulation wander = yarn_wander(yarn, path.key, path.along);
     const float2 slub = yarn_slub(yarn, path.key, path.along);
     const float thickness = metal::exp(yarn.unevenness * wander.value.x) * (1.0F + slub.x);
@@ -241,8 +242,8 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
     const float2 fall = -inside * outline / dome;
     const float frayed = yarn.looseness * radius;
     const float strand = tuft * yarn.fiber.diameter;
-    const float seen = frayed > 0.0F ? noise_visibility(pixel / strand) : 0.0F;
-    const float stray = seen > 0.0F ? seen * gradient_noise(float2(across, path.along * aspect) / strand, path.key) / deviation : 0.0F;
+    const float seen = frayed > 0.0F ? fiber_visibility(pixel / strand) : 0.0F;
+    const float stray = seen > 0.0F ? seen * gradient_noise(path.key)(float2(across, path.along * aspect) / strand).value / noise_deviation : 0.0F;
     return {path, wander.value,
         path.lift + squash * radius * dome * outline,
         float2(path.climb + squash * (fall.x + radius * (0.5F * dome * outline * grade - math_tau * yarn.ply_twist * facing * groove)), squash * (fall.y + groove)),
@@ -290,15 +291,13 @@ static inline auto fiber_bundles(const material_fiber fiber, const Yarn_section 
     const uint octaves = uint(metal::clamp(metal::ceil(metal::log2(2.0F * section.path.radius / fiber.diameter) / metal::log2(growth)), 1.0F, 4.0F));
     return fold(Steps<4U>(octaves), Fiber_bundle{}, [&](const uint octave, const Fiber_bundle held) {
         const float width = fiber.diameter * metal::powr(growth, float(octave + 1U));
-        const float seen = noise_visibility(squeezed / width);
         const auto drawn = [&]() -> Fiber_bundle {
             const float lean = fiber.disorder * ((octave & 1U) == 0U ? 0.7F : -0.5F);
             const float2 across = section.rates[0] + lean * section.rates[1];
-            const auto noise = gradient_noise_slope(float2((section.place.x + lean * section.place.y) / width, section.place.y / (stretch * width)), section.key + octave);
-            const float rise = seen * fiber.relief;
-            return {held.rise + rise * width * noise.w, held.slope + rise * (noise.x * across + noise.y / stretch * section.rates[1]), held.tone + seen * noise.w, 0.0F};
+            const Dual<2> noise = gradient_noise(section.key + octave)(float2((section.place.x + lean * section.place.y) / width, section.place.y / (stretch * width)), squeezed / width);
+            return {held.rise + fiber.relief * width * noise.value, held.slope + fiber.relief * (noise.slope.x * across + noise.slope.y / stretch * section.rates[1]), held.tone + noise.value, 0.0F};
         };
-        return seen > 0.0F ? drawn() : held;
+        return squeezed < 2.0F * width ? drawn() : held;
     });
 }
 
@@ -320,12 +319,11 @@ static inline auto fiber_seen(const material_fiber fiber, const Yarn_section sec
 }
 
 static inline auto yarn_shaded(const material_yarn yarn, const Yarn_section section, const float3 dyed, const float pixel) -> Cloth_sample {
-    constexpr float noise_deviation = 0.35F;
     constexpr float clumping = 0.35F;
     constexpr float crowded = 0.2F;
     constexpr float parted = 0.5F;
     const material_fiber fiber = yarn.fiber;
-    const float finest = noise_visibility(1.5F * pixel * metal::length(section.rates[0]) / fiber.diameter);
+    const float finest = fiber_visibility(1.5F * pixel * metal::length(section.rates[0]) / fiber.diameter);
     const Fiber_bundle fine = finest > 0.0F ? fiber_seen(fiber, section) : Fiber_bundle{};
     const Fiber_bundle bundles = fiber_bundles(fiber, section, pixel);
 

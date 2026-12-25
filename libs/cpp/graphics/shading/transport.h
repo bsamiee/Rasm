@@ -408,8 +408,8 @@ static inline auto stored_shadow(const Field field, const metal::texture3d<float
 }
 
 template <typename Field, typename Source, typename... Record>
-static inline auto seen(const Field field, const Ray view, const float farthest, const metal_march_parameters march, const float2 draws, const Source source, const Record... record) -> Transported {
-    return transported(field.path(view.origin, view.direction, farthest), march, draws, [&](const float place, const float width) { return field(view.origin + view.direction * place, width); }, source, record...);
+static inline auto seen(const Field field, const Ray view, const Ray_path path, const metal_march_parameters march, const float2 draws, const Source source, const Record... record) -> Transported {
+    return transported(path, march, draws, [&](const float place, const float width) { return field(view.origin + view.direction * place, width); }, source, record...);
 }
 
 }
