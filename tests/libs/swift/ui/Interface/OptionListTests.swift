@@ -45,15 +45,15 @@ private let english = Locale(identifier: "en")
     }
 
     @Test func theArrowsPassALockedOptionThatSaysWhy() {
-        var reasons = 0
-        let options = ["Aachen": PickerOption("Aachen"), "Berlin": PickerOption("Berlin").unavailableOption { reasons += 1 }, "Cologne": PickerOption("Cologne")]
+        let reasons = Choice(0)
+        let options = ["Aachen": PickerOption("Aachen"), "Berlin": PickerOption("Berlin").unavailableOption { reasons.value += 1 }, "Cologne": PickerOption("Cologne")]
         var cities = list([Place("Aachen"), Place("Berlin"), Place("Cologne")])
         cities.highlighted = "Aachen"
         let next = cities.step(by: 1) { options[$0.id]?.isOffered == true }
         #expect(next?.id == "Cologne")
         #expect(next?.index == 1)
         options["Berlin"]?.explain?()
-        #expect(reasons == 1)
+        #expect(reasons.value == 1)
     }
 
     // --- [OPENING]
