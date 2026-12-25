@@ -1,8 +1,10 @@
 #pragma once
 
-#include "../hash.h"
 #include "../parameter.h"
 #include "../primitives.h"
+#ifdef __METAL_VERSION__
+#include "../hash.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -143,8 +145,12 @@ static inline auto apply_law(const metal_distribution_parameters law, const Use 
     case metal_distribution_code_poisson:
         return use([&](const float x) { return gamma_tails(x < law.most ? metal::ceil(metal::max(x, 0.0F)) : metal::floor(x) + 1.0F, law.location).x; },
             [&](const float tail) {
-                const uint highest = uint(law.location + poisson_reach(law.location, tail));
-                return float(partition_point(0U, highest, [&](const uint count) { return gamma_tails(float(count) + 1.0F, law.location).x > tail; }));
+                constexpr uint halvings = 5U;
+                constexpr uint below = 20U;
+                const float deviate = -normal_quantile(tail);
+                const uint expected = uint(metal::max(law.location + deviate * metal::sqrt(law.location) + (deviate * deviate - 1.0F) / 6.0F, 0.0F));
+                const uint first = metal::subsat(expected, below);
+                return float(partition_point<halvings>(first, expected + (1U << halvings) - 1U - below, [&](const uint count) { return gamma_tails(float(count) + 1.0F, law.location).x > tail; }));
             });
     case metal_distribution_code_marshall_palmer: {
         constexpr float slope_per_meter = 4.1e3F;

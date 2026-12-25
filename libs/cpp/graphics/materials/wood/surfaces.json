@@ -59,7 +59,7 @@
             "crown": 0.0011,
             "reach": 0.004
         },
-        "brushed": { "color": [0.014, 0.013, 0.0125], "roughness": 0.6, "depth": 0.0009, "degree": 0.82 }
+        "brushed": { "color": [0.014, 0.013, 0.0125], "roughness": 0.6, "depth": 0.0009, "degree": 0.82, "reach": 0.004 }
     },
     "material_greying": {
         "silver": {

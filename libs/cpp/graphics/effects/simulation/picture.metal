@@ -1,4 +1,5 @@
 #include "graphics/effects/environment/fire.h"
+#include "graphics/effects/simulation/particles.h"
 #include "graphics/effects/simulation/picture.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"

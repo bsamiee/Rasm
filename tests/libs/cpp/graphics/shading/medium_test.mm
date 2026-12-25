@@ -40,8 +40,8 @@ auto droplets(float diameter) -> metal_medium_parameters {
 }
 
 auto lobes(metal_phase_lobe first, metal_phase_lobe second, float share, float albedo) -> metal_medium_parameters {
-    const packed_float3 scattered{albedo, albedo, albedo};
-    return {.code = metal_medium_code_free_path, .phase = {.first = first, .second = second, .share = share}, .emission = {}, .free_path = {.length = {1, 1, 1}, .albedo = scattered}};
+    const packed_float3 scattered{.x = albedo, .y = albedo, .z = albedo};
+    return {.code = metal_medium_code_free_path, .phase = {.first = first, .second = second, .share = share}, .emission = {}, .free_path = {.length = {.x = 1, .y = 1, .z = 1}, .albedo = scattered}};
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -50,9 +50,9 @@ TEST_CASE_METHOD(shading::Probes, "Phase functions integrate to one and spreadin
     constexpr std::uint32_t samples = 32'768;
     constexpr float depth = 3;
     const std::vector media{
-        lobes({0, 1}, {}, 0, 1),
-        lobes({0.85F, 0}, {-0.3F, 0}, 0.2F, 0.9F),
-        lobes({0.6F, 20}, {0.97F, 0}, 0.5F, 1),
+        lobes({.asymmetry = 0, .alpha = 1}, {}, 0, 1),
+        lobes({.asymmetry = 0.85F, .alpha = 0}, {.asymmetry = -0.3F, .alpha = 0}, 0.2F, 0.9F),
+        lobes({.asymmetry = 0.6F, .alpha = 20}, {.asymmetry = 0.97F, .alpha = 0}, 0.5F, 1),
         droplets(5e-8F),
         droplets(5e-7F),
         droplets(3e-6F),
@@ -73,12 +73,12 @@ TEST_CASE_METHOD(shading::Probes, "Phase functions integrate to one and spreadin
 TEST_CASE_METHOD(shading::Probes, "A tabulated phase function interpolates its table and draws cosines from its distribution", "[gpu][shading][medium]") {
     constexpr NSUInteger width = 512;
     constexpr std::uint32_t samples = 4096;
-    constexpr double g = 0.7;
-    const auto phase = [](double cosine) static { return (1 - (g * g)) / (4 * std::numbers::pi * std::pow(1 + (g * g) - (2 * g * cosine), 1.5)); };
-    const auto cumulative = [](double cosine) static { return ((1 + g) / (2 * g)) * (1 - ((1 - g) / std::sqrt(1 + (g * g) - (2 * g * cosine)))); };
+    constexpr double asymmetry = 0.7;
+    const auto phase = [](double cosine) static { return (1 - (asymmetry * asymmetry)) / (4 * std::numbers::pi * std::pow(1 + (asymmetry * asymmetry) - (2 * asymmetry * cosine), 1.5)); };
+    const auto cumulative = [](double cosine) static { return ((1 + asymmetry) / (2 * asymmetry)) * (1 - ((1 - asymmetry) / std::sqrt(1 + (asymmetry * asymmetry) - (2 * asymmetry * cosine)))); };
     const auto texels = std::views::indices(2 * width) | std::views::transform([&](NSUInteger at) {
         const double cosine = std::cos(std::numbers::pi * static_cast<double>(at % width) / (width - 1));
-        const auto level = static_cast<float>(at < width ? phase(cosine) : g);
+        const auto level = static_cast<float>(at < width ? phase(cosine) : asymmetry);
         return std::array{level, level, level, static_cast<float>(cumulative(cosine))};
     }) | std::ranges::to<std::vector>();
     const auto result = texture_probe<std::array<float, 2>>("tabulated_phase_probe", samples, MTLSizeMake(width, 2, 1), texels, std::array{samples});
@@ -105,7 +105,8 @@ TEST_CASE_METHOD(shading::Probes, "Light entering a slab that absorbs nothing le
 }
 
 TEST_CASE_METHOD(shading::Probes, "Marched transmittance, emission and mean depth match their closed forms at any sample count", "[gpu][shading][medium]") {
-    const auto segments = shading::crossed([](float extinction, float slope, std::uint32_t samples) static { return shading_segment_input{.extinction = extinction, .slope = slope, .length = 2.5F, .samples = samples}; },
+    const auto segments = shading::crossed(
+        [](float extinction, float slope, std::uint32_t samples) static { return shading_segment_input{.extinction = extinction, .slope = slope, .length = 2.5F, .samples = samples}; },
         std::array{1e-4F, 0.02F, 0.7F, 6.0F},
         std::array{0.0F, 0.4F},
         std::array{1U, 7U, 64U});
@@ -127,7 +128,9 @@ TEST_CASE_METHOD(shading::Probes, "Marched transmittance, emission and mean dept
 
 TEST_CASE_METHOD(shading::Probes, "Samples toward a lamp average to its scattered light at any step count", "[gpu][shading][medium]") {
     constexpr std::uint32_t draws = 65'536;
-    constexpr metal_local_light light{.position = {0.3F, 0, 4}, .radius = 0, .intensity = {1, 1, 1}, .inner_cosine = -1, .axis = {0, 0, 1}, .outer_cosine = -2};
+    constexpr metal_local_light light{
+        .position = {.x = 0.3F, .y = 0, .z = 4}, .radius = 0, .intensity = {.x = 1, .y = 1, .z = 1}, .inner_cosine = -1, .axis = {.x = 0, .y = 0, .z = 1}, .outer_cosine = -2
+    };
     std::ranges::for_each(std::array{1U, 9U}, [&](std::uint32_t samples) {
         CAPTURE(samples);
         const shading_segment_input segment{.extinction = 0.4F, .slope = 0, .length = 10, .samples = samples};

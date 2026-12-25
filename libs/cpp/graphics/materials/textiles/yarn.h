@@ -21,7 +21,7 @@ typedef struct material_fiber {
     float clumping PARAMETER(parameter_unit_one, 0.0F, 0.95F, "How far fibers cling together, dyes blending evenly and the outline a haze at 0, both parting into tufts near 1") USUAL(0.5F, 0.9F);
     float tuft PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Fibers side by side in a tuft that leaves the outline") USUAL(2.0F, 10.0F);
     float run PARAMETER(parameter_unit_one, 1.0F, 10000.0F, "Length a fiber or a tuft holds its course over, in its own widths") USUAL(20.0F, 200.0F);
-    float roundness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How round a fiber shows between its neighbors, pressed filament low, a fiber alone 1") USUAL(0.3F, 0.8F);
+    float roundness PARAMETER(parameter_unit_one, 0.05F, 1.0F, "How round a fiber shows between its neighbors, pressed filament low, a fiber alone 1") USUAL(0.3F, 0.8F);
 } material_fiber;
 
 typedef struct material_yarn {
@@ -135,6 +135,7 @@ struct Cloth_sample {
         const float2 lean = mean.slope();
         const float upright = safe_div(1.0F, mean.normal.z);
         const float3 hidden = mean.power * upright * upright - float3(lean * lean, lean.x * lean.y);
+        const float rounding = float(CHAR_BIT) * FLT_EPSILON * (metal::length_squared(lean) + 1.0F);
         const float total = hidden.x + hidden.y;
         const float3 body = metal::saturate(mean.color);
         return with<&metal_surface_properties::base,
@@ -148,7 +149,7 @@ struct Cloth_sample {
             float4(body, 1.0F),
             1.0F,
             metal::sqrt(metal::sqrt(metal::saturate(total))),
-            safe_div(float2(hidden.x - hidden.y, 2.0F * hidden.z), float2(total)),
+            total > rounding ? float2(hidden.x - hidden.y, 2.0F * hidden.z) / total : float2(0.0F),
             cover > 0.0F ? mean.ior : beneath.ior,
             metal::saturate(cover),
             float(mean.passing > 0.0F),
@@ -490,7 +491,7 @@ inline auto material_hairs::operator()(const Surface_state held) const -> Surfac
             return {noise.value, held.stock.differential(float3(noise.slope / span, 0.0F))};
         };
         const Strand_guide combed = straight_guide(held.stock, 0.0F);
-        const Strand_sample sample = strands(Strand_guide{combed.along + wound(1U), combed.across + wound(2U), false});
+        const Strand_sample sample = strands.drawn<material_strand_furred>(Strand_guide{combed.along + wound(1U), combed.across + wound(2U), false});
         const float cover = metal::saturate(sample.coverage());
         const Cloth_sample laid = Cloth_sample::lying(fiber,
             metal::mix(held.surface.base.rgb, float3(color), paling),

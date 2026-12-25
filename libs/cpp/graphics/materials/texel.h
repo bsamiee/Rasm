@@ -13,7 +13,7 @@
 #else
 #define EXCHANGE(color, first, last) ANNOTATED("exchange", color, first, last)
 #define CHANNEL(source, lanes) ANNOTATED("channel", source, lanes)
-#define STORED(member) CHANNEL(__builtin_offsetof(material_texel, member) / sizeof(float), sizeof(((material_texel*)nullptr)->member) / sizeof(float))
+#define STORED(member) CHANNEL(__builtin_offsetof(material_texel, member) / sizeof(float), sizeof(((material_texel*)nullptr)->member) / sizeof(uint32_t))
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

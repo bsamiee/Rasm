@@ -1,14 +1,14 @@
 #pragma once
 
-#include "films.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
+#include "films.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.01F) material_flakes {
-    packed_float3 color COLOR("Reflectance of a flake facing the light, linear Rec.709");
-    packed_float3 edge COLOR("Reflectance of a flake seen at 82 degrees, linear Rec.709");
+    packed_float3 color REFLECTANCE("Reflectance of a flake facing the light, linear Rec.709");
+    packed_float3 edge REFLECTANCE("Reflectance of a flake seen at 82 degrees, linear Rec.709");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light a flake stops, the rest reaching the paint below");
     float size PARAMETER(parameter_unit_meter, 0.000001F, 0.01F, "Width of a flake") USUAL(0.00001F, 0.0003F);
     float cover PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the area flakes hide");
@@ -16,7 +16,7 @@ typedef struct ROLE(finish, 0.01F) material_flakes {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the face of one flake");
     float shell PARAMETER(parameter_unit_micrometer, 0.0F, 3.0F, "Thickness of the clear shell around a pearl, 0 for bare metal") USUAL(0.05F, 0.7F);
     float shell_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of that thickness between flakes over the mean");
-    float shell_ior PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Index of refraction of the shell, 0 without one");
+    float shell_ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Index of refraction of the shell");
     uint32_t seed MEANING("Draw of the flakes");
     STAGE
 } material_flakes;
@@ -56,10 +56,20 @@ inline auto material_flakes::operator()(const Surface_state held) const -> Surfa
     };
     const auto scattered = [&] {
         const Flake seen = pixel > size ? Flake{cover, float2(0.0F), 1.0F, tilt * tilt, cover / (size * size)} : alone();
-        const auto flake = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::conductor_weight, &metal_surface_properties::roughness, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
+        const auto flake = with<&metal_surface_properties::conductor,
+            &metal_surface_properties::edge,
+            &metal_surface_properties::conductor_weight,
+            &metal_surface_properties::roughness,
+            &metal_surface_properties::film_weight,
+            &metal_surface_properties::film_thickness,
+            &metal_surface_properties::film_ior>(
             held.surface, float4(color, 1.0F), edge, 1.0F, roughness, float(shell > 0.0F), shell * seen.shell, metal::select(held.surface.film_ior, shell_ior, shell > 0.0F));
         const float shown = seen.share * opacity;
-        const Dual<2> facing(0.0F, shown * float2(metal::dot(held.site.dx.xy, seen.slope), metal::dot(held.site.dy.xy, seen.slope)), metal::float2x2(0.0F), 0.0F, shown * seen.hidden_slope * (metal::length_squared(held.site.dx) + metal::length_squared(held.site.dy)));
+        const Dual<2> facing(0.0F,
+            shown * float2(metal::dot(held.site.dx.xy, seen.slope), metal::dot(held.site.dy.xy, seen.slope)),
+            metal::float2x2(0.0F),
+            0.0F,
+            shown * seen.hidden_slope * (metal::length_squared(held.site.dx) + metal::length_squared(held.site.dy)));
         return held.replaced(flake, shown, held.constituent + 1U)
             .with<&Surface_state::height, &Surface_state::glint_density, &Surface_state::glint_roughness>(held.height + facing, metal::mix(held.glint_density, seen.density, seen.share), roughness);
     };

@@ -18,13 +18,15 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @interface TSTSilentQueue : NSObject
-@property(nonatomic) NSUInteger committed;
+@property (nonatomic) NSUInteger committed;
 @end
 
 @implementation TSTSilentQueue
-- (void)commit:(const id<MTL4CommandBuffer> _Nonnull __unsafe_unretained[_Nonnull])__unused buffers count:(NSUInteger)count options:(nonnull MTL4CommitOptions*)__unused options {
+
+- (void)commit:(const id<MTL4CommandBuffer> _Nonnull __unsafe_unretained* _Nonnull)__unused buffers count:(NSUInteger)count options:(nonnull MTL4CommitOptions*)__unused options {
     self.committed += count;
 }
+
 @end
 
 namespace graphics::scheduling {
@@ -42,7 +44,7 @@ auto held(Outcome<Value> outcome) -> Value {
 
 struct Build {
     NSString* layout;
-    std::uint64_t digest;
+    std::uint64_t digest{};
 
     auto library() const -> NSURL* {
         NSURL* const program = NSBundle.mainBundle.executableURL;

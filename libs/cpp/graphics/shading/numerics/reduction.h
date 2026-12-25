@@ -6,7 +6,8 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint group_threads = 1024U;
-constexpr constant uint group_waves = group_threads / 16U;
+constexpr constant uint least_lanes = 16U;
+constexpr constant uint group_waves = group_threads / least_lanes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,7 +24,8 @@ struct Worker {
 
 template <uint Most, typename State, typename Step>
 [[gnu::always_inline]] static inline auto fold_share(const uint count, const Worker worker, const State start, const Step step) -> State {
-    return fold(Steps<Most>((metal::subsat(count, worker.lane) + worker.lanes - 1U) / worker.lanes), start, [&](const uint turn, const State held) { return step(worker.lane + turn * worker.lanes, held); });
+    return fold(
+        Steps<Most>((metal::subsat(count, worker.lane) + worker.lanes - 1U) / worker.lanes), start, [&](const uint turn, const State held) { return step(worker.lane + turn * worker.lanes, held); });
 }
 
 template <uint Most, typename Body>
@@ -41,8 +43,7 @@ template <typename T, typename Reduce, typename Combine>
         static_cast<void>(metal::simd_is_first() ? (subtotals[wave.lane] = subtotal) : subtotal);
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         each(Steps<1U>(uint(wave.lane == 0U)), [&](const uint) {
-            const T merged = reduce(
-                fold_share<group_waves>(wave.lanes, Worker::active(), identity, [&](const uint at, const T held) { return combine(held, subtotals[at]); }));
+            const T merged = reduce(fold_share<group_waves>(wave.lanes, Worker::active(), identity, [&](const uint at, const T held) { return combine(held, subtotals[at]); }));
             static_cast<void>(metal::simd_is_first() ? (total = merged) : merged);
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);

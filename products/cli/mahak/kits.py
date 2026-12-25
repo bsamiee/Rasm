@@ -25,8 +25,6 @@ from rasm.records.faults import completed, Fault, Outcome, Reason
 
 CACHE: Final = platformdirs.user_cache_path("mahak")
 READER: Final = 2000
-CROPS: Final = 4
-PAIRS: Final = 8
 BLACK: Final = 0.01
 FLAT: Final = 0.002
 MARK: Final = 480
@@ -120,18 +118,18 @@ class Kit(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def missing(self) -> tuple[View, ...]:
-        """Views a grade asks for that the kit lacks."""
-        return tuple(view for view in View if view not in {frame.view for frame in self.frames})
+        """Views a grade of a material asks for that the kit lacks."""
+        shown = {frame.view for frame in self.frames}
+        return tuple(view for view in View if view not in shown) if self.kind is Kind.MATERIAL else ()
 
     def planes(self, side: Side, /) -> Mapping[Channel, NDArray[numpy.float64]]:
         """Reads the linear color, roughness and height of one side, from its map frames where no measured planes lie beside them."""
         stored = self.folder / f"planes-{side}.npz"
         shown = ((frame.channel, read(self.folder / frame.file)) for frame in self.frames if frame.side is side and frame.channel is not None)
-        decoded = {Channel.COLOR: lambda codes: srgb_eotf(codes / 255.0)}
         return (
             {Channel(name): plane for name, plane in numpy.load(stored).items()}
             if stored.exists()
-            else {channel: decoded.get(channel, lambda codes: codes[..., 0] / 255.0)(held.ok) for channel, held in shown if isinstance(held, Ok)}
+            else {channel: srgb_eotf(held.ok / 255.0) if channel is Channel.COLOR else held.ok[..., 0] / 255.0 for channel, held in shown if isinstance(held, Ok)}
         )
 
     def colors(self, side: Side, /) -> Iterator[NDArray[numpy.float64]]:
@@ -153,13 +151,16 @@ def digest(*parts: bytes | str | Path) -> str:
 
 def kept(kit: Kit, /) -> Outcome[Kit]:
     """Writes a kit's record beside its pictures."""
-    return catch(Path.write_bytes, exception=OSError)(kit.folder / "kit.json", msgspec.json.format(msgspec.json.encode(kit))).map(lambda _: kit).map_error(partial(Fault.of, Reason.UNWRITABLE, kit.folder))
+    return (
+        catch(Path.write_bytes, exception=OSError)(kit.folder / "kit.json", msgspec.json.format(msgspec.json.encode(kit)))
+        .map(lambda _: kit)
+        .map_error(partial(Fault.of, Reason.UNWRITABLE, kit.folder))
+    )
 
 
 def held(name: str, /) -> Kit | None:
     """Returns the kit kept under a digest, `None` where nothing was cut or drawn yet."""
-    record = CACHE / name / "kit.json"
-    return _KIT.decode(record.read_bytes()) if record.exists() else None
+    return catch(Path.read_bytes, exception=OSError)(CACHE / name / "kit.json").map(_KIT.decode).default_value(None)
 
 
 def pictured(path: Path, name: str, kind: Kind, /, *, panels: tuple[View | Channel, ...] = (), across: tuple[float, ...] = (), seed: int = 0) -> Outcome[Kit]:
@@ -169,6 +170,9 @@ def pictured(path: Path, name: str, kind: Kind, /, *, panels: tuple[View | Chann
     column a view or a map and one row a side: ours, the reference, then photographs. `across`
     states the meters each column spans. Frames wider than an agent's reader arrive as the whole
     reduced and crops at full size at places drawn by seed.
+
+    Returns:
+        Kit, the one already kept where this picture was cut before, or the fault of a file that holds no picture of 8 or 16 bits.
     """
     key = digest(path, *panels, *map(str, across), kind, str(seed), str(CROP))
 
@@ -190,7 +194,10 @@ def pictured(path: Path, name: str, kind: Kind, /, *, panels: tuple[View | Chann
             for column, panel in enumerate(panels or (None,))
         )
         made = tuple(
-            (numpy.ascontiguousarray(part), msgspec.structs.replace(frame, crop=crop, reduced=reduced, columns=part.shape[1], width=None if frame.width is None else frame.width * part.shape[1] * step / panel.shape[1]))
+            (
+                numpy.ascontiguousarray(part),
+                msgspec.structs.replace(frame, crop=crop, reduced=reduced, columns=part.shape[1], width=None if frame.width is None else frame.width * part.shape[1] * step / panel.shape[1]),
+            )
             for frame, panel in whole
             for crop, reduced, step, part in parts(panel, key)
         )
@@ -222,9 +229,9 @@ def parts(panel: Codes, key: str, /) -> Iterator[tuple[int, bool, float, Codes]]
         return
     step = -(-max(height, width) // (STILL // 2))
     whole = OpenImageIO.ImageBufAlgo.resize(OpenImageIO.ImageBuf(numpy.ascontiguousarray(panel)), roi=OpenImageIO.ROI(0, width // step, 0, height // step))
-    yield 0, True, float(step), whole.get_pixels(OpenImageIO.UINT8)
+    yield 0, True, float(step), numpy.asarray(whole.get_pixels(OpenImageIO.UINT8), numpy.uint8)
     draw = numpy.random.default_rng(int(key, 16))
-    tops, lefts = (draw.integers(0, side - min(side, CROP) + 1, CROPS) for side in (height, width))
+    tops, lefts = (draw.integers(0, side - min(side, CROP) + 1, 4) for side in (height, width))
     yield from ((at, False, 1.0, panel[top : top + CROP, left : left + CROP]) for at, (top, left) in enumerate(zip(tops, lefts, strict=True), 1))
 
 
@@ -233,7 +240,7 @@ def paired(frames: tuple[Frame, ...], draw: numpy.random.Generator, /) -> Iterat
     lit = {side: {frame.place: frame.file for frame in frames if frame.side is side and frame.channel is None and not frame.reduced} for side in Side}
     shared = [place for place in lit[Side.OURS] if place in lit[Side.REFERENCE]]
     real = [*lit[Side.REFERENCE].values(), *lit[Side.PHOTOGRAPH].values()]
-    blind = [(Role.BLIND, lit[Side.OURS][shared[at]], lit[Side.REFERENCE][shared[at]], bool(draw.integers(2))) for at in sorted(draw.permutation(len(shared))[:PAIRS])]
+    blind = [(Role.BLIND, lit[Side.OURS][shared[at]], lit[Side.REFERENCE][shared[at]], bool(draw.integers(2))) for at in sorted(draw.permutation(len(shared))[:8])]
     checks = [*((Role.PHOTOGRAPHS, *both, False) for both in islice(combinations(real, 2), 2)), *((Role.BAD, real[-1], real[0], bool(draw.integers(2))) for _ in real[:1])] if blind else []
     exchanged = [(Role.EXCHANGED, *blind[at][1:3], not blind[at][3]) for at in draw.permutation(len(blind))]
     rounds = [*blind, *(checks[at] for at in draw.permutation(len(checks))), *exchanged]

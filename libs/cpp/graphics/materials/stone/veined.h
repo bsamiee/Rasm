@@ -1,12 +1,12 @@
 #pragma once
 
-#include "../structure/flow.h"
-#include "finish.h"
+#include "../../shading/primitives.h"
 #include "../stage.h"
+#include "../structure/flow.h"
 #include "../structure/fractures.h"
 #include "../structure/grain.h"
 #include "../structure/layering.h"
-#include "../../shading/primitives.h"
+#include "finish.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -97,7 +97,8 @@ struct Overlay {
         const float turned = colored * below.scattering;
         const float glossed = (1.0F - covered) * share;
         const float squared = below.roughness * below.roughness;
-        return {.color = color + colored * float3(below.color) * kept,
+        return {
+            .color = color + colored * float3(below.color) * kept,
             .path = path + turned * float3(below.free_path),
             .hidden = hidden + colored,
             .scattered = scattered + turned,
@@ -106,19 +107,22 @@ struct Overlay {
             .gloss = gloss + glossed * squared * squared,
             .covered = covered + glossed,
             .kept = kept,
-            .rise = rise};
+            .rise = rise
+        };
     }
 
     auto open() const -> bool { return metal::min(hidden, covered) < 1.0F - least_share; }
 
     auto constituent() const -> material_constituent {
-        return {.color = color / hidden,
+        return {
+            .color = color / hidden,
             .free_path = safe_div(path, float3(scattered)),
             .scattering = scattered / hidden,
             .roughness = metal::sqrt(metal::sqrt(gloss / covered)),
             .ior = index / covered,
             .metalness = conducting / hidden,
-            .relief = 0.0F};
+            .relief = 0.0F
+        };
     }
 };
 
@@ -157,7 +161,8 @@ inline auto material_flecks::cover(const Surface_location at) const -> float {
     };
     const auto merged = [&](const Fleck_cover held, const Fleck_cover placed, const Strewn_level level) {
         const auto outlined = [&] {
-            const float ragged = raggedness > 0.0F ? raggedness * level.size * metal::clamp(wander<4U>(at.point, level.size, hurst, ductility, at.footprint(), branch(seed, outlines)).shift.x, -0.5F, 0.5F) : 0.0F;
+            const float ragged =
+                raggedness > 0.0F ? raggedness * level.size * metal::clamp(wander<4U>(at.point, level.size, hurst, ductility, at.footprint(), branch(seed, outlines)).shift.x, -0.5F, 0.5F) : 0.0F;
             return coverage(placed.edge + ragged, grading * level.size).value;
         };
         const float seen = placed.edge.value < level.size ? outlined() : 0.0F;
@@ -184,20 +189,30 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
         const Flowed before = flow.undone(at.stock);
         return Descent{at.above, before.stock, at.element, before.strain, true};
     };
-    const Descent rock = fold(Steps<material_vein_generations>(), Descent{Overlay{}, sawn.stock, sawn.element, 0.0F, false}, [&](const uint age, const Descent younger) {
-        const auto& vein = veins[uint(material_vein_generations) - 1U - age];
-        const auto& set = vein.fractures;
-        const auto crossed = [&] {
-            const Descent at = vein.carried > uint(younger.resting) ? unmoved(younger) : younger;
-            const Fractured found = fractures(set, at.stock);
-            const Filled laid = filled(set, found);
-            const auto sparry = [&] { return grained(vein.grain, crystal(vein.grain, Strata_point::framed(metal::float3x3(1.0F), at.stock), branch(set.seed, spar)), laid.body); };
-            const material_constituent body = vein.grain.size > 0.0F && laid.share.value > 0.0F ? sparry() : laid.body;
-            const Overlay above = at.above.over(set.filling.margin, laid.margin.value).over(body, laid.share.value, set.filling.opacity);
-            return Descent{with<&Overlay::kept, &Overlay::rise>(above, above.kept * laid.kept, above.rise + laid.rise + laid.share * (body.relief - laid.body.relief)), found.stock, set.divides() ? found.piece : at.element, at.strain, at.resting};
-        };
-        return set.sized() && set.divisions + set.sheets > 0U ? crossed() : younger;
-    }, [](const Descent at) { return at.above.open(); });
+    const Descent rock = fold(
+        Steps<material_vein_generations>(),
+        Descent{Overlay{}, sawn.stock, sawn.element, 0.0F, false},
+        [&](const uint age, const Descent younger) {
+            const auto& vein = veins[uint(material_vein_generations) - 1U - age];
+            const auto& set = vein.fractures;
+            const auto crossed = [&] {
+                const Descent at = vein.carried > uint(younger.resting) ? unmoved(younger) : younger;
+                const Fractured found = fractures(set, at.stock);
+                const Filled laid = filled(set, found);
+                const auto sparry = [&] { return grained(vein.grain, crystal(vein.grain, Strata_point::framed(metal::float3x3(1.0F), at.stock), branch(set.seed, spar)), laid.body); };
+                const material_constituent body = vein.grain.size > 0.0F && laid.share.value > 0.0F ? sparry() : laid.body;
+                const Overlay above = at.above.over(laid.residue, laid.margin.value).over(body, laid.share.value, laid.opacity);
+                return Descent{
+                    with<&Overlay::kept, &Overlay::rise>(above, above.kept * laid.kept, above.rise + laid.rise + laid.share * (body.relief - laid.body.relief)),
+                    found.stock,
+                    set.divides() ? found.piece : at.element,
+                    at.strain,
+                    at.resting
+                };
+            };
+            return set.sized() && set.divisions + set.sheets > 0U ? crossed() : younger;
+        },
+        [](const Descent at) { return at.above.open(); });
     const auto grounded = [&] {
         const Descent at = rock.resting ? rock : unmoved(rock);
         const float3 inward = safe_normalize(metal::cross(at.stock.dx, at.stock.dy)) * -ground.clarity;

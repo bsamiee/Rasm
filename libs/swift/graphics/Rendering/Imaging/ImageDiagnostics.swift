@@ -149,8 +149,10 @@ extension TileTonesParameters: ImageKernel {
     }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        let (pixels, most) = (((source.width - 1) / Int(columns) + 1) * ((source.height - 1) / Int(rows) + 1), Int(tile_tone_pixels))
+        try RenderingError.require(pixels <= most, .capacity(pixels, limit: most))
         let tiles = MTLSize(width: Int(columns), height: Int(rows), depth: 1)
-        return [try ImageGPU.pass(self, into: target, sampling: [source], grid: .threadgroups(tiles, threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1)))]
+        return [try ImageGPU.pass(self, into: target, sampling: [source], grid: .threadgroups(tiles, threadsPerThreadgroup: MTLSize(width: min(pixels, Int(tile_tone_threads)), height: 1, depth: 1)))]
     }
 }
 
@@ -161,9 +163,7 @@ extension ChartPatchParameters: ImageKernel {
         try RenderingError.require(target.height == 1 && columns > 0 && target.width.isMultiple(of: Int(columns)) && tapsAcross > 0 && tapsDown > 0 && sides.x > 0 && sides.y > 0, .parameters)
     }
 
-    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        [try ImageGPU.pass(self, into: target, sampling: [source])]
-    }
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, sampling: [source])] }
 }
 
 // --- [LIGHTING] ------------------------------------------------------------------------
@@ -230,9 +230,7 @@ extension LevelKey: ImageKernel {
 
     public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(softness.isFinite && softness >= 0, .parameters) }
 
-    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        [try ImageGPU.pass(self, into: target, matching: [source])]
-    }
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [source])] }
 }
 
 extension GeometryKey: ImageKernel {

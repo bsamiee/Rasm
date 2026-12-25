@@ -12,8 +12,6 @@
 
 constexpr constant uint palette_capacity = 256U;
 constexpr constant uint tone_bins = 64U;
-constexpr constant uint tone_threads = 256U;
-constexpr constant uint tone_pixels = 1U << 28U;
 constexpr constant float display_gamma = 2.2F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -105,7 +103,7 @@ INSTANTIATE_KERNEL("reduced_value", measured_texels, Reduced_value);
     output.write(covered ? float4(channel_range(delta).y, sum, 0.0F, 1.0F) : float4(0.0F), position);
 }
 
-[[kernel, max_total_threads_per_threadgroup(tone_threads)]] void tile_tones(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel, max_total_threads_per_threadgroup(tile_tone_threads)]] void tile_tones(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     constant Tile_tones_parameters& parameters [[buffer(0)]],
     const uint2 tile [[threadgroup_position_in_grid]],
@@ -115,7 +113,7 @@ INSTANTIATE_KERNEL("reduced_value", measured_texels, Reduced_value);
     const uint waves [[simdgroups_per_threadgroup]]) {
     threadgroup metal::atomic_uint counts[tone_bins];
     threadgroup uint cumulative[tone_bins];
-    threadgroup float2 extrema[tone_threads];
+    threadgroup float2 extrema[group_waves];
     threadgroup float2 merged;
     const uint2 grid = uint2(parameters.columns, parameters.rows);
     const uint2 extent = texture_extent(source);
@@ -124,7 +122,7 @@ INSTANTIATE_KERNEL("reduced_value", measured_texels, Reduced_value);
     const uint2 span = boundary(tile + 1U) - start;
     const Worker worker{index, size.x * size.y};
     const auto observed = [&](const auto initial, const auto include) {
-        return fold_share<tone_pixels>(span.x * span.y, worker, initial, [&](const uint offset, const auto held) __attribute__((always_inline)) {
+        return fold_share<uint(tile_tone_pixels) / uint(tile_tone_threads)>(span.x * span.y, worker, initial, [&](const uint offset, const auto held) __attribute__((always_inline)) {
             const float4 color = covered_color(source.read(start + uint2(offset % span.x, offset / span.x)), 1U);
             const float y = metal::dot(color.rgb, float3(parameters.luminance));
             return color.a > 0.0F && metal::isfinite(y) ? include(held, metal::saturate(y)) : held;

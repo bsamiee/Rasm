@@ -1,10 +1,9 @@
 #pragma once
 
 #include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 #include "../../shading/transport.h"
-#include "particles.h"
-#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

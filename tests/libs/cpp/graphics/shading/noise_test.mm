@@ -114,16 +114,19 @@ auto differentiated(double (*form)(const Realised&), std::span<const shading_dua
         const auto placed = [&](std::size_t axis, double lost, double steep, double bent, double along) {
             const auto& input = inputs[axis];
             const double rise = steep * sign(draw, axis) * std::sqrt(double(input.slope_variance));
-            return double(input.value) + (lost * nodes[node(draw, axis)] * std::sqrt(double(input.variance))) + ((double(input.slope.x) + (rise * heading[0])) * x * along) + ((double(input.slope.y) + (rise * heading[1])) * y * along)
+            return double(input.value) + (lost * nodes[node(draw, axis)] * std::sqrt(double(input.variance))) + ((double(input.slope.x) + (rise * heading[0])) * x * along)
+                   + ((double(input.slope.y) + (rise * heading[1])) * y * along)
                    + (bent * ((0.5 * double(input.curvature.x) * x * x) + (double(input.curvature.y) * x * y) + (0.5 * double(input.curvature.z) * y * y)));
         };
-        return form(Realised{.at = across([&](std::size_t axis) { return placed(axis, share, share, 1.0, 1.0); }),
+        return form(Realised{
+            .at = across([&](std::size_t axis) { return placed(axis, share, share, 1.0, 1.0); }),
             .straight = across([&](std::size_t axis) { return placed(axis, 0.0, 0.0, 0.0, 1.0); }),
             .start = across([&](std::size_t axis) { return placed(axis, share, 0.0, 0.0, 0.0); }),
             .center = across([&](std::size_t axis) { return double(inputs[axis].value); }),
             .sign = across([&](std::size_t axis) { return sign(draw, axis + 3U); }),
             .level = share * nodes[node(draw, 2U)] * std::sqrt(double(inputs[2].variance)),
-            .steepness = share * double(inputs[2].slope_variance)});
+            .steepness = share * double(inputs[2].slope_variance)
+        });
     };
     const auto sloped = [&](double share, unsigned draw) {
         return std::array{(level(share, draw, reach, 0.0) - level(share, draw, -reach, 0.0)) / (2.0 * reach), (level(share, draw, 0.0, reach) - level(share, draw, 0.0, -reach)) / (2.0 * reach)};
@@ -131,7 +134,7 @@ auto differentiated(double (*form)(const Realised&), std::span<const shading_dua
     const auto spread = [&](auto read) {
         const auto averaged = [&](auto power) {
             const auto weighted = [&](unsigned draw) { return power(read(draw)) * weights[node(draw, 0U)] * weights[node(draw, 1U)] * weights[node(draw, 2U)] * double(levels) / double(draws); };
-            return std::ranges::fold_left(std::views::iota(0U, draws) | std::views::transform(weighted), 0.0, std::plus{});
+            return std::ranges::fold_left(std::views::indices(draws) | std::views::transform(weighted), 0.0, std::plus{});
         };
         const double mean = averaged(std::identity{});
         return averaged([mean](double value) { return (value - mean) * (value - mean); });
@@ -139,14 +142,16 @@ auto differentiated(double (*form)(const Realised&), std::span<const shading_dua
     const auto kept = [&](double x, double y) { return level(0.0, 0U, x, y); };
     const double value = kept(0.0, 0.0);
     const auto slope = sloped(0.0, 0U);
-    return {value,
+    return {
+        value,
         slope[0],
         slope[1],
         (kept(reach, 0.0) - (2.0 * value) + kept(-reach, 0.0)) / (reach * reach),
         (kept(reach, reach) - kept(reach, -reach) - kept(-reach, reach) + kept(-reach, -reach)) / (4.0 * reach * reach),
         (kept(0.0, reach) - (2.0 * value) + kept(0.0, -reach)) / (reach * reach),
         spread([&](unsigned draw) { return level(1.0, draw, 0.0, 0.0); }),
-        spread([&](unsigned draw) { return sloped(1.0, draw)[0]; }) + spread([&](unsigned draw) { return sloped(1.0, draw)[1]; })};
+        spread([&](unsigned draw) { return sloped(1.0, draw)[0]; }) + spread([&](unsigned draw) { return sloped(1.0, draw)[1]; })
+    };
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -191,7 +196,8 @@ TEST_CASE_METHOD(shading::Probes, "Scale and drift move every pattern, and a pix
     const auto sampled = [&](float scale, float drift, float footprint) {
         const auto inputs = std::views::indices(count) | std::views::transform([&](std::size_t at) {
             const auto [x, y, z, w] = placed(at);
-            auto input = noise_input(rank, basis, single_octave, {}, {.feature = metal_voronoi_feature_code_f1, .exponent = 2, .randomness = 1, .smoothness = 0}, {(x * scale) + drift, (y * scale) - drift, z * scale, w});
+            auto input = noise_input(
+                rank, basis, single_octave, {}, {.feature = metal_voronoi_feature_code_f1, .exponent = 2, .randomness = 1, .smoothness = 0}, {(x * scale) + drift, (y * scale) - drift, z * scale, w});
             input.source.scale_x = input.source.scale_y = scale;
             input.source.drift_x = drift;
             input.source.drift_y = -drift;
@@ -203,7 +209,9 @@ TEST_CASE_METHOD(shading::Probes, "Scale and drift move every pattern, and a pix
     };
     const auto moments = [](const std::vector<float>& values) static {
         const auto mean = std::ranges::fold_left(values, 0.0, std::plus{}) / static_cast<double>(count);
-        return std::pair{mean, std::sqrt(std::ranges::fold_left(values | std::views::transform([mean](float value) { return std::pow(double(value) - mean, 2); }), 0.0, std::plus{}) / static_cast<double>(count))};
+        return std::pair{
+            mean, std::sqrt(std::ranges::fold_left(values | std::views::transform([mean](float value) { return std::pow(double(value) - mean, 2); }), 0.0, std::plus{}) / static_cast<double>(count))
+        };
     };
     const auto still = sampled(1, 0, 0);
     CHECK_THAT(sampled(2, 4, 0), Catch::Matchers::RangeEquals(still, test::Tolerance{1e-5}));
@@ -215,16 +223,20 @@ TEST_CASE_METHOD(shading::Probes, "Scale and drift move every pattern, and a pix
 }
 
 TEST_CASE_METHOD(shading::Probes, "One octave of each terrain is its closed form in the noise beneath it", "[gpu][shading][noise]") {
-    const auto [kind, offset, terrain] = GENERATE(table<metal_fractal_code, float, double (*)(double, double)>({{metal_fractal_code_multifractal, 0.25F, [](double level, double lift) static { return 1 + level + lift; }},
-        {metal_fractal_code_hetero_terrain, 0.5F, [](double level, double lift) static { return level + lift; }},
-        {metal_fractal_code_hybrid_multifractal, 1.5F, [](double level, double lift) static { return level + lift; }},
-        {metal_fractal_code_ridged_multifractal, 1.0F, [](double level, double lift) static { return (lift - std::abs(level)) * (lift - std::abs(level)); }}}));
+    const auto [kind, offset, terrain] = GENERATE(table<metal_fractal_code, float, double (*)(double, double)>(
+        {{metal_fractal_code_multifractal, 0.25F, [](double level, double lift) static { return 1 + level + lift; }},
+            {metal_fractal_code_hetero_terrain, 0.5F, [](double level, double lift) static { return level + lift; }},
+            {metal_fractal_code_hybrid_multifractal, 1.5F, [](double level, double lift) static { return level + lift; }},
+            {metal_fractal_code_ridged_multifractal, 1.0F, [](double level, double lift) static { return (lift - std::abs(level)) * (lift - std::abs(level)); }}}));
     CAPTURE(kind, offset);
     const auto sampled = [this](metal_perlin_parameters law) {
-        const auto inputs = shading::crossed([=](int rank, int step) {
-            const auto at = float(step);
-            return noise_input(rank, metal_noise_basis_code_perlin, single_octave, law, {}, {(0.37F * at) + 0.11F, (-0.53F * at) + 0.29F, (0.71F * at) - 0.43F, (0.19F * at) + 0.61F});
-        }, std::views::iota(1, 5), std::views::iota(-4, 5));
+        const auto inputs = shading::crossed(
+            [=](int rank, int step) {
+                const auto at = float(step);
+                return noise_input(rank, metal_noise_basis_code_perlin, single_octave, law, {}, {(0.37F * at) + 0.11F, (-0.53F * at) + 0.29F, (0.71F * at) - 0.43F, (0.19F * at) + 0.61F});
+            },
+            std::views::iota(1, 5),
+            std::views::iota(-4, 5));
         return probe<float>("noise_probe", inputs.size(), inputs);
     };
     const auto levels = sampled({.fractal = metal_fractal_code_fbm, .offset = 0, .gain = 0});
@@ -242,11 +254,13 @@ TEST_CASE_METHOD(shading::Probes, "Dual operations carry the slope, curvature an
     const auto inputs = std::views::indices(count * middles.size()) | std::views::transform([&](std::size_t at) {
         const auto drawn = [at](std::size_t lane, float low, float high) { return std::lerp(low, high, float(std::fmod(double((at * 8U) + lane + 1U) * 0.7548776662466927, 1.0))); };
         const float middle = middles[at % middles.size()];
-        return shading_dual{.value = middle + drawn(0, -0.25F, 0.25F),
+        return shading_dual{
+            .value = middle + drawn(0, -0.25F, 0.25F),
             .slope = {drawn(1, -1, 1), drawn(2, -1, 1)},
-            .curvature = {drawn(3, -1, 1), drawn(4, -1, 1), drawn(5, -1, 1)},
+            .curvature = {.x = drawn(3, -1, 1), .y = drawn(4, -1, 1), .z = drawn(5, -1, 1)},
             .variance = drawn(6, 0.5F * lost, lost),
-            .slope_variance = drawn(7, 0.1F, 0.25F)};
+            .slope_variance = drawn(7, 0.1F, 0.25F)
+        };
     }) | std::ranges::to<std::vector>();
     const auto samples = probe<shading_dual, operations>("dual_probe", count, inputs);
     const auto examined = [&]<shading_dual_case Operation> {
@@ -272,7 +286,10 @@ TEST_CASE_METHOD(shading::Probes, "Patterns keep the mean, the variance and the 
     constexpr int period = 7;
     const auto pixel = GENERATE(std::array{0.25F, 0.0F, 0.0F, 0.25F}, std::array{0.9F, 0.3F, -0.05F, 0.15F}, std::array{4.0F, 0.0F, 0.0F, 4.0F});
     CAPTURE(pixel);
-    const auto points = std::views::indices(4096U) | std::views::transform([](unsigned index) static { return std::array{(float(index % 64U) * 0.79F) - 25.0F, (float(index / 64U) * 0.83F) - 26.0F}; }) | std::ranges::to<std::vector>();
+    const auto points = std::views::indices(4096U) | std::views::transform([](unsigned index) static {
+        const auto row = index / 64U;
+        return std::array{(float(index % 64U) * 0.79F) - 25.0F, (float(row) * 0.83F) - 26.0F};
+    }) | std::ranges::to<std::vector>();
     const auto samples = probe<shading_pattern_sample, patterns>("pattern_probe", points.size(), points, pixel, std::array{step}, std::array{period});
     const auto examined = [&]<shading_pattern_case Pattern> {
         CAPTURE(Pattern);
@@ -300,7 +317,10 @@ TEST_CASE_METHOD(shading::Probes, "Patterns keep the mean, the variance and the 
 
 TEST_CASE_METHOD(shading::Probes, "Cells keep one site per identity, unchanged by whole periods", "[gpu][shading][noise]") {
     constexpr int period = 11;
-    const auto points = std::views::indices(4096U) | std::views::transform([](unsigned index) static { return std::array{float(index % 64U) * 0.161F, float(index / 64U) * 0.157F}; }) | std::ranges::to<std::vector>();
+    const auto points = std::views::indices(4096U) | std::views::transform([](unsigned index) static {
+        const auto row = index / 64U;
+        return std::array{float(index % 64U) * 0.161F, float(row) * 0.157F};
+    }) | std::ranges::to<std::vector>();
     const auto cells = probe<shading_cell_sample>("cell_probe", points.size(), points, std::array{period});
     std::map<std::uint32_t, std::array<float, 2>> sites;
     std::ranges::for_each(cells, [&](const auto& cell) {

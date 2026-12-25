@@ -22,12 +22,14 @@ namespace imaging {
 namespace {
 
 constexpr NSUInteger side = 8U;
-constexpr metal_accumulation unlimited{.interval = 1,
+constexpr metal_accumulation unlimited{
+    .interval = 1,
     .half_life = std::numeric_limits<float>::infinity(),
     .clip = std::numeric_limits<float>::infinity(),
     .certainty = std::numeric_limits<float>::infinity(),
     .separation = 0.1F,
-    .turn = 0.5F};
+    .turn = 0.5F
+};
 
 struct Frame {
     std::array<float, 4> color;
@@ -41,10 +43,12 @@ auto accumulated(const Image& image, metal_accumulation settings, const std::vec
     auto held = std::array{image.solid({}, side, side), image.solid({}, side, side), blank(MTLPixelFormatRG32Uint)};
     for (const Frame& frame : frames) {
         const auto next = std::array{blank(MTLPixelFormatRGBA32Float), blank(MTLPixelFormatRGBA32Float), blank(MTLPixelFormatRG32Uint)};
-        steps.emplace_back(test::metal::Dispatch{.entry = "history_accumulate",
+        steps.emplace_back(test::metal::Dispatch{
+            .entry = "history_accumulate",
             .grid = MTLSizeMake(side, side, 1),
             .buffers = {{.index = 0, .buffer = image.uniform(History_parameters{.accumulation = settings, .depth = {.scale = 1, .empty = std::numeric_limits<float>::infinity()}})}},
-            .textures = {{.index = 0, .texture = next[0]},
+            .textures = {
+                {.index = 0, .texture = next[0]},
                 {.index = 1, .texture = next[1]},
                 {.index = 2, .texture = next[2]},
                 {.index = 3, .texture = image.solid(frame.color, side, side)},
@@ -52,7 +56,9 @@ auto accumulated(const Image& image, metal_accumulation settings, const std::vec
                 {.index = 5, .texture = image.solid({frame.depth, 0, 0, 1}, side, side)},
                 {.index = 7, .texture = held[0]},
                 {.index = 8, .texture = held[1]},
-                {.index = 9, .texture = held[2]}}});
+                {.index = 9, .texture = held[2]}
+            }
+        });
         held = next;
     }
     return image.read(held[0], steps);
@@ -64,7 +70,9 @@ auto accumulated(const Image& image, metal_accumulation settings, const std::vec
 
 TEST_CASE("Accumulation without a half life is the mean of every frame", "[gpu][viewport]") {
     with_image(side, side, [](const Image& image) static {
-        const std::vector<Frame> frames{{{0, 1, 0.5F, 1}, 2}, {{1, 0, 0.5F, 1}, 2}, {{0.5F, 0.5F, 0, 1}, 2}, {{0.5F, 1, 1, 1}, 2}};
+        const std::vector<Frame> frames{
+            {.color = {0, 1, 0.5F, 1}, .depth = 2}, {.color = {1, 0, 0.5F, 1}, .depth = 2}, {.color = {0.5F, 0.5F, 0, 1}, .depth = 2}, {.color = {0.5F, 1, 1, 1}, .depth = 2}
+        };
         image.each_pixel(accumulated(image, unlimited, frames), [](NSUInteger x, NSUInteger y, const auto& texel) static {
             CAPTURE(x, y);
             CHECK_THAT(texel[0], Catch::Matchers::WithinAbs(0.5, 1e-4));
@@ -81,8 +89,8 @@ TEST_CASE("A frame loses half its weight in one half life at any frame rate", "[
         auto settings = unlimited;
         settings.interval = 1.0F / static_cast<float>(rate);
         settings.half_life = 1;
-        std::vector<Frame> frames(12UZ * rate, Frame{{1, 1, 1, 1}, 2});
-        frames.insert(frames.end(), rate, Frame{{0, 0, 0, 1}, 2});
+        std::vector<Frame> frames(12UZ * rate, Frame{.color = {1, 1, 1, 1}, .depth = 2});
+        frames.insert(frames.end(), rate, Frame{.color = {0, 0, 0, 1}, .depth = 2});
         const auto actual = accumulated(image, settings, frames);
         CHECK_THAT(actual.front()[0], Catch::Matchers::WithinAbs(0.5, 2e-3));
     });
@@ -90,8 +98,8 @@ TEST_CASE("A frame loses half its weight in one half life at any frame rate", "[
 
 TEST_CASE("A surface that comes into view starts from its own light", "[gpu][viewport]") {
     with_image(side, side, [](const Image& image) static {
-        std::vector<Frame> frames(20UZ, Frame{{1, 1, 1, 1}, 2});
-        frames.push_back({{0.25F, 0.5F, 0.75F, 1}, 5});
+        std::vector<Frame> frames(20UZ, Frame{.color = {1, 1, 1, 1}, .depth = 2});
+        frames.push_back({.color = {0.25F, 0.5F, 0.75F, 1}, .depth = 5});
         const auto actual = accumulated(image, unlimited, frames);
         CHECK_THAT(actual.front()[0], Catch::Matchers::WithinAbs(0.25, 1e-5));
         CHECK_THAT(actual.front()[2], Catch::Matchers::WithinAbs(0.75, 1e-5));

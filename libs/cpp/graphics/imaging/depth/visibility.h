@@ -1,13 +1,13 @@
 #pragma once
 
+#include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 #include "../../shading/visibility.h"
-#include "../../shading/parameter.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { render_shadow_most_samples = 48 };
+enum { render_shadow_most_samples = 48, render_shadow_most_steps = 320 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

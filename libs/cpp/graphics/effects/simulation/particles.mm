@@ -1,5 +1,6 @@
-#include "graphics/effects/simulation/fluids.hpp"
 #include "graphics/effects/simulation/particles.hpp"
+
+#include "graphics/effects/simulation/fluids.hpp"
 
 using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
@@ -16,22 +17,21 @@ using graphics::simulation::valid;
 auto simulation_particles_create(simulation_library* library, uint32_t capacity, simulation_particles** particles, const simulation_error** error) noexcept -> simulation_status {
     return reported(error, [&] {
         const auto stored = [&](std::size_t length) { return buffer(library->device(), length, MTLResourceStorageModeShared); };
-        return valid({{capacity > 0U, "a particle store needs room for one particle"}}).and_then([&] { return stored(capacity * sizeof(particle)); }).and_then([&](id<MTLBuffer> grains) {
-            return stored(capacity * sizeof(std::uint32_t)).and_then([&](id<MTLBuffer> alive) {
-                return stored(sizeof(std::uint32_t)).transform([&](id<MTLBuffer> count) {
-                    *particles = new simulation_particles{.library = *library, .capacity = capacity, .buffers = {grains, alive, count}};
+        return valid({{.holds = capacity > 0U, .reason = "a particle store needs room for one particle"}})
+            .and_then([&] { return stored(capacity * sizeof(particle)); })
+            .and_then([&](id<MTLBuffer> grains) {
+                return stored(capacity * sizeof(std::uint32_t)).and_then([&](id<MTLBuffer> alive) {
+                    return stored(sizeof(std::uint32_t)).transform([&](id<MTLBuffer> count) {
+                        *particles = std::make_unique<simulation_particles>(simulation_particles{.library = *library, .capacity = capacity, .buffers = {grains, alive, count}}).release();
+                    });
                 });
             });
-        });
     });
 }
 
-auto simulation_particles_advance(simulation_particles* particles,
-    const particle_step* step,
-    const fluid_source* source,
-    float births,
-    const simulation_fluid* _Nullable air,
-    const simulation_error** error) noexcept -> simulation_status {
+auto simulation_particles_advance(
+    simulation_particles* particles, const particle_step* step, const fluid_source* source, float births, const simulation_fluid* _Nullable air, const simulation_error** error) noexcept
+    -> simulation_status {
     return reported(error, [&] {
         auto& [library, capacity, buffers, first, owed] = *particles;
         const auto& [grains, alive, count] = buffers;
@@ -39,8 +39,8 @@ auto simulation_particles_advance(simulation_particles* particles,
         placed.domain = air != nullptr ? air->domain : step->domain;
         return valid({
                          bounded(placed.domain),
-                         {births >= 0.0F && std::isfinite(births), "births are a finite number above or at zero"},
-                         {air == nullptr || air->scene != nullptr, "a fluid carries particles after it advanced"},
+                         {.holds = births >= 0.0F && std::isfinite(births), .reason = "births are a finite number above or at zero"},
+                         {.holds = air == nullptr || air->scene != nullptr, .reason = "a fluid carries particles after it advanced"},
                      })
             .and_then([&] { return shapes(source, 1U); })
             .and_then([&](const Shapes& fed) {
@@ -54,9 +54,14 @@ auto simulation_particles_advance(simulation_particles* particles,
                     .and_then([&] {
                         return schedule.run(Pass{
                             .kernel = {.name = "particle_motion"},
-                            .grid = {capacity, 1U, 1U},
+                            .grid = {.width = capacity, .height = 1U, .depth = 1U},
                             .textures = {air != nullptr ? air->velocity : nil, air != nullptr ? air->open(0U) : nil},
-                            .arguments = {{.slot = 0U, .value = Range{.buffer = grains}}, {.slot = 1U, .value = bytes(placed)}, {.slot = 2U, .value = fed.records}, {.slot = 3U, .value = Range{.buffer = alive}}, {.slot = 4U, .value = Range{.buffer = count}}},
+                            .arguments =
+                                {{.slot = 0U, .value = Range{.buffer = grains}},
+                                    {.slot = 1U, .value = bytes(placed)},
+                                    {.slot = 2U, .value = fed.records},
+                                    {.slot = 3U, .value = Range{.buffer = alive}},
+                                    {.slot = 4U, .value = Range{.buffer = count}}},
                             .reached = fed.fields
                         });
                     })
@@ -75,4 +80,4 @@ auto simulation_particles_alive_read(const simulation_particles* particles) noex
 
 auto simulation_particles_count_read(const simulation_particles* particles) noexcept -> uint32_t { return *static_cast<const std::uint32_t*>(particles->buffers[2].contents); }
 
-auto simulation_particles_destroy(simulation_particles* _Nullable particles) noexcept -> void { delete particles; }
+auto simulation_particles_destroy(simulation_particles* _Nullable particles) noexcept -> void { std::default_delete<simulation_particles>{}(particles); }

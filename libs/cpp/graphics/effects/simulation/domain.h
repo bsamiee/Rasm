@@ -1,10 +1,12 @@
 #pragma once
 
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
+#ifdef __METAL_VERSION__
 #include "../../shading/grid.h"
 #include "../../shading/hash.h"
-#include "../../shading/parameter.h"
 #include "../../shading/projections.h"
-#include "../../shading/primitives.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -13,7 +15,8 @@ typedef enum simulation_side : uint32_t { simulation_side_closed, simulation_sid
 typedef enum simulation_shape_kind : uint32_t { simulation_shape_kind_solid, simulation_shape_kind_distance, simulation_shape_kind_coverage, simulation_shape_kind_picture } simulation_shape_kind;
 
 typedef struct simulation_shape {
-    metal_table_texture_3d field MEANING("Signed meters to a surface, coverage from 0 to 1, or a picture over the box of this shape. A picture holds coverage in its fourth value and scales each carried quantity by the four, premultiplied by coverage");
+    metal_table_texture_3d field MEANING("Signed meters to a surface, coverage from 0 to 1, or a picture over the box of this shape. A picture holds coverage in its fourth value and scales each "
+                                         "carried quantity by the four, premultiplied by coverage");
     simulation_shape_kind kind MEANING("Rounded box, distance field, coverage or picture");
     float radius PARAMETER("m", 0.0F, __FLT_MAX__, "Rounding of a solid. Half the extent on every axis gives a sphere");
     packed_float3 center PARAMETER("m", -__FLT_MAX__, __FLT_MAX__, "Middle of the shape in the domain");

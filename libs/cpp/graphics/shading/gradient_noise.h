@@ -72,7 +72,9 @@ struct Lattice_kernel {
     float falloff;
 };
 
-constexpr constant metal::array<Lattice_kernel, 4> lattice_quadratures{{{2.688810F, 0.103949F, 1.570664F}, {2.812040F, 0.115659F, 1.264103F}, {2.772671F, 0.121110F, 1.159131F}, {2.797117F, 0.124183F, 1.105957F}}};
+constexpr constant metal::array<Lattice_kernel, 4> lattice_quadratures{
+    {{2.688810F, 0.103949F, 1.570664F}, {2.812040F, 0.115659F, 1.264103F}, {2.772671F, 0.121110F, 1.159131F}, {2.797117F, 0.124183F, 1.105957F}}
+};
 
 // --- [IMPULSES]
 
@@ -96,12 +98,16 @@ struct Impulse {
 // --- [LATTICES]
 
 template <int L>
-static inline auto lattice_at(const metal::vec<float, L> point) -> Lattice<L> { return Lattice<L>::at(point); }
+static inline auto lattice_at(const metal::vec<float, L> point) -> Lattice<L> {
+    return Lattice<L>::at(point);
+}
 
 static inline auto lattice_at(const float point) -> Lattice<1> { return Lattice<1>::at(float2(point, 0.0F)); }
 
 template <int Rank>
-static inline auto lattice_at(const Lattice<Rank> lattice) -> Lattice<Rank> { return lattice; }
+static inline auto lattice_at(const Lattice<Rank> lattice) -> Lattice<Rank> {
+    return lattice;
+}
 
 template <typename Point>
 static inline auto lattice_at(const Point point, const float rate) {
@@ -177,12 +183,15 @@ static inline auto gradient_noise(const uint seed) {
     return field_of([](const auto at) {
         constexpr int rank = decltype(at)::rank;
         const Spectrum spectrum{0.0F, noise_deviation * noise_deviation, lattice_quadratures[rank - 1].width, lattice_quadratures[rank - 1].falloff};
-        return at.resolved(spectrum, [&] { return at.local([](const auto place) { return lattice_gradient<rank, decltype(place)::repeats>(Lattice<rank>::at(place.at.value(), place.period), place.stream, place.phase); }); });
+        return at.resolved(spectrum,
+            [&] { return at.local([](const auto place) { return lattice_gradient<rank, decltype(place)::repeats>(Lattice<rank>::at(place.at.value(), place.period), place.stream, place.phase); }); });
     }).branched(seed);
 }
 
 template <typename Point>
-[[gnu::always_inline]] static inline auto gradient_noise(const Point point, const uint field) -> float { return lattice_gradient(lattice_at(point), field).value; }
+[[gnu::always_inline]] static inline auto gradient_noise(const Point point, const uint field) -> float {
+    return lattice_gradient(lattice_at(point), field).value;
+}
 
 template <typename Point>
 [[gnu::always_inline]] static inline auto gradient_noise_slope(const Point point, const uint field) -> float4 {
@@ -195,11 +204,11 @@ static inline auto noise_visibility(const float span) -> float { return 1.0F - m
 
 // --- [IMPULSES]
 
-template <int Rank, typename T, typename At, typename Emit>
-static inline auto splatted(const T initial, const At at, const uint impulses, const Emit emit) -> T {
+template <int Rank, uint Most, typename T, typename At, typename Emit>
+static inline auto splatted(const T initial, const At at, const Steps<Most> impulses, const Emit emit) -> T {
     constexpr int L = At::lanes;
     const auto lattice = Lattice<Rank>::at(at.at.value(), at.period);
-    return fold(Steps<impulse_limit>(impulses), initial, [&](const uint impulse, const T held) {
+    return fold(impulses, initial, [&](const uint impulse, const T held) {
         const uint stream = branch(at.stream, impulse);
         return neighborhood<Rank>(held, [&](const T sum, const metal::vec<int, L> offset) {
 #pragma METAL fp math_mode(fast)

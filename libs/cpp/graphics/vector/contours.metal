@@ -5,6 +5,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/vector/contours.h"
+#include "graphics/vector/paths.h"
 
 namespace {
 
@@ -120,9 +121,7 @@ struct Field_corners {
     });
 }
 
-[[kernel]] void vector_contour_links(constant uint2& grid [[buffer(0)]],
-    const device vector_field_cell* const cells [[buffer(2)]],
-    device vector_contour_piece* const pieces [[buffer(3)]]) {
+[[kernel]] void vector_contour_links(constant uint2& grid [[buffer(0)]], const device vector_field_cell* const cells [[buffer(2)]], device vector_contour_piece* const pieces [[buffer(3)]]) {
     const uint index = grid_index().x;
     constexpr metal::array<int2, cell_edges> steps{{int2(0, -1), int2(1, 0), int2(0, 1), int2(-1, 0)}};
     const uint exit = pieces[index].exit_edge;

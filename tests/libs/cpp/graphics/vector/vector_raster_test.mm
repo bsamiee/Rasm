@@ -119,7 +119,7 @@ struct Drawing {
 
     auto view() const -> vector_view {
         return {
-            .transform = {.c0 = {1, 0, 0}, .c1 = {0, 1, 0}, .c2 = {0, 0, 1}},
+            .transform = {.c0 = {.x = 1, .y = 0, .z = 0}, .c1 = {.x = 0, .y = 1, .z = 0}, .c2 = {.x = 0, .y = 0, .z = 1}},
             .background = background,
             .width = viewport.x,
             .height = viewport.y,
@@ -296,15 +296,17 @@ auto rendered(const Drawing& drawing, Pipeline pipeline = Pipeline::compute) -> 
     }
 }
 
-template <int side = 32, typename Inside>
+template <int Side = 32, typename Inside>
 auto supersampled(simd_uint2 viewport, Inside inside) -> std::vector<double> {
     return std::views::indices(viewport.x * viewport.y) | std::views::transform([=](std::uint32_t pixel) {
-        const auto inked = std::ranges::count_if(std::views::indices(side * side), [=](int sample) {
-            const double x = pixel % viewport.x + (sample % side + 0.5) / side;
-            const double y = pixel / viewport.x + (sample / side + 0.5) / side;
+        const auto inked = std::ranges::count_if(std::views::indices(Side * Side), [=](int sample) {
+            const double x = pixel % viewport.x + (sample % Side + 0.5) / Side;
+            const auto row = pixel / viewport.x;
+            const int lane = sample / Side;
+            const double y = row + (lane + 0.5) / Side;
             return inside(simd_double2{x, y});
         });
-        return static_cast<double>(inked) / (side * side);
+        return static_cast<double>(inked) / (Side * Side);
     }) | std::ranges::to<std::vector>();
 }
 
@@ -357,10 +359,10 @@ TEST_CASE("Overlapping contours follow the fill rule and agree with dense sample
     drawing.draw(drawing.outline(polygon(star)), drawing.solid(1, 1, 1, 1), blending_mode_code_normal, rule);
     const auto winding = [&](simd_double2 at) {
         const auto crossed = std::views::indices(star.size()) | std::views::transform([&](std::size_t index) {
-            const simd_double2 a = simd_double(star[index]);
-            const simd_double2 b = simd_double(star[(index + 1U) % star.size()]);
-            const bool spans = (a.y <= at.y) != (b.y <= at.y);
-            return spans && a.x + (at.y - a.y) / (b.y - a.y) * (b.x - a.x) < at.x ? (a.y < b.y ? 1 : -1) : 0;
+            const simd_double2 start = simd_double(star[index]);
+            const simd_double2 end = simd_double(star[(index + 1U) % star.size()]);
+            const bool spans = (start.y <= at.y) != (end.y <= at.y);
+            return spans && start.x + (at.y - start.y) / (end.y - start.y) * (end.x - start.x) < at.x ? (start.y < end.y ? 1 : -1) : 0;
         });
         const int total = std::ranges::fold_left(crossed, 0, std::plus{});
         return rule == vector_fill_rule_even_odd ? total % 2 != 0 : total != 0;
@@ -424,7 +426,7 @@ TEST_CASE("Dashes follow arc length on a long curve, drawing nothing where only 
     constexpr int steps = 4'000;
     const auto along = [shift](double t) { return simd_double2{70 * t * t * t, 70 * (1 - t) * (1 - t) * (1 - t)} - 30 + static_cast<double>(shift); };
     const auto line = std::views::indices(steps + 1) | std::views::transform([&](int step) { return along(static_cast<double>(step) / steps); }) | std::ranges::to<std::vector>();
-    const auto pieces = line | std::views::pairwise_transform([](simd_double2 a, simd_double2 b) static { return simd_distance(a, b); }) | std::ranges::to<std::vector>();
+    const auto pieces = line | std::views::pairwise_transform([](simd_double2 one, simd_double2 other) static { return simd_distance(one, other); }) | std::ranges::to<std::vector>();
     std::vector<double> traveled(line.size());
     std::partial_sum(pieces.begin(), pieces.end(), std::next(traveled.begin()));
     Drawing drawing{.viewport = {16, 16}, .background = {}, .dashes = {static_cast<float>(on), static_cast<float>(off)}};
@@ -452,7 +454,10 @@ TEST_CASE("Dashes of no length leave a round dot at every period, corners includ
         pen.start_cap = pen.end_cap = vector_cap_round;
     });
     const auto inside = [](simd_double2 at) static {
-        return std::ranges::any_of(std::views::indices(9), [at](int dot) { return dot != 4 && simd_distance(at, simd_double2{6.0 + 6 * (dot % 3), 6.0 + 6 * (dot / 3)}) <= 1.5; });
+        return std::ranges::any_of(std::views::indices(9), [at](int dot) {
+            const int row = dot / 3;
+            return dot != 4 && simd_distance(at, simd_double2{6.0 + 6 * (dot % 3), 6.0 + 6 * row}) <= 1.5;
+        });
     };
     check_alpha(rendered(drawing), supersampled(drawing.viewport, inside), sampled_tolerance);
 }
@@ -469,9 +474,9 @@ TEST_CASE("Strokes set to one side of a sharp outline fill the band between it a
     });
     const auto inside = [&](simd_double2 at) {
         const double depth = std::ranges::min(std::views::indices(corners.size()) | std::views::transform([&](std::size_t index) {
-            const simd_double2 a = simd_double(corners[index]);
-            const simd_double2 along = simd_normalize(simd_double(corners[(index + 1U) % corners.size()]) - a);
-            return simd_dot(at - a, simd_double2{-along.y, along.x});
+            const simd_double2 corner = simd_double(corners[index]);
+            const simd_double2 along = simd_normalize(simd_double(corners[(index + 1U) % corners.size()]) - corner);
+            return simd_dot(at - corner, simd_double2{-along.y, along.x});
         }));
         return depth * static_cast<double>(side) >= 0 && depth * static_cast<double>(side) <= 5;
     };
@@ -493,7 +498,8 @@ TEST_CASE("Masks multiply their opacity over the area all shapes share", "[gpu][
     drawing.draw(body, drawing.solid(1, 0, 0, 0.5F)).mask = 1U;
     const auto pixels = rendered(drawing, pipeline);
     const auto expected = std::views::indices(96) | std::views::transform([=](int index) {
-        const float shared = coverage(static_cast<float>(index % 12), 2.25F, 8.25F) * coverage(static_cast<float>(index / 12), 1.25F, 5.25F);
+        const int row = index / 12;
+        const float shared = coverage(static_cast<float>(index % 12), 2.25F, 8.25F) * coverage(static_cast<float>(row), 1.25F, 5.25F);
         const float red = 0.25F * opacity * shared;
         return std::array{red, 0.0F, (1 - red) / 4, red + (1 - red) / 4};
     }) | std::ranges::to<std::vector>();
@@ -551,7 +557,8 @@ TEST_CASE("Painter order holds across threadgroups and opaque tiles", "[gpu][vec
         return std::ranges::fold_left(std::views::indices(layers), 0.0F, [&](float under, std::uint32_t layer) {
             const simd_float4 at = box(layer);
             const auto x = static_cast<float>(pixel % viewport.x);
-            const auto y = static_cast<float>(pixel / viewport.x);
+            const auto row = pixel / viewport.x;
+            const auto y = static_cast<float>(row);
             const bool inside = x >= at.x && x < at.x + at.z && y >= at.y && y < at.y + at.w;
             return inside ? std::lerp(under, level(layer), layer % 3U == 0U ? 1.0F : 0.5F) : under;
         });
@@ -587,7 +594,8 @@ TEST_CASE("Radial gradients take the larger circle through each point, focus ins
     drawing.draw(drawing.outline(rectangle(0, 0, 40, 40)), ink);
     const auto pixels = rendered(drawing);
     std::ranges::for_each(std::views::indices(1600UZ), [&](std::size_t index) {
-        const simd_double2 at = (simd_double2{static_cast<double>(index % 40UZ), static_cast<double>(index / 40UZ)} + 0.5) * 0.0625 - 1.25;
+        const auto row = index / 40UZ;
+        const simd_double2 at = (simd_double2{static_cast<double>(index % 40UZ), static_cast<double>(row)} + 0.5) * 0.0625 - 1.25;
         const auto outside = [&](double t) { return simd_distance(at, simd_double(focus) * (1 - t)) - (focus_radius + t * (1 - focus_radius)); };
         const auto level = static_cast<double>(pixels[index][0]);
         CAPTURE(index, level);
@@ -640,8 +648,8 @@ TEST_CASE("Mesh gradients return the color of the patch point under each pixel",
     });
     drawing.draw(drawing.outline(rectangle(0, 0, 32, 32)), ink);
     const auto pixels = rendered(drawing);
-    const auto cubic = [](simd_double2 a, simd_double2 b, simd_double2 c, simd_double2 d, double t) static {
-        return a * std::pow(1 - t, 3) + b * 3 * t * (1 - t) * (1 - t) + c * 3 * t * t * (1 - t) + d * t * t * t;
+    const auto cubic = [](simd_double2 start, simd_double2 leaving, simd_double2 arriving, simd_double2 end, double t) static {
+        return start * std::pow(1 - t, 3) + leaving * 3 * t * (1 - t) * (1 - t) + arriving * 3 * t * t * (1 - t) + end * t * t * t;
     };
     const auto surface = [&](double u, double v) {
         const auto& mesh = drawing.mesh;
@@ -658,7 +666,7 @@ TEST_CASE("Mesh gradients return the color of the patch point under each pixel",
     std::ranges::for_each(std::views::indices(256), [&](int at) {
         const int x = 8 + at % 16;
         const int y = 8 + at / 16;
-        const auto& color = pixels[static_cast<std::size_t>(y * 32 + x)];
+        const auto& color = pixels[static_cast<std::size_t>(y) * 32U + static_cast<std::size_t>(x)];
         const auto found = surface(static_cast<double>(color[0]), static_cast<double>(color[1]));
         CAPTURE(x, y, color[0], color[1]);
         CHECK(simd_distance(found, simd_double2{x + 0.5, y + 0.5}) < 0.01);
@@ -678,18 +686,18 @@ TEST_CASE("Distance fields ignore outline parts buried in an overlap", "[gpu][ve
     const auto rim = std::views::indices(32'000) | std::views::transform([&](int entry) {
         const std::size_t line = entry < 16'000 ? 0U : 1U;
         const int step = entry % 16'000;
-        const simd_double2 a = ends[2U * line];
-        const simd_double2 b = ends[2U * line + 1U];
-        const simd_double2 along = simd_normalize(b - a);
+        const simd_double2 start = ends[2U * line];
+        const simd_double2 end = ends[2U * line + 1U];
+        const simd_double2 along = simd_normalize(end - start);
         const simd_double2 across{-along.y, along.x};
-        const double length = simd_distance(a, b);
+        const double length = simd_distance(start, end);
         const double total = 2 * length + 8 * std::numbers::pi;
         const double at = total * step / 16'000;
         const double turn = (at < 2 * length + 4 * std::numbers::pi ? at - 2 * length : at - 2 * length - 4 * std::numbers::pi) / 4;
-        return at < length                              ? a + along * at + across * 4
-               : at < 2 * length                        ? a + along * (at - length) - across * 4
-               : at < 2 * length + 4 * std::numbers::pi ? b + 4 * (along * std::sin(turn) + across * std::cos(turn))
-                                                        : a - 4 * (along * std::sin(turn) + across * std::cos(turn));
+        return at < length                              ? start + along * at + across * 4
+               : at < 2 * length                        ? start + along * (at - length) - across * 4
+               : at < 2 * length + 4 * std::numbers::pi ? end + 4 * (along * std::sin(turn) + across * std::cos(turn))
+                                                        : start - 4 * (along * std::sin(turn) + across * std::cos(turn));
     });
     const auto depth = [&](simd_double2 at) { return std::min(from_segment(at, ends[0], ends[1]), from_segment(at, ends[2], ends[3])) - 4; };
     const auto outer = rim | std::views::filter([&](simd_double2 at) { return depth(at) > -1e-6; }) | std::ranges::to<std::vector>();
@@ -700,7 +708,8 @@ TEST_CASE("Distance fields ignore outline parts buried in an overlap", "[gpu][ve
         buffers.push_back({.index = 5U, .buffer = checked(harness.upload(std::views::single(vector_distance_request{.shape = 0U, .reach = 40})))});
         const auto field = rgba32f_pass(harness, Dispatch{.entry = "vector_distance", .grid = MTLSizeMake(64, 56, 1), .buffers = std::move(buffers)}, std::move(scene.steps));
         const auto expected = std::views::indices(64 * 56) | std::views::transform([&](int pixel) {
-            const simd_double2 at{pixel % 64 + 0.5, pixel / 64 + 0.5};
+            const int row = pixel / 64;
+            const simd_double2 at{pixel % 64 + 0.5, row + 0.5};
             return std::copysign(std::ranges::min(outer | std::views::transform([at](simd_double2 edge) { return simd_distance(at, edge); })), depth(at));
         });
         CHECK_THAT(field | std::views::transform([](const auto& texel) static { return static_cast<double>(texel[0]); }), Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 0.02}));
@@ -711,9 +720,10 @@ TEST_CASE("Contours of a cone link into one ring per level whose pieces meet exa
     constexpr std::uint32_t side = 65;
     constexpr simd_double2 center{32.2, 31.7};
     constexpr std::array levels{5.0F, 12.3F, 27.0F};
-    const auto cone = std::views::indices(side * side)
-                      | std::views::transform([=](std::uint32_t at) { return static_cast<float>(simd_distance(simd_double2{at % side + 0.5, at / side + 0.5}, center)); })
-                      | std::ranges::to<std::vector>();
+    const auto cone = std::views::indices(side * side) | std::views::transform([=](std::uint32_t at) {
+        const auto row = at / side;
+        return static_cast<float>(simd_distance(simd_double2{at % side + 0.5, row + 0.5}, center));
+    }) | std::ranges::to<std::vector>();
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open());
         const auto field = checked(harness.texture(MTLSizeMake(side, side, 1), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{cone})));

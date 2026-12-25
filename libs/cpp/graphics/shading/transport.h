@@ -282,13 +282,16 @@ static inline auto scattered_toward(
     const float3 direct = carried(float3(1.0F));
     const float3 asymmetry = metal::max(phase.asymmetry(), 0.0F);
     const float3 ratio = metal::powr(diffusion.transport, float3(1.0F / float(metal::max(steps.count, 1U))));
-    const metal::float3x3 spread = fold(steps, metal::float3x3(direct, direct * phase(cosine), float3(1.0F)), [&](const uint, const metal::float3x3 held) {
-        const float3 rate = held[2] * ratio;
-        const float3 passed = carried(rate);
-        return metal::float3x3(passed, held[1] + (passed - held[0]) * draine(cosine, metal::powr(asymmetry, 1.0F / rate), 0.0F), rate);
-    });
-    const auto diffused = [&] { return isotropic_phase * diffusion.redirected * segment.attenuated(diffusion.transport) * glow(); };
-    return depths.visible > 0.0F ? depths.visible * (spread[1] + (octaves > 0U ? diffused() : float3(0.0F))) : float3(0.0F);
+    const metal::float3x3 once(direct, direct * phase(cosine), float3(1.0F));
+    const auto diffused = [&] {
+        const metal::float3x3 spread = fold(steps, once, [&](const uint, const metal::float3x3 held) {
+            const float3 rate = held[2] * ratio;
+            const float3 passed = carried(rate);
+            return metal::float3x3(passed, held[1] + (passed - held[0]) * draine(cosine, metal::powr(asymmetry, 1.0F / rate), 0.0F), rate);
+        });
+        return spread[1] + isotropic_phase * diffusion.redirected * segment.attenuated(diffusion.transport) * glow();
+    };
+    return depths.visible > 0.0F ? depths.visible * (octaves > 0U ? diffused() : once[1]) : float3(0.0F);
 }
 
 // --- [LIGHTS]

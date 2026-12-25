@@ -22,8 +22,8 @@ struct Table_texels {
     const device packed_float4* texels;
     uint2 extent;
 
-    static auto of(const device uchar* const tables, const uint index) -> Table_texels {
-        const device uchar* const at = fold(Steps<4U>(index), tables, [](const uint, const device uchar* const held) { return next_record(held); });
+    static auto of(const device uchar* const tables, const int index) -> Table_texels {
+        const device uchar* const at = unrolled<0, 4>(tables, [&](const int table, const device uchar* const held) { return table < index ? next_record(held) : held; });
         const Step_table table = *reinterpret_cast<const device Step_table*>(at);
         return {reinterpret_cast<const device packed_float4*>(at + sizeof(Step_table)), uint2(table.width, table.height)};
     }
@@ -63,7 +63,7 @@ template <typename Call>
 
 template <typename Call, typename Parameters, typename... Table, int... Index>
 [[gnu::always_inline]] inline auto with_tables(const device uchar* const step, const Call call, Step_arguments<Parameters, Table...>, metal::integer_sequence<int, Index...>) {
-    return call(Step_record<Parameters>::of(step), Table::of(payload_after<Parameters>(step), uint(Index))...);
+    return call(Step_record<Parameters>::of(step), Table::of(payload_after<Parameters>(step), Index)...);
 }
 
 template <typename Call, typename Parameters, typename... Table>

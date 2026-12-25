@@ -18,6 +18,7 @@ typedef enum Dither_tile : uint32_t {
     dither_tile_width = 48U,
     dither_tile_apron = 8U,
     dither_tile_height = 32U - dither_tile_apron,
+    dither_tile_reach = dither_tile_apron + 1U,
     dither_tile_span = dither_tile_width + 2U * dither_tile_apron,
     dither_tile_rows = dither_tile_height + dither_tile_apron
 } Dither_tile;
@@ -26,7 +27,9 @@ typedef enum Palette_limit {
     palette_limit_mixture = 8U,
     palette_limit_clusters = 32U,
     palette_limit_cluster_samples = 64U,
-    palette_limit_cluster_passes = 64U,
+    palette_limit_cluster_turns = 1024U,
+    palette_limit_cluster_threads = 256U,
+    palette_limit_cluster_passes = 24U,
     palette_limit_weights = 64U,
     palette_limit_cached = 256U,
     palette_limit_entries = 1U << 16U

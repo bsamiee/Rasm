@@ -46,7 +46,7 @@ internal static class QuantizationKernels {
                 return Parameters.Of(bind => record with {
                     dither = new() {
                         offset = diffusion.Offset,
-                        weights = bind(Fault.Unless(diffusion.Weights.Length <= (long)Palette_limit.weights && rows <= (int)Dither_tile.rows && columns <= (int)Dither_tile.span,
+                        weights = bind(Fault.Unless(diffusion.Weights.Length <= (long)Palette_limit.weights && rows <= (int)Dither_tile.rows && columns <= (int)Dither_tile.reach,
                             ImagingReason.Range, (rows, columns)).Bind(_ => Texels(diffusion, diffusion.Weights))),
                     },
                 }).Called("diffused") with {

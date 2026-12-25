@@ -29,9 +29,20 @@ TEST_CASE("A lit box of fog attenuates and scatters by its closed form up to the
     CAPTURE(surface, samples);
     imaging::with_image(side, side, [surface, samples](const imaging::Image& image) {
         Volume_layer layer{};
-        layer.density = {.grid = {}, .lower = {-20, -20, -8}, .upper = {20, 20, -3}, .up = {0, 1, 0}, .base = -20, .falloff = 0, .feather = 0, .noise = {}, .seed = {}, .variation = 0};
+        layer.density = {
+            .grid = {},
+            .lower = {.x = -20, .y = -20, .z = -8},
+            .upper = {.x = 20, .y = 20, .z = -3},
+            .up = {.x = 0, .y = 1, .z = 0},
+            .base = -20,
+            .falloff = 0,
+            .feather = 0,
+            .noise = {},
+            .seed = {},
+            .variation = 0
+        };
         layer.march = {.samples = samples, .octaves = 0, .growth = 2, .cutoff = 0};
-        layer.sun = {.direction = {0, 1, 0}, .irradiance = {2, 2, 2}};
+        layer.sun = {.direction = {.x = 0, .y = 1, .z = 0}, .irradiance = {.x = 2, .y = 2, .z = 2}};
         layer.view.camera.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
         layer.view.camera.lens.kind = metal_projection_code_orthographic;
         layer.view.camera.lens.width = side;
@@ -42,7 +53,7 @@ TEST_CASE("A lit box of fog attenuates and scatters by its closed form up to the
         layer.shadow_samples = 1;
         layer.shadow_growth = 1;
         const metal_medium_parameters medium{
-            .code = metal_medium_code_coefficients, .phase = {}, .emission = {}, .coefficients = {.absorption = {0.01F, 0.02F, 0.1F}, .scattering = {0.04F, 0.08F, 0.1F}}
+            .code = metal_medium_code_coefficients, .phase = {}, .emission = {}, .coefficients = {.absorption = {.x = 0.01F, .y = 0.02F, .z = 0.1F}, .scattering = {.x = 0.04F, .y = 0.08F, .z = 0.1F}}
         };
         const auto target = checked(image.gpu.texture(MTLSizeMake(side, side, 1), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead));
         const auto radiance = checked(image.gpu.texture(MTLSizeMake(side, side, 1), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead));
@@ -62,7 +73,7 @@ TEST_CASE("A lit box of fog attenuates and scatters by its closed form up to the
             const double buried = 20 + (2 * (static_cast<double>(y) + 0.5) / side) - 1;
             constexpr std::array absorption{0.01, 0.02, 0.1};
             constexpr std::array scattering{0.04, 0.08, 0.1};
-            std::ranges::for_each(std::views::iota(0UZ, 3UZ), [&](std::size_t channel) {
+            std::ranges::for_each(std::views::indices(3UZ), [&](std::size_t channel) {
                 CAPTURE(channel);
                 const double extinction = absorption[channel] + scattering[channel];
                 const double passed = std::exp(-extinction * length);

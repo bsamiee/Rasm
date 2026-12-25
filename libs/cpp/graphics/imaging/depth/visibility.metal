@@ -71,7 +71,9 @@ inline auto shaded_color(const float4 color, const float coverage, const float o
             const float3 direction = sun * sequence(index).cap(1.0F - settings.sun_cosine);
             const float cosine = metal::dot(direction, normal);
             const float lit = metal::smoothstep(0.0F, metal::max(settings.grazing, FLT_EPSILON), cosine);
-            const auto hidden = [&] { return shading::contact_occlusion(view, size, p, settings.contact, sequence(index, 1U).scalar(), start, settings.reach * direction, blocker); };
+            const auto hidden = [&] {
+                return shading::contact_occlusion<render_shadow_most_steps>(view, size, p, settings.contact, sequence(index, 1U).scalar(), start, settings.reach * direction, blocker);
+            };
             return metal::dot(direction, float3(settings.up)) > 0.0F && cosine > 0.0F ? held + lit * hidden() : held;
         });
         return shaded_color(color, world.w, settings.strength * shadows / float(steps.count));

@@ -1,12 +1,15 @@
 #pragma once
 
+#include "../../shading/primitives.h"
 #include "../aggregates/matrix.h"
-#include "../aggregates/packing.h"
 #include "../coatings/films.h"
-#include "brick.h"
 #include "../layouts/joints.h"
 #include "../layouts/units.h"
 #include "../stage.h"
+#include "brick.h"
+#ifdef __METAL_VERSION__
+#include "../aggregates/packing.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -107,7 +110,8 @@ inline auto material_glazed_tile::operator()(const Surface_state held) const -> 
     const Surface_state unit = laid.state;
     const Surface_state piece = unit.with<&Surface_state::site, &Surface_state::constituent>(unit.stock, uint(material_glazed_tile_clay));
     const Surface_state fired = glaze.over(piece, [&](const Surface_state at) { return at >> clay >> forming; }).with<&Surface_state::site>(held.site);
-    const Surface_state decorated = motif.painted(fired, {float3(laid.local, 0.0F), unit.stock.dx, unit.stock.dy}, metal::max(laid.half_extent - 0.5F * metal::max(units.joint.x, units.joint.y), FLT_MIN));
+    const Surface_state decorated =
+        motif.painted(fired, {float3(laid.local, 0.0F), unit.stock.dx, unit.stock.dy}, metal::max(laid.half_extent - 0.5F * metal::max(units.joint.x, units.joint.y), FLT_MIN));
     return pointed(decorated, joint.bedded(unit).with<&Surface_state::constituent>(uint(material_glazed_tile_grout)) >> grout);
 }
 

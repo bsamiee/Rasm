@@ -1,15 +1,20 @@
 #include "metal/appearance.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <complex>
+#include <concepts>
+#include <cstddef>
 #include <functional>
+#include <limits>
 #include <numbers>
-#include <numeric>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
+#include <vector>
 
 namespace test::appearance {
 
@@ -42,7 +47,8 @@ struct Weighted {
     double weight{};
 
     auto with(float difference, float share) const -> Weighted {
-        return std::isfinite(difference) && std::isfinite(share) ? Weighted{.sum = sum + double(difference) * double(share), .weight = weight + double(share)} : *this;
+        return std::isfinite(difference) && std::isfinite(share) ? Weighted{.sum = sum + static_cast<double>(difference) * static_cast<double>(share), .weight = weight + static_cast<double>(share)}
+                                                                 : *this;
     }
 
     auto mean() const -> float { return weight > 0.0 ? static_cast<float>(sum / weight) : unmeasured; }
@@ -53,12 +59,16 @@ struct Weighted {
 // --- [IMAGES]
 
 auto oklab(const std::array<float, 4>& color) -> std::array<float, 3> {
-    const auto [r, g, b, roughness] = color;
+    const auto [red, green, blue, roughness] = color;
     const auto cone = [](float value) static { return std::cbrt(std::max(value, 0.0F)); };
-    const float l = cone(0.4122214708F * r + 0.5363325363F * g + 0.0514459929F * b);
-    const float m = cone(0.2119034982F * r + 0.6806995451F * g + 0.1073969566F * b);
-    const float s = cone(0.0883024619F * r + 0.2817188376F * g + 0.6299787005F * b);
-    return {0.2104542553F * l + 0.7936177850F * m - 0.0040720468F * s, 1.9779984951F * l - 2.4285922050F * m + 0.4505937099F * s, 0.0259040371F * l + 0.7827717662F * m - 0.8086757660F * s};
+    const float long_cone = cone(0.4122214708F * red + 0.5363325363F * green + 0.0514459929F * blue);
+    const float medium_cone = cone(0.2119034982F * red + 0.6806995451F * green + 0.1073969566F * blue);
+    const float short_cone = cone(0.0883024619F * red + 0.2817188376F * green + 0.6299787005F * blue);
+    return {
+        0.2104542553F * long_cone + 0.7936177850F * medium_cone - 0.0040720468F * short_cone,
+        1.9779984951F * long_cone - 2.4285922050F * medium_cone + 0.4505937099F * short_cone,
+        0.0259040371F * long_cone + 0.7827717662F * medium_cone - 0.8086757660F * short_cone
+    };
 }
 
 auto plane(std::size_t side, std::regular_invocable<std::size_t> auto sample) -> Plane {
@@ -96,7 +106,7 @@ auto bands(Plane image, std::size_t count) -> std::vector<Plane> {
 // --- [STATISTICS]
 
 auto average(const Plane& image, std::invocable<float> auto part) -> float {
-    return static_cast<float>(std::ranges::fold_left(image.values, 0.0, [&](double sum, float value) { return sum + double(part(value)); }) / double(image.values.size()));
+    return static_cast<float>(std::ranges::fold_left(image.values, 0.0, [&](double sum, float value) { return sum + double(part(value)); }) / static_cast<double>(image.values.size()));
 }
 
 auto shape(const Plane& band) -> Shape {
@@ -107,11 +117,11 @@ auto shape(const Plane& band) -> Shape {
 }
 
 auto correlation(const Plane& first, const Plane& second) -> float {
-    const float a = average(first, std::identity{});
-    const float b = average(second, std::identity{});
+    const float first_mean = average(first, std::identity{});
+    const float second_mean = average(second, std::identity{});
     const auto [joint, one, two] = std::ranges::fold_left(std::views::zip(first.values, second.values), std::array{0.0, 0.0, 0.0}, [=](std::array<double, 3> sums, const auto& pair) {
-        const double x = double(std::get<0>(pair) - a);
-        const double y = double(std::get<1>(pair) - b);
+        const auto x = double(std::get<0>(pair) - first_mean);
+        const auto y = double(std::get<1>(pair) - second_mean);
         return std::array{sums[0] + x * y, sums[1] + x * x, sums[2] + y * y};
     });
     return one > 0.0 && two > 0.0 ? static_cast<float>(joint / std::sqrt(one * two)) : 0.0F;
@@ -140,7 +150,7 @@ auto explained(std::span<const std::array<float, 3>> color, const Plane& channel
         bin = {.sum = bin.sum + double(value - mean), .count = bin.count + 1.0};
     });
     const double between = std::ranges::fold_left(bins, 0.0, [](double held, const Bin& bin) static { return bin.count > 0.0 ? held + bin.sum * bin.sum / bin.count : held; });
-    return std::sqrt(variance) > threshold ? static_cast<float>(between / double(channel.values.size()) / double(variance)) : unmeasured;
+    return std::sqrt(variance) > threshold ? static_cast<float>(between / static_cast<double>(channel.values.size()) / static_cast<double>(variance)) : unmeasured;
 }
 
 auto persistence(const Plane& fine, const Plane& coarse) -> float {
@@ -159,7 +169,8 @@ auto axes(const Plane& band) -> std::array<std::complex<double>, 2> {
         const std::size_t x = at % inner;
         const std::size_t y = at / inner;
         const std::complex<double> rate{
-            double(band.at(x + 1U, y) - band.at(x, y) + band.at(x + 1U, y + 1U) - band.at(x, y + 1U)), double(band.at(x, y + 1U) - band.at(x, y) + band.at(x + 1U, y + 1U) - band.at(x + 1U, y))
+            static_cast<double>(band.at(x + 1U, y) - band.at(x, y) + band.at(x + 1U, y + 1U) - band.at(x, y + 1U)),
+            static_cast<double>(band.at(x, y + 1U) - band.at(x, y) + band.at(x + 1U, y + 1U) - band.at(x + 1U, y))
         };
         const auto twice = rate * rate;
         const double power = std::norm(rate);
@@ -301,7 +312,7 @@ auto differences(const Appearance& reference, const Appearance& made) -> Differe
     const auto over = [&](std::invocable<const Octave&, const Octave&, Weighted> auto part) {
         return std::ranges::fold_left(both, Weighted{}, [&](Weighted held, const auto& pair) { return part(std::get<0>(pair), std::get<1>(pair), held); }).mean();
     };
-    const auto lit = [](const Octave& a, const Octave& b) static { return std::sqrt(visible(a.lightness, seen_contrast) * visible(b.lightness, seen_contrast)); };
+    const auto lit = [](const Octave& one, const Octave& other) static { return std::sqrt(visible(one.lightness, seen_contrast) * visible(other.lightness, seen_contrast)); };
     const auto offset = [&] {
         auto ratios = both | std::views::transform([](const auto& pair) static { return std::log2(std::get<0>(pair).slope / std::get<1>(pair).slope); }) | std::views::filter([](float ratio) static {
             return std::isfinite(ratio);
@@ -309,7 +320,7 @@ auto differences(const Appearance& reference, const Appearance& made) -> Differe
         std::ranges::sort(ratios);
         return reference.metric * made.metric > 0.0F || ratios.empty() ? 1.0F : std::exp2(ratios[ratios.size() / 2U]);
     }();
-    const auto raised = [offset](const Octave& a, const Octave& b) { return std::sqrt(visible(a.slope, seen_slope) * visible(b.slope * offset, seen_slope)); };
+    const auto raised = [offset](const Octave& one, const Octave& other) { return std::sqrt(visible(one.slope, seen_slope) * visible(other.slope * offset, seen_slope)); };
     const auto levelled = [&](std::size_t from, std::size_t to, float threshold) {
         const auto squares = std::views::iota(from * levels, to * levels) | std::views::transform([&](std::size_t index) {
             const float gap = made.levels_of[index / levels][index % levels] - reference.levels_of[index / levels][index % levels];
@@ -321,25 +332,31 @@ auto differences(const Appearance& reference, const Appearance& made) -> Differe
     return {
         levelled(0U, 3U, seen_color),
         levelled(3U, 4U, 2.0F * seen_roughness),
-        over([](const Octave& a, const Octave& b, Weighted held) static {
-            return held.with(spread(a.lightness, b.lightness, seen_contrast), 1.0F).with(spread(a.green, b.green, seen_contrast), 1.0F).with(spread(a.blue, b.blue, seen_contrast), 1.0F);
+        over([](const Octave& one, const Octave& other, Weighted held) static {
+            return held.with(spread(one.lightness, other.lightness, seen_contrast), 1.0F)
+                .with(spread(one.green, other.green, seen_contrast), 1.0F)
+                .with(spread(one.blue, other.blue, seen_contrast), 1.0F);
         }),
-        over([](const Octave& a, const Octave& b, Weighted held) static { return held.with(spread(a.roughness, b.roughness, seen_roughness), 1.0F); }),
-        over([&](const Octave& a, const Octave& b, Weighted held) {
-            return held.with(20.0F * std::abs(a.sparsity - b.sparsity), lit(a, b))
-                .with(2.0F * std::abs(a.asymmetry - b.asymmetry), lit(a, b))
-                .with(10.0F * std::abs(a.persistence - b.persistence), lit(a, b));
+        over([](const Octave& one, const Octave& other, Weighted held) static { return held.with(spread(one.roughness, other.roughness, seen_roughness), 1.0F); }),
+        over([&](const Octave& one, const Octave& other, Weighted held) {
+            return held.with(20.0F * std::abs(one.sparsity - other.sparsity), lit(one, other))
+                .with(2.0F * std::abs(one.asymmetry - other.asymmetry), lit(one, other))
+                .with(10.0F * std::abs(one.persistence - other.persistence), lit(one, other));
         }),
-        over([&](const Octave& a, const Octave& b, Weighted held) { return held.with(10.0F * apart(a.axis, b.axis), lit(a, b)).with(10.0F * apart(a.cross, b.cross), lit(a, b)); }),
-        over([&](const Octave& a, const Octave& b, Weighted held) { return held.with(spread(a.slope, b.slope * offset, seen_slope), 1.0F); }),
-        over([&](const Octave& a, const Octave& b, Weighted held) {
-            return held.with(20.0F * std::abs(a.relief_sparsity - b.relief_sparsity), raised(a, b)).with(2.0F * std::abs(a.relief_asymmetry - b.relief_asymmetry), raised(a, b));
+        over([&](const Octave& one, const Octave& other, Weighted held) {
+            return held.with(10.0F * apart(one.axis, other.axis), lit(one, other)).with(10.0F * apart(one.cross, other.cross), lit(one, other));
         }),
-        over([&](const Octave& a, const Octave& b, Weighted held) {
-            const float glossy = lit(a, b) * std::sqrt(visible(a.roughness, seen_roughness) * visible(b.roughness, seen_roughness));
-            return held.with(5.0F * std::abs(a.gloss_agreement - b.gloss_agreement), glossy).with(5.0F * std::abs(a.relief_agreement - b.relief_agreement), lit(a, b) * raised(a, b));
+        over([&](const Octave& one, const Octave& other, Weighted held) { return held.with(spread(one.slope, other.slope * offset, seen_slope), 1.0F); }),
+        over([&](const Octave& one, const Octave& other, Weighted held) {
+            return held.with(20.0F * std::abs(one.relief_sparsity - other.relief_sparsity), raised(one, other))
+                .with(2.0F * std::abs(one.relief_asymmetry - other.relief_asymmetry), raised(one, other));
         }),
-        over([&](const Octave& a, const Octave& b, Weighted held) { return held.with(10.0F * std::max(0.0F, b.repetition - a.repetition), lit(a, b)); }),
+        over([&](const Octave& one, const Octave& other, Weighted held) {
+            const float glossy = lit(one, other) * std::sqrt(visible(one.roughness, seen_roughness) * visible(other.roughness, seen_roughness));
+            return held.with(5.0F * std::abs(one.gloss_agreement - other.gloss_agreement), glossy)
+                .with(5.0F * std::abs(one.relief_agreement - other.relief_agreement), lit(one, other) * raised(one, other));
+        }),
+        over([&](const Octave& one, const Octave& other, Weighted held) { return held.with(10.0F * std::max(0.0F, other.repetition - one.repetition), lit(one, other)); }),
         borrowed(reference.roughness_from_color, made.roughness_from_color).with(borrowed(reference.height_from_color, made.height_from_color).mean(), 1.0F).mean()
     };
 }

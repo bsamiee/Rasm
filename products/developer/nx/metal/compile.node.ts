@@ -1,6 +1,6 @@
 import { join, relative } from 'node:path';
 import process from 'node:process';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { Clock, Console, Effect, FileSystem, Record } from 'effect';
 import { MetalCompiler } from '#/compiler';
 
@@ -9,7 +9,7 @@ import { MetalCompiler } from '#/compiler';
 const STRIP = '-strip-debug';
 const [toolchain = '', root = '', unit = '', output = '', ...words] = process.argv.slice(2);
 
-process.exitCode = await Runtime(
+process.exitCode = await NxRuntime(
     Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const { compile, xcrun } = yield* MetalCompiler(root, toolchain);

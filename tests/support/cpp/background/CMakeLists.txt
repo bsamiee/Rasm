@@ -8,8 +8,8 @@ set(background_source "${CMAKE_SOURCE_DIR}/plugins/shared/rhino/skills/testing/t
 add_library(rasm-background SHARED "${background_source}")
 target_compile_definitions(rasm-background PRIVATE BACKGROUND_EMBEDDED)
 target_compile_options(rasm-background PRIVATE "$<$<COMPILE_LANGUAGE:OBJC>:-fobjc-arc-exceptions>")
-target_sources(rasm-background PUBLIC FILE_SET HEADERS FILES background.h PRIVATE FILE_SET private_headers TYPE HEADERS FILES background_spi.h)
-set_source_files_properties(background_spi.h PROPERTIES LANGUAGE OBJCXX)
+target_sources(rasm-background PUBLIC FILE_SET HEADERS FILES background.h PRIVATE FILE_SET private_headers TYPE HEADERS FILES background_spi.hpp)
+set_source_files_properties(background_spi.hpp PROPERTIES LANGUAGE OBJCXX)
 target_frameworks(rasm-background PRIVATE AppKit ApplicationServices CoreFoundation Foundation)
 
 # --- [SANITIZER_METADATA]

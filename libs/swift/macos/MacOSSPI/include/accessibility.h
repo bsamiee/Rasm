@@ -4,7 +4,6 @@
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFData.h>
 #include <CoreGraphics/CGWindow.h>
-#include <stdbool.h>
 
 #include "weak_symbol.h"
 

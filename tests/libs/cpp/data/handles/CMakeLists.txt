@@ -2,7 +2,7 @@ project(rasm-handles-tests LANGUAGES CXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-find_package(compiler-rt REQUIRED COMPONENTS fuzzer)
+find_package(compiler-rt REQUIRED GLOBAL COMPONENTS fuzzer)
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 

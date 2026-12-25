@@ -34,8 +34,13 @@ auto summed(Schedule& schedule, id<MTLBuffer> counts, std::size_t entries) -> Ou
     const auto blocks = blocks_of(entries);
     return buffer(counts.device, blocks_of(blocks) * prefix_block * sizeof(std::uint32_t)).and_then([&](id<MTLBuffer> carries) {
         const auto pass = [&](const char* kernel) {
-            const MTLSize lanes{prefix_lanes, 1U, 1U};
-            return schedule.run(Pass{.kernel = {.name = kernel}, .grid = {blocks * lanes.width, 1U, 1U}, .arguments = {{.slot = 0U, .value = Range{.buffer = counts}}, {.slot = 1U, .value = Range{.buffer = carries}}}, .group = lanes});
+            const MTLSize lanes{.width = prefix_lanes, .height = 1U, .depth = 1U};
+            return schedule.run(Pass{
+                .kernel = {.name = kernel},
+                .grid = {.width = blocks * lanes.width, .height = 1U, .depth = 1U},
+                .arguments = {{.slot = 0U, .value = Range{.buffer = counts}}, {.slot = 1U, .value = Range{.buffer = carries}}},
+                .group = lanes
+            });
         };
         const auto carried = [&] { return pass("prefix_reduce").and_then([&] { return summed(schedule, carries, blocks); }); };
         return schedule.fill(Range{.buffer = carries}).and_then([&] { return blocks > 1U ? carried() : Outcome<>{}; }).and_then([&] { return pass("prefix_scan"); });
@@ -48,35 +53,39 @@ auto summed(Schedule& schedule, id<MTLBuffer> counts, std::size_t entries) -> Ou
 
 auto simulation_neighbors_size_read(const neighbor_grid* grid) noexcept -> size_t { return blocks_of(entries_of(*grid)) * prefix_block * sizeof(std::uint32_t); }
 
-auto simulation_neighbors_index(simulation_library* library,
-    void* points,
-    uint32_t count,
-    const neighbor_grid* grid,
-    void* offsets,
-    void* ordered,
-    const simulation_error** error) noexcept -> simulation_status {
+auto simulation_neighbors_index(simulation_library* library, void* points, uint32_t count, const neighbor_grid* grid, void* offsets, void* ordered, const simulation_error** error) noexcept
+    -> simulation_status {
     return reported(error, [&] {
         const auto placed = borrowed<id<MTLBuffer>>(points);
         const auto starts = borrowed<id<MTLBuffer>>(offsets);
         const auto sorted = borrowed<id<MTLBuffer>>(ordered);
         const auto read = count > 0U ? (count - 1UZ) * grid->stride + std::min(grid->stride, 3U) : 0UZ;
         return valid({
-                         {entries_of(*grid) > 0U, "a grid has cells on every axis, and fewer than 2^32 in all"},
-                         {grid->reach > 0.0F && grid->stride >= 2U, "a grid states the reach of a neighbor and at least 2 floats a point"},
-                         {placed.length >= read * sizeof(float), "the points end before their count"},
-                         {starts.length >= simulation_neighbors_size_read(grid), "the offsets need the bytes simulation_neighbors_size_read states"},
-                         {sorted.length >= count * sizeof(std::uint32_t), "the order needs 4 bytes a point"},
+                         {.holds = entries_of(*grid) > 0U, .reason = "a grid has cells on every axis, and fewer than 2^32 in all"},
+                         {.holds = grid->reach > 0.0F && grid->stride >= 2U, .reason = "a grid states the reach of a neighbor and at least 2 floats a point"},
+                         {.holds = placed.length >= read * sizeof(float), .reason = "the points end before their count"},
+                         {.holds = starts.length >= simulation_neighbors_size_read(grid), .reason = "the offsets need the bytes simulation_neighbors_size_read states"},
+                         {.holds = sorted.length >= count * sizeof(std::uint32_t), .reason = "the order needs 4 bytes a point"},
                      })
             .and_then([&] { return buffer(library->device(), count * sizeof(simd_uint2)); })
             .and_then([&](id<MTLBuffer> slots) {
                 auto schedule = library->schedule();
                 const auto pass = [&](const char* kernel, std::vector<Argument> arguments) {
-                    return schedule.run(Pass{.kernel = {.name = kernel}, .grid = {count, 1U, 1U}, .arguments = std::move(arguments)});
+                    return schedule.run(Pass{.kernel = {.name = kernel}, .grid = {.width = count, .height = 1U, .depth = 1U}, .arguments = std::move(arguments)});
                 };
                 return schedule.fill(Range{.buffer = starts})
-                    .and_then([&] { return pass("neighbor_grid_count", {{.slot = 0U, .value = Range{.buffer = placed}}, {.slot = 1U, .value = Range{.buffer = starts}}, {.slot = 2U, .value = Range{.buffer = slots}}, {.slot = 3U, .value = bytes(*grid)}}); })
+                    .and_then([&] {
+                        return pass("neighbor_grid_count",
+                            {{.slot = 0U, .value = Range{.buffer = placed}},
+                                {.slot = 1U, .value = Range{.buffer = starts}},
+                                {.slot = 2U, .value = Range{.buffer = slots}},
+                                {.slot = 3U, .value = bytes(*grid)}});
+                    })
                     .and_then([&] { return summed(schedule, starts, entries_of(*grid)); })
-                    .and_then([&] { return pass("neighbor_grid_scatter", {{.slot = 0U, .value = Range{.buffer = starts}}, {.slot = 1U, .value = Range{.buffer = slots}}, {.slot = 2U, .value = Range{.buffer = sorted}}}); })
+                    .and_then([&] {
+                        return pass(
+                            "neighbor_grid_scatter", {{.slot = 0U, .value = Range{.buffer = starts}}, {.slot = 1U, .value = Range{.buffer = slots}}, {.slot = 2U, .value = Range{.buffer = sorted}}});
+                    })
                     .and_then([&] { return schedule.finish(); });
             });
     });

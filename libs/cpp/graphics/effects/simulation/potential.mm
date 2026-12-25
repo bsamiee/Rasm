@@ -33,9 +33,13 @@ auto image(void* _Nullable held) -> id<MTLTexture> _Nullable { return borrowed<i
 auto solved(const simulation_library& library, const simulation_potential& potential, id<MTLTexture> result) -> Outcome<> {
     const auto& problem = potential.problem;
     const auto device = library.device();
-    const MTLSize finest{padded(result.width), padded(result.height), 1U};
+    const MTLSize finest{.width = padded(result.width), .height = padded(result.height), .depth = 1U};
     const auto side = problem.edge == simulation_side_periodic ? simulation_side_periodic : simulation_side_closed;
-    const simulation_domain domain{.size = {static_cast<float>(finest.width) * problem.pitch, static_cast<float>(finest.height) * problem.pitch, problem.pitch}, .lower = {side, side, simulation_side_closed}, .upper = {side, side, simulation_side_closed}};
+    const simulation_domain domain{
+        .size = {.x = static_cast<float>(finest.width) * problem.pitch, .y = static_cast<float>(finest.height) * problem.pitch, .z = problem.pitch},
+        .lower = {side, side, simulation_side_closed},
+        .upper = {side, side, simulation_side_closed}
+    };
     std::vector<Level> levels{};
     std::array<id<MTLTexture> _Nullable, 4> channels{};
     const auto cells = [&](MTLPixelFormat format, MTLSize extent) { return texture(device, Shape{.format = format, .extent = extent}); };
@@ -43,7 +47,9 @@ auto solved(const simulation_library& library, const simulation_potential& poten
         return cells(MTLPixelFormatR32Float, extent).and_then([&](id<MTLTexture> pressure) {
             return cells(MTLPixelFormatR32Float, extent).and_then([&](id<MTLTexture> source) {
                 return cells(MTLPixelFormatRGBA16Float, extent).and_then([&](id<MTLTexture> faces) {
-                    return cells(MTLPixelFormatR32Float, extent).transform([&](id<MTLTexture> drains) { levels.push_back({.cells = extent, .pressure = pressure, .source = source, .faces = faces, .drains = drains}); });
+                    return cells(MTLPixelFormatR32Float, extent).transform([&](id<MTLTexture> drains) {
+                        levels.push_back({.cells = extent, .pressure = pressure, .source = source, .faces = faces, .drains = drains});
+                    });
                 });
             });
         });
@@ -55,7 +61,8 @@ auto solved(const simulation_library& library, const simulation_potential& poten
     const auto mask = image(potential.mask);
     const bool steered = mask != nil;
     const auto stated = [&](std::size_t at) {
-        return bytes(potential_step{.problem = problem, .width = static_cast<std::uint32_t>(result.width), .height = static_cast<std::uint32_t>(result.height), .channel = static_cast<std::uint32_t>(at)});
+        return bytes(
+            potential_step{.problem = problem, .width = static_cast<std::uint32_t>(result.width), .height = static_cast<std::uint32_t>(result.height), .channel = static_cast<std::uint32_t>(at)});
     };
     const auto solve = [&](id<MTLBuffer> sums) {
         auto schedule = library.schedule();
@@ -63,11 +70,16 @@ auto solved(const simulation_library& library, const simulation_potential& poten
             auto& finer = levels.front();
             const auto solution = channels[at];
             finer.pressure = steered ? finer.pressure : solution;
-            const Multigrid grid{domain, levels, true};
+            const Multigrid grid{.domain = domain, .levels = levels, .fenced = true};
             const auto flat = [&](const char* kernel, std::vector<id<MTLTexture> _Nullable> textures) {
                 return Pass{.kernel = {.name = kernel}, .grid = finest, .textures = std::move(textures), .arguments = {{.slot = 0U, .value = Range{.buffer = sums}}}};
             };
-            const Pass measure{.kernel = {.name = "pressure_measure"}, .grid = finest, .textures = {curved, way, finer.source, finer.faces, finer.drains}, .arguments = {{.slot = 0U, .value = bytes(domain)}, {.slot = 1U, .value = Range{.buffer = sums}}}};
+            const Pass measure{
+                .kernel = {.name = "pressure_measure"},
+                .grid = finest,
+                .textures = {curved, way, finer.source, finer.faces, finer.drains},
+                .arguments = {{.slot = 0U, .value = bytes(domain)}, {.slot = 1U, .value = Range{.buffer = sums}}}
+            };
             const auto steer = [&] {
                 return schedule.run(grid.cycled(0U, false))
                     .and_then([&] { return schedule.fill(Range{.buffer = sums, .offset = pressure_sum_aligned * sizeof(float)}); })
@@ -75,15 +87,22 @@ auto solved(const simulation_library& library, const simulation_potential& poten
                     .and_then([&] { return schedule.fill(Range{.buffer = sums}); })
                     .and_then([&] { return schedule.run(std::array{measure, flat("pressure_advance", {solution, finer.source, way, curved})}); });
             };
-            const Pass prepare{.kernel = {.name = "potential_prepare"},
+            const Pass prepare{
+                .kernel = {.name = "potential_prepare"},
                 .grid = finest,
                 .textures = {finer.source, finer.faces, finer.drains, solution, image(potential.source), image(potential.slopes), image(potential.guide), mask, image(potential.held)},
-                .arguments = {{.slot = 0U, .value = stated(at)}}};
+                .arguments = {{.slot = 0U, .value = stated(at)}}
+            };
             return schedule.run(joined(std::array{std::vector{prepare}, at == 0U ? grid.coarsened() : std::vector<Pass>{}}))
                 .and_then([&] { return schedule.fill(Range{.buffer = sums}); })
                 .and_then([&] { return each(std::views::indices(potential.cycles), [&](std::uint32_t) { return steered ? steer() : schedule.run(grid.cycled(0U, true)); }); });
         };
-        const Pass compose{.kernel = {.name = "potential_compose"}, .grid = {result.width, result.height, 1U}, .textures = {result, channels[0], channels[1], channels[2], channels[3], mask, image(potential.held)}, .arguments = {{.slot = 0U, .value = stated(0U)}}};
+        const Pass compose{
+            .kernel = {.name = "potential_compose"},
+            .grid = {.width = result.width, .height = result.height, .depth = 1U},
+            .textures = {result, channels[0], channels[1], channels[2], channels[3], mask, image(potential.held)},
+            .arguments = {{.slot = 0U, .value = stated(0U)}}
+        };
         return each(indices, channel).and_then([&] { return schedule.run(compose); }).and_then([&] { return schedule.finish(); });
     };
     return each(hierarchy(finest), level)
@@ -104,12 +123,14 @@ auto simulation_potential_solve(simulation_library* library, const simulation_po
         const std::array inputs{image(potential->source), image(potential->slopes), image(potential->guide), image(potential->mask), image(potential->held)};
         const auto fits = [&](id<MTLTexture> _Nullable held) { return held == nil || (held.width == result.width && held.height == result.height && held.textureType == MTLTextureType2D); };
         return valid({
-                         {result.textureType == MTLTextureType2D && std::ranges::all_of(inputs, fits), "every picture has the pixels of the result"},
-                         {problem.pitch > 0.0F && std::isfinite(problem.pitch) && problem.screening >= 0.0F && std::isfinite(problem.screening), "the pitch is above zero, and the screening zero or more"},
-                         {within(problem.channels, 4U), "1 to 4 channels are solved"},
-                         {within(potential->cycles, simulation_most_cycles), std::format("a solve takes 1 to {} multigrid cycles", +simulation_most_cycles)},
-                         {problem.edge <= simulation_side_periodic, "an edge is closed, open or periodic"},
-                         {problem.edge != simulation_side_periodic || (padded(result.width) == result.width && padded(result.height) == result.height), "a picture that repeats has sides of an even number up to 32, times a power of 2"},
+                         {.holds = result.textureType == MTLTextureType2D && std::ranges::all_of(inputs, fits), .reason = "every picture has the pixels of the result"},
+                         {.holds = problem.pitch > 0.0F && std::isfinite(problem.pitch) && problem.screening >= 0.0F && std::isfinite(problem.screening),
+                             .reason = "the pitch is above zero, and the screening zero or more"},
+                         {.holds = within(problem.channels, 4U), .reason = "1 to 4 channels are solved"},
+                         {.holds = within(potential->cycles, simulation_most_cycles), .reason = std::format("a solve takes 1 to {} multigrid cycles", +simulation_most_cycles)},
+                         {.holds = problem.edge <= simulation_side_periodic, .reason = "an edge is closed, open or periodic"},
+                         {.holds = problem.edge != simulation_side_periodic || (padded(result.width) == result.width && padded(result.height) == result.height),
+                             .reason = "a picture that repeats has sides of an even number up to 32, times a power of 2"},
                      })
             .and_then([&] { return solved(*library, *potential, result); });
     });

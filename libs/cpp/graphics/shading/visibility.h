@@ -12,7 +12,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { metal_occlusion_most_slices = 64, metal_occlusion_most_steps = 256, metal_shadow_most_steps = 512 };
+enum { metal_occlusion_most_slices = 32, metal_occlusion_most_steps = 256, metal_shadow_most_steps = 512 };
 
 #ifdef __METAL_VERSION__
 namespace shading {
@@ -252,8 +252,7 @@ static inline auto position_blocker(const metal::texture2d<float, metal::access:
 
 template <uint Most = metal_shadow_most_steps, typename View, typename Read>
 static inline auto contact_occlusion(
-    const View view, const uint2 extent, const uint2 origin, const metal_contact_parameters contact, const float offset, const float3 start, const float3 travel, const Read read)
-    -> float {
+    const View view, const uint2 extent, const uint2 origin, const metal_contact_parameters contact, const float offset, const float3 start, const float3 travel, const Read read) -> float {
     struct Hit {
         uint2 texel;
         Blocker blocker;

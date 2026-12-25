@@ -41,8 +41,8 @@ struct Grip_binding {
 
 struct Grip_owner {
     Grip_binding binding;
-    unsigned int document;
-    ON_UUID object;
+    unsigned int document{};
+    ON_UUID object{};
 };
 
 struct Enabler_slot final : CRhinoGripsEnabler {

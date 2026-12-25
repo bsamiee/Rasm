@@ -2,7 +2,7 @@ project(rasm-rhino-interactive-tests LANGUAGES CXX OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-find_package(compiler-rt REQUIRED COMPONENTS fuzzer)
+find_package(compiler-rt REQUIRED GLOBAL COMPONENTS fuzzer)
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 

@@ -5,7 +5,7 @@
 #else
 #include <stdint.h> // IWYU pragma: export
 #if __STDC_HOSTED__ && __has_include(<simd/packed.h>)
-#include <simd/packed.h> // IWYU pragma: export
+#include <simd/packed.h>       // IWYU pragma: export
 #include <simd/vector_types.h> // IWYU pragma: export
 #endif
 #endif
@@ -282,15 +282,23 @@ struct Steps {
     uint count = Most;
 
     constexpr Steps() = default;
-    explicit constexpr Steps(const uint wanted) : count(wanted < Most ? wanted : wanted <= 0x7FFFFFFFU ? Most : 0U) {}
-    explicit constexpr Steps(const float wanted) : Steps(wanted >= 1.0F ? wanted < float(Most) ? uint(wanted) : Most : 0U) {}
+
+    explicit constexpr Steps(const uint wanted)
+        : count(wanted < Most           ? wanted
+                : wanted <= 0x7FFFFFFFU ? Most
+                                        : 0U) {}
+
+    explicit constexpr Steps(const float wanted)
+        : Steps(wanted >= 1.0F ? wanted < float(Most) ? uint(wanted) : Most : 0U) {}
 };
 
 template <uint Most, typename State, typename Step, typename... Continue>
 [[gnu::always_inline]] static inline auto fold(const Steps<Most> steps, State state, const Step step, const Continue... continuing) -> State {
     const uint rounds = metal::min(steps.count, Most);
-    for (uint index = 0U; index < rounds && (... && continuing(state)); ++index) {
+    for (uint index = 0U; index < rounds && (... && continuing(state));) {
+        const uint next = index + 1U;
         state = step(index, state);
+        index = next;
     }
     return state;
 }
@@ -331,16 +339,17 @@ template <uint Most, typename State, typename Open, typename Step>
         const auto opened = open(held.next);
         return Group{opened, opened.count, held.next + 1U, held.last};
     };
-    return fold_sources(budget, Group{{}, 0U, 0U, groups}, start, entered, [&](const Group held, const uint item, const State state) __attribute__((always_inline)) { return step(held.opened, item, state); });
+    return fold_sources(
+        budget, Group{{}, 0U, 0U, groups}, start, entered, [&](const Group held, const uint item, const State state) __attribute__((always_inline)) { return step(held.opened, item, state); });
 }
 
-template <typename Predicate>
+template <uint Halvings = uint(sizeof(uint) * 8U), typename Predicate>
 static inline auto partition_point(const uint first, const uint last, const Predicate before) -> uint {
     const auto bisect = [&](const uint, const uint2 span) {
         const uint middle = metal::hadd(span.x, span.y);
         return before(middle) ? uint2(middle + 1U, span.y) : uint2(span.x, middle);
     };
-    return fold(Steps<uint(sizeof(uint) * 8U)>(), uint2(first, last), bisect, [](const uint2 span) { return span.x < span.y; }).x;
+    return fold(Steps<Halvings>(), uint2(first, last), bisect, [](const uint2 span) { return span.x < span.y; }).x;
 }
 
 // --- [RESOURCES]

@@ -2,8 +2,10 @@
 
 #include "../shading/parameter.h" // IWYU pragma: export
 #include "../shading/primitives.h"
+#ifdef __METAL_VERSION__
 #include "../shading/surface_properties.h"
 #include "texel.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 

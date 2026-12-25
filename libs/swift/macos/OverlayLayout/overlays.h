@@ -1,7 +1,10 @@
 #pragma once
 
 #include "../../../cpp/graphics/effects/illumination.h"
+#include "../../../cpp/graphics/effects/material.h"
 #include "../../../cpp/graphics/effects/transitions.h"
+#include "../../../cpp/graphics/shading/parameter.h"
+#include "../../../cpp/graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

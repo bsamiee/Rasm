@@ -78,7 +78,8 @@ internal static class CoreImageRendering {
            from seeds in scope.Scratch(strip)
            from means in scope.Scratch(strip)
            from filled in scope.Dispatch(new Color_samples { region = region, stored = stored.Flag }, taken, [input])
-           let samples = long.Max((long)count * (long)Palette_limit.cluster_samples, CommandStream.WatchdogBudget / ((long)ClusterPasses * count))
+           let samples = long.Min(long.Max((long)count * (long)Palette_limit.cluster_samples, CommandStream.WatchdogBudget / ((long)ClusterPasses * count)),
+               count <= (int)Palette_limit.clusters ? (long)Palette_limit.cluster_turns * (long)Palette_limit.cluster_threads : long.MaxValue)
            from extent in IO.lift(() => (long)covered.Width * covered.Height <= samples ? covered : Sampled(covered, (int)samples))
            from colors in extent == covered ? IO.pure<MPSImage>(taken)
                : scope.Scratch(extent).Bind(image => Filtering.Encode(scope, new ImageFilter.Scale(extent, Sampling.Nearest), taken, image).Map(_ => (MPSImage)image))
@@ -177,13 +178,13 @@ internal static class CoreImageRendering {
                 ImagingReason.Range, settings))
             .Bind(_ => Filter(target.Scope, target.Source, target.Destination, long.CreateSaturating(
                 (double)target.Extent.Width * target.Extent.Height * (16d + 12d * settings.Sigma.IfNone(0f) + settings.HysteresisPasses.IfNone(1))), image => {
-                CICannyEdgeDetector filter = new() {
-                    InputImage = image, ThresholdLow = settings.Low, ThresholdHigh = settings.High, Perceptual = settings.Perceptual,
-                };
-                settings.Sigma.Iter(sigma => filter.GaussianSigma = sigma);
-                settings.HysteresisPasses.Iter(passes => filter.HysteresisPasses = passes);
-                return filter;
-            })).Bracket();
+                    CICannyEdgeDetector filter = new() {
+                        InputImage = image, ThresholdLow = settings.Low, ThresholdHigh = settings.High, Perceptual = settings.Perceptual,
+                    };
+                    settings.Sigma.Iter(sigma => filter.GaussianSigma = sigma);
+                    settings.HysteresisPasses.Iter(passes => filter.HysteresisPasses = passes);
+                    return filter;
+                })).Bracket();
 
     private static IO<Unit> Filter(CommandScope scope, MPSImage source, MPSImage destination, long units, Func<CIImage, CIFilter> create)
         => from image in Textured(source.Texture)

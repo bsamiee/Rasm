@@ -34,6 +34,19 @@ auto with(std::vector<std::byte> record, const Control& control, double value) -
 
 auto shifted(const std::vector<std::byte>& record, std::size_t bytes) -> std::vector<std::byte>;
 
+// --- [REFUSALS]
+
+struct Standing {
+    std::vector<std::string_view> broken;
+    std::vector<std::string_view> unstated;
+
+    auto refuses(const Control& control, double value) const -> bool;
+};
+
+auto standing(const Subject& subject, const std::vector<std::byte>& record) -> Standing;
+
+auto listed(const Subject& subject, const std::vector<std::byte>& record, const Control& control) -> bool;
+
 // --- [VERDICTS]
 
 auto outliers(std::span<const float> lanes, std::span<const Property> properties) -> std::vector<Outlier>;

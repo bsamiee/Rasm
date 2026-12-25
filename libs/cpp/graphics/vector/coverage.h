@@ -200,9 +200,9 @@ struct Shape_outlines {
 
     auto reference(const uint shape, const uint2 pixel) const -> vector_tile_reference { return {shape, outline_tile(placements[shape], pixel / view.tile_size)}; }
 
-    template <typename State, typename Step>
+    template <uint Most = vector_tile_segment_limit, typename State, typename Step>
     [[gnu::always_inline]] auto over_segments(const vector_tile tile, const State state, const Step step) const -> State {
-        const Steps<vector_tile_segment_limit> steps(metal::min(tile.count, metal::subsat(view.segment_capacity, tile.first)));
+        const Steps<Most> steps(metal::min(tile.count, metal::subsat(view.segment_capacity, tile.first)));
         return fold(steps, state, [&](const uint index, const State held) { return step(segments[tile.first + index], held); });
     }
 
@@ -216,7 +216,7 @@ struct Shape_outlines {
     template <uint Depth>
     auto counted(const vector_tile tile, const float2 pixel) const -> Winding_counts<Depth> {
         Winding_counts<Depth> counts{{}, tile.backdrop};
-        over_segments(tile, 0U, [&](const vector_segment segment, const uint) { return (counts.add(Pixel_segment(segment, pixel)), 0U); });
+        over_segments<crowded>(tile, 0U, [&](const vector_segment segment, const uint) { return (counts.add(Pixel_segment(segment, pixel)), 0U); });
         return counts;
     }
 
@@ -241,11 +241,11 @@ struct Shape_outlines {
         };
         const float2 origin = float2(pixel);
         const bool open = winding_filled(tile.backdrop, rule);
-        return tile.count == 0U                                              ? (open ? Pixel_samples::whole() : Pixel_samples{})
-               : tile.count > crowded                                        ? spread()
-               : rule == vector_fill_rule_even_odd                           ? counted<1U>(tile, origin).filled(rule)
+        return tile.count == 0U                                            ? (open ? Pixel_samples::whole() : Pixel_samples{})
+               : tile.count > crowded                                      ? spread()
+               : rule == vector_fill_rule_even_odd                         ? counted<1U>(tile, origin).filled(rule)
                : 2U * tile.count < uint(Winding_counts<shallowest>::limit) ? counted<shallowest>(tile, origin).filled(rule)
-                                                                             : counted<deepest>(tile, origin).filled(rule);
+                                                                           : counted<deepest>(tile, origin).filled(rule);
     }
 
     auto area(const vector_tile_reference at, const uint2 pixel) const -> float {

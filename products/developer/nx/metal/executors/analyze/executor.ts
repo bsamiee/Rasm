@@ -36,7 +36,7 @@ const Findings = Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.S
 
 const encodeFindings = Schema.encodeEffect(Schema.fromJsonString(Findings));
 const decodeFindings = Schema.decodeEffect(Schema.fromJsonString(Findings));
-const failed = ({ reason }: Effect.Success<ReturnType<typeof runProcess>>) => reason._tag !== 'Exited' || reason.code !== 0;
+const failed = (ended: Effect.Success<ReturnType<typeof runProcess>>) => !ended.hasExitCode(0);
 
 const diagnosed = (root: string, unit: string, ended: { readonly text: string; readonly failed: boolean }): typeof Findings.Type =>
     Array.match(

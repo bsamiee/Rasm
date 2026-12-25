@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { Reach } from '@rasm/nx/reach';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -13,7 +13,7 @@ const Includes = (root: string) => {
     const texts = new Map<string, readonly string[]>();
     const included = (file: string) => texts.getOrInsertComputed(file, (path) => [...readFileSync(join(root, path), 'utf-8').matchAll(INCLUDE)].flatMap(({ groups }) => groups?.['path'] ?? []));
     return (file: string, search: readonly string[]): readonly string[] =>
-        Reach.from([file], (at) =>
+        Traversal.from([file], (at) =>
             included(at).flatMap((path) =>
                 [dirname(at), ...search]
                     .values()

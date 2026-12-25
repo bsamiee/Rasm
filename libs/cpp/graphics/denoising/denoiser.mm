@@ -268,7 +268,7 @@ struct metal_denoiser {
         return std::invoke(Operation, *this, std::forward<Args>(arguments)...);
     }
 
-    auto commit(id<MTLCommandBuffer> commands) -> void {
+    auto commit(id<MTLCommandBuffer> commands) const -> void {
         const dispatch_group_t group = flying;
         dispatch_group_enter(group);
         [commands addCompletedHandler:^(id<MTLCommandBuffer>) {
@@ -277,7 +277,7 @@ struct metal_denoiser {
         [commands commit];
     }
 
-    auto follow(id<MTLBuffer> output) -> Outcome<> {
+    auto follow(id<MTLBuffer> output) const -> Outcome<> {
         const id<MTLCommandBuffer> commands = [queue commandBuffer];
         const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
         return required(encoder, nil, "Metal could not follow the denoiser").transform([&](id<MTLBlitCommandEncoder> blit) {

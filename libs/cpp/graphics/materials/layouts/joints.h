@@ -1,9 +1,11 @@
 #pragma once
 
-#include "../aggregates/matrix.h"
-#include "../composition.h"
 #include "../../shading/primitives.h"
+#include "../aggregates/matrix.h"
 #include "../stage.h"
+#ifdef __METAL_VERSION__
+#include "../composition.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -55,7 +57,10 @@ inline auto material_pointing::operator()(const Surface_state held) const -> Sur
     const float bare = normal_quantile(1.0F - metal::clamp(smear, FLT_EPSILON, 1.0F - FLT_EPSILON));
     const bool beside = smear > 0.0F && behind < farthest_deviation - bare;
     const auto worked = [&] {
-        const auto fallen = [&] { return exceeding(ruggedness(held.site, crumble, raggedness, branch(seed, 1U)) - max(held.edge, 0.0F) * safe_div(1.0F, parting), normal_quantile(1.0F - missing), 1.0F / farthest_deviation) * cavity; };
+        const auto fallen = [&] {
+            return exceeding(ruggedness(held.site, crumble, raggedness, branch(seed, 1U)) - max(held.edge, 0.0F) * safe_div(1.0F, parting), normal_quantile(1.0F - missing), 1.0F / farthest_deviation)
+                   * cavity;
+        };
         const Dual<2> hole = missing * crumble > 0.0F ? fallen() : Dual<2>();
         const Surface_state filling = bed.with<&Surface_state::constituent>(held.constituent + 1U).raised(-hole) >> mortar;
         const auto smeared = [&] {

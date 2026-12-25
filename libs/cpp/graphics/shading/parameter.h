@@ -36,7 +36,8 @@ typedef enum parameter_unit : uint32_t {
 
 #define PARAMETER(unit, least, most, meaning) ANNOTATED("parameter", unit, least, most, meaning)
 #define USUAL(least, most) ANNOTATED("usual", least, most)
-#define COLOR(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.1F, meaning, 3)
+#define COLOR(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.0F, meaning, 3)
+#define REFLECTANCE(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.1F, meaning, 3)
 #define TINT(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 16.0F, meaning, 3)
 #define MEANING(text) ANNOTATED("meaning", text)
 

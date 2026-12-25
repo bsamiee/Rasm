@@ -1,12 +1,10 @@
 """Judges: fresh processes of three model families that answer the blind pairs of a kit, then search every picture of it for places and grade the ten values."""
 
-import asyncio
 from collections.abc import Iterator, Mapping
 from enum import StrEnum
 from functools import partial
 from itertools import chain
 from pathlib import Path
-import shutil
 import subprocess
 from typing import Final, Self
 
@@ -17,28 +15,13 @@ import msgspec
 
 from rasm.mahak.grading import DOCUMENT, scaled, Size, tables, Value
 from rasm.mahak.kits import CACHE, digest, Frame, Half, Kit, Pair, Role, Side
+from rasm.mahak.tasks import amap
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 PATIENCE: Final = 2400.0
 FOLLOWED: Final = 3 / 8
-BRIEF: Final = (
-    "You judge pictures of {subject}, graded as a {kind}. You made none of them. Read grading.md beside the pictures. Open every image at full size, one at a time. "
-    "Your work is to find what is wrong. Open no file outside this folder and ask nobody for earlier grades."
-)
-BLIND: Final = (
-    "{brief}\n\nEach of the {count} files pair-NN.png holds two pictures side by side, cut where its halves meet. In most pairs one half shows the real thing and one is made. "
-    "Two pairs hold two real pictures and one holds a known bad one. For every pair answer which half is real, which half you would want on your own wall, screen or building, "
-    "and when you saw which one is real. Answer every pair before you compare any two of them."
-)
-SEARCH: Final = (
-    "{brief}\n\n{tables}\n\n{index}\n\nFiles named ours-* show the made thing, reference-* the real thing or the strongest set there is, and photograph-* photographs of it. "
-    "Search every picture for places and grade the ten values from them by sections 02 and 03 of grading.md, and by section 09 for a thing that is no material. "
-    "A place counts only with its file, its position in pixels from the top left of that file and the pixels it spans. "
-    "Write one row a value with at most five places, the worst first, and up to three things no judge could fault."
-)
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -145,13 +128,30 @@ def command(judge: Judge, prompt: str, form: Path, pictures: tuple[Path, ...], a
     """Returns the command line that asks one judge once, reading alone."""
     match judge:
         case Judge.CLAUDE:
-            return (judge, "-p", prompt, "--model", judge.model, "--output-format", "json", "--json-schema", form.read_text(), "--allowedTools", "Read", "--setting-sources", "")
+            return (judge, "-p", prompt, "--model", judge.model, "--output-format", "json", "--json-schema", form.read_text(encoding="utf-8"), "--allowedTools", "Read", "--setting-sources", "")
         case Judge.CODEX:
             shown = chain.from_iterable(("-i", str(picture)) for picture in pictures)
             return (judge, "exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-m", judge.model, *shown, "--output-schema", str(form), "-o", str(answer), prompt)
         case Judge.AGY:
             reading = msgspec.json.encode({"permissions": {"deny": ["write_file(*)", "command(*)"]}}).decode()
-            return (judge, "-p", prompt, "--disable-slash-commands", "--model", judge.model, "--effort", "high", "--settings", reading, "--output-format", "json", "--json-schema", str(form), "--print-timeout", f"{PATIENCE:.0f}s")
+            return (
+                judge,
+                "-p",
+                prompt,
+                "--disable-slash-commands",
+                "--model",
+                judge.model,
+                "--effort",
+                "high",
+                "--settings",
+                reading,
+                "--output-format",
+                "json",
+                "--json-schema",
+                str(form),
+                "--print-timeout",
+                f"{PATIENCE:.0f}s",
+            )
 
 
 def structured(judge: Judge, printed: bytes, answer: Path, /) -> bytes:
@@ -170,12 +170,15 @@ async def asked[T: msgspec.Struct](judge: Judge, kit: Kit, stage: str, prompt: s
     decode = catch(msgspec.json.Decoder(form).decode, exception=msgspec.DecodeError)
     if not files:
         return Error(Fault.of(Reason.ABSENT, kit.subject, member=f"pictures for the {stage} question"))
-    if stored.exists():
-        return decode(stored.read_bytes()).map_error(partial(Fault.of, Reason.INVALID, stored))
+    match catch(Path.read_bytes, exception=OSError)(stored):
+        case Ok(kept_answer):
+            return decode(kept_answer).map_error(partial(Fault.of, Reason.INVALID, stored))
+        case Error(_):
+            pass
     room.mkdir(parents=True, exist_ok=True)
     stored.parent.mkdir(exist_ok=True)
     for name, source in {**files, DOCUMENT.name: Path(str(DOCUMENT))}.items():
-        shutil.copyfile(source, room / name)
+        (room / name).write_bytes(source.read_bytes())
     (room / f"{form.__name__}.json").write_bytes(schema(form))
     written = stored.with_suffix(".out")
     line = command(judge, prompt, room / f"{form.__name__}.json", tuple(room / name for name in files), written)
@@ -186,24 +189,44 @@ async def asked[T: msgspec.Struct](judge: Judge, kit: Kit, stage: str, prompt: s
         return Error(Fault.of(Reason.FAILED, f"{judge} on {kit.subject}", f"no answer in {PATIENCE:.0f} s"))
     if run.returncode:
         return Error(Fault.of(Reason.FAILED, f"{judge} on {kit.subject}", run.stderr.decode(errors="replace")[-400:]))
-    found = catch(structured, exception=(msgspec.DecodeError, OSError))(judge, run.stdout, written).bind(decode).map_error(partial(Fault.of, Reason.INVALID, f"answer of {judge} on {kit.subject}"))
-    return found.map(lambda answer: (stored.write_bytes(msgspec.json.encode(answer)), answer)[1])
+    found: Outcome[T] = (
+        catch(structured, exception=(msgspec.DecodeError, OSError))(judge, run.stdout, written).bind(decode).map_error(partial(Fault.of, Reason.INVALID, f"answer of {judge} on {kit.subject}"))
+    )
+
+    def kept(answer: T, /) -> T:
+        stored.write_bytes(msgspec.json.encode(answer))
+        return answer
+
+    return found.map(kept)
 
 
 async def judged(judge: Judge, kit: Kit, limiter: anyio.CapacityLimiter, /) -> Judged:
     """Asks one judge both questions of a round side by side: the blind pairs, and the search with the ten rows."""
-    brief = BRIEF.format(subject=kit.subject, kind=kit.kind)
+    brief = (
+        f"You judge pictures of {kit.subject}, graded as a {kit.kind}. You made none of them. Read grading.md beside the pictures. Open every image at full size, one at a time. "
+        "Your work is to find what is wrong. Open no file outside this folder and ask nobody for earlier grades."
+    )
     frames = {frame.file: kit.folder / frame.file for frame in kit.frames}
     pairs = {pair.file: kit.folder / pair.file for pair in kit.pairs}
-    async with asyncio.TaskGroup() as group:
-        blind = group.create_task(asked(judge, kit, "blind", BLIND.format(brief=brief, count=len(pairs)), Answers, pairs, limiter))
-        search = group.create_task(asked(judge, kit, "search", SEARCH.format(brief=brief, tables=tables(), index=index(kit.frames)), Verdict, frames, limiter))
-    answers, verdict = blind.result() if pairs else Ok(Answers(pairs=())), search.result()
+    blind = (
+        f"{brief}\n\nEach of the {len(pairs)} files pair-NN.png holds two pictures side by side, cut where its halves meet. In most pairs one half shows the real thing and one is made. "
+        "Two pairs hold two real pictures and one holds a known bad one. For every pair answer which half is real, which half you would want on your own wall, screen or building, "
+        "and when you saw which one is real. Answer every pair before you compare any two of them."
+    )
+    search = (
+        f"{brief}\n\n{tables()}\n\n{index(kit.frames)}\n\nFiles named ours-* show the made thing, reference-* the real thing or the strongest set there is, and photograph-* photographs of it. "
+        "Search every picture for places and grade the ten values from them by sections 02 and 03 of grading.md, and by section 09 for a thing that is no material. "
+        "A place counts only with its file, its position in pixels from the top left of that file and the pixels it spans. "
+        "Write one row a value with at most five places, the worst first, and up to three things no judge could fault."
+    )
+    questions = (partial(asked, judge, kit, "blind", blind, Answers, pairs, limiter), partial(asked, judge, kit, "search", search, Verdict, frames, limiter))
+    paired, verdict = await amap(lambda question: question(), questions)
+    answers = paired if pairs else Ok(Answers(pairs=()))
     match answers, verdict:
-        case Ok(held), Ok(found) if {row.value for row in found.rows} == set(Value):
+        case Ok(Answers() as held), Ok(Verdict() as found) if {row.value for row in found.rows} == set(Value):
             rows = tuple(msgspec.structs.replace(row, grade=scaled(row.grade)) for row in sorted(found.rows, key=lambda row: tuple(Value).index(row.value)))
             return Judged(judge=judge, model=judge.model, answers=held.pairs, rows=rows, keep=found.keep)
-        case Ok(_), Ok(found):
+        case Ok(_), Ok(Verdict() as found):
             return Judged(judge=judge, model=judge.model, replaced=f"graded {len(found.rows)} rows, not the ten values")
         case _:
             faults = chain.from_iterable(outcome.error for outcome in (answers, verdict) if isinstance(outcome, Error))

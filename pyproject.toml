@@ -601,7 +601,7 @@ skip-magic-trailing-comma = true
 
 [tool.ruff.per-file-target-version]
 "tests/libs/python/stubs/imaging-stubs/*.py"                            = "py313"
-"products/cli/mahak/**/*.py"                                           = "py313" # Member of the Blender uv root, whose libraries it measures with
+"products/cli/mahak/**/*.py"                                            = "py313" # Member of the Blender uv root, whose libraries it measures with
 "{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py" = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
 
 # --- [LINT]
@@ -765,6 +765,7 @@ task-tags                 = ["---", "FIXME", "TODO", "XXX"]                     
 # --- [PRODUCTS]
 
 "products/ai/derang/inject.py"             = ["banned-api", "debugger", "implicit-namespace-package", "import-outside-top-level"] # derang runs it in a foreign interpreter through `sys.remote_exec`, holding the standard library alone until debugpy's site joins its path
+"products/cli/mahak/scene.py"              = ["banned-api"]                                                                       # Blender runs it in a sandbox with the packages it bundles, which hold no msgspec and no anyio
 "products/apps/blender/*/**/*.py"          = ["relative-imports"]                                                                 # Blender loads an extension as `bl_ext.<repository>.<id>`, so its modules reach each other by relative import alone
 "products/developer/refurb/taraz/rules.py" = ["exception-class-without-error-suffix"]                                             # Rule bases subclass refurb `Error` records, which are no exceptions
 

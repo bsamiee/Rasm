@@ -2,8 +2,10 @@
 
 #include "../shading/parameter.h"
 #include "../shading/primitives.h"
-#include "bake.h"
 #include "texel.h"
+#ifdef __METAL_VERSION__
+#include "bake.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 

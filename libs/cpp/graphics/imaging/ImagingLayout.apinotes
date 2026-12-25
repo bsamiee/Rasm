@@ -1039,6 +1039,7 @@ Enumerators:
     - { Name: dither_tile_width, SwiftName: width }
     - { Name: dither_tile_apron, SwiftName: apron }
     - { Name: dither_tile_height, SwiftName: height }
+    - { Name: dither_tile_reach, SwiftName: reach }
     - { Name: dither_tile_span, SwiftName: span }
     - { Name: dither_tile_rows, SwiftName: rows }
 
@@ -1130,6 +1131,8 @@ Enumerators:
     - { Name: palette_limit_mixture, SwiftName: mixture }
     - { Name: palette_limit_clusters, SwiftName: clusters }
     - { Name: palette_limit_cluster_samples, SwiftName: clusterSamples }
+    - { Name: palette_limit_cluster_turns, SwiftName: clusterTurns }
+    - { Name: palette_limit_cluster_threads, SwiftName: clusterThreads }
     - { Name: palette_limit_cluster_passes, SwiftName: clusterPasses }
     - { Name: palette_limit_weights, SwiftName: weights }
     - { Name: palette_limit_cached, SwiftName: cached }
@@ -1154,6 +1157,7 @@ Enumerators:
     - { Name: noise_mask_limit_texels, SwiftName: texels }
     - { Name: noise_mask_limit_visits, SwiftName: visits }
     - { Name: noise_mask_limit_steps, SwiftName: steps }
+    - { Name: noise_mask_limit_threads, SwiftName: threads }
     - { Name: flame_limit_slices, SwiftName: slices }
     - { Name: transport_code_average, SwiftName: average }
     - { Name: transport_code_highest, SwiftName: highest }

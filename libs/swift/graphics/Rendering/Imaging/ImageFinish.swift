@@ -13,8 +13,8 @@ public enum ImageQuantization: Sendable {
             let width = weights.first?.count ?? 0
             try RenderingError.require(
                 offset >= 0 && offset < width && weights.allSatisfy { row in row.count == width && row.allSatisfy { weight in weight.isFinite && weight >= 0 } }
-                    && weights[0].prefix(Int(offset) + 1).allSatisfy { $0 == 0 } && weights.flatMap(\.self).reduce(0, +) <= 1 + Float.ulpOfOne
-                    && width <= Int(DitherTile.span.rawValue) && weights.count <= Int(DitherTile.rows.rawValue) && width * weights.count <= Int(PaletteLimit.weights.rawValue), .parameters)
+                    && weights[0].prefix(Int(offset) + 1).allSatisfy { $0 == 0 } && weights.flatMap(\.self).reduce(0, +) <= 1 + Float.ulpOfOne && width <= Int(DitherTile.reach.rawValue)
+                    && weights.count <= Int(DitherTile.rows.rawValue) && width * weights.count <= Int(PaletteLimit.weights.rawValue), .parameters)
             self.offset = offset
             self.weights = try ImageColorTable(weights.flatMap { row in row.map { SIMD4($0, 0, 0, 0) } }, on: device, rowWidth: width)
         }
@@ -24,9 +24,7 @@ public enum ImageQuantization: Sendable {
         case dithered(DitherParameters = .init(.sequence), thresholds: (any MTLTexture)? = nil, mixture: UInt32 = 0)
         case diffusion(Diffusion)
 
-        public static func ordered(thresholds: any MTLTexture, period: UInt32 = 0) -> Self {
-            .dithered(DitherParameters(.screen, period: period), thresholds: thresholds)
-        }
+        public static func ordered(thresholds: any MTLTexture, period: UInt32 = 0) -> Self { .dithered(DitherParameters(.screen, period: period), thresholds: thresholds) }
     }
 
     case uniform(levels: UInt32, strength: Float = 1, curve: CodeCurve = .linear, diffusion: Diffusion)
@@ -44,7 +42,10 @@ public enum ImageQuantization: Sendable {
             try RenderingError.require(entries.count <= limit, .capacity(entries.count, limit: limit))
             let settings = QuantizationParameters.standard.with { ($0.maxCode, $0.amount, $0.curve) = (1, strength, curve) }
             switch method {
-            case .diffusion(let diffusion): return try Self.diffused(source, by: diffusion, settings, palette: entries.texture, into: target)
+            case .diffusion(let diffusion):
+                let cached = Int(PaletteLimit.cached.rawValue)
+                try RenderingError.require(entries.count <= cached, .capacity(entries.count, limit: cached))
+                return try Self.diffused(source, by: diffusion, settings, palette: entries.texture, into: target)
             case .dithered(let dither, let thresholds, let mixture):
                 try RenderingError.require(mixture <= PaletteLimit.mixture.rawValue && (thresholds != nil || (dither.source != .screen && dither.source != .masks)), .parameters)
                 let record = settings.with { ($0.dither, $0.mixture) = (dither, mixture) }
@@ -86,9 +87,7 @@ extension DitherParameters {
     }
 }
 
-extension JPEGColorSpace {
-    public var minimumCodedUnit: SIMD2<Int> { SIMD2(8 << Int(rawValue >> 8 & 3), 8 << Int(rawValue >> 12 & 3)) }
-}
+extension JPEGColorSpace { public var minimumCodedUnit: SIMD2<Int> { SIMD2(8 << Int(rawValue >> 8 & 3), 8 << Int(rawValue >> 12 & 3)) } }
 
 // --- [THRESHOLDS] ----------------------------------------------------------------------
 
@@ -108,7 +107,8 @@ extension NoiseMaskParameters: ImageKernel {
         }
         let ranked = stride(from: 0, to: texels, by: steps).map { first in
             ImageGPU.kernel(
-                "noise_mask_ranks", into: ranks, buffers: [.value(round(from: first))], grid: .cooperative(MTLSize(width: 1, height: 1, depth: 1), simdgroups: 8))
+                "noise_mask_ranks", into: ranks, buffers: [.value(round(from: first))],
+                grid: .threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: Int(NoiseMaskLimit.threads.rawValue), height: 1, depth: 1)))
         }
         return ranked + [ImageGPU.kernel(Self.function, into: target, reading: [ranks], buffers: [.value(round(from: 0))])]
     }
@@ -122,8 +122,8 @@ extension GlitchParameters: ImageKernel {
     public func validate(into _: any MTLTexture) throws(RenderingError) {
         let coverage = [blocks.density, blocks.size, blocks.gain]
         try RenderingError.require(
-            stops.isFinite && band.isFinite && band >= 0 && strip.isFinite && strip >= 0 && (0...1).contains(torn) && (0...1).contains(smear) && aspect.isFinite && aspect > 0 && blocks.spacing.isFinite
-                && blocks.spacing > 0 && (1...32).contains(blocks.levels) && coverage.allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)
+            stops.isFinite && band.isFinite && band >= 0 && strip.isFinite && strip >= 0 && (0...1).contains(torn) && (0...1).contains(smear) && aspect.isFinite && aspect > 0
+                && blocks.spacing.isFinite && blocks.spacing > 0 && (1...32).contains(blocks.levels) && coverage.allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)
     }
 
     public func passes(

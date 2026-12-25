@@ -1,12 +1,11 @@
 #pragma once
 
+#ifdef __METAL_VERSION__
 #include "../aperture.h"
 #include "../geometry.h"
 #include "../hash.h"
 #include "../numerics/morton.h"
 #include "../primitives.h"
-
-#ifdef __METAL_VERSION__
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -58,9 +57,7 @@ struct Sample_sequence {
 
 static inline auto sequence_depth(const uint count) -> uint { return uint(sizeof(uint) * CHAR_BIT) - metal::clz(metal::subsat(count, 1U)); }
 
-static inline auto sample_sequence(const uint2 pixel, const uint frame, const uint key, const uint count = 1U) -> Sample_sequence {
-    return {morton_code(pixel), frame, key, sequence_depth(count)};
-}
+static inline auto sample_sequence(const uint2 pixel, const uint frame, const uint key, const uint count = 1U) -> Sample_sequence { return {morton_code(pixel), frame, key, sequence_depth(count)}; }
 
 static inline auto masked_draws(const metal_table_texture masks, const uint frames, const uint2 pixel, const uint frame, const uint key) -> float4 {
     const uint4 seeds = pcg(uint4(key, 0U, 0U, 1U));

@@ -103,7 +103,8 @@ static inline auto gouged(const material_gouging cuts, const Surface_location at
 }
 
 static inline auto recolored(const Grown wood, const float3 absorbed, const float roughness, const Dual<2> loss) -> Grown {
-    const auto surface = with<&metal_surface_properties::base, &metal_surface_properties::roughness>(wood.state.surface, float4(deep_reflectance(absorbed, float3(1.0F)), 1.0F), metal::saturate(roughness));
+    const auto surface =
+        with<&metal_surface_properties::base, &metal_surface_properties::roughness>(wood.state.surface, float4(deep_reflectance(absorbed, float3(1.0F)), 1.0F), metal::saturate(roughness));
     return wood.resurfaced(wood.state.with<&Surface_state::surface>(surface).raised(-loss));
 }
 
@@ -114,7 +115,8 @@ static inline auto worked(const material_tooling tool, const Grown wood, const S
     };
     const Grown marked = tool.scratches.density > 0.0F ? scratched() : wood;
     const auto held = marked.state.surface;
-    return marked.resurfaced(marked.state.with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(held, metal::mix(held.roughness, 1.0F, tool.fuzz))).raised(-(wood.softness() * tool.erosion)));
+    return marked.resurfaced(
+        marked.state.with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(held, metal::mix(held.roughness, 1.0F, tool.fuzz))).raised(-(wood.softness() * tool.erosion)));
 }
 
 static inline auto charred(const material_charring burn, const Grown wood, const Surface_location face) -> Grown {
@@ -126,7 +128,7 @@ static inline auto charred(const material_charring burn, const Grown wood, const
     const auto cracked = [&]() -> Crust {
         const Fractured crack = fractures(burn.cracks, {face.point.yxz, face.dx.yxz, face.dy.yxz});
         const Dual<2> open = crack.within(crack.opening);
-        return {open, exp(-max(crack.edge, 0.0F) / burn.reach) * burn.crown + open * crack.opening};
+        return metal::isfinite(crack.edge.value) ? Crust{open, exp(-max(crack.edge, 0.0F) / burn.reach) * burn.crown + open * crack.opening} : Crust{};
     };
     const Crust crust = burn.cracks.aperture > 0.0F ? cracked() : Crust{};
     const Dual<2> soft = wood.softness();
@@ -146,7 +148,10 @@ static inline auto greyed(const material_greying weather, const Grown wood, cons
     const float mildewed = metal::saturate(weather.mildew_share * (2.0F * soft.value + cloud) + wood.pore.share + open);
     const float3 silver = metal::mix(absorption_ratio(float3(weather.color)), absorption_ratio(float3(weather.mildew)), mildewed);
     const auto held = wood.state.surface;
-    return recolored(wood, metal::mix(absorption_ratio(held.base.rgb), silver, metal::max(reached, open)), fourth_mean(held.roughness, weather.roughness, reached), soft * (weather.erosion * reached) + check.depth * weather.opening);
+    return recolored(wood,
+        metal::mix(absorption_ratio(held.base.rgb), silver, metal::max(reached, open)),
+        fourth_mean(held.roughness, weather.roughness, reached),
+        soft * (weather.erosion * reached) + check.depth * weather.opening);
 }
 
 static inline auto oiled(const material_oiling oil, const Grown wood) -> Grown {
@@ -154,8 +159,12 @@ static inline auto oiled(const material_oiling oil, const Grown wood) -> Grown {
     const float skinned = oil.uptake * (1.0F - wood.pore.share);
     const auto held = wood.state.surface;
     const float3 deepened = deep_reflectance(absorption_ratio(held.base.rgb) * (1.0F + oil.deepening * soaked), float3(1.0F)) * metal::powr(float3(oil.tint), 2.0F * soaked);
-    const Grown rubbed = recolored(wood, absorption_ratio(metal::mix(deepened, float3(oil.filler), metal::max(wood.pore.share * oil.filling, oil.veil * metal::saturate(wood.softness().value)))), fourth_mean(held.roughness, oil.roughness, skinned), -(wood.pore.depth * oil.filling));
-    const auto shown = with<&metal_surface_properties::haze, &metal_surface_properties::haze_spread>(rubbed.state.surface, metal::mix(held.haze, oil.haze, skinned), metal::mix(held.haze_spread, oil.haze_spread, skinned));
+    const Grown rubbed = recolored(wood,
+        absorption_ratio(metal::mix(deepened, float3(oil.filler), metal::max(wood.pore.share * oil.filling, oil.veil * metal::saturate(wood.softness().value)))),
+        fourth_mean(held.roughness, oil.roughness, skinned),
+        -(wood.pore.depth * oil.filling));
+    const auto shown = with<&metal_surface_properties::haze, &metal_surface_properties::haze_spread>(
+        rubbed.state.surface, metal::mix(held.haze, oil.haze, skinned), metal::mix(held.haze_spread, oil.haze_spread, skinned));
     return rubbed.resurfaced(rubbed.state.with<&Surface_state::surface>(shown));
 }
 
@@ -181,10 +190,16 @@ inline auto material_timber::operator()(const Surface_state held) const -> Surfa
         const Dual<2> beyond = soaked.grain.growth - wood.stem.radius;
         const Dual<2> outside = beyond - rind_thickness;
         const Surface_state barked = soaked.state.replaced(dielectric_surface(float3(rind), rind_roughness), coverage(-beyond), material_wood_rind);
-        return barked.with<&Surface_state::surface, &Surface_state::edge>(with<&metal_surface_properties::opacity>(barked.surface, barked.surface.opacity * coverage(outside).value), max(barked.edge, outside));
+        return barked.with<&Surface_state::surface, &Surface_state::edge>(
+            with<&metal_surface_properties::opacity>(barked.surface, barked.surface.opacity * coverage(outside).value), max(barked.edge, outside));
     };
     const Surface_state finished = (rind_thickness > 0.0F ? rounded() : soaked.state).with<&Surface_state::element>(key);
-    const auto gathered = [&] { return pointed(finished, profile.bedded(laid.state).with<&Surface_state::surface, &Surface_state::constituent>(with<&metal_surface_properties::opacity>(dielectric_surface(float3(joint), joint_roughness), 1.0F - opening), uint(material_wood_joint))); };
+    const auto gathered = [&] {
+        return pointed(finished,
+            profile.bedded(laid.state)
+                .with<&Surface_state::surface, &Surface_state::constituent>(
+                    with<&metal_surface_properties::opacity>(dielectric_surface(float3(joint), joint_roughness), 1.0F - opening), uint(material_wood_joint)));
+    };
     return laid_out ? gathered() : finished;
 }
 

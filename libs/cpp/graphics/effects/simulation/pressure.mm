@@ -23,7 +23,9 @@ auto Multigrid::kernel(std::string name, std::vector<scheduling::Constant> const
 }
 
 auto Multigrid::coarsened() const -> std::vector<Pass> {
-    const auto pooled = [&](const Level& coarse, const Level& fine) { return Pass{.kernel = kernel("pressure_faces"), .grid = coarse.cells, .textures = {coarse.faces, fine.faces, coarse.drains, fine.drains}}; };
+    const auto pooled = [&](const Level& coarse, const Level& fine) {
+        return Pass{.kernel = kernel("pressure_faces"), .grid = coarse.cells, .textures = {coarse.faces, fine.faces, coarse.drains, fine.drains}};
+    };
     return std::views::zip_transform(pooled, levels | std::views::drop(1), levels) | std::ranges::to<std::vector>();
 }
 
@@ -34,7 +36,7 @@ auto Multigrid::cycled(std::size_t level, bool guessed) const -> std::vector<Pas
     const auto sweep = [&](std::uint32_t parity, bool blank, bool corrected) {
         return Pass{
             .kernel = kernel("pressure_relax", {{.index = pressure_constant_blank, .value = blank}, {.index = pressure_constant_corrected, .value = corrected}}),
-            .grid = {(cells.width + 1U) / 2U, cells.height, cells.depth},
+            .grid = {.width = (cells.width + 1U) / 2U, .height = cells.height, .depth = cells.depth},
             .textures = {held, wanted, open, corrected ? levels[below].pressure : nil, drains},
             .arguments = {{.slot = 0U, .value = bytes(pressure_sweep{.domain = domain, .parity = parity})}}
         };
@@ -43,7 +45,7 @@ auto Multigrid::cycled(std::size_t level, bool guessed) const -> std::vector<Pas
         const auto longest = longest_of(cells);
         const auto slowest = std::sin(std::numbers::pi / static_cast<double>(longest + 1U));
         const pressure_bottom_solve solve{.domain = domain, .sweeps = static_cast<std::uint32_t>(2U * longest), .relaxation = static_cast<float>(2.0 / (1.0 + slowest))};
-        const MTLSize lanes{pressure_bottom_lanes, 1U, 1U};
+        const MTLSize lanes{.width = pressure_bottom_lanes, .height = 1U, .depth = 1U};
         return std::vector{Pass{
             .kernel = kernel("pressure_bottom"),
             .grid = lanes,
@@ -55,7 +57,9 @@ auto Multigrid::cycled(std::size_t level, bool guessed) const -> std::vector<Pas
         }};
     };
     const auto descend = [&] {
-        const Pass restriction{.kernel = kernel("pressure_restrict"), .grid = levels[below].cells, .textures = {levels[below].source, held, wanted, open, drains}, .arguments = {{.slot = 0U, .value = bytes(domain)}}};
+        const Pass restriction{
+            .kernel = kernel("pressure_restrict"), .grid = levels[below].cells, .textures = {levels[below].source, held, wanted, open, drains}, .arguments = {{.slot = 0U, .value = bytes(domain)}}
+        };
         return joined(std::array{std::vector{sweep(0U, !guessed, false), sweep(1U, false, false), restriction}, cycled(below, false), std::vector{sweep(0U, false, true), sweep(1U, false, false)}});
     };
     return below == levels.size() ? bottom() : descend();

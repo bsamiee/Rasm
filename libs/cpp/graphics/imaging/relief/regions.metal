@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/relief/domain.h"
 #include "graphics/imaging/relief/regions.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/hash.h"

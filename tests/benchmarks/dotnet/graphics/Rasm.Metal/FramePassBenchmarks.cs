@@ -16,14 +16,11 @@ namespace Rasm.Metal.Benchmarks;
 public abstract class FramePassBenchmarks {
     private const int RingDepth = 3;
     private static readonly TimeSpan s_patience = TimeSpan.FromSeconds(8);
-    private static long s_waiting;
-    private static readonly Timer s_watch = new(static _ => {
-        if (Volatile.Read(ref s_waiting) is > 0 and var since && Stopwatch.GetElapsedTime(since) > s_patience) {
-            Console.Error.WriteLine($"The GPU kept a benchmark waiting past {s_patience.TotalSeconds} seconds, and the run ends before it sends more work.");
-            using Process current = Process.GetCurrentProcess();
-            current.Kill();
-        }
-    }, state: null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+    private readonly ITimer _watch = TimeProvider.System.CreateTimer(static _ => {
+        Console.Error.WriteLine("The GPU kept a benchmark waiting past its patience, and the run ends before it sends more work.");
+        using Process current = Process.GetCurrentProcess();
+        current.Kill();
+    }, state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
 
     private EnvIO? _scope;
 
@@ -35,9 +32,6 @@ public abstract class FramePassBenchmarks {
 
     private MPSCommandBuffer? _pending;
     private int _next;
-
-    [Params(PictureSize.FullHd)]
-    public PictureSize Size { get; init; }
 
     private protected PixelExtent Extent { get; private set; } = PixelExtent.Reference;
     private protected virtual PixelExtent Output => Extent;
@@ -54,9 +48,8 @@ public abstract class FramePassBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        Extent = Plates.Extent(Size);
+        Extent = Plates.Extent(PictureSize.FullHd);
         _readings = Readings;
-        GC.KeepAlive(s_watch);
         EnvIO scope = EnvIO.New(token: CancellationToken.None);
         _scope = scope;
         try {
@@ -131,16 +124,16 @@ public abstract class FramePassBenchmarks {
     private MTLCommandBufferStatus Retire(MPSCommandBuffer? submitted) {
         using MPSCommandBuffer? completed = Interlocked.Exchange(ref _pending, submitted);
         return Optional(completed).Match(
-            Some: static command => Finished(command),
+            Some: Finished,
             None: static () => MTLCommandBufferStatus.NotEnqueued);
     }
 
-    private static MTLCommandBufferStatus Finished(MPSCommandBuffer command) {
-        Volatile.Write(ref s_waiting, Stopwatch.GetTimestamp());
+    private MTLCommandBufferStatus Finished(MPSCommandBuffer command) {
+        _ = _watch.Change(s_patience, Timeout.InfiniteTimeSpan);
         try {
             return PassEncoder.Completed(command).Map(_ => command.Status).Run();
         } finally {
-            Volatile.Write(ref s_waiting, 0L);
+            _ = _watch.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -148,6 +141,7 @@ public abstract class FramePassBenchmarks {
     public void Verify() {
         using EnvIO released = DigestValidator.Required(_scope);
         _ = Retire(submitted: null);
+        _watch.Dispose();
         _ = toSeq(_frames.Index()).Iter(entry => {
             Vector4[] pixels = ReadPixels(entry.Item.Textures.Write);
             (ulong digest, Option<ImmutableArray<Vector4>> reference) = _expected[entry.Index];

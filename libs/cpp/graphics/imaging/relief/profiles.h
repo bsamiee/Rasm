@@ -2,7 +2,9 @@
 
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
+#ifdef __METAL_VERSION__
 #include "domain.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

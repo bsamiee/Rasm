@@ -50,9 +50,8 @@ extension OcclusionRenderingParameters: ImageKernel {
         try RenderingError.require(lengths.allSatisfy { $0.isFinite && $0 >= 0 } && occlusion.slices > 0 && occlusion.steps > 0, .parameters)
     }
 
-    public func passes(
-        from source: any MTLTexture, positions: any MTLTexture, normals: (any MTLTexture)? = nil, filter: OcclusionFilter, into target: any MTLTexture
-    ) throws(RenderingError) -> [Pass] {
+    public func passes(from source: any MTLTexture, positions: any MTLTexture, normals: (any MTLTexture)? = nil, filter: OcclusionFilter, into target: any MTLTexture) throws(RenderingError) -> [Pass]
+    {
         try validate(into: target)
         try ImageGPU.match([source, positions] + [normals].compactMap(\.self), target)
         try ImageGPU.requireWork(2 * Int(occlusion.slices) * Int(occlusion.steps), into: target)
@@ -72,7 +71,9 @@ extension ShadowRenderingParameters: ImageKernel {
     public func validate(into _: any MTLTexture) throws(RenderingError) {
         let most = UInt32(render_shadow_most_samples)
         try RenderingError.require((1...most).contains(samples), .capacity(Int(samples), limit: Int(most)))
-        try RenderingError.require(reach.isFinite && reach >= 0 && strength.isFinite && contact.steps > 0, .parameters)
+        let longest = UInt32(render_shadow_most_steps)
+        try RenderingError.require((1...longest).contains(contact.steps), .capacity(Int(contact.steps), limit: Int(longest)))
+        try RenderingError.require(reach.isFinite && reach >= 0 && strength.isFinite, .parameters)
     }
 
     public func passes(from source: any MTLTexture, positions: any MTLTexture, normals: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {

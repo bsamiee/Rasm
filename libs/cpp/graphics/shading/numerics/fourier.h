@@ -8,6 +8,8 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint fourier_longest_line = 32768U / (2U * sizeof(float4));
+constexpr constant uint fourier_most_stages = 6U;
+static_assert(3U * 3U * 3U * 3U * 3U * 3U < fourier_longest_line && fourier_longest_line < 3U * 3U * 3U * 3U * 3U * 3U * 2U);
 constexpr constant float2 fourier_sixteenths[] = {
     float2(1.0F, 0.0F),
     float2(0.92387953F, 0.38268343F),
@@ -115,7 +117,7 @@ struct Fourier_line {
     template <uint Radix, uint... Tap>
     auto stage(const uint span, const Fourier_waves waves, metal::integer_sequence<uint, Tap...>) const -> void {
         const uint stride = size / Radix;
-        each_share<fourier_longest_line>(stride, worker, [&](const uint at) {
+        each_share<fourier_longest_line / Radix>(stride, worker, [&](const uint at) {
             const uint within = at % span;
             const Fourier_turns turns = Fourier_turns::of(bearing(-math_tau * float(within) / float(span * Radix)));
             const metal::array<float4, Radix> turned{{complex_product(turns(Tap), waves.held[at + Tap * stride])...}};
@@ -141,7 +143,7 @@ struct Fourier_line {
         each_share<fourier_longest_line>(size, worker, [&](const uint at) { loaded.held[at] = load(at) * float2(1.0F, sense).xyxy; });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         return fold(
-            Steps<uint(metal::numeric_limits<uint>::digits)>(),
+            Steps<fourier_most_stages>(),
             Progress{1U, loaded},
             [&](const uint, const Progress done) {
                 const uint radix = fourier_radix(size / done.span);

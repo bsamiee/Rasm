@@ -2,7 +2,7 @@ import { availableParallelism, homedir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { FileLock, hashFile, hashObject } from '@nx/devkit/internal';
-import { Runtime } from '@rasm/nx/runtime';
+import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Clock, Effect, FileSystem, Number, Option, Order, Predicate, Record, Schedule, Schema, Struct } from 'effect';
 
@@ -26,7 +26,7 @@ const ContentStore = Object.assign(
         yield* fs.makeDirectory(join(store, 'places'), { recursive: true });
 
         const free = Effect.sync(() => Array.makeBy(PLACES, (index) => new FileLock(join(store, 'places', `${index}`))).find((lock) => lock.tryLock()));
-        const taken = Effect.scoped(Effect.andThen(Runtime.hold(join(store, 'places', 'line')), Effect.repeat(free, { until: Predicate.isNotUndefined, schedule: Schedule.spaced('50 millis') })));
+        const taken = Effect.scoped(Effect.andThen(NxRuntime.lock(join(store, 'places', 'line')), Effect.repeat(free, { until: Predicate.isNotUndefined, schedule: Schedule.spaced('50 millis') })));
         const seat = <A, E, R>(work: Effect.Effect<A, E, R>) =>
             Effect.scoped(
                 Effect.andThen(
@@ -36,7 +36,7 @@ const ContentStore = Object.assign(
             );
 
         const recall = Effect.fnUntraced(function* (folder: string) {
-            const records = (yield* NxWorkspace.list(folder)).filter((name) => extname(name) === '.json');
+            const records = (yield* NxWorkspace.listOptional(folder)).filter((name) => extname(name) === '.json');
             const held = yield* Effect.forEach(records, (name) => Effect.option(Effect.map(NxWorkspace.decodeFile(Held, name, { root: folder }), (record) => ({ ...record, at: join(folder, basename(name, '.json')), reused: true }))));
             const found = Array.findFirst(Array.getSomes(held), ({ files }) => Record.every(files, (hash, file) => hashes.getOrInsertComputed(file, (path) => hashFile(resolve(root, path))) === hash));
             const now = yield* Clock.currentTimeMillis;
@@ -53,7 +53,7 @@ const ContentStore = Object.assign(
                 ),
             ).pipe(Effect.map(Option.all));
         const evict = Effect.fnUntraced(function* (folder: string) {
-            const records = (yield* NxWorkspace.list(folder)).filter((name) => extname(name) === '.json');
+            const records = (yield* NxWorkspace.listOptional(folder)).filter((name) => extname(name) === '.json');
             const dated = yield* Effect.forEach(records, (name) => Effect.map(Effect.option(fs.stat(join(folder, name))), (info) => ({ at: join(folder, basename(name, '.json')), used: Option.match(Option.flatMap(info, Struct.get('mtime')), { onNone: () => 0, onSome: (at) => at.getTime() }) })));
             const old = dated.toSorted(Order.mapInput(Order.flip(Order.Number), Struct.get('used'))).slice(VERSIONS);
             yield* Effect.forEach(old, ({ at }) => Effect.andThen(fs.remove(`${at}.json`, { force: true }), fs.remove(at, { recursive: true, force: true })), { discard: true });
@@ -83,7 +83,7 @@ const ContentStore = Object.assign(
                     return { ...kept, at, reused: false };
                 });
                 const otherwise = <E2, R2>(miss: Effect.Effect<Effect.Success<typeof produce>, E2, R2>) => Effect.flatMap(recall(folder), Option.match({ onNone: () => miss, onSome: Effect.succeed }));
-                return yield* Runtime.hold(join(folder, 'lock')).pipe(Effect.andThen(otherwise(produce)), Effect.scoped, otherwise);
+                return yield* NxRuntime.lock(join(folder, 'lock')).pipe(Effect.andThen(otherwise(produce)), Effect.scoped, otherwise);
             }),
         };
     }),

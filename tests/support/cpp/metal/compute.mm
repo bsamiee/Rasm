@@ -1,7 +1,7 @@
 #include "metal/compute.hpp"
 
-#include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
+#include <mach-o/ldsyms.h>
 #include <stdckdint.h>
 
 #include <atomic>
@@ -184,14 +184,14 @@ auto attachments(const Compiled_render& render) {
 auto with_allocations(const Compiled_command& command, auto consume) {
     const auto bindings = [](const auto& buffers, const auto& textures) static {
         return std::views::concat(buffers | std::views::transform([](const Buffer_binding& binding) static -> id<MTLAllocation> { return binding.buffer; }),
-            textures | std::views::filter([](const Texture_binding& binding) static { return binding.texture != nil; })
-                | std::views::transform([](const Texture_binding& binding) static -> id<MTLAllocation> { return binding.texture; }));
+            textures | std::views::filter([](const Texture_binding& binding) static {
+                return binding.texture != nil;
+            }) | std::views::transform([](const Texture_binding& binding) static -> id<MTLAllocation> { return binding.texture; }));
     };
     return command.visit(Overloaded{
         [&](const Kernel& kernel) {
-            return consume(std::views::concat(bindings(kernel.dispatch.buffers, kernel.dispatch.textures),
-                kernel.dispatch.indirect_resources,
-                std::views::single(static_cast<id<MTLAllocation>>(kernel.pipeline))));
+            return consume(std::views::concat(
+                bindings(kernel.dispatch.buffers, kernel.dispatch.textures), kernel.dispatch.indirect_resources, std::views::single(static_cast<id<MTLAllocation>>(kernel.pipeline))));
         },
         [&](const Fill& fill) { return consume(std::array<id<MTLAllocation>, 1>{fill.buffer}); },
         [&](const Compiled_render& render) {
@@ -220,11 +220,13 @@ auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool
 
 namespace {
 
-auto stated_layout() -> std::string_view {
+auto stated_layout() -> std::string {
     constexpr std::size_t digits = 16U;
     unsigned long size = 0U;
-    const auto* const stated = getsectiondata(reinterpret_cast<const mach_header_64*>(_dyld_get_image_header(0U)), "__TEXT", "__layout", &size);
-    return stated == nullptr ? std::string_view{} : std::string_view{reinterpret_cast<const char*>(stated), std::min<std::size_t>(size, digits)};
+    const auto* const stated = getsectiondata(&_mh_execute_header, "__TEXT", "__layout", &size);
+    return std::views::counted(stated, static_cast<std::ptrdiff_t>(std::min<std::size_t>(size, digits)))
+           | std::views::transform([](std::uint8_t byte) static { return static_cast<char>(byte); })
+           | std::ranges::to<std::string>();
 }
 
 auto alike(id<MTLLibrary> _Nonnull library, const std::filesystem::path& path) -> std::expected<id<MTLLibrary>, Compute_error> {
@@ -251,7 +253,9 @@ namespace {
 auto answers(id<MTL4CommandQueue> _Nonnull queue, id<MTL4CommandAllocator> _Nonnull allocator, id<MTL4CommandBuffer> _Nonnull empty) -> std::expected<void, Compute_error> {
     const auto landed = dispatch_semaphore_create(0);
     MTL4CommitOptions* const options = [MTL4CommitOptions new];
-    [options addFeedbackHandler:^(id<MTL4CommitFeedback>) { dispatch_semaphore_signal(landed); }];
+    [options addFeedbackHandler:^(id<MTL4CommitFeedback>) {
+        dispatch_semaphore_signal(landed);
+    }];
     [empty beginCommandBufferWithAllocator:allocator];
     [empty endCommandBuffer];
     [queue commit:&empty count:1U options:options];
@@ -294,7 +298,8 @@ auto Compute_harness::open(const std::filesystem::path& library_path, id<MTLDevi
                     [&](id<MTL4ArgumentTable>) { return present([device newSharedEvent], Compute_failure::queue, "Cannot create the shared event that orders counter resolves"); });
                 constexpr std::array<std::uint32_t, 3> corner{};
                 const auto origin = written.and_then([&](id<MTLSharedEvent>) {
-                    return present([device newBufferWithBytes:corner.data() length:sizeof corner options:MTLResourceStorageModeShared], Compute_failure::buffer, "Cannot create the origin of whole grids");
+                    return present(
+                        [device newBufferWithBytes:corner.data() length:sizeof corner options:MTLResourceStorageModeShared], Compute_failure::buffer, "Cannot create the origin of whole grids");
                 });
                 return origin.and_then([&](id<MTLBuffer> first) {
                     std::array<State::Slot, ring_depth> slots{};
@@ -303,8 +308,9 @@ auto Compute_harness::open(const std::filesystem::path& library_path, id<MTLDevi
                         Compute_failure::command,
                         "Cannot create Metal 4 command allocators and command buffers")
                         .and_then([&] { return answers(*queue, slots.front().allocator, slots.front().command); })
-                        .transform(
-                            [&] { return Compute_harness{std::make_shared<State>(device, *queue, *library, *compiler, *compute_table, *vertex_table, *fragment_table, std::move(slots), *written, first)}; });
+                        .transform([&] {
+                            return Compute_harness{std::make_shared<State>(device, *queue, *library, *compiler, *compute_table, *vertex_table, *fragment_table, std::move(slots), *written, first)};
+                        });
                 });
             });
     }
@@ -399,11 +405,9 @@ auto distinct(const auto& bindings) -> bool {
     return std::ranges::adjacent_find(slots) == slots.end();
 }
 
-auto required_bindings(NSArray<id<MTLBinding>>* _Nullable bindings,
-    std::span<const Buffer_binding> buffers,
-    std::span<const Texture_binding> textures,
-    std::span<const Threadgroup_memory> memory,
-    std::string_view entry) -> std::expected<void, Compute_error> {
+auto required_bindings(
+    NSArray<id<MTLBinding>>* _Nullable bindings, std::span<const Buffer_binding> buffers, std::span<const Texture_binding> textures, std::span<const Threadgroup_memory> memory, std::string_view entry)
+    -> std::expected<void, Compute_error> {
     const auto slots = std::views::indices(bindings.count);
     const bool reflected = bindings != nil;
     const auto missing = std::ranges::find_if(slots, [&](NSUInteger at) {
@@ -430,15 +434,15 @@ auto required_bindings(NSArray<id<MTLBinding>>* _Nullable bindings,
             return found == memory.end() || found->length < static_cast<id<MTLThreadgroupBinding>>(binding).threadgroupMemoryDataSize;
         };
         return binding.used
-               && (binding.type == MTLBindingTypeBuffer                 ? invalid_buffer()
-                   : binding.type == MTLBindingTypeTexture              ? invalid_texture()
-                   : binding.type == MTLBindingTypeThreadgroupMemory    ? invalid_memory()
-                                                                        : binding.argument);
+               && (binding.type == MTLBindingTypeBuffer              ? invalid_buffer()
+                   : binding.type == MTLBindingTypeTexture           ? invalid_texture()
+                   : binding.type == MTLBindingTypeThreadgroupMemory ? invalid_memory()
+                                                                     : binding.argument);
     });
     const id<MTLBinding> refused = missing == slots.end() ? nil : bindings[*missing];
     return !reflected       ? std::expected<void, Compute_error>{failure(Compute_failure::pipeline, std::format("{} came without its reflection", entry))}
            : refused == nil ? std::expected<void, Compute_error>{}
-                          : std::expected<void, Compute_error>{failure(Compute_failure::binding, std::format("{} needs whole {} at slot {}", entry, refused.name.UTF8String, refused.index))};
+                            : std::expected<void, Compute_error>{failure(Compute_failure::binding, std::format("{} needs whole {} at slot {}", entry, refused.name.UTF8String, refused.index))};
 }
 
 }
@@ -473,13 +477,9 @@ auto linked_functions(id<MTLLibrary> _Nonnull library, const std::set<std::strin
 }
 
 auto program_of(const Dispatch& dispatch) -> Compute_program {
-    Compute_program program{
-        .entry = dispatch.entry,
-        .constants = dispatch.constants,
-        .stitched = dispatch.stitched.transform([](const Stitched_graph& graph) static {
-            return Stitched_graph{.function_name = graph.function_name, .steps = graph.steps, .next_step = graph.steps.size() > 1U ? graph.next_step : std::string{}};
-        })
-    };
+    Compute_program program{.entry = dispatch.entry, .constants = dispatch.constants, .stitched = dispatch.stitched.transform([](const Stitched_graph& graph) static {
+                                return Stitched_graph{.function_name = graph.function_name, .steps = graph.steps, .next_step = graph.steps.size() > 1U ? graph.next_step : std::string{}};
+                            })};
     std::ranges::stable_sort(program.constants, {}, &Function_constant::index);
     return program;
 }
@@ -534,8 +534,11 @@ auto reflected() -> MTL4PipelineOptions* _Nonnull {
 
 auto make_descriptor(id<MTLLibrary> _Nonnull library, const Compute_program& program) -> std::expected<MTL4ComputePipelineDescriptor*, Compute_error> {
     const auto linked = [&] {
-        return program.stitched ? stitched_function(library, *program.stitched).transform([](MTL4StitchedFunctionDescriptor* _Nonnull function) -> NSArray<MTL4FunctionDescriptor*>* { return @[ function ]; })
-                                : std::expected<NSArray<MTL4FunctionDescriptor*>*, Compute_error>{@[]};
+        return program.stitched
+                   ? stitched_function(library, *program.stitched).transform([](MTL4StitchedFunctionDescriptor* _Nonnull function) -> NSArray<MTL4FunctionDescriptor*>* { return @[ function ]; })
+                   : std::expected<NSArray<MTL4FunctionDescriptor*>*, Compute_error> {
+            @[]
+        };
     };
     return library_function(library, program.entry, program.constants).and_then([&](MTL4FunctionDescriptor* _Nonnull entry) {
         return linked().transform([&](NSArray<MTL4FunctionDescriptor*>* _Nonnull functions) {
@@ -894,7 +897,9 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                     .and_then([&] { return kernel_pipeline(dispatch); })
                     .and_then([&](id<MTLComputePipelineState> _Nonnull made) {
                         const auto bindings = made.reflection.bindings;
-                        const auto named = [bindings indexOfObjectPassingTest:^(id<MTLBinding> binding, NSUInteger, BOOL*) { return binding.type == MTLBindingTypeBuffer && binding.index == grid_origin_slot; }];
+                        const auto named = [bindings indexOfObjectPassingTest:^(id<MTLBinding> binding, NSUInteger, BOOL*) {
+                            return binding.type == MTLBindingTypeBuffer && binding.index == grid_origin_slot;
+                        }];
                         const bool placed = std::ranges::contains(dispatch.buffers, NSUInteger{grid_origin_slot}, &Buffer_binding::index);
                         named != NSNotFound && !placed ? dispatch.buffers.push_back({.index = grid_origin_slot, .buffer = held.origin}) : void();
                         return required_bindings(bindings, dispatch.buffers, dispatch.textures, dispatch.threadgroup_memory, dispatch.entry)
@@ -1035,9 +1040,8 @@ auto Compute_harness::run(std::span<const Step> steps, Commit_mode mode, const s
                     return commit(commands, at, 1U, residency, mode, clock).and_then(&Gpu_commit::wait).transform([&](const Commit_timing& next) { return std::optional{joined(held, next)}; });
                 });
             };
-            return std::ranges::fold_left(std::views::indices(commands.size()), std::expected<std::optional<Commit_timing>, Compute_error>{}, alone).and_then([](const std::optional<Commit_timing>& held) {
-                return held ? std::expected<Commit_timing, Compute_error>{*held} : failure(Compute_failure::command, "No step to run");
-            });
+            return std::ranges::fold_left(std::views::indices(commands.size()), std::expected<std::optional<Commit_timing>, Compute_error>{}, alone)
+                .and_then([](const std::optional<Commit_timing>& held) { return held ? std::expected<Commit_timing, Compute_error>{*held} : failure(Compute_failure::command, "No step to run"); });
         });
     });
 }

@@ -8,12 +8,16 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-typedef enum material_photovoltaic_constituent : uint32_t { material_photovoltaic_constituent_cell, material_photovoltaic_constituent_metal, material_photovoltaic_constituent_backing } material_photovoltaic_constituent;
+typedef enum material_photovoltaic_constituent : uint32_t {
+    material_photovoltaic_constituent_cell,
+    material_photovoltaic_constituent_metal,
+    material_photovoltaic_constituent_backing
+} material_photovoltaic_constituent;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_electrode {
-    packed_float3 color COLOR("Reflectance of the metal head-on, linear Rec.709");
+    packed_float3 color REFLECTANCE("Reflectance of the metal head-on, linear Rec.709");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the metal");
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of a line, 0 for none") USUAL(0.00003F, 0.0015F);
     float rise PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Height of a line above the cell") USUAL(0.00001F, 0.0003F);
@@ -67,12 +71,14 @@ inline auto material_photovoltaic::operator()(const Surface_state held) const ->
     const float side = 2.0F * metal::max(cell.half_extent.x, cell.half_extent.y);
     const float drift = film_drift > 0.0F ? wander<2U>(at.point, side, brownian, 1.0F, at.footprint(), branch(seed ^ tray.element, 2U)).standard().x : 0.0F;
     const float grown = film * metal::max(1.0F + film_spread * draw.x + film_drift * drift, 0.0F);
-    const auto wafer = with<&metal_surface_properties::ior, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(dielectric_surface(float3(silicon), roughness), ior, float(film > 0.0F), grown, film_ior);
+    const auto wafer = with<&metal_surface_properties::ior, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
+        dielectric_surface(float3(silicon), roughness), ior, float(film > 0.0F), grown, film_ior);
     const Dual<2> on_cell = coverage(tray.edge);
     const auto soldered = [&](const Surface_state before, const material_electrode contact, const Dual<2> cover) {
         return before.replaced(metallic_beneath(before.surface, float3(contact.color), contact.roughness, 0.0F), cover, material_photovoltaic_constituent_metal).raised(cover * contact.rise);
     };
-    const Surface_state gathered = soldered(tray.with<&Surface_state::surface, &Surface_state::constituent>(wafer, uint(material_photovoltaic_constituent_cell)), fingers, fingers.line(axis(1), 2.0F * cell.half_extent.y));
+    const Surface_state gathered =
+        soldered(tray.with<&Surface_state::surface, &Surface_state::constituent>(wafer, uint(material_photovoltaic_constituent_cell)), fingers, fingers.line(axis(1), 2.0F * cell.half_extent.y));
     const Surface_state strung = soldered(gathered, busbars, busbars.line(axis(0), 2.0F * cell.half_extent.x));
     const Surface_state laid = strung.replaced(dielectric_surface(float3(backing), backing_roughness), 1.0F - on_cell, material_photovoltaic_constituent_backing);
     const auto glazed = [&] {

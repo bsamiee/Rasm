@@ -1,11 +1,11 @@
 #pragma once
 
-#include "spot_colors.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "../../shading/dual.h"
 #include "../../shading/microfacet.h"
+#include "spot_colors.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -25,22 +25,22 @@ typedef struct Paper_fold {
     packed_float2 through MEANING("Point on the crease from the sheet's center, meters");
     float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the crease");
     float opening PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Angle left in the sheet after it is laid out, negative for a valley") USUAL(-0.6F, 0.6F);
-    float softness PARAMETER(parameter_unit_meter, 1.0E-5F, 0.02F, "Radius of the crease") USUAL(5.0E-5F, 1.0E-3F);
+    float softness PARAMETER(parameter_unit_meter, 1.0e-5F, 0.02F, "Radius of the crease") USUAL(5.0e-5F, 1.0e-3F);
     float wear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the printed layer broken off along the crease");
 } Paper_fold;
 
 typedef struct Paper_crumple {
     uint32_t creases PARAMETER(parameter_unit_one, 0.0F, 48.0F, "Times the sheet gave way while it was crushed");
     float opening PARAMETER(parameter_unit_radian, 0.0F, 1.0F, "Mean angle a crease keeps after the sheet is flattened");
-    float softness PARAMETER(parameter_unit_meter, 1.0E-5F, 0.02F, "Mean radius of a crease");
+    float softness PARAMETER(parameter_unit_meter, 1.0e-5F, 0.02F, "Mean radius of a crease");
     float wear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the printed layer broken off along the sharpest creases");
     uint32_t seed;
 } Paper_crumple;
 
 typedef struct Paper_waves {
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of the height, or the height of one wrinkle");
-    float width PARAMETER(parameter_unit_meter, 1.0E-4F, 1.0F, "Distance between waves");
-    float length PARAMETER(parameter_unit_meter, 1.0E-4F, 10.0F, "Length of a wave");
+    float width PARAMETER(parameter_unit_meter, 1.0e-4F, 1.0F, "Distance between waves");
+    float length PARAMETER(parameter_unit_meter, 1.0e-4F, 10.0F, "Length of a wave");
     float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the waves run in");
     float sharpness PARAMETER(parameter_unit_one, 0.0F, 64.0F, "0 for swells, larger for narrow wrinkles with flat sheet between them");
 } Paper_waves;
@@ -55,13 +55,13 @@ typedef struct Paper_flutes {
 
 typedef struct Paper_tear {
     packed_float4 sides MEANING("Depth of the tear from the left, top, right and bottom edge, meters. 0 leaves a cut edge");
-    float wander PARAMETER(parameter_unit_meter, 1.0E-4F, 0.5F, "Distance between large turns of the tear");
+    float wander PARAMETER(parameter_unit_meter, 1.0e-4F, 0.5F, "Distance between large turns of the tear");
     float core PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Width of the torn inner layer left bare beside the print");
 } Paper_tear;
 
 typedef struct Paper_burn {
     packed_float4 sides MEANING("Depth burned away from the left, top, right and bottom edge, meters");
-    float wander PARAMETER(parameter_unit_meter, 1.0E-4F, 0.5F, "Distance between tongues of the flame");
+    float wander PARAMETER(parameter_unit_meter, 1.0e-4F, 0.5F, "Distance between tongues of the flame");
     float char_width PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Width of the black rim");
     float scorch PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Reach of the brown behind it");
     float browning PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Browning next to the black rim, fading to nothing at that reach");
@@ -72,20 +72,20 @@ typedef struct Paper_age {
     packed_float3 color MEANING("Color white paper takes after one unit of browning, linear Rec.709");
     float yellowing PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Browning of the whole sheet by its own acid");
     float edge PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Browning added at the edges, where air and light reach first");
-    float edge_reach PARAMETER(parameter_unit_meter, 1.0E-4F, 0.5F, "Distance over which that fades");
+    float edge_reach PARAMETER(parameter_unit_meter, 1.0e-4F, 0.5F, "Distance over which that fades");
     float foxing_spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean distance between brown spots, 0 for none");
-    float foxing_size PARAMETER(parameter_unit_meter, 1.0E-5F, 0.05F, "Median diameter of a spot");
+    float foxing_size PARAMETER(parameter_unit_meter, 1.0e-5F, 0.05F, "Median diameter of a spot");
     float foxing_depth PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Mean browning in the middle of a spot");
     float stain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet once wet");
-    float stain_size PARAMETER(parameter_unit_meter, 1.0E-3F, 1.0F, "Size of a wet patch");
+    float stain_size PARAMETER(parameter_unit_meter, 1.0e-3F, 1.0F, "Size of a wet patch");
     float stain_depth PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Browning a patch leaves inside");
     float tide PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Browning of the rim where a patch dried");
-    float tide_width PARAMETER(parameter_unit_meter, 1.0E-5F, 0.05F, "Width of a dried rim, of water and of vapor alike");
+    float tide_width PARAMETER(parameter_unit_meter, 1.0e-5F, 0.05F, "Width of a dried rim, of water and of vapor alike");
 } Paper_age;
 
 typedef struct Paper_punches {
     float radius PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Radius of a filing hole, 0 for none");
-    float spacing PARAMETER(parameter_unit_meter, 1.0E-3F, 0.5F, "Distance between holes down the left edge");
+    float spacing PARAMETER(parameter_unit_meter, 1.0e-3F, 0.5F, "Distance between holes down the left edge");
     float inset PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance of the holes from the left edge");
     uint32_t count;
 } Paper_punches;
@@ -117,60 +117,91 @@ static_assert(sizeof(Paper_sheet) == 380U && alignof(Paper_sheet) == 4U && __bui
 
 // --- [SHEETS]
 
-PRESET Paper_sheet paper_sheet_flat = {.size = {0.21F, 0.297F}, .age = {.color = {0.93F, 0.8F, 0.5F}, .edge_reach = 0.01F, .tide_width = 5.0E-4F}, .light = {.toward = {-0.5F, -0.6F, 1.0F}, .ambient = 0.55F}};
+PRESET Paper_sheet paper_sheet_flat = {
+    .size = {0.21F, 0.297F}, .age = {.color = {0.93F, 0.8F, 0.5F}, .edge_reach = 0.01F, .tide_width = 5.0e-4F}, .light = {.toward = {-0.5F, -0.6F, 1.0F}, .ambient = 0.55F}
+};
 
-PRESET Paper_sheet paper_sheet_folded = {.size = {0.21F, 0.297F},
+PRESET Paper_sheet paper_sheet_folded = {
+    .size = {0.21F, 0.297F},
     .fold_count = 3U,
     .seed = 1U,
-    .folds = {{.opening = 0.22F, .softness = 1.8E-4F, .wear = 0.55F}, {.angle = 1.5707964F, .opening = -0.2F, .softness = 1.6E-4F, .wear = 0.45F}, {.through = {0.0F, 0.07F}, .angle = 0.012F, .opening = -0.16F, .softness = 1.4E-4F, .wear = 0.3F}},
-    .swells = {.height = 2.5E-4F, .width = 0.05F, .length = 0.08F, .angle = 0.4F},
-    .age = {.color = {0.93F, 0.8F, 0.5F}, .yellowing = 0.25F, .edge = 0.5F, .edge_reach = 0.008F, .tide_width = 5.0E-4F},
-    .light = {.toward = {-0.7F, -0.6F, 1.0F}, .ambient = 0.5F}};
+    .folds =
+        {{.opening = 0.22F, .softness = 1.8e-4F, .wear = 0.55F},
+            {.angle = 1.5707964F, .opening = -0.2F, .softness = 1.6e-4F, .wear = 0.45F},
+            {.through = {0.0F, 0.07F}, .angle = 0.012F, .opening = -0.16F, .softness = 1.4e-4F, .wear = 0.3F}},
+    .swells = {.height = 2.5e-4F, .width = 0.05F, .length = 0.08F, .angle = 0.4F},
+    .age = {.color = {0.93F, 0.8F, 0.5F}, .yellowing = 0.25F, .edge = 0.5F, .edge_reach = 0.008F, .tide_width = 5.0e-4F},
+    .light = {.toward = {-0.7F, -0.6F, 1.0F}, .ambient = 0.5F}
+};
 
-PRESET Paper_sheet paper_sheet_crumpled = {.size = {0.21F, 0.297F},
+PRESET Paper_sheet paper_sheet_crumpled = {
+    .size = {0.21F, 0.297F},
     .seed = 2U,
-    .crumple = {.creases = 40U, .opening = 0.3F, .softness = 2.0E-4F, .wear = 0.5F, .seed = 5U},
-    .swells = {.height = 4.0E-4F, .width = 0.04F, .length = 0.05F},
-    .age = {.color = {0.93F, 0.8F, 0.5F}, .yellowing = 0.1F, .edge_reach = 0.01F, .tide_width = 5.0E-4F},
-    .light = {.toward = {-0.7F, -0.6F, 1.0F}, .ambient = 0.45F}};
+    .crumple = {.creases = 40U, .opening = 0.3F, .softness = 2.0e-4F, .wear = 0.5F, .seed = 5U},
+    .swells = {.height = 4.0e-4F, .width = 0.04F, .length = 0.05F},
+    .age = {.color = {0.93F, 0.8F, 0.5F}, .yellowing = 0.1F, .edge_reach = 0.01F, .tide_width = 5.0e-4F},
+    .light = {.toward = {-0.7F, -0.6F, 1.0F}, .ambient = 0.45F}
+};
 
-PRESET Paper_sheet paper_sheet_torn = {.size = {0.19F, 0.26F},
+PRESET Paper_sheet paper_sheet_torn = {
+    .size = {0.19F, 0.26F},
     .fold_count = 1U,
     .seed = 3U,
-    .folds = {{.through = {0.01F, -0.02F}, .angle = 0.6F, .opening = 0.18F, .softness = 1.6E-4F, .wear = 0.6F}},
-    .swells = {.height = 3.0E-4F, .width = 0.05F, .length = 0.07F},
-    .tear = {.sides = {0.0F, 0.0F, 0.018F, 0.028F}, .wander = 0.06F, .core = 4.0E-3F},
-    .age = {.color = {0.93F, 0.8F, 0.5F}, .yellowing = 0.2F, .edge_reach = 0.01F, .tide_width = 5.0E-4F},
-    .light = {.toward = {-0.7F, -0.6F, 1.0F}, .ambient = 0.5F}};
+    .folds = {{.through = {0.01F, -0.02F}, .angle = 0.6F, .opening = 0.18F, .softness = 1.6e-4F, .wear = 0.6F}},
+    .swells = {.height = 3.0e-4F, .width = 0.05F, .length = 0.07F},
+    .tear = {.sides = {0.0F, 0.0F, 0.018F, 0.028F}, .wander = 0.06F, .core = 4.0e-3F},
+    .age = {.color = {0.93F, 0.8F, 0.5F}, .yellowing = 0.2F, .edge_reach = 0.01F, .tide_width = 5.0e-4F},
+    .light = {.toward = {-0.7F, -0.6F, 1.0F}, .ambient = 0.5F}
+};
 
-PRESET Paper_sheet paper_sheet_burned = {.size = {0.19F, 0.26F},
+PRESET Paper_sheet paper_sheet_burned = {
+    .size = {0.19F, 0.26F},
     .seed = 4U,
-    .swells = {.height = 5.0E-4F, .width = 0.03F, .length = 0.04F},
-    .burn = {.sides = {0.022F, 0.0F, 0.0F, 0.03F}, .wander = 0.045F, .char_width = 3.0E-3F, .scorch = 0.012F, .browning = 3.2F, .tide = 1.4F},
-    .age = {.color = {0.93F, 0.8F, 0.5F}, .yellowing = 0.3F, .edge = 0.4F, .edge_reach = 0.01F, .tide_width = 5.0E-4F},
-    .light = {.toward = {-0.7F, -0.6F, 1.0F}, .ambient = 0.5F}};
+    .swells = {.height = 5.0e-4F, .width = 0.03F, .length = 0.04F},
+    .burn = {.sides = {0.022F, 0.0F, 0.0F, 0.03F}, .wander = 0.045F, .char_width = 3.0e-3F, .scorch = 0.012F, .browning = 3.2F, .tide = 1.4F},
+    .age = {.color = {0.93F, 0.8F, 0.5F}, .yellowing = 0.3F, .edge = 0.4F, .edge_reach = 0.01F, .tide_width = 5.0e-4F},
+    .light = {.toward = {-0.7F, -0.6F, 1.0F}, .ambient = 0.5F}
+};
 
-PRESET Paper_sheet paper_sheet_aged = {.size = {0.2F, 0.28F},
+PRESET Paper_sheet paper_sheet_aged = {
+    .size = {0.2F, 0.28F},
     .fold_count = 1U,
     .seed = 5U,
-    .folds = {{.opening = 0.12F, .softness = 2.0E-4F, .wear = 0.4F}},
-    .swells = {.height = 3.0E-4F, .width = 0.06F, .length = 0.08F},
-    .age = {.color = {0.93F, 0.8F, 0.5F}, .yellowing = 0.9F, .edge = 1.6F, .edge_reach = 0.012F, .tide_width = 5.0E-4F, .foxing_spacing = 0.02F, .foxing_size = 9.0E-4F, .foxing_depth = 2.0F, .stain = 0.18F, .stain_size = 0.09F, .stain_depth = 0.35F, .tide = 1.3F},
+    .folds = {{.opening = 0.12F, .softness = 2.0e-4F, .wear = 0.4F}},
+    .swells = {.height = 3.0e-4F, .width = 0.06F, .length = 0.08F},
+    .age =
+        {.color = {0.93F, 0.8F, 0.5F},
+            .yellowing = 0.9F,
+            .edge = 1.6F,
+            .edge_reach = 0.012F,
+            .tide_width = 5.0e-4F,
+            .foxing_spacing = 0.02F,
+            .foxing_size = 9.0e-4F,
+            .foxing_depth = 2.0F,
+            .stain = 0.18F,
+            .stain_size = 0.09F,
+            .stain_depth = 0.35F,
+            .tide = 1.3F},
     .punches = {.spacing = 0.08F},
-    .light = {.toward = {-0.6F, -0.6F, 1.0F}, .ambient = 0.6F}};
+    .light = {.toward = {-0.6F, -0.6F, 1.0F}, .ambient = 0.6F}
+};
 
-PRESET Paper_sheet paper_sheet_pasted = {.size = {0.6F, 0.85F},
+PRESET Paper_sheet paper_sheet_pasted = {
+    .size = {0.6F, 0.85F},
     .seed = 6U,
-    .swells = {.height = 1.0E-4F, .width = 0.03F, .length = 0.05F},
-    .wrinkles = {.height = 1.6E-3F, .width = 0.09F, .length = 0.35F, .angle = -1.1F, .sharpness = 24.0F},
-    .age = {.color = {0.93F, 0.8F, 0.5F}, .yellowing = 0.2F, .edge_reach = 0.02F, .tide_width = 5.0E-4F},
-    .light = {.toward = {-0.7F, -0.6F, 1.0F}, .ambient = 0.55F}};
+    .swells = {.height = 1.0e-4F, .width = 0.03F, .length = 0.05F},
+    .wrinkles = {.height = 1.6e-3F, .width = 0.09F, .length = 0.35F, .angle = -1.1F, .sharpness = 24.0F},
+    .age = {.color = {0.93F, 0.8F, 0.5F}, .yellowing = 0.2F, .edge_reach = 0.02F, .tide_width = 5.0e-4F},
+    .light = {.toward = {-0.7F, -0.6F, 1.0F}, .ambient = 0.55F}
+};
 
-PRESET Paper_sheet paper_sheet_corrugated = {.size = {0.3F, 0.4F},
+PRESET Paper_sheet paper_sheet_corrugated = {
+    .size = {0.3F, 0.4F},
     .seed = 7U,
-    .flutes = {.pitch = 7.2E-3F, .depth = 6.0E-5F, .angle = 1.5707964F},
-    .age = {.color = {0.93F, 0.8F, 0.5F}, .edge_reach = 0.01F, .tide_width = 5.0E-4F},
-    .light = {.toward = {-0.8F, -0.5F, 0.9F}, .ambient = 0.5F}};
+    .flutes = {.pitch = 7.2e-3F, .depth = 6.0e-5F, .angle = 1.5707964F},
+    .age = {.color = {0.93F, 0.8F, 0.5F}, .edge_reach = 0.01F, .tide_width = 5.0e-4F},
+    .light = {.toward = {-0.8F, -0.5F, 0.9F}, .ambient = 0.5F}
+};
 
 #ifdef __METAL_VERSION__
 
@@ -218,20 +249,27 @@ static inline auto creased(const Creased_sheet sheet, const Paper_fold crease, c
     const float2 toward = safe_normalize(distance.slope);
     const float width = crease.softness * (1.0F + metal::max(fibers, 0.0F));
     const float cracked = crease.wear * metal::exp(-0.5F * metal::pow(distance.value / width, 2.0F)) * metal::abs(sheet.facing.value);
-    return {sheet.across + behind * Dual<2>(normal.x),
+    return {
+        sheet.across + behind * Dual<2>(normal.x),
         sheet.down + behind * Dual<2>(normal.y),
         distance.value * sheet.facing.value < 0.0F ? -nearest : nearest,
         sheet.height + ridge * sheet.facing,
         sheet.pull + drawn * metal::abs(sheet.facing.value) * toward,
-        1.0F - (1.0F - sheet.broken) * (1.0F - cracked)};
+        1.0F - (1.0F - sheet.broken) * (1.0F - cracked)
+    };
 }
 
 static inline auto crumpled(const Paper_crumple crumple, const float2 size, const uint index) -> Paper_fold {
     const float4 place = unit_draws(int4(int(index), 0, 0, 0), crumple.seed);
     const float4 shape = unit_draws(int4(int(index), 1, 0, 0), crumple.seed);
     const float strength = -metal::log(shape.x);
-    return {packed_float2((place.xy - 0.5F) * size), M_PI_F * place.z, crumple.opening * strength * metal::copysign(1.0F, shape.y - 0.5F), crumple.softness * metal::exp2(2.0F * shape.z - 1.0F),
-        crumple.wear * metal::saturate(strength - 1.0F)};
+    return {
+        packed_float2((place.xy - 0.5F) * size),
+        M_PI_F * place.z,
+        crumple.opening * strength * metal::copysign(1.0F, shape.y - 0.5F),
+        crumple.softness * metal::exp2(2.0F * shape.z - 1.0F),
+        crumple.wear * metal::saturate(strength - 1.0F)
+    };
 }
 
 // --- [WAVES]
@@ -308,7 +346,8 @@ static inline auto sheet_form(const Paper_sheet sheet, const float relaxation, c
     const float strands = roughened(point, 12.0F * tooth_size, texel, branch(field, 1U));
     const float torn_strands = fibers + strands;
     const Creased_sheet flat{Dual<2>::variable(point.x, 0), Dual<2>::variable(point.y, 1), 1.0F, 0.0F, float2(0.0F), 0.0F};
-    const Creased_sheet folded = fold(Steps<paper_limit_folds>(sheet.fold_count), flat, [&](const uint index, const Creased_sheet held) { return creased(held, sheet.folds[index], relaxation, torn_strands); });
+    const Creased_sheet folded =
+        fold(Steps<paper_limit_folds>(sheet.fold_count), flat, [&](const uint index, const Creased_sheet held) { return creased(held, sheet.folds[index], relaxation, torn_strands); });
     const Creased_sheet crushed = fold(Steps<paper_limit_creases>(sheet.crumple.creases), folded, [&](const uint index, const Creased_sheet held) {
         return creased(held, crumpled(sheet.crumple, float2(sheet.size), index), relaxation, torn_strands);
     });
@@ -318,23 +357,34 @@ static inline auto sheet_form(const Paper_sheet sheet, const float relaxation, c
     const float4 torn(sheet.tear.sides);
     const bool tears = metal::any(torn > 0.0F);
     const float4 ripped_depths = tears ? sides - ragged_depths(torn, point, sheet.tear.wander, texel, branch(field, 4U)) : sides;
-    const float4 core_depths = tears ? ragged_depths(metal::select(float4(0.0F), float4(2.0F * sheet.tear.core), torn > 0.0F), point, 0.3F * sheet.tear.wander, texel, branch(field, 5U)) : float4(0.0F);
+    const float4 core_depths =
+        tears ? ragged_depths(metal::select(float4(0.0F), float4(2.0F * sheet.tear.core), torn > 0.0F), point, 0.3F * sheet.tear.wander, texel, branch(field, 5U)) : float4(0.0F);
     const float4 frayed = metal::select(float4(0.0F), float4(tooth_size * torn_strands), torn > 0.0F);
     const float ripped = least(ripped_depths - 0.5F * frayed);
     const float printed = least(ripped_depths - core_depths - frayed);
     const float4 fire(sheet.burn.sides);
     const bool burns = metal::any(fire > 0.0F);
-    const float4 tongues = burns ? ragged_depths(fire, point, sheet.burn.wander, texel, branch(field, 6U)) + metal::select(float4(0.0F), float4(0.25F * sheet.burn.char_width * strands), fire > 0.0F) : float4(0.0F);
+    const float4 tongues =
+        burns ? ragged_depths(fire, point, sheet.burn.wander, texel, branch(field, 6U)) + metal::select(float4(0.0F), float4(0.25F * sheet.burn.char_width * strands), fire > 0.0F) : float4(0.0F);
     const float2 burned(least(metal::select(float4(INFINITY), sides - tongues, fire > 0.0F)), least(sides));
-    const float row = metal::clamp(metal::rint(point.y / sheet.punches.spacing + 0.5F * float(sheet.punches.count - 1U)), 0.0F, float(metal::max(sheet.punches.count, 1U) - 1U)) - 0.5F * float(sheet.punches.count - 1U);
+    const float row = metal::clamp(metal::rint(point.y / sheet.punches.spacing + 0.5F * float(sheet.punches.count - 1U)), 0.0F, float(metal::max(sheet.punches.count, 1U) - 1U))
+                      - 0.5F * float(sheet.punches.count - 1U);
     const float punched = sheet.punches.radius > 0.0F ? metal::distance(float2(sides.x, point.y), float2(sheet.punches.inset, row * sheet.punches.spacing)) - sheet.punches.radius : INFINITY;
 
     const Paper_age age = sheet.age;
     const float worn = crushed.broken > 0.0F ? share_below(crushed.broken, -torn_strands * M_SQRT1_2_F, texel / tooth_size) : 0.0F;
-    const float browning = age.yellowing + age.edge * metal::exp(-metal::max(least(sides), 0.0F) / age.edge_reach * (1.0F + 0.25F * strands)) + (burns ? scorched(sheet.burn, burned.x, age.tide_width) : 0.0F)
-        + (age.foxing_spacing > 0.0F ? spotted(age, point, texel, branch(field, 7U)) : 0.0F) + (age.stain > 0.0F ? stained(age, point, texel, branch(field, 8U)) : 0.0F);
-    return {height.value, height.slope, point + crushed.pull, metal::min(metal::min(ripped, punched), burns ? burned.x : INFINITY),
-        metal::max(worn, field_coverage(printed, texel)), browning, burns ? charred(sheet.burn, burned.x, strands, texel) : 0.0F};
+    const float browning = age.yellowing + age.edge * metal::exp(-metal::max(least(sides), 0.0F) / age.edge_reach * (1.0F + 0.25F * strands))
+                           + (burns ? scorched(sheet.burn, burned.x, age.tide_width) : 0.0F) + (age.foxing_spacing > 0.0F ? spotted(age, point, texel, branch(field, 7U)) : 0.0F)
+                           + (age.stain > 0.0F ? stained(age, point, texel, branch(field, 8U)) : 0.0F);
+    return {
+        height.value,
+        height.slope,
+        point + crushed.pull,
+        metal::min(metal::min(ripped, punched), burns ? burned.x : INFINITY),
+        metal::max(worn, field_coverage(printed, texel)),
+        browning,
+        burns ? charred(sheet.burn, burned.x, strands, texel) : 0.0F
+    };
 }
 
 #endif

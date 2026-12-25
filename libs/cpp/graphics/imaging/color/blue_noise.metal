@@ -47,7 +47,7 @@ struct Voids {
     };
     fold(Steps<noise_mask_limit_steps + 1U>(metal::min(parameters.steps, uint(noise_mask_limit_visits) / texels) + 1U), uint4(~0U), [&](const uint step, const uint4 sites) {
         const uint rank = parameters.first + step;
-        const Voids low = fold_share<noise_mask_limit_texels>(texels, {lane, lanes}, Voids::none(), [&](const uint index, const Voids held) {
+        const Voids low = fold_share<uint(noise_mask_limit_texels) / uint(noise_mask_limit_threads)>(texels, {lane, lanes}, Voids::none(), [&](const uint index, const Voids held) {
             const uint2 at(index % width, index / width);
             const float4 crowding = rank == 0U ? FLT_EPSILON * FLT_EPSILON * unit_draws(pcg(uint4(at, parameters.seed, 0U))) : state.read(at);
             const float4 across = apart(sites, index, 1U, width) + apart(sites, index, width, frame / width);

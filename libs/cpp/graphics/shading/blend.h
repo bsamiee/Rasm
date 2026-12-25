@@ -1,8 +1,10 @@
 #pragma once
 
-#include "color.h"
 #include "primitives.h"
+#ifdef __METAL_VERSION__
+#include "color.h"
 #include "random/sequences.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

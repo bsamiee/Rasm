@@ -2,7 +2,6 @@
 
 #include "../shading/lights.h"
 #include "../shading/parameter.h"
-#include "material.h"
 #include "../shading/primitives.h"
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -33,6 +32,7 @@ static_assert(sizeof(shader_illumination) == 84U && alignof(shader_illumination)
 #ifdef __METAL_VERSION__
 #include "../shading/fields.h"
 #include "../shading/microfacet.h"
+#include "material.h"
 
 struct Illumination {
     shader_illumination held;

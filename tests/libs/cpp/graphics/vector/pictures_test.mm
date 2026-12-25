@@ -1,8 +1,7 @@
+#import <Metal/Metal.h>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
-
-#import <Metal/Metal.h>
 #include <simd/simd.h>
 
 #include <algorithm>
@@ -112,7 +111,7 @@ auto made(auto create) -> Made* {
 
 auto view(simd_float2 shift = {0, 0}) -> vector_viewport {
     return {
-        .transform = {.c0 = {1, 0, 0}, .c1 = {0, 1, 0}, .c2 = {shift.x, shift.y, 1}},
+        .transform = {.c0 = {.x = 1, .y = 0, .z = 0}, .c1 = {.x = 0, .y = 1, .z = 0}, .c2 = {.x = shift.x, .y = shift.y, .z = 1}},
         .background = simd_float4{0, 0, 1, 1},
         .width = side,
         .height = side,
@@ -248,7 +247,9 @@ auto red_over_blue(simd_double2 shift = {0, 0}) -> std::vector<std::array<double
 }
 
 auto close(Tolerance tolerance) {
-    return [=](const auto& actual, const auto& expected) { return std::ranges::equal(actual, expected, [=](auto a, auto b) { return tolerance(static_cast<double>(a), static_cast<double>(b)); }); };
+    return [=](const auto& actual, const auto& expected) {
+        return std::ranges::equal(actual, expected, [=](auto one, auto other) { return tolerance(static_cast<double>(one), static_cast<double>(other)); });
+    };
 }
 
 // --- [CASES] ---------------------------------------------------------------------------
@@ -300,7 +301,8 @@ TEST_CASE("Distances to a square are those of its nearest edge or corner", "[gpu
         const auto seen = view();
         done([&](auto error) { return vector_distance_draw(held.get(), &seen, 0U, side, (__bridge void*)output, error); });
         const auto expected = std::views::indices(side * side) | std::views::transform([](std::uint32_t pixel) {
-            const simd_double2 at{pixel % side + 0.5, pixel / side + 0.5};
+            const auto row = pixel / side;
+            const simd_double2 at{pixel % side + 0.5, row + 0.5};
             const simd_double2 beyond = simd_max(box.xy - at, at - box.zw);
             return simd_length(simd_max(beyond, simd_double2{0, 0})) + std::min(simd_reduce_max(beyond), 0.0);
         });
@@ -315,7 +317,8 @@ TEST_CASE("Contours of a cone fill the disks of its levels", "[gpu][vector][pict
         const Bench bench{};
         const auto source = bench.target(MTLTextureUsageShaderRead);
         const auto cone = std::views::indices(side * side) | std::views::transform([](std::uint32_t pixel) {
-            const simd_double2 at{pixel % side + 0.5, pixel / side + 0.5};
+            const auto row = pixel / side;
+            const simd_double2 at{pixel % side + 0.5, row + 0.5};
             return std::array{static_cast<float>(simd_distance(at, center)), 0.0F, 0.0F, 0.0F};
         }) | std::ranges::to<std::vector>();
         [source replaceRegion:MTLRegionMake2D(0, 0, side, side) mipmapLevel:0 withBytes:cone.data() bytesPerRow:side * sizeof(Pixels::value_type)];

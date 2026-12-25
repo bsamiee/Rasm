@@ -11,7 +11,7 @@
 
 typedef struct metal_pigment {
     packed_float3 color COLOR("Color of an opaque film of this substance alone, linear Rec.709");
-    float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 2.0E+6F, "Light turned back per meter of the undiluted substance") USUAL(5.0E+3F, 1.5E+6F);
+    float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 2.0e+6F, "Light turned back per meter of the undiluted substance") USUAL(5.0e+3F, 1.5e+6F);
 } metal_pigment;
 
 typedef struct metal_colorant {
@@ -84,9 +84,11 @@ inline auto Band_spectrum::reflecting(const float3 color) -> Band_spectrum {
 }
 
 inline auto Band_spectrum::color() const -> float3 {
-    constexpr metal::float4x3 blue(float3(0.041344F, -0.03828F, 0.290212F), float3(0.02459F, -0.043047F, 0.580764F), float3(-0.117598F, 0.090849F, 0.225916F), float3(-0.251463F, 0.325657F, 0.006806F));
-    constexpr metal::float4x3 red(float3(-0.096711F, 0.430726F, -0.046617F), float3(0.343593F, 0.246425F, -0.037313F), float3(0.60796F, 0.024263F, -0.01525F), float3(0.448285F, -0.036594F, -0.004517F));
-    return metal::max(blue * shorter + red * longer, 0.0F);
+    constexpr metal::float4x3 blue(
+        float3(0.041344F, -0.03828F, 0.290212F), float3(0.02459F, -0.043047F, 0.580764F), float3(-0.117598F, 0.090849F, 0.225916F), float3(-0.251463F, 0.325657F, 0.006806F));
+    constexpr metal::float4x3 red(
+        float3(-0.096711F, 0.430726F, -0.046617F), float3(0.343593F, 0.246425F, -0.037313F), float3(0.60796F, 0.024263F, -0.01525F), float3(0.448285F, -0.036594F, -0.004517F));
+    return metal::saturate(blue * shorter + red * longer);
 }
 
 // --- [INTERFACE]
@@ -106,7 +108,7 @@ static inline auto beneath(const T seen, const float index) -> T {
 
 template <typename T>
 static inline auto absorption_ratio(const T reflectance) -> T {
-    const T bounded = metal::clamp(reflectance, 1.0E-3F, 1.0F);
+    const T bounded = metal::clamp(reflectance, 1.0e-3F, 1.0F);
     return (1.0F - bounded) * (1.0F - bounded) / (2.0F * bounded);
 }
 
@@ -125,7 +127,8 @@ static inline auto layer_reflectance(const T absorption, const T scattering, con
 }
 
 inline auto Pigment::from(const metal_colorant colorant, const float binder) -> Pigment {
-    const Band_spectrum body = Band_spectrum::reflecting(float3(colorant.pigment.color)).mapped([&](const float4 seen) { return absorption_ratio(beneath(seen, binder)) * colorant.pigment.scattering; });
+    const Band_spectrum body =
+        Band_spectrum::reflecting(float3(colorant.pigment.color)).mapped([&](const float4 seen) { return absorption_ratio(beneath(seen, binder)) * colorant.pigment.scattering; });
     return Pigment{body, colorant.pigment.scattering} * colorant.share;
 }
 
@@ -157,9 +160,20 @@ static inline auto wetted(const metal_surface_properties surface, const float op
     const float bridged = metal::smoothstep(1.0F - open, 1.0F, moisture);
     const float remaining = metal::max(metal::mix(1.0F, scattering_ratio(surface.ior, 1.0F, liquid), filled), clearest);
     const auto soaked = [&](const float4 dry) { return float4(deep_reflectance(absorption_ratio(dry.rgb), float3(remaining)), dry.a); };
-    return with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::coat, &metal_surface_properties::coat_ior, &metal_surface_properties::coat_roughness>(
-        surface, soaked(surface.base), soaked(surface.subsurface), float4(surface.subsurface_radius.xyz / remaining, surface.subsurface_radius.w), surface.diffuse_roughness * (1.0F - filled),
-        float4(metal::mix(surface.coat.rgb, 1.0F, bridged), metal::max(surface.coat.a, bridged)), metal::mix(surface.coat_ior, liquid, bridged), surface.coat_roughness * (1.0F - bridged));
+    return with<&metal_surface_properties::base,
+        &metal_surface_properties::subsurface,
+        &metal_surface_properties::subsurface_radius,
+        &metal_surface_properties::diffuse_roughness,
+        &metal_surface_properties::coat,
+        &metal_surface_properties::coat_ior,
+        &metal_surface_properties::coat_roughness>(surface,
+        soaked(surface.base),
+        soaked(surface.subsurface),
+        float4(surface.subsurface_radius.xyz / remaining, surface.subsurface_radius.w),
+        surface.diffuse_roughness * (1.0F - filled),
+        float4(metal::mix(surface.coat.rgb, 1.0F, bridged), metal::max(surface.coat.a, bridged)),
+        metal::mix(surface.coat_ior, liquid, bridged),
+        surface.coat_roughness * (1.0F - bridged));
 }
 
 #endif

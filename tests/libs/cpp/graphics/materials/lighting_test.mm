@@ -1,8 +1,7 @@
+#import <Metal/Metal.h>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-
-#import <Metal/Metal.h>
 #include <simd/simd.h>
 
 #include <algorithm>
@@ -76,7 +75,7 @@ struct Bench {
 
     auto studio(material_lighting lighting) const -> Studio {
         lighting.turn = {0, 0, 0, 1};
-        lighting.gain = {1, 1, 1};
+        lighting.gain = {.x = 1, .y = 1, .z = 1};
         lighting.size = 1;
         lighting.side = 128;
         lighting.filtered_side = 64;
@@ -130,12 +129,24 @@ auto shot_from(simd_float3 eye, float reach, std::uint32_t samples) -> material_
     const auto guide = std::abs(forward.z) < 0.99F ? simd_float3{0, 0, 1} : simd_float3{0, 1, 0};
     const auto across = simd_normalize(simd_cross(forward, guide));
     const auto up = simd_cross(across, forward);
-    const auto stored = [](simd_float3 value) static { return packed_float3{value.x, value.y, value.z}; };
+    const auto stored = [](simd_float3 value) static { return packed_float3{.x = value.x, .y = value.y, .z = value.z}; };
     const material_camera camera{
         .eye = stored(eye), .perspective = 0, .forward = stored(forward), .nearest = 0.01F, .across = stored(reach * across), .farthest = 100, .up = stored(reach * up), .reserved = 0
     };
     constexpr auto unset = std::numeric_limits<float>::quiet_NaN();
-    return {.camera = camera, .previous = camera, .jitter = {unset, unset}, .frame = 0, .samples = samples, .bounces = 24, .scatterings = 32, .seed = 3, .brightest = std::numeric_limits<float>::infinity(), .white_luminance = 1, .exterior_ior = 1};
+    return {
+        .camera = camera,
+        .previous = camera,
+        .jitter = {unset, unset},
+        .frame = 0,
+        .samples = samples,
+        .bounces = 24,
+        .scatterings = 32,
+        .seed = 3,
+        .brightest = std::numeric_limits<float>::infinity(),
+        .white_luminance = 1,
+        .exterior_ior = 1
+    };
 }
 
 auto shape_of(material_form form, const material_texel& texel, float side) -> material_shape {
@@ -143,7 +154,8 @@ auto shape_of(material_form form, const material_texel& texel, float side) -> ma
 }
 
 auto mean_where(std::span<const Pixel> pixels, auto chosen) -> float {
-    const auto values = pixels | std::views::filter(chosen) | std::views::transform([](const Pixel& pixel) static { return double((pixel[0] + pixel[1] + pixel[2]) / 3); }) | std::ranges::to<std::vector>();
+    const auto values =
+        pixels | std::views::filter(chosen) | std::views::transform([](const Pixel& pixel) static { return double((pixel[0] + pixel[1] + pixel[2]) / 3); }) | std::ranges::to<std::vector>();
     REQUIRE_FALSE(values.empty());
     return static_cast<float>(std::ranges::fold_left(values, 0.0, std::plus{}) / static_cast<double>(values.size()));
 }
@@ -152,19 +164,33 @@ auto mean_where(std::span<const Pixel> pixels, auto chosen) -> float {
 
 TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is made of", "[gpu][materials][lighting]") {
     const Bench bench;
-    const auto room = bench.studio({.backdrop = {.sky = {1, 1, 1}, .ground = 1, .horizon = {}, .horizon_height = 0, .softbox = {}, .softbox_side = 0, .horizon_width = 0.1F, .softbox_width = 0.1F}});
+    const auto room =
+        bench.studio({.backdrop = {.sky = {.x = 1, .y = 1, .z = 1}, .ground = 1, .horizon = {}, .horizon_height = 0, .softbox = {}, .softbox_side = 0, .horizon_width = 0.1F, .softbox_width = 0.1F}});
     const std::array substances{
-        Substance{"diffuse", neutral()},
-        Substance{"rough diffuse", changed([](auto& surface) { surface.diffuse_roughness = 1; })},
-        Substance{"metal", changed([](auto& surface) { surface.conductor.w = 1; })},
-        Substance{"rough metal", changed([](auto& surface) { surface.conductor.w = 1; surface.roughness = 0.9F; })},
-        Substance{"scattering body", changed([](auto& surface) { surface.subsurface.w = 1; })},
-        Substance{"clear glass", changed([](auto& surface) { surface.transmission.w = 1; surface.roughness = 0.05F; })},
-        Substance{"coated", changed([](auto& surface) { surface.coat.w = 1; })},
-        Substance{"half coated metal", changed([](auto& surface) { surface.conductor.w = 1; surface.coat.w = 0.5F; })},
-        Substance{"dusted", changed([](auto& surface) { surface.fuzz.w = 1; })},
-        Substance{"clear pane", changed([](auto& surface) { surface.transmission.w = 1; surface.thin_wall = 1; surface.roughness = 0; })},
-        Substance{"mesh with holes", changed([](auto& surface) { surface.opacity = 0.5F; })},
+        Substance{.name = "diffuse", .texel = neutral()},
+        Substance{.name = "rough diffuse", .texel = changed([](auto& surface) { surface.diffuse_roughness = 1; })},
+        Substance{.name = "metal", .texel = changed([](auto& surface) { surface.conductor.w = 1; })},
+        Substance{.name = "rough metal", .texel = changed([](auto& surface) {
+                      surface.conductor.w = 1;
+                      surface.roughness = 0.9F;
+                  })},
+        Substance{.name = "scattering body", .texel = changed([](auto& surface) { surface.subsurface.w = 1; })},
+        Substance{.name = "clear glass", .texel = changed([](auto& surface) {
+                      surface.transmission.w = 1;
+                      surface.roughness = 0.05F;
+                  })},
+        Substance{.name = "coated", .texel = changed([](auto& surface) { surface.coat.w = 1; })},
+        Substance{.name = "half coated metal", .texel = changed([](auto& surface) {
+                      surface.conductor.w = 1;
+                      surface.coat.w = 0.5F;
+                  })},
+        Substance{.name = "dusted", .texel = changed([](auto& surface) { surface.fuzz.w = 1; })},
+        Substance{.name = "clear pane", .texel = changed([](auto& surface) {
+                      surface.transmission.w = 1;
+                      surface.thin_wall = 1;
+                      surface.roughness = 0;
+                  })},
+        Substance{.name = "mesh with holes", .texel = changed([](auto& surface) { surface.opacity = 0.5F; })},
     };
     std::ranges::for_each(std::array{material_form_sphere, material_form_cube}, [&](material_form form) {
         std::ranges::for_each(substances, [&](const Substance& substance) {
@@ -177,7 +203,7 @@ TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is
 
 TEST_CASE("A slope that falls to the right turns its light side to a lamp on the right", "[gpu][materials][lighting]") {
     const Bench bench;
-    const metal_light lamp{.shape = metal_light_shape_distant, .center = {1, 0, 1}, .angular_radius = 0.02F, .radiance = {1, 1, 1}};
+    const metal_light lamp{.shape = metal_light_shape_distant, .center = {.x = 1, .y = 0, .z = 1}, .angular_radius = 0.02F, .radiance = {.x = 1, .y = 1, .z = 1}};
     const auto room = bench.studio({.lights = &lamp, .light_count = 1, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
     const auto lit = [&](float across, float down) {
         auto texel = changed([](auto& surface) { surface.specular.w = 0; });
@@ -195,7 +221,13 @@ TEST_CASE("A softbox over a matte plane gives the light its size, distance and r
     constexpr float half = 0.5F;
     constexpr float distance = 1.25F;
     constexpr float radiance = 3;
-    const metal_light softbox{.shape = metal_light_shape_rectangle, .center = {0, 0, distance}, .across = {half, 0, 0}, .up = {0, -half, 0}, .radiance = {radiance, radiance, radiance}};
+    const metal_light softbox{
+        .shape = metal_light_shape_rectangle,
+        .center = {.x = 0, .y = 0, .z = distance},
+        .across = {.x = half, .y = 0, .z = 0},
+        .up = {.x = 0, .y = -half, .z = 0},
+        .radiance = {.x = radiance, .y = radiance, .z = radiance}
+    };
     const auto room = bench.studio({.lights = &softbox, .light_count = 1, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
     const auto matte = changed([](auto& surface) { surface.specular.w = 0; });
     const auto seen = bench.lit({shape_of(material_form_plane, matte, 1)}, room, shot_from(simd_float3{0, 0, 1}, 0.01F, 256));
