@@ -1,7 +1,8 @@
 internal import CoreGraphics
 internal import CustomDump
-internal import Interface
 internal import Testing
+
+@testable internal import Interface
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

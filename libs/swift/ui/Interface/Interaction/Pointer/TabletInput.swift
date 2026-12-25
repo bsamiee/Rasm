@@ -68,27 +68,27 @@ public enum TabletPointingDevice: Hashable, CaseIterable, Sendable {
     }
 }
 
-public struct TabletProximityTracker: Equatable, Sendable {
-    public var acceptedDevices: Set<TabletPointingDevice>
+struct TabletProximityTracker: Equatable, Sendable {
+    var acceptedDevices: Set<TabletPointingDevice>
     fileprivate private(set) var observations: [Int: TabletProximity] = [:]
 
-    public init(acceptedDevices: Set<TabletPointingDevice> = TabletPointingDevice.inkingDevices) { self.acceptedDevices = acceptedDevices }
+    init(acceptedDevices: Set<TabletPointingDevice> = TabletPointingDevice.inkingDevices) { self.acceptedDevices = acceptedDevices }
 
-    public func deviceType(for source: TabletPointerSource) -> TabletPointingDevice {
+    func deviceType(for source: TabletPointerSource) -> TabletPointingDevice {
         switch source {
         case .primaryMouse, .forceTouch: .unknown
         case .tablet(let deviceID): observations[deviceID].flatMap { $0.isEntering ? $0.tool.deviceType : nil } ?? .unknown
         }
     }
 
-    public func isAllowed(_ source: TabletPointerSource) -> Bool {
+    func isAllowed(_ source: TabletPointerSource) -> Bool {
         switch source {
         case .primaryMouse, .forceTouch: true
         case .tablet: acceptedDevices.contains(deviceType(for: source))
         }
     }
 
-    @discardableResult public mutating func receive(_ proximity: TabletProximity) -> Bool {
+    @discardableResult mutating func receive(_ proximity: TabletProximity) -> Bool {
         switch observations[proximity.deviceID] {
         case _ where !proximity.timestamp.isFinite || proximity.timestamp < 0: return false
         case let current? where current.timestamp > proximity.timestamp || (!proximity.isEntering && current.isEntering && !current.tool.matches(proximity.tool)): break
@@ -190,12 +190,12 @@ public struct TabletSample: Equatable, Sendable {
     public var deviceType: TabletPointingDevice { tool?.deviceType ?? .unknown }
 }
 
-@MainActor public final class TabletInputView: NSView {
+final class TabletInputView: NSView {
     private enum Delivery { case observed, handled }
     private enum Ingress { case monitor, responder }
 
-    public var isInputEnabled = true { didSet { reconcileInput() } }
-    public var isTransparentToHitTesting = false {
+    var isInputEnabled = true { didSet { reconcileInput() } }
+    var isTransparentToHitTesting = false {
         didSet {
             switch lastSample {
             case .some where oldValue != isTransparentToHitTesting: cancelActiveStroke()
@@ -204,9 +204,9 @@ public struct TabletSample: Equatable, Sendable {
         }
     }
 
-    public var onSample: (@MainActor (GesturePhase, TabletSample?) -> Void)?
-    public var onProximity: (@MainActor (TabletProximity) -> Void)?
-    public var onHover: (@MainActor (TabletSample) -> Void)? { didSet { updateTrackingAreas() } }
+    var onSample: (@MainActor (GesturePhase, TabletSample?) -> Void)?
+    var onProximity: (@MainActor (TabletProximity) -> Void)?
+    var onHover: (@MainActor (TabletSample) -> Void)? { didSet { updateTrackingAreas() } }
 
     private var proximityTracker = TabletProximityTracker()
     private var tabletContacts: [Int: (timestamp: TimeInterval, isContacting: Bool)] = [:]
@@ -223,7 +223,7 @@ public struct TabletSample: Equatable, Sendable {
         mouseMoves = nil
     }
 
-    public var acceptedDevices: Set<TabletPointingDevice> {
+    var acceptedDevices: Set<TabletPointingDevice> {
         get { proximityTracker.acceptedDevices }
         set {
             proximityTracker.acceptedDevices = newValue
@@ -231,11 +231,11 @@ public struct TabletSample: Equatable, Sendable {
         }
     }
 
-    public override var isFlipped: Bool { true }
+    override var isFlipped: Bool { true }
 
     // --- [HIT_TESTING]
 
-    public override func hitTest(_ point: NSPoint) -> NSView? { isInputEnabled && !isTransparentToHitTesting ? super.hitTest(point) : nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { isInputEnabled && !isTransparentToHitTesting ? super.hitTest(point) : nil }
 
     private func containsInput(at point: CGPoint, in window: NSWindow) -> Bool {
         switch (visibleRect.contains(point), isTransparentToHitTesting) {
@@ -250,7 +250,7 @@ public struct TabletSample: Equatable, Sendable {
 
     // --- [OBSERVATION]
 
-    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
         (newWindow === (unsafe window) ? nil : self).map { view in
             view.teardownWatches()
             view.resetProximity()
@@ -258,19 +258,19 @@ public struct TabletSample: Equatable, Sendable {
         super.viewWillMove(toWindow: newWindow)
     }
 
-    public override func viewDidMoveToWindow() {
+    override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         pressureConfiguration = pressureConfiguration ?? NSPressureConfiguration(pressureBehavior: .primaryGeneric)
         reconcileWatches()
     }
 
-    public override func viewDidHide() {
+    override func viewDidHide() {
         cancelActiveStroke()
         super.viewDidHide()
         reconcileWatches()
     }
 
-    public override func viewDidUnhide() {
+    override func viewDidUnhide() {
         super.viewDidUnhide()
         reconcileWatches()
     }
@@ -316,7 +316,7 @@ public struct TabletSample: Equatable, Sendable {
         }
     }
 
-    public override func updateTrackingAreas() {
+    override func updateTrackingAreas() {
         super.updateTrackingAreas()
         switch (isInputEnabled && !isHiddenOrHasHiddenAncestor, onHover, unsafe window, hoverArea) {
         case (true, .some, let window?, nil):
@@ -365,17 +365,17 @@ public struct TabletSample: Equatable, Sendable {
         }
     }
 
-    public override func mouseDown(with event: NSEvent) { dispatch(event, otherwise: super.mouseDown(with:)) }
-    public override func mouseDragged(with event: NSEvent) { dispatch(event, otherwise: super.mouseDragged(with:)) }
-    public override func mouseUp(with event: NSEvent) { dispatch(event, otherwise: super.mouseUp(with:)) }
-    public override func rightMouseDown(with event: NSEvent) { dispatch(event, otherwise: super.rightMouseDown(with:)) }
-    public override func rightMouseDragged(with event: NSEvent) { dispatch(event, otherwise: super.rightMouseDragged(with:)) }
-    public override func rightMouseUp(with event: NSEvent) { dispatch(event, otherwise: super.rightMouseUp(with:)) }
-    public override func otherMouseDown(with event: NSEvent) { dispatch(event, otherwise: super.otherMouseDown(with:)) }
-    public override func otherMouseDragged(with event: NSEvent) { dispatch(event, otherwise: super.otherMouseDragged(with:)) }
-    public override func otherMouseUp(with event: NSEvent) { dispatch(event, otherwise: super.otherMouseUp(with:)) }
-    public override func tabletPoint(with event: NSEvent) { dispatch(event, otherwise: super.tabletPoint(with:)) }
-    public override func pressureChange(with event: NSEvent) { dispatch(event, otherwise: super.pressureChange(with:)) }
+    override func mouseDown(with event: NSEvent) { dispatch(event, otherwise: super.mouseDown(with:)) }
+    override func mouseDragged(with event: NSEvent) { dispatch(event, otherwise: super.mouseDragged(with:)) }
+    override func mouseUp(with event: NSEvent) { dispatch(event, otherwise: super.mouseUp(with:)) }
+    override func rightMouseDown(with event: NSEvent) { dispatch(event, otherwise: super.rightMouseDown(with:)) }
+    override func rightMouseDragged(with event: NSEvent) { dispatch(event, otherwise: super.rightMouseDragged(with:)) }
+    override func rightMouseUp(with event: NSEvent) { dispatch(event, otherwise: super.rightMouseUp(with:)) }
+    override func otherMouseDown(with event: NSEvent) { dispatch(event, otherwise: super.otherMouseDown(with:)) }
+    override func otherMouseDragged(with event: NSEvent) { dispatch(event, otherwise: super.otherMouseDragged(with:)) }
+    override func otherMouseUp(with event: NSEvent) { dispatch(event, otherwise: super.otherMouseUp(with:)) }
+    override func tabletPoint(with event: NSEvent) { dispatch(event, otherwise: super.tabletPoint(with:)) }
+    override func pressureChange(with event: NSEvent) { dispatch(event, otherwise: super.pressureChange(with:)) }
 
     private func dispatch(_ event: NSEvent, otherwise forward: (NSEvent) -> Void) {
         switch event.pointerSubtype == .tabletPoint ? consumeTabletPoint(event) : receiveMouse(event, via: .responder) {
@@ -392,7 +392,7 @@ public struct TabletSample: Equatable, Sendable {
         }
     }
 
-    public override func mouseMoved(with event: NSEvent) {
+    override func mouseMoved(with event: NSEvent) {
         switch event.pointerSubtype {
         case .tabletPoint: _ = consumeTabletPoint(event)
         default: break
@@ -400,7 +400,7 @@ public struct TabletSample: Equatable, Sendable {
         super.mouseMoved(with: event)
     }
 
-    public override func tabletProximity(with event: NSEvent) {
+    override func tabletProximity(with event: NSEvent) {
         switch TabletProximity(event: event) {
         case let proximity?: receiveProximity(proximity, report: true)
         case nil: break
@@ -428,7 +428,7 @@ public struct TabletSample: Equatable, Sendable {
         }
     }
 
-    public override func mouseCancelled(with event: NSEvent) {
+    override func mouseCancelled(with event: NSEvent) {
         cancelActiveStroke()
         super.mouseCancelled(with: event)
     }
@@ -525,7 +525,7 @@ public struct TabletSample: Equatable, Sendable {
         }
     }
 
-    public func cancelActiveStroke() {
+    func cancelActiveStroke() {
         switch lastSample.take() {
         case .some: onSample?(.cancelled, nil)
         case nil: break

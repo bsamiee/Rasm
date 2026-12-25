@@ -24,8 +24,8 @@ public enum PointerLockReleaseReason: Equatable, Hashable, Sendable {
     case sessionObservationFailed(DesktopError)
 }
 
-public struct PointerLockDriver: Sendable {
-    public static let system: Self = {
+struct PointerLockDriver: Sendable {
+    static let system: Self = {
         var driver = Self(associateCursor: { CGAssociateMouseAndMouseCursorPosition($0 ? 1 : 0) }, hideCursor: { NSCursor.hide() }, unhideCursor: { NSCursor.unhide() })
         driver.usesSystemCursor = true
         return driver
@@ -33,15 +33,15 @@ public struct PointerLockDriver: Sendable {
 
     fileprivate var usesSystemCursor = false
 
-    public let events: PointerEventSource
-    public let associateCursor: @MainActor @Sendable (Bool) -> CGError
-    public let hideCursor: @MainActor @Sendable () -> Void
-    public let unhideCursor: @MainActor @Sendable () -> Void
-    public let readDelta: (@MainActor @Sendable () -> (x: Int32, y: Int32))?
-    public let isSessionAvailable: @MainActor @Sendable () -> Bool
-    public let sessionAvailabilityChanges: (@Sendable () throws(DesktopError) -> any AsyncSequence<Bool, Never> & Sendable)?
+    let events: PointerEventSource
+    let associateCursor: @MainActor @Sendable (Bool) -> CGError
+    let hideCursor: @MainActor @Sendable () -> Void
+    let unhideCursor: @MainActor @Sendable () -> Void
+    let readDelta: (@MainActor @Sendable () -> (x: Int32, y: Int32))?
+    let isSessionAvailable: @MainActor @Sendable () -> Bool
+    let sessionAvailabilityChanges: (@Sendable () throws(DesktopError) -> any AsyncSequence<Bool, Never> & Sendable)?
 
-    public init(
+    init(
         events: PointerEventSource = .appKit, associateCursor: @escaping @MainActor @Sendable (Bool) -> CGError, hideCursor: @escaping @MainActor @Sendable () -> Void,
         unhideCursor: @escaping @MainActor @Sendable () -> Void, readDelta: (@MainActor @Sendable () -> (x: Int32, y: Int32))? = nil, isSessionAvailable: (@MainActor @Sendable () -> Bool)? = nil,
         sessionAvailabilityChanges: (@Sendable () throws(DesktopError) -> any AsyncSequence<Bool, Never> & Sendable)? = nil
@@ -61,21 +61,19 @@ public struct PointerLockDriver: Sendable {
     }
 }
 
-@MainActor public final class PointerCaptureCoordinator {
-    public static let shared = PointerCaptureCoordinator()
+@MainActor final class PointerCaptureCoordinator {
+    static let shared = PointerCaptureCoordinator()
 
-    public private(set) weak var activeOwner: PointerLock?
-    public private(set) weak var activeWindow: NSWindow?
+    private(set) weak var activeOwner: PointerLock?
 
-    public init() {}
+    init() {}
 
     func canAcquire(by owner: PointerLock) -> Bool { activeOwner == nil || activeOwner === owner }
 
-    func claim(_ owner: PointerLock, window: NSWindow?) -> Bool {
+    func claim(_ owner: PointerLock) -> Bool {
         switch canAcquire(by: owner) ? Optional(owner) : nil {
         case let claimant?:
             activeOwner = claimant
-            activeWindow = window
             return true
         case nil: return false
         }
@@ -83,9 +81,7 @@ public struct PointerLockDriver: Sendable {
 
     func release(_ owner: PointerLock) {
         switch activeOwner {
-        case let current? where current === owner:
-            activeOwner = nil
-            activeWindow = nil
+        case let current? where current === owner: activeOwner = nil
         default: break
         }
     }
@@ -140,9 +136,11 @@ public struct PointerLockDriver: Sendable {
     @ObservationIgnored private let coordinator: PointerCaptureCoordinator?
     private var session: Session?
 
-    public init(driver: PointerLockDriver = .system, coordinator: PointerCaptureCoordinator? = nil) {
+    public convenience init() { self.init(driver: .system) }
+
+    init(driver: PointerLockDriver) {
         self.driver = driver
-        self.coordinator = coordinator ?? (driver.usesSystemCursor ? .shared : nil)
+        coordinator = driver.usesSystemCursor ? .shared : nil
     }
 
     isolated deinit { teardown(reason: nil) }
@@ -181,7 +179,7 @@ public struct PointerLockDriver: Sendable {
             switch observed.map({ availability in (availability, driver.associateCursor(false)) }) {
             case .failure(let error): return fail(.sessionObservationFailed(error))
             case .success((let availability, .success)):
-                _ = coordinator?.claim(self, window: targetWindow)
+                _ = coordinator?.claim(self)
                 driver.hideCursor()
                 _ = driver.readDelta?()
                 let active = Session(view: view, window: targetWindow, onDelta: onDelta, onRelease: onRelease)
@@ -337,15 +335,13 @@ private struct PointerLockModifier: ViewModifier {
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.renderActivity) private var renderActivity
     @Environment(\.theme) private var theme
-    @Environment(\.pointerCaptureCoordinator) private var coordinator
-    @State private var lockBox = PointerLockBox()
+    @State private var lock = PointerLock()
     @State private var host = LockHostBox()
 
     private var wantsLock: Bool { isLocked && isEnabled && !isSuppressed }
 
     func body(content: Content) -> some View {
-        let lock = lockBox.resolved(coordinator: coordinator)
-        return content.background { LockHostRepresentable(lock: lock, host: host) { syncLock(wantsLock, on: lock) }.allowsHitTesting(false).accessibilityHidden(true) }.overlay(alignment: .top) {
+        content.background { LockHostRepresentable(lock: lock, host: host) { syncLock(wantsLock, on: lock) }.allowsHitTesting(false).accessibilityHidden(true) }.overlay(alignment: .top) {
             switch (hint, lock.isLocked) {
             case (let hint?, true):
                 hint.font(theme.typography.caption).foregroundStyle(theme.colors.primary).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(.panel, in: Capsule())
@@ -383,26 +379,6 @@ private struct PointerLockModifier: ViewModifier {
                 })
         case .release?: lock.unlock(reason: .userAction)
         case nil: ()
-        }
-    }
-}
-
-@MainActor private final class PointerLockBox {
-    private weak var lastCoordinator: PointerCaptureCoordinator?
-    private var lock: PointerLock?
-
-    func resolved(coordinator: PointerCaptureCoordinator?) -> PointerLock {
-        let effective = coordinator ?? .shared
-        return switch (lock, lastCoordinator) {
-        case (let existing?, let previous?) where previous === effective: existing
-        default:
-            {
-                lock?.unlock(reason: .viewDetached)
-                let created = PointerLock(driver: .system, coordinator: effective)
-                lastCoordinator = effective
-                lock = created
-                return created
-            }()
         }
     }
 }
@@ -478,11 +454,7 @@ private struct LockHostRepresentable: NSViewRepresentable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var pointerCaptureCoordinator: PointerCaptureCoordinator? }
-
 extension View {
-    public func pointerCaptureCoordinator(_ coordinator: PointerCaptureCoordinator?) -> some View { environment(\.pointerCaptureCoordinator, coordinator) }
-
     public func pointerLock(
         isLocked: Binding<Bool>, hint: Text? = nil, onDelta: @escaping @MainActor (CGVector, FrameTick) -> Void, onRelease: (@MainActor (PointerLockReleaseReason) -> Void)? = nil
     ) -> some View { modifier(PointerLockModifier(isLocked: isLocked, hint: hint, onDelta: onDelta, onRelease: onRelease)) }

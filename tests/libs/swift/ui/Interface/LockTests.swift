@@ -1,9 +1,10 @@
 internal import AppKit
 internal import CoreGraphics
 internal import CustomDump
-internal import Interface
 internal import Keyboard
 internal import Testing
+
+@testable internal import Interface
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

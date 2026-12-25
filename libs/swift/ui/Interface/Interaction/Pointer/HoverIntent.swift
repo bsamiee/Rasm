@@ -22,27 +22,27 @@ public struct HoverDwell: Equatable, Hashable, Sendable {
     }
 }
 
-public struct HoverIntentState: Equatable, Sendable {
-    public enum Event: Equatable, Sendable {
+struct HoverIntentState: Equatable, Sendable {
+    enum Event: Equatable, Sendable {
         case pointerChanged(inside: Bool)
         case eligibilityChanged(allowed: Bool)
         case dwellCompleted(target: Bool)
         case disappeared
     }
 
-    public struct Step: Equatable, Sendable {
-        public let engagementChanged: Bool?
-        public let scheduleDelay: Duration?
-        public let state: HoverIntentState
+    struct Step: Equatable, Sendable {
+        let engagementChanged: Bool?
+        let scheduleDelay: Duration?
+        let state: HoverIntentState
     }
 
     private enum Engagement: Equatable, Sendable { case idle, entering, engaged, exiting }
 
-    public private(set) var isInside = false
-    public private(set) var isAllowed: Bool
+    private(set) var isInside = false
+    private(set) var isAllowed: Bool
     private var engagement: Engagement = .idle
 
-    public init(isAllowed: Bool = true) { self.isAllowed = isAllowed }
+    init(isAllowed: Bool = true) { self.isAllowed = isAllowed }
 
     private init(isInside: Bool, isAllowed: Bool, engagement: Engagement) {
         self.isInside = isInside
@@ -50,9 +50,9 @@ public struct HoverIntentState: Equatable, Sendable {
         self.engagement = engagement
     }
 
-    public var isEngaged: Bool { engagement == .engaged || engagement == .exiting }
+    var isEngaged: Bool { engagement == .engaged || engagement == .exiting }
 
-    public var pendingTarget: Bool? {
+    var pendingTarget: Bool? {
         switch engagement {
         case .entering: true
         case .exiting: false
@@ -60,7 +60,7 @@ public struct HoverIntentState: Equatable, Sendable {
         }
     }
 
-    public func next(on event: Event, dwell: HoverDwell) -> Step {
+    func next(on event: Event, dwell: HoverDwell) -> Step {
         switch event {
         case .pointerChanged(let inside): next(inside: inside, allowed: isAllowed, dwell: dwell)
         case .eligibilityChanged(let allowed): next(inside: isInside, allowed: allowed, dwell: dwell)
@@ -89,20 +89,20 @@ public struct HoverIntentState: Equatable, Sendable {
     }
 }
 
-public struct RestFilter: Equatable, Sendable {
-    public private(set) var threshold: CGFloat
-    public private(set) var origin: CGPoint?
+struct RestFilter: Equatable, Sendable {
+    private(set) var threshold: CGFloat
+    private(set) var origin: CGPoint?
 
-    public init(threshold: CGFloat = 2) { self.init(threshold: threshold, origin: nil) }
+    init(threshold: CGFloat = 2) { self.init(threshold: threshold, origin: nil) }
 
     private init(threshold: CGFloat, origin: CGPoint?) {
         self.threshold = threshold.isFinite ? max(0, threshold) : 2
         self.origin = origin
     }
 
-    public var isSuppressed: Bool { origin != nil }
+    var isSuppressed: Bool { origin != nil }
 
-    public func evaluating(_ point: CGPoint) -> (accepted: Bool, next: Self) {
+    func evaluating(_ point: CGPoint) -> (accepted: Bool, next: Self) {
         switch (point.isFinite, origin) {
         case (false, _): (false, self)
         case (true, nil): (true, self)
@@ -111,17 +111,17 @@ public struct RestFilter: Equatable, Sendable {
         }
     }
 
-    public mutating func suppress(at point: CGPoint) { self = suppressing(at: point) }
+    mutating func suppress(at point: CGPoint) { self = suppressing(at: point) }
 
     fileprivate func suppressing(at point: CGPoint) -> Self { Self(threshold: threshold, origin: point.isFinite ? point : origin) }
 
-    public mutating func accepts(_ point: CGPoint) -> Bool {
+    mutating func accepts(_ point: CGPoint) -> Bool {
         let (accepted, next) = evaluating(point)
         self = next
         return accepted
     }
 
-    public mutating func reset() { origin = nil }
+    mutating func reset() { origin = nil }
 
     fileprivate func with(threshold: CGFloat) -> Self { Self(threshold: threshold, origin: origin) }
 }

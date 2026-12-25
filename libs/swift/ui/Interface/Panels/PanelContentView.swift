@@ -1,4 +1,4 @@
-public import AppKit
+internal import AppKit
 private import QuartzCore
 internal import SwiftUI
 
@@ -159,18 +159,18 @@ final class SurfaceContentView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point).flatMap { hit in hit === self ? nil : hit } }
 }
 
-public final class DragInterceptingView: NSView {
-    public var acceptsDrop: (@MainActor (any NSDraggingInfo) -> NSDragOperation)?
-    public var updatesDrop: (@MainActor (any NSDraggingInfo) -> NSDragOperation)?
-    public var performsDrop: (@MainActor (any NSDraggingInfo) -> Bool)?
-    public var onDragEnded: (@MainActor (Int, Bool) -> Void)?
+final class DragInterceptingView: NSView {
+    var acceptsDrop: (@MainActor (any NSDraggingInfo) -> NSDragOperation)?
+    var updatesDrop: (@MainActor (any NSDraggingInfo) -> NSDragOperation)?
+    var performsDrop: (@MainActor (any NSDraggingInfo) -> Bool)?
+    var onDragEnded: (@MainActor (Int, Bool) -> Void)?
     var holdOpen: (@MainActor () -> NotchSurfacePin?)?
     var refreshPointer: (@MainActor () -> Void)?
     private var drag: (sequence: Int, pin: NotchSurfacePin?)?
 
-    public override func hitTest(_: NSPoint) -> NSView? { nil }
+    override func hitTest(_: NSPoint) -> NSView? { nil }
 
-    public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         let sequence = sender.draggingSequenceNumber
         switch drag {
         case let previous? where previous.sequence != sequence: finishDrag(sequence: previous.sequence)
@@ -179,18 +179,18 @@ public final class DragInterceptingView: NSView {
         return admit(sender, operation: acceptsDrop?(sender) ?? [])
     }
 
-    public override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
         switch drag?.sequence {
         case sender.draggingSequenceNumber: admit(sender, operation: (updatesDrop ?? acceptsDrop)?(sender) ?? [])
         default: []
         }
     }
 
-    public override func draggingExited(_ sender: (any NSDraggingInfo)?) { finishDrag(sequence: sender?.draggingSequenceNumber ?? drag?.sequence) }
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) { finishDrag(sequence: sender?.draggingSequenceNumber ?? drag?.sequence) }
 
-    public override func draggingEnded(_ sender: any NSDraggingInfo) { finishDrag(sequence: sender.draggingSequenceNumber) }
+    override func draggingEnded(_ sender: any NSDraggingInfo) { finishDrag(sequence: sender.draggingSequenceNumber) }
 
-    public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         switch drag?.sequence {
         case sender.draggingSequenceNumber:
             let accepted = performsDrop?(sender) ?? false

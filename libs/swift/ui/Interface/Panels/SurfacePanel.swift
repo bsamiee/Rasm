@@ -325,7 +325,10 @@ private struct EditingRegionReader: ViewModifier {
 
     // --- [CONTENT]
 
-    public func installDragOverlay(_ configure: @MainActor (DragInterceptingView) -> Void) {
+    public func installDragOverlay(
+        for types: [NSPasteboard.PasteboardType], accepts: @escaping @MainActor (any NSDraggingInfo) -> NSDragOperation, updates: (@MainActor (any NSDraggingInfo) -> NSDragOperation)? = nil,
+        onEnd: (@MainActor (_ sequence: Int, _ accepted: Bool) -> Void)? = nil, performs: @escaping @MainActor (any NSDraggingInfo) -> Bool
+    ) {
         ensureWindow()?.contentView.map { root in
             let overlay =
                 dragOverlayView
@@ -343,7 +346,9 @@ private struct EditingRegionReader: ViewModifier {
                     dragOverlayView = created
                     return created
                 }()
-            configure(overlay)
+            overlay.unregisterDraggedTypes()
+            overlay.registerForDraggedTypes(types)
+            (overlay.acceptsDrop, overlay.updatesDrop, overlay.performsDrop, overlay.onDragEnded) = (accepts, updates, performs, onEnd)
         }
     }
 

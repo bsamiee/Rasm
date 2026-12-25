@@ -13,8 +13,8 @@ public import SwiftUI
     public var modifiers: EventModifiers = []
 }
 
-public struct PressureStageMachine: Equatable, Sendable {
-    public enum Phase: Equatable, Hashable, Sendable {
+struct PressureStageMachine: Equatable, Sendable {
+    enum Phase: Equatable, Hashable, Sendable {
         case possible
         case began
         case changed
@@ -46,7 +46,7 @@ public struct PressureStageMachine: Equatable, Sendable {
         }
     }
 
-    public static func transition(from state: Phase, isCancelled: Bool, isEnded: Bool, stage: Int?, minimumStage: Int) -> Phase? {
+    static func transition(from state: Phase, isCancelled: Bool, isEnded: Bool, stage: Int?, minimumStage: Int) -> Phase? {
         let clampedMinimum = max(1, minimumStage)
         let isEndedStage = isEnded || stage.map { value in value <= 0 } == true
         return switch (state, isCancelled, isEndedStage, stage) {

@@ -27,18 +27,18 @@ public enum HoldPhase: Equatable, Hashable, Sendable {
     }
 }
 
-public struct PointerVelocityFilter: Equatable, Sendable {
+struct PointerVelocityFilter: Equatable, Sendable {
     private struct Sample: Equatable, Sendable {
         let location: CGPoint
         let timestamp: TimeInterval
         let velocity: CGVector
     }
 
-    public let maximumSampleGap: TimeInterval
-    public let smoothing: Double
+    let maximumSampleGap: TimeInterval
+    let smoothing: Double
     private var latest: Sample?
 
-    public init(maximumSampleGap: TimeInterval = 0.2, smoothing: Double = 0.35) {
+    init(maximumSampleGap: TimeInterval = 0.2, smoothing: Double = 0.35) {
         self.maximumSampleGap = maximumSampleGap.positiveFinite ?? 0.2
         self.smoothing = smoothing.isFinite ? min(max(smoothing, 0), 1) : 0.35
     }
@@ -49,7 +49,7 @@ public struct PointerVelocityFilter: Equatable, Sendable {
         self.latest = latest
     }
 
-    public var velocity: CGVector { latest?.velocity ?? .zero }
+    var velocity: CGVector { latest?.velocity ?? .zero }
 
     func advancing(to location: CGPoint, timestamp: TimeInterval) -> Self {
         let next: Sample? =
@@ -74,12 +74,12 @@ public struct PointerVelocityFilter: Equatable, Sendable {
         } ?? .zero
     }
 
-    public mutating func sample(location: CGPoint, timestamp: TimeInterval) -> CGVector {
+    mutating func sample(location: CGPoint, timestamp: TimeInterval) -> CGVector {
         self = advancing(to: location, timestamp: timestamp)
         return velocity
     }
 
-    public mutating func reset() { latest = nil }
+    mutating func reset() { latest = nil }
 }
 
 public struct PointerSample: Equatable, Sendable {

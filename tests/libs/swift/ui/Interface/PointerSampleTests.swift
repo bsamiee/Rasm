@@ -2,11 +2,12 @@ internal import AppKit
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
-internal import Interface
 internal import Pointer
 internal import PropertyBased
 internal import SwiftUI
 internal import Testing
+
+@testable internal import Interface
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
