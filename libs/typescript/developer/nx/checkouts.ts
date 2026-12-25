@@ -2,7 +2,7 @@ import { basename, delimiter, dirname, join, relative, sep } from 'node:path';
 import process from 'node:process';
 import { detectPackageManager, type ExecutorContext, getPackageManagerCommand } from '@nx/devkit';
 import { createTaskId } from '@nx/devkit/internal';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Record, Result, Schema, String, Struct } from 'effect';
 import { UserDirectories } from 'effect/persistence';
 import { cacheDirectoryForWorkspace, resolveSharedDataLocation } from 'nx/src/utils/cache-directory';
@@ -36,18 +36,18 @@ const checkouts = Object.assign(
         yield* Runtime.hold(`${tree}.lock`);
         const sha = yield* Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
-            const commit = (yield* run(['git', 'merge-base', '--', 'HEAD', base], { cwd: root })).stdout.trim();
-            const git = (...args: readonly string[]) => run(['git', '--git-dir=.git', '--work-tree=.', ...args], { cwd: tree });
+            const commit = (yield* runProcess(['git', 'merge-base', '--', 'HEAD', base], { cwd: root })).stdout.trim();
+            const git = (...args: readonly string[]) => runProcess(['git', '--git-dir=.git', '--work-tree=.', ...args], { cwd: tree });
             const reset = git('checkout', '--quiet', '--force', '--detach', commit).pipe(Effect.andThen(git('clean', '--quiet', '-ffd')));
-            const recreate = fs.remove(tree, { recursive: true, force: true }).pipe(Effect.andThen(run(['git', 'worktree', 'prune'], { cwd: root })), Effect.andThen(run(['git', 'worktree', 'add', '--quiet', '--force', '--detach', tree, commit], { cwd: root })));
-            const repair = run(['git', 'worktree', 'repair'], { cwd: root }).pipe(
+            const recreate = fs.remove(tree, { recursive: true, force: true }).pipe(Effect.andThen(runProcess(['git', 'worktree', 'prune'], { cwd: root })), Effect.andThen(runProcess(['git', 'worktree', 'add', '--quiet', '--force', '--detach', tree, commit], { cwd: root })));
+            const repair = runProcess(['git', 'worktree', 'repair'], { cwd: root }).pipe(
                 Effect.andThen(reset),
                 Effect.catch(() => recreate),
             );
             yield* (yield* fs.exists(tree)) ? reset.pipe(Effect.catch(() => repair)) : recreate;
             const { exec, ciInstall } = getPackageManagerCommand(detectPackageManager(tree), tree);
-            yield* run(String.split(ciInstall, ' '), inside);
-            const { stdout: ignored } = yield* run(['git', 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ':(glob)*'], { cwd: root });
+            yield* runProcess(String.split(ciInstall, ' '), inside);
+            const { stdout: ignored } = yield* runProcess(['git', 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ':(glob)*'], { cwd: root });
             yield* Effect.forEach(
                 ignored.split('\0').filter((file) => file.length > 0 && basename(file) === file),
                 (file) => Effect.andThen(fs.remove(join(tree, file), { force: true }), fs.symlink(join(root, file), join(tree, file))),
@@ -55,14 +55,14 @@ const checkouts = Object.assign(
             );
             const id = createTaskId(projectName, targetName, configurationName);
             const invoke = [...String.split(exec, ' '), 'nx'] as const;
-            const { tasks } = yield* Effect.flatMap(run([...invoke, 'run', id, '--graph=stdout'], inside), ({ stdout }) => decodePlan(stdout));
+            const { tasks } = yield* Effect.flatMap(runProcess([...invoke, 'run', id, '--graph=stdout'], inside), ({ stdout }) => decodePlan(stdout));
             const required = (tasks.dependencies[id] ?? []).flatMap((each) => Array.fromNullishOr(tasks.tasks[each.id]?.target));
             yield* Effect.forEach(
                 Record.values(Array.groupBy(required, ({ configuration, target }) => createTaskId('', target, configuration))),
                 (group) => {
                     const [{ target, configuration }] = group;
                     const projects = Array.dedupe(group.map(Struct.get('project'))).toSorted();
-                    return run([...invoke, 'run-many', `--targets=${target}`, `--projects=${projects.join(',')}`, ...Array.fromNullishOr(configuration).map((name) => `--configuration=${name}`)], { ...inside, stdout: 'inherit', stderr: 'inherit' });
+                    return runProcess([...invoke, 'run-many', `--targets=${target}`, `--projects=${projects.join(',')}`, ...Array.fromNullishOr(configuration).map((name) => `--configuration=${name}`)], { ...inside, stdout: 'inherit', stderr: 'inherit' });
                 },
                 { discard: true },
             );

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
-import { spawn } from '@rasm/process/child/spawn';
 import { type Cause, Context, Effect, FileSystem, Layer, Queue, Schema, Semaphore, Stream } from 'effect';
+import { ChildProcess } from 'effect/process';
 import { inject } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,7 +23,7 @@ class HeadlessSession extends Context.Service<HeadlessSession>()('@rasm/test-cla
         const fs = yield* FileSystem.FileSystem;
         const folder = home ?? (yield* fs.makeTempDirectoryScoped());
         const [prompts, turn] = yield* Effect.all([Queue.unbounded<string, Cause.Done>(), Semaphore.make(1)]);
-        const child = yield* spawn(['claude', '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--plugin-dir', join(inject('plugins'), plugin), '--strict-mcp-config', '--setting-sources', ''], {
+        const child = yield* ChildProcess.make('claude', ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--plugin-dir', join(inject('plugins'), plugin), '--strict-mcp-config', '--setting-sources', ''], {
             cwd: folder,
             env: { PATH: process.env['PATH'], HOME: folder, SHELL: '/bin/sh', CLAUDE_CONFIG_DIR: join(folder, 'config'), ANTHROPIC_API_KEY: 'none', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ...env },
             extendEnv: false,

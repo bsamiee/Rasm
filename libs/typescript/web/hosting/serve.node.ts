@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import process from 'node:process';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerConfig } from '@effect/platform-node/NodeHttpServer';
+import { main } from '@rasm/process/main.node';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { Array, Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Option, Path, Record, Result, Schedule, Schema, String, Struct } from 'effect';
 import { ClusterWorkflowEngine, SingleRunner } from 'effect/cluster';
@@ -114,7 +115,7 @@ const serveApp = Function.flow(
             Layer.tap(() => Effect.addFinalizer(() => WebHost.drain)),
             Layer.provide(state),
             Layer.provide(layerConfig(createServer, ListenConfig.pipe(Config.map(({ HOST, PORT }) => ({ host: HOST, port: PORT, gracefulShutdownTimeout: app.gracefulShutdownTimeout }))))),
-            Layer.provide(NodeTelemetry.layerConfig(NodeTelemetry.environment({ resource: { serviceName: app.name } })).pipe(Layer.provide(ConfigProvider.layer(NodeTelemetry.configProvider(app.name))))),
+            Layer.provide(NodeTelemetry.layerConfig(NodeTelemetry.environment({ resource: { serviceName: app.name } })).pipe(Layer.provide(ConfigProvider.layer(main.configProvider({ name: app.name }))))),
             Layer.launch,
         ),
 );

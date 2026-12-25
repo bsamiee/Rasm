@@ -2,7 +2,7 @@ import { ModError } from '@rasm/claude-mods/errors';
 import { DetachedProcesses } from '@rasm/claude-mods/session/detached-processes';
 import { Engine } from '@rasm/claude-mods/session/engine';
 import { Store } from '@rasm/claude-mods/session/store';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Clock, Config, ConfigProvider, Context, Effect, FileSystem, Iterable, Layer, Number, Ref, Stream, Struct } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest } from 'effect/http';
 import { KeyValueStore } from 'effect/persistence';
@@ -46,9 +46,9 @@ const system = {
     }),
     KeyValues: KeyValueStore.KeyValueStore.useSync(({ clear, get, set, size }) => ({ clear, get, set, size })),
     Processes: Effect.succeed({
-        environment: (extendEnv: boolean) => run(['env'], { env: { COLOR: 'blue', OLD: undefined }, extendEnv }).pipe(Effect.map(Struct.get('stdout'))),
-        count: (size: number) => run(['cksum'], { stdin: Stream.make(new Uint8Array(size).fill(11)) }).pipe(Effect.map(Struct.get('stdout'))),
-        run: (...argv: readonly [string, ...string[]]) => run(argv).pipe(Effect.map(Struct.get('stdout'))),
+        environment: (extendEnv: boolean) => runProcess(['env'], { env: { COLOR: 'blue', OLD: undefined }, extendEnv }).pipe(Effect.map(Struct.get('stdout'))),
+        count: (size: number) => runProcess(['cksum'], { stdin: Stream.make(new Uint8Array(size).fill(11)) }).pipe(Effect.map(Struct.get('stdout'))),
+        run: (...argv: readonly [string, ...string[]]) => runProcess(argv).pipe(Effect.map(Struct.get('stdout'))),
         later: (file: string) => Engine.use(({ session }) => session.waitUntil('note', Effect.sleep('300 millis').pipe(Effect.andThen(FileSystem.FileSystem.use((fs) => fs.writeFileString(file, 'done')))))),
         shell: spawn(ChildProcess.make('echo', ['hi'], { shell: true })),
         kill: Effect.gen(function* () {

@@ -2,7 +2,7 @@ import { dirname, join, relative } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { newestRelease } from '@rasm/nx/release/newest-release';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Cache, Cause, Console, DateTime, Effect, FileSystem, Formatter, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
@@ -57,9 +57,9 @@ const upgrade = executor(
             capacity: Number.POSITIVE_INFINITY,
             lookup: Effect.fnUntraced(function* (url: string) {
                 const bare = yield* fs.makeTempDirectoryScoped();
-                yield* run(['git', 'init', '--quiet', '--bare', bare], { cwd: root });
-                yield* run(['git', '-C', bare, 'fetch', '--quiet', '--depth=1', '--filter=tree:0', '--no-tags', url, 'refs/tags/*:refs/tags/*'], { cwd: root });
-                const { stdout } = yield* run(['git', '-C', bare, 'for-each-ref', '--format=%(refname:strip=2)%09%(creatordate:iso-strict)', 'refs/tags'], { cwd: root });
+                yield* runProcess(['git', 'init', '--quiet', '--bare', bare], { cwd: root });
+                yield* runProcess(['git', '-C', bare, 'fetch', '--quiet', '--depth=1', '--filter=tree:0', '--no-tags', url, 'refs/tags/*:refs/tags/*'], { cwd: root });
+                const { stdout } = yield* runProcess(['git', '-C', bare, 'for-each-ref', '--format=%(refname:strip=2)%09%(creatordate:iso-strict)', 'refs/tags'], { cwd: root });
                 return Array.filterMap(stdout.matchAll(/^(?<tag>v?(?<version>\S+))\t(?<published>\S+)$/gmv), ({ groups }) => decodeTag(groups));
             }, Effect.scoped),
         });

@@ -1,6 +1,6 @@
 import { hostname } from 'node:os';
 import { workspaceRoot } from '@nx/devkit';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Effect, Option, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,7 +30,7 @@ class Inventory extends Schema.Opaque<Inventory>()(
         }),
     }),
 ) {
-    static readonly read = run(['nix', 'eval', '--no-update-lock-file', '--inputs-from', '.', '--json', 'platform#lib', '--apply', 'lib: lib.infrastructure // { docker = lib.infrastructure.docker // { machines = builtins.mapAttrs (_: host: { inherit (host) dockerHost fqdn user; }) lib.inventory.hosts; }; }'], {
+    static readonly read = runProcess(['nix', 'eval', '--no-update-lock-file', '--inputs-from', '.', '--json', 'platform#lib', '--apply', 'lib: lib.infrastructure // { docker = lib.infrastructure.docker // { machines = builtins.mapAttrs (_: host: { inherit (host) dockerHost fqdn user; }) lib.inventory.hosts; }; }'], {
         cwd: workspaceRoot,
     }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Inventory))), Effect.cached, Effect.runSync);
     static readonly docker = Effect.map(Inventory.read, ({ docker: { engines, machines, preview } }) => {

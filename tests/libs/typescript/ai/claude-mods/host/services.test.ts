@@ -1,6 +1,6 @@
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, expect, layer } from '@effect/vitest';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Deferred, Effect, FileSystem, Layer, Path, type Schema, Stream } from 'effect';
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { HeadlessSession } from '#/headless-session';
@@ -133,7 +133,7 @@ layer(session, { excludeTestServices: true })('a running session', (it) => {
             'sends a program input longer than one transfer whole and ends it',
             Effect.fnUntraced(function* () {
                 const size = TRANSFER + 17;
-                const { stdout } = yield* run(['cksum'], { stdin: Stream.make(new Uint8Array(size).fill(11)) });
+                const { stdout } = yield* runProcess(['cksum'], { stdin: Stream.make(new Uint8Array(size).fill(11)) });
 
                 expect(yield* evaluate('Processes.count', size)).toStrictEqual({ value: stdout });
             }),

@@ -2,7 +2,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import process, { platform } from 'node:process';
 import { install } from '@rasm/nx/delivery/install';
 import { Runtime } from '@rasm/nx/runtime';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Config, Effect, FileSystem, Function, Predicate, Record } from 'effect';
 import type { ChildProcess, CommandLine } from 'effect/process';
 
@@ -23,7 +23,7 @@ const sanitizedEnv = Effect.fnUntraced(function* (overrides?: ChildProcess.Comma
 });
 
 const runSanitized = Object.assign(
-    Effect.fnUntraced(function* (argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: Parameters<typeof run>[1]) {
+    Effect.fnUntraced(function* (argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: ChildProcess.CommandOptions) {
         const fs = yield* FileSystem.FileSystem;
         const valuesOf = (flag: string) => argv.flatMap((word, index) => (word === flag ? argv.slice(index + 1, index + 2).filter(Predicate.isString) : [])).map((at) => resolve(options?.cwd ?? '.', at));
         const products = argv.includes('build-for-testing') ? valuesOf('-testProductsPath').at(-1) : undefined;
@@ -31,7 +31,7 @@ const runSanitized = Object.assign(
         yield* Effect.forEach(locks, (at) => Runtime.hold(`${at}.lock`), { discard: true });
         const staged = products === undefined ? undefined : join(yield* fs.makeDirectory(dirname(products), { recursive: true }).pipe(Effect.andThen(fs.makeTempDirectoryScoped({ directory: dirname(products) }))), basename(products));
         const args = staged === undefined ? argv.slice(1) : argv.slice(1).with(argv.lastIndexOf('-testProductsPath'), staged);
-        const result = yield* run([argv[0], ...args], { ...options, env: yield* sanitizedEnv(options?.env) });
+        const result = yield* runProcess([argv[0], ...args], { ...options, env: yield* sanitizedEnv(options?.env) });
         yield* products !== undefined && staged !== undefined ? install([[staged, products]]) : Effect.void;
         return result;
     }, Effect.scoped),

@@ -1,7 +1,7 @@
-import { spawn } from '@rasm/process/child/spawn';
+import { ProcessInheritance } from '@rasm/process/inheritance';
 import { ChildProcessTransport } from '@rasm/rpc/transport/child-process';
 import { Array, Cause, Chunk, Context, Effect, Fiber, HashMap, Layer, Number, Option, Predicate, PubSub, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
-import type { ChildProcess } from 'effect/process';
+import { ChildProcess } from 'effect/process';
 import { RpcClient, type RpcClientError, RpcSerialization, RpcTest } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { Installation } from '#/application/installation';
@@ -115,7 +115,7 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
 const make = (executable: string, options: Pick<ChildProcess.CommandOptions, 'forceKillAfter'> = {}) =>
     connectClient(executable.slice(executable.lastIndexOf('/') + 1), (onConnect) =>
         RpcClient.make(AutomationRpcs, { spanPrefix: 'AutomationClient' }).pipe(
-            Effect.provideServiceEffect(RpcClient.Protocol, new ChildProcessTransport({ spawn: spawn([executable], { stderr: 'inherit', ...options }) }).makeProtocol()),
+            Effect.provideServiceEffect(RpcClient.Protocol, new ChildProcessTransport({ spawn: ChildProcess.make(executable, { stderr: 'inherit', ...options }).pipe(Effect.provide(ProcessInheritance.layer())) }).makeProtocol()),
             Effect.provideService(RpcClient.ConnectionHooks, { onConnect, onDisconnect: Effect.void }),
             Effect.provide(RpcSerialization.layerNdJsonRpc({ maxBufferSize: 'unbounded' })),
         ),

@@ -4,7 +4,7 @@ import { BenchmarkError } from '@rasm/benchmark/errors';
 import { benchmarkExecutor } from '@rasm/benchmark/executor';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Effect, Record, Schema } from 'effect';
 import { CMakeTree } from '#/cmake-tree';
 import { Report } from '#/executors/bench/report';
@@ -49,7 +49,7 @@ const runBench = benchmarkExecutor(
         const timedFlags = [...ONCE, `--benchmark_min_time=${minTime}s`, `--benchmark_min_warmup_time=${minWarmupTime}`];
         const suites = yield* Effect.map(built(root), Record.keys).pipe(Effect.filterOrFail(Array.isArrayNonEmpty, () => BenchmarkError.of({ _tag: 'Missing', expected: `Google Benchmark executables of preset ${preset}` }, project.name)));
         const invoke = Effect.fnUntraced(function* ({ root: at, environment, executable }: Side, report: string, flags: readonly string[], counting: Record.ReadonlyRecord<string, string>) {
-            yield* run([executable, ...words, ...flags, `--benchmark_out=${report}`, '--benchmark_out_format=json'], { cwd: at, env: { ...environment, ...counting } });
+            yield* runProcess([executable, ...words, ...flags, `--benchmark_out=${report}`, '--benchmark_out_format=json'], { cwd: at, env: { ...environment, ...counting } });
             return yield* NxWorkspace.decodeFile(Report.Json, report);
         });
         const round = Effect.fnUntraced(function* (side: Side, suite: string, folder: string) {

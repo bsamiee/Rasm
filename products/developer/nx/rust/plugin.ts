@@ -6,7 +6,7 @@ import { getNamedInputs, mergeTargetConfigurations } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Effect, Option, Order, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { CargoConfig } from '#/cargo-config';
@@ -412,7 +412,7 @@ const plugin = Plugin({
             (held, file) =>
                 held.has(file)
                     ? Effect.succeed(held)
-                    : run(['cargo', 'metadata', '--no-deps', '--format-version', '1'], { cwd: join(workspaceRoot, posix.dirname(file)) }).pipe(
+                    : runProcess(['cargo', 'metadata', '--no-deps', '--format-version', '1'], { cwd: join(workspaceRoot, posix.dirname(file)) }).pipe(
                           Effect.asSome,
                           Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
                           Effect.flatMap((described) =>

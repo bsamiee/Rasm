@@ -1,4 +1,4 @@
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Shell } from '@rasm/shell/shell';
 import type { Script } from '@rasm/shell/syntax/script';
 import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, Filter, Glob, Layer, Option, Order, Path, PlatformError, Record, Redacted, String } from 'effect';
@@ -30,7 +30,7 @@ const parser = Layer.unwrap(
 class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
     make: Effect.gen(function* () {
         const [engine, fs, processes, path, random] = yield* Effect.all([Engine, FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, Path.Path, SecureRandom.SecureRandom]);
-        const [{ stdout }, plugin, sessionId, shell] = yield* Effect.all([run(['env', '-0'], { extendEnv: false }), Config.all({ data: Config.String('CLAUDE_PLUGIN_DATA'), pid: Config.String('CLAUDE_PID') }), engine.session.id, Shell], { concurrency: 'unbounded' });
+        const [{ stdout }, plugin, sessionId, shell] = yield* Effect.all([runProcess(['env', '-0'], { extendEnv: false }), Config.all({ data: Config.String('CLAUDE_PLUGIN_DATA'), pid: Config.String('CLAUDE_PID') }), engine.session.id, Shell], { concurrency: 'unbounded' });
         const variables = Record.fromEntries(
             Array.filterMap(
                 stdout.split('\0'),

@@ -40,16 +40,16 @@ suite(layer, { excludeTestServices: true })('runProcess', (it) => {
     );
 
     it.effect.each([
-        { name: 'stderr over stdout', script: 'echo out; echo "  not a repo" >&2; exit 7', reason: { _tag: 'Exited', code: 7 }, said: 'exited 7: not a repo', stdout: 'out\n', stderr: '  not a repo\n' },
-        { name: 'stdout where stderr is blank', script: 'echo usage; echo " " >&2; exit 2', reason: { _tag: 'Exited', code: 2 }, said: 'exited 2: usage', stdout: 'usage\n', stderr: ' \n' },
-        { name: 'the code alone where both are blank', script: 'echo; exit 1', reason: { _tag: 'Exited', code: 1 }, said: 'exited 1', stdout: '\n', stderr: '' },
-        { name: 'the signal that ended it', script: 'echo partial; kill -s TERM $$', reason: { _tag: 'Signaled', signal: 'SIGTERM' }, said: 'signaled SIGTERM: partial', stdout: 'partial\n', stderr: '' },
+        { name: 'stderr over stdout', script: 'echo out; echo "  not a repo" >&2; exit 7', reason: { _tag: 'Exited', code: 7 }, suffix: 'exited 7: not a repo', stdout: 'out\n', stderr: '  not a repo\n' },
+        { name: 'stdout where stderr is blank', script: 'echo usage; echo " " >&2; exit 2', reason: { _tag: 'Exited', code: 2 }, suffix: 'exited 2: usage', stdout: 'usage\n', stderr: ' \n' },
+        { name: 'the code alone where both are blank', script: 'echo; exit 1', reason: { _tag: 'Exited', code: 1 }, suffix: 'exited 1', stdout: '\n', stderr: '' },
+        { name: 'the signal that ended it', script: 'echo partial; kill -s TERM $$', reason: { _tag: 'Signaled', signal: 'SIGTERM' }, suffix: 'signaled SIGTERM: partial', stdout: 'partial\n', stderr: '' },
     ])(
         'fails naming $name, with both streams as printed',
-        Effect.fnUntraced(function* ({ script, reason, said, stdout, stderr }) {
+        Effect.fnUntraced(function* ({ script, reason, suffix, stdout, stderr }) {
             const error = yield* Effect.flip(runProcess(sh(script), { cwd: '/' }));
             Assert.hasTag(error, 'ProcessError');
-            assert.deepStrictEqual({ reason: error.reason, message: error.message, cwd: error.cwd, stdout: error.stdout, stderr: error.stderr }, { reason, message: `${error.subject} ${said}`, cwd: '/', stdout, stderr });
+            assert.deepStrictEqual({ reason: error.reason, message: error.message, cwd: error.cwd, stdout: error.stdout, stderr: error.stderr }, { reason, message: `${error.subject} ${suffix}`, cwd: '/', stdout, stderr });
         }),
     );
 
@@ -137,11 +137,11 @@ suite(layer, { excludeTestServices: true })('runProcess', (it) => {
     it.effect(
         'hands over each line while the program still runs, joining a character split between two writes',
         Effect.fnUntraced(function* () {
-            const heard = yield* Ref.make(Chunk.empty<string>());
+            const labeledLines = yield* Ref.make(Chunk.empty<string>());
             const { lines } = yield* runProcess(sh(String.raw`trap 'printf "done\n"; exit' USR1; echo aside >&2; printf '\342\202'; sleep 0.1; printf '\254 %s\n' $$; while :; do sleep 0.05; done`), {
                 timeout: '10 seconds',
                 onLine: (line, from) =>
-                    Ref.update(heard, Chunk.append(`${from} ${line.replace(/\d+/v, 'PID')}`)).pipe(
+                    Ref.update(labeledLines, Chunk.append(`${from} ${line.replace(/\d+/v, 'PID')}`)).pipe(
                         Effect.andThen(
                             Effect.sync(() => {
                                 Array.fromNullishOr(/^€ (?<pid>\d+)$/v.exec(line)?.groups?.['pid']).forEach((pid) => {
@@ -151,7 +151,7 @@ suite(layer, { excludeTestServices: true })('runProcess', (it) => {
                         ),
                     ),
             });
-            assert.deepStrictEqual({ heard: Chunk.toReadonlyArray(yield* Ref.get(heard)).toSorted(), last: lines.at(-1) }, { heard: ['stderr aside', 'stdout done', 'stdout € PID'], last: 'done' });
+            assert.deepStrictEqual({ labeledLines: Chunk.toReadonlyArray(yield* Ref.get(labeledLines)).toSorted(), last: lines.at(-1) }, { labeledLines: ['stderr aside', 'stdout done', 'stdout € PID'], last: 'done' });
         }),
     );
 

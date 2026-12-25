@@ -3,8 +3,8 @@ import { findPackageJSON } from 'node:module';
 import { dirname, join, posix, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { run } from '@rasm/process/child/run';
-import { systemError } from '@rasm/process/posix/errno';
+import { runProcess } from '@rasm/process/run';
+import { systemError } from '@rasm/process/system-error';
 import { checks } from '@rasm/vite/checks';
 import { emitFiles } from '@rasm/vite/emit-files';
 import { nxTask } from '@rasm/vite/nx-task';
@@ -38,10 +38,7 @@ const decodePackageName = Schema.decodeSync(Schema.fromJsonString(Schema.Struct(
 const stem = (module: string) => posix.join(posix.dirname(module), posix.parse(module).name);
 const entry = (root: string) => {
     const file = join(root, ModLayout.hooks);
-    return Effect.tryPromise({
-        try: (): Promise<unknown> => import(pathToFileURL(file).href, { with: { type: 'json' } }),
-        catch: (cause) => systemError({ module: 'FileSystem', method: 'import', pathOrDescriptor: file, cause, ...(Predicate.hasProperty(cause, 'code') && (cause.code === 'ERR_MODULE_NOT_FOUND' || cause.code === 'MODULE_NOT_FOUND' || cause.code === 'ENOENT') && { code: 'ENOENT' as const }) }),
-    }).pipe(
+    return Effect.tryPromise({ try: (): Promise<unknown> => import(pathToFileURL(file).href, { with: { type: 'json' } }), catch: systemError({ module: 'FileSystem', method: 'import', pathOrDescriptor: file }) }).pipe(
         Effect.flatMap(decodeHooksImport),
         Effect.map(({ default: { modules } }) => ({ [stem(modules[0])]: join(root, posix.dirname(ModLayout.hooks), modules[0]) })),
     );
@@ -147,7 +144,7 @@ const modVite = Object.assign(
                     },
                     writeBundle({ dir }) {
                         return Effect.fromNullishOr(dir).pipe(
-                            Effect.flatMap((outDir) => run(['claude', 'plugin', 'validate', outDir])),
+                            Effect.flatMap((outDir) => runProcess(['claude', 'plugin', 'validate', outDir])),
                             Effect.asVoid,
                             Effect.provide(layer),
                             Effect.runPromise,

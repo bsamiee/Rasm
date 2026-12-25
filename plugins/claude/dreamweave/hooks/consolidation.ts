@@ -1,5 +1,6 @@
 import { Engine } from '@rasm/claude-mods/session/engine';
 import { Store } from '@rasm/claude-mods/session/store';
+import type { ProcessTable } from '@rasm/process/table';
 import { ProcessTree } from '@rasm/process/tree';
 import { Array, Cause, Clock, Config, Context, Duration, Effect, type FileSystem, Layer, Match, Option, Path, Schema, Semaphore, Struct } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
@@ -18,7 +19,7 @@ const Owner = Schema.TemplateLiteralParser([Schema.FiniteFromString, ':', Schema
 class Consolidation extends Context.Service<Consolidation>()('@rasm/dreamweave/hooks/consolidation', {
     make: Effect.fnUntraced(function* ({ dream_enabled, dream_interval_hours, dream_min_sessions }: Settings) {
         const [engine, store, activity, index, recall, path, flight] = yield* Effect.all([Engine, Store, Activity, MemoryIndex, Recall, Path.Path, Semaphore.make(1)]);
-        const context = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | MemoryFolder | MemoryIndex | Path.Path>();
+        const context = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | MemoryFolder | MemoryIndex | Path.Path | ProcessTable>();
         const quiet = (text: string, isNotable = false) => ({ line: [`dream: ${text}`], isNotable });
         const isAlive = (owner: string) =>
             Option.match(decodeOwner(owner), {

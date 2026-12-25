@@ -4,7 +4,7 @@ import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { toIncomingMessage } from '@effect/platform-node/NodeHttpServerRequest';
 import { layer } from '@effect/platform-node/NodeServices';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { serveRemoteCache } from '@rasm/testing-nx/remote-cache';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Effect, Formatter, Function, Latch, Ref } from 'effect';
@@ -22,7 +22,7 @@ const project = (name: string, command = 'true', dependsOn: readonly object[] = 
 });
 const build = (workspace: Workspace, env: NodeJS.ProcessEnv) => {
     const [file, args, { cwd, env: variables }] = workspace.spawned(execPath, [NX, 'run-many', '-t', 'build'], { env });
-    return Effect.map(run([file, ...args], { cwd, env: variables, extendEnv: false }), ({ stdout, stderr }) => `${stdout}${stderr}`);
+    return Effect.map(runProcess([file, ...args], { cwd, env: variables, extendEnv: false }), ({ stdout, stderr }) => `${stdout}${stderr}`);
 };
 const serveRefusal = Effect.fnUntraced(function* (status: number) {
     const left = yield* Latch.make();

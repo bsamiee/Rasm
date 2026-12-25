@@ -2,7 +2,7 @@ import { delimiter, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import devtools from 'chrome-devtools-mcp/package.json' with { type: 'json' };
 import { Effect, FileSystem, Record, Result, Schema, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
@@ -26,7 +26,7 @@ const prepareChrome = Effect.gen(function* () {
     });
     yield* fs.makeDirectory(join(profile, 'Default'), { recursive: true });
     yield* fs.writeFileString(join(profile, 'Default', 'Preferences'), '{ "extensions": { "ui": { "developer_mode": true } } }');
-    yield* Effect.addFinalizer(() => Effect.orDie(run(['chrome-devtools', 'stop'])));
+    yield* Effect.addFinalizer(() => Effect.orDie(runProcess(['chrome-devtools', 'stop'])));
     return Effect.fnUntraced(function* (...flags: readonly string[]) {
         const chrome = yield* ChildProcess.make(chromium.executablePath(), ['--headless=new', '--no-sandbox', '--no-first-run', '--enable-unsafe-extension-debugging', '--remote-debugging-port=0', `--user-data-dir=${profile}`, ...flags, 'about:blank'], { stdout: 'ignore' });
         const address = yield* chrome.stderr.pipe(

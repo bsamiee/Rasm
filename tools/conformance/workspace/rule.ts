@@ -3,7 +3,7 @@ import { type ConformanceViolation, createConformanceRule } from '@nx/conformanc
 import { joinPathFragments, type NxJsonConfiguration, readJson, readNxJson } from '@nx/devkit';
 import { type PackageJson, readNxMigrateConfig } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Effect, Formatter, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import nxManifest from 'nx/package.json' with { type: 'json' };
 import nxSchema from 'nx/schemas/nx-schema.json' with { type: 'json' };
@@ -52,7 +52,7 @@ const rule = createConformanceRule({
                           }),
                       );
             const trackedIgnoredFiles = tree.exists('.git')
-                ? run(['git', 'ls-files', '-i', '--exclude-standard', '-c', '-z', '--format=%(objecttype) %(path)'], { cwd: tree.root }).pipe(Effect.map(({ stdout }) => stdout.split('\0').flatMap((entry) => (entry.startsWith('blob ') ? [entry.slice('blob '.length)] : []))))
+                ? runProcess(['git', 'ls-files', '-i', '--exclude-standard', '-c', '-z', '--format=%(objecttype) %(path)'], { cwd: tree.root }).pipe(Effect.map(({ stdout }) => stdout.split('\0').flatMap((entry) => (entry.startsWith('blob ') ? [entry.slice('blob '.length)] : []))))
                 : Effect.succeed(Array.empty<string>());
             const ignoreRows = tree.isFile('.gitignore') ? (tree.read('.gitignore', 'utf-8') ?? '').split(/\r?\n/v) : [];
             const versions = pipe(

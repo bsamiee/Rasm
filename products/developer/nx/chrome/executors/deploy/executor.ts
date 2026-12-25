@@ -3,7 +3,7 @@ import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { ExtensionManifest } from '@rasm/web-extension/manifest';
 import { WebStoreDashboard } from '@rasm/web-extension/web-store/dashboard.node';
 import { WebStoreItem } from '@rasm/web-extension/web-store/item';
@@ -13,7 +13,7 @@ import { HttpClient, HttpClientResponse } from 'effect/http';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const resolveUrls = Effect.fnUntraced(function* (cwd: string) {
-    const privacy = String.trim((yield* run(['gh', 'browse', '--no-browser', 'PRIVACY.md'], { cwd })).stdout);
+    const privacy = String.trim((yield* runProcess(['gh', 'browse', '--no-browser', 'PRIVACY.md'], { cwd })).stdout);
     const homepage = new URL('.', privacy).href.replace(/\/$/v, '');
     const repository = privacy.split(/\/(?:blob|tree)\//v, 1)[0] ?? homepage;
     return { homepage, privacy, support: new URL('issues', `${repository}/`).href };

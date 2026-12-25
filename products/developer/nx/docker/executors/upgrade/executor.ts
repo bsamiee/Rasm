@@ -3,7 +3,7 @@ import { parseDockerfileAst, ShellLex } from '@e2b/dockerfile-utils';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Console, Effect, FileSystem, Filter, flow, Number, Option, Order, Record, Schema, String, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -25,7 +25,7 @@ const upgradeImages = executor(
     }).annotate({ description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag' }),
     function* ({ manifest, dockerfiles, dryRun }, { root, parallel }) {
         const fs = yield* FileSystem.FileSystem;
-        const regctl = (...words: readonly string[]) => Effect.map(run(['regctl', ...words], { cwd: root }), ({ stdout }) => stdout);
+        const regctl = (...words: readonly string[]) => Effect.map(runProcess(['regctl', ...words], { cwd: root }), ({ stdout }) => stdout);
         const sources = [
             ...Array.fromNullishOr(manifest).map((file) => ({
                 file,

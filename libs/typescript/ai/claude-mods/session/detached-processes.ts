@@ -1,5 +1,6 @@
-import { run } from '@rasm/process/child/run';
-import { Signal } from '@rasm/process/posix/signal';
+import { runProcess } from '@rasm/process/run';
+import { Signal } from '@rasm/process/signal';
+import { ProcessTable } from '@rasm/process/table';
 import { ProcessTree } from '@rasm/process/tree';
 import { Array, Config, Context, Data, DateTime, Effect, FileSystem, Layer, Number, Option, Path, Predicate, Schema, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -24,13 +25,14 @@ const Child = Schema.Struct({ key: Schema.String, name: Schema.String, session: 
 
 class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/claude-mods/session/detached-processes/DetachedProcesses', {
     make: Effect.gen(function* () {
-        const [engine, store, fs, path, random, processes] = yield* Effect.all([Engine, Store, FileSystem.FileSystem, Path.Path, SecureRandom.SecureRandom, ChildProcessSpawner.ChildProcessSpawner]);
+        const [engine, store, fs, path, random, processes, table] = yield* Effect.all([Engine, Store, FileSystem.FileSystem, Path.Path, SecureRandom.SecureRandom, ChildProcessSpawner.ChildProcessSpawner, ProcessTable]);
         const loadId = yield* random.uuidV7();
+        const running = Effect.provideService(ProcessTree.read, ProcessTable, table);
         const spawning = Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, processes);
         const entry = ({ session, key }: Pick<typeof Child.Type, 'key' | 'session'>) => `detached/${session}/${key}`;
         const stored = (prefix: string) => Effect.flatMap(store.keys, (keys) => Effect.forEach(keys.filter(String.startsWith(prefix)), (held) => Effect.option(store.get(held, Child)), { concurrency: 'unbounded' })).pipe(Effect.map((held) => Array.getSomes(held.map(Option.flatten))));
         const list = Effect.flatMap(engine.session.id, (session) => stored(entry({ session, key: '' })));
-        const kill = ({ pid }: Pick<typeof Child.Type, 'pid'>, signal: ChildProcess.Signal) => Effect.ignore(engine.process.run(['kill', '-s', Signal.shortName(signal), '--', `-${pid}`]), { log: 'Warn', message: `signal ${signal} to process group ${pid} failed` });
+        const kill = ({ pid }: Pick<typeof Child.Type, 'pid'>, signal: ChildProcess.Signal) => Effect.ignore(engine.process.run(['kill', '-s', encodeSignal(signal), '--', `-${pid}`]), { log: 'Warn', message: `signal ${signal} to process group ${pid} failed` });
         const release = (child: typeof Child.Type) => Effect.andThen(engine.process.run(['bash', '-c', `${WAIT_FOR_EXIT}\nexec rm -rf -- "$1"`, 'bash', child.folder]), store.remove(entry(child)));
         const stop = (child: typeof Child.Type) => Effect.andThen(kill(child, 'SIGTERM'), release(child));
         const stopAll = Effect.forEach(stop, { concurrency: 'unbounded', discard: true });
@@ -39,9 +41,9 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
             list,
             start: Effect.fnUntraced(function* ({ key, name, command }: { readonly key: string; readonly name: string; readonly command: ChildProcess.StandardCommand }) {
                 const [session, data, id, claude, start] = yield* Effect.all([engine.session.id, Config.String('CLAUDE_PLUGIN_DATA'), random.uuidV7(), Config.Int('CLAUDE_PID'), DateTime.now]);
-                const { started } = yield* Effect.flatMap(ProcessTree.read, (tree) => Effect.fromOption(tree.get(claude), () => ModError.of({ _tag: 'Unconfigured', missing: ['CLAUDE_PID'] }, `process ${claude}`)));
+                const { started } = yield* Effect.flatMap(running, (tree) => Effect.fromOption(tree.get(claude), () => ModError.of({ _tag: 'Unconfigured', missing: ['CLAUDE_PID'] }, `process ${claude}`)));
                 const folder = path.join(data, 'detached', id);
-                const { stdout } = yield* run(
+                const { stdout } = yield* runProcess(
                     ChildProcess.make(
                         'bash',
                         [
@@ -95,18 +97,18 @@ printf '%s %s\\n' "$child" "$!"`,
                     Effect.fromOption,
                 ),
             wait: (child: typeof Child.Type) =>
-                run(['bash', '-c', `${WAIT_FOR_EXIT}\nexec cat "$1/status"`, 'bash', child.folder]).pipe(
+                runProcess(['bash', '-c', `${WAIT_FOR_EXIT}\nexec cat "$1/status"`, 'bash', child.folder]).pipe(
                     Effect.flatMap(({ stdout }) => Effect.fromOption(Number.parse(stdout.trim()))),
                     Effect.flatMap((code) => Effect.map(Effect.all([Effect.option(fs.stat(path.join(child.folder, 'status'))), DateTime.now]), ([status, now]): Ending => Ending.Exited({ code, end: Option.flatMap(status, ({ mtime }) => Option.map(mtime, DateTime.fromDateUnsafe)).pipe(Option.getOrElse(() => now)) }))),
                     Effect.catchTag('NoSuchElementError', () => Effect.succeed(Ending.Lost())),
-                    Effect.catchReason('ExitError', 'Exited', () => Effect.succeed(Ending.Lost())),
+                    Effect.catchReason('ProcessError', 'Exited', () => Effect.succeed(Ending.Lost())),
                     spawning,
                 ),
             kill,
             release,
             stop,
             stopSession: Effect.flatMap(list, stopAll),
-            reconcile: Effect.flatMap(stored('detached/'), Array.match({ onEmpty: () => Effect.void, onNonEmpty: (held) => Effect.flatMap(ProcessTree.read, (tree) => stopAll(held.filter(({ owner }) => !Option.exists(tree.get(owner.pid), ({ started }) => DateTime.Equivalence(started, owner.start))))) })).pipe(spawning),
+            reconcile: Effect.flatMap(stored('detached/'), Array.match({ onEmpty: () => Effect.void, onNonEmpty: (held) => Effect.flatMap(running, (tree) => stopAll(held.filter(({ owner }) => !Option.exists(tree.get(owner.pid), ({ started }) => DateTime.Equivalence(started, owner.start))))) })).pipe(spawning),
         };
     }),
 }) {
@@ -114,6 +116,10 @@ printf '%s %s\\n' "$child" "$!"`,
     static readonly Ending = Ending;
     static readonly layer = Layer.effect(this, this.make);
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeSignal = Schema.encodeSync(Signal);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

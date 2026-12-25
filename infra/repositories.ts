@@ -2,7 +2,7 @@ import { local } from '@pulumi/command';
 import doppler from '@pulumi/doppler';
 import github from '@pulumi/github';
 import { type Input, jsonStringify, type Output } from '@pulumi/pulumi';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Cause, Config, Effect, Option, Record, Schema } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { Inventory } from '#/inventory';
@@ -28,7 +28,7 @@ const decodeItems = Schema.decodeEffect(Schema.fromJsonString(Schema.NonEmptyArr
 const listItems = Effect.gen(function* () {
     const { onePasswordVault } = yield* Inventory.read;
     const OP_SERVICE_ACCOUNT_TOKEN = yield* Config.NonEmptyString('OP_SERVICE_ACCOUNT_TOKEN');
-    const { stdout } = yield* run(['op', 'item', 'list', '--vault', onePasswordVault, '--format', 'json'], { env: { OP_SERVICE_ACCOUNT_TOKEN } });
+    const { stdout } = yield* runProcess(['op', 'item', 'list', '--vault', onePasswordVault, '--format', 'json'], { env: { OP_SERVICE_ACCOUNT_TOKEN } });
     return yield* decodeItems(stdout);
 });
 const findIntegration = Effect.fnUntraced(function* (owner: string) {

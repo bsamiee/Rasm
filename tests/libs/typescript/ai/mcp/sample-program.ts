@@ -3,6 +3,7 @@ import { Cli } from '@rasm/mcp/cli.node';
 import { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
+import { main } from '@rasm/process/main.node';
 import { Cause, Config, Context, Deferred, Effect, Layer, Schema, Stream } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
 import { HttpRouter, HttpServerResponse } from 'effect/http';
@@ -55,4 +56,4 @@ const registrations = Config.Boolean('broken').pipe(
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-Cli.run(Cli.serve({ identifier: 'test.sample', version: '1.2.3', description: 'Sample MCP program', registrations, ending: Effect.flatMap(Quit, Deferred.await) }));
+main()(Cli.serve({ identifier: 'test.sample', version: '1.2.3', description: 'Sample MCP program', registrations, ending: Effect.flatMap(Quit, Deferred.await) }));

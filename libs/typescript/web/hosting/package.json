@@ -63,6 +63,7 @@
         "@rasm/database": "workspace:*",
         "@rasm/iconography": "workspace:*",
         "@rasm/object-storage": "workspace:*",
+        "@rasm/process": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
@@ -85,6 +86,7 @@
         "@rasm/database": "workspace:^",
         "@rasm/iconography": "workspace:^",
         "@rasm/object-storage": "workspace:^",
+        "@rasm/process": "workspace:^",
         "@rasm/telemetry": "workspace:^",
         "@types/node": "catalog:peers",
         "effect": "catalog:peers",
@@ -133,6 +135,9 @@
             "optional": true
         },
         "@rasm/object-storage": {
+            "optional": true
+        },
+        "@rasm/process": {
             "optional": true
         },
         "@rasm/telemetry": {

@@ -3,7 +3,7 @@ import { arch, platform } from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { benchmarkExecutor } from '@rasm/benchmark/executor';
 import { executor } from '@rasm/nx/executor';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Order, type Record, Schema } from 'effect';
 import { decodeBdnFullJson } from '#/executors/bench/decode';
 import { restore } from '#/executors/restore/executor';
@@ -53,7 +53,7 @@ const bench = Object.assign(
                         const manifest = resolve(root, project);
                         const program = ['dotnet', 'run', '--no-build', '--project', manifest, '--configuration', configuration, '--framework', framework, '--', '--artifacts', folder, '--exporters', 'fulljson', ...stated, ...words] as const;
                         const invocation = platform === 'darwin' ? (['caffeinate', '-dims', ...program] as const) : program;
-                        yield* run(invocation, { cwd: dirname(manifest), env: { ...environment, NX_WORKSPACE_ROOT: root, ARTIFACTS_DIR: folder, BENCH_PROFILE: profile }, ...STDIO });
+                        yield* runProcess(invocation, { cwd: dirname(manifest), env: { ...environment, NX_WORKSPACE_ROOT: root, ARTIFACTS_DIR: folder, BENCH_PROFILE: profile }, ...STDIO });
                         const paths = yield* fs.glob(`**/{*${FULL_REPORT},*${SAMPLE_MARKER}*.json}`, { root: folder });
                         const grouped = Map.groupBy(
                             paths.values().map((path) => join(folder, path)),

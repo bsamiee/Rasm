@@ -3,7 +3,7 @@ import { install as deliver } from '@rasm/nx/delivery/install';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Console, Effect, FileSystem, Option, Order, Path, Schema, String } from 'effect';
 import { Manifest } from '#/manifest';
 
@@ -20,7 +20,7 @@ const decodePlugins = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Sch
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const claude = (cwd: string, ...args: readonly string[]) => Effect.map(run(['claude', 'plugin', ...args, '--json'], { cwd }), ({ stdout }) => stdout);
+const claude = (cwd: string, ...args: readonly string[]) => Effect.map(runProcess(['claude', 'plugin', ...args, '--json'], { cwd }), ({ stdout }) => stdout);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

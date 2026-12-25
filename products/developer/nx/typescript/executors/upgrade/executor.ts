@@ -3,7 +3,7 @@ import { detectPackageManager } from '@nx/devkit';
 import { getCatalogManager, getLockFileName, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Boolean, Cache, Cause, Console, DateTime, Effect, FileSystem, HashSet, Match, Option, Order, pipe, Record, Result, Schema, Semaphore, SemVer, Struct, UndefinedOr } from 'effect';
 import npa from 'npm-package-arg';
 import { installPackageToTmpAsync } from 'nx/src/devkit-internals';
@@ -241,7 +241,7 @@ const upgrade = executor(
         const held = yield* advance(limited, Option.some(limits));
         const relocks = !dryRun && (Array.isReadonlyArrayNonEmpty(freed.moves) || Array.isReadonlyArrayNonEmpty(held.moves));
         const outsideLocks = Array.dedupe([...freed.outside, ...held.outside]).map((folder) => ['npm', 'install', '--package-lock-only', '--prefix', folder] as const);
-        yield* Effect.forEach([...(relocks ? lock : []), ...outsideLocks], (argv) => run(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        yield* Effect.forEach([...(relocks ? lock : []), ...outsideLocks], (argv) => runProcess(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
         const failures = [...freed.failures, ...held.failures];
         yield* Array.isReadonlyArrayNonEmpty(failures) ? Effect.fail(failures) : Effect.void;
     },

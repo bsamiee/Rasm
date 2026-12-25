@@ -1,7 +1,7 @@
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Config, Console, Effect, Option, Path, Schema, String } from 'effect';
 import { Manifest } from '#/manifest';
 
@@ -30,7 +30,7 @@ const install = executor(
         const command = [binary, '--offline-mode', '--command', 'extension', 'install-file', '--repo', 'user_default', ...enable, ...__unparsed__, archive] as const;
         yield* host(
             Effect.gen(function* () {
-                const { stdout, stderr } = yield* run(command, { cwd: root });
+                const { stdout, stderr } = yield* runProcess(command, { cwd: root });
                 const output = String.trim(`${stdout}\n${stderr}`);
                 const reported = [...String.linesIterator(output)];
                 yield* reported.some(installed) && !reported.some(Failed) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: output }, archive));

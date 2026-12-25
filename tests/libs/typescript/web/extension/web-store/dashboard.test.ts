@@ -3,7 +3,7 @@ import { basename, join } from 'node:path';
 import { make } from '@effect/platform-node/NodeHttpServer';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { DevTools } from '@rasm/web-extension/devtools.node';
 import { WebStoreDashboard } from '@rasm/web-extension/web-store/dashboard.node';
 import { WebStoreItem } from '@rasm/web-extension/web-store/item';
@@ -54,7 +54,7 @@ const openDashboard = Effect.fnUntraced(function* (item: typeof DashboardItem.Ty
     const folder = yield* fs.makeTempDirectoryScoped();
     const key = join(folder, 'key.pem');
     const cert = join(folder, 'cert.pem');
-    yield* run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-subj', '/CN=chrome.google.com', '-keyout', key, '-out', cert]);
+    yield* runProcess(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-subj', '/CN=chrome.google.com', '-keyout', key, '-out', cert]);
     const tls = yield* Effect.all({ key: fs.readFileString(key), cert: fs.readFileString(cert) });
     const page = HttpServerResponse.html(yield* fs.readFileString(join(import.meta.dirname, 'developer-dashboard.html')));
     const items = new Map([[ID, item]]);

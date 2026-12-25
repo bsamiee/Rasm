@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Effect, FileSystem, Record } from 'effect';
 import { ModLayout } from '#/plugin/layout';
 
@@ -14,7 +14,7 @@ const declarations = Effect.fnUntraced(function* ({ program }: { readonly progra
         ([file, text]) => Effect.andThen(fs.makeDirectory(dirname(join(plugin, file)), { recursive: true }), fs.writeFileString(join(plugin, file), text)),
         { discard: true },
     );
-    yield* run([join(program, 'bin', 'claude'), '--init-only', '--plugin-dir', plugin, '--strict-mcp-config', '--setting-sources', ''], { cwd: folder, env: { CLAUDE_CONFIG_DIR: folder, CLAUDE_CODE_PLUGIN_DIR_WATCH: '1' } });
+    yield* runProcess([join(program, 'bin', 'claude'), '--init-only', '--plugin-dir', plugin, '--strict-mcp-config', '--setting-sources', ''], { cwd: folder, env: { CLAUDE_CONFIG_DIR: folder, CLAUDE_CODE_PLUGIN_DIR_WATCH: '1' } });
     return yield* Effect.all(Record.map({ 'index.d.ts': ModLayout.module, 'tools.d.ts': 'claude-code-tools' }, (name) => fs.readFileString(join(plugin, ModLayout.types, name, 'index.d.ts'))));
 });
 

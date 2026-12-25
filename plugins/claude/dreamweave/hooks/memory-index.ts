@@ -1,8 +1,8 @@
 import { Engine } from '@rasm/claude-mods/session/engine';
 import { Store } from '@rasm/claude-mods/session/store';
 import { Ui } from '@rasm/claude-mods/session/ui';
-import { run } from '@rasm/process/child/run';
-import { Array, ByteSize, Cause, Context, Data, Duration, Effect, Equivalence, FileSystem, HashSet, Layer, Option, Path, Record, Ref, Schema, Semaphore, String, Struct } from 'effect';
+import { runProcess } from '@rasm/process/run';
+import { Array, ByteSize, Cause, Context, Data, Duration, Effect, Equivalence, FileSystem, Function, HashSet, Layer, Option, Path, Record, Ref, Schema, Semaphore, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { Activity } from '#/hooks/activity';
 import { MemoryFolder } from '#/hooks/memory-folder';
@@ -85,11 +85,10 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
         const evaluate = Effect.fnUntraced(
             function* (args: readonly string[]) {
                 const CLAUDE_CODE_SESSION_ID = yield* engine.session.id;
-                const { reason, stdout, stderr } = yield* run(['uv', 'run', '--no-config', '--locked', '--script', script, ...args], { env: { CLAUDE_CODE_SESSION_ID, PYTHON_LAZY_IMPORTS: 'all', UV_CACHE_DIR: undefined }, within: Duration.minutes(2) }).pipe(Effect.catchTag('ExitError', Effect.succeed));
-                const isClean = reason._tag === 'Exited' && reason.code === 0;
-                const rows = Option.filter(decodeRows(stdout.split('\n').filter(String.isNonEmpty)), (read) => isClean || Array.isReadonlyArrayNonEmpty(read));
-                const printed = Array.filter([stderr, stdout].map(String.trim), String.isNonEmpty).slice(0, 1);
-                return Option.match(rows, { onNone: () => Outcome.refused(['index.py printed no rows', ...printed].join(': ')), onSome: (read) => new Outcome({ rows: read }) });
+                const read = yield* runProcess(['uv', 'run', '--no-config', '--locked', '--script', script, ...args], { env: { CLAUDE_CODE_SESSION_ID, PYTHON_LAZY_IMPORTS: 'all', UV_CACHE_DIR: undefined }, timeout: Duration.minutes(2), accepts: Function.constTrue });
+                const rows = Option.filter(decodeRows(read.lines.filter(String.isNonEmpty)), (decoded) => read.exited(0) || Array.isReadonlyArrayNonEmpty(decoded));
+                const printed = Array.filter([read.stderr, read.text].map(String.trim), String.isNonEmpty).slice(0, 1);
+                return Option.match(rows, { onNone: () => Outcome.refused(['index.py printed no rows', ...printed].join(': ')), onSome: (decoded) => new Outcome({ rows: decoded }) });
             },
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Effect.tapError((error) => Effect.logWarning('index.py failed', Cause.fail(error))),

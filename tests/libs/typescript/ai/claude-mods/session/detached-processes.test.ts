@@ -1,8 +1,9 @@
 import { layer as nodeServices } from '@effect/platform-node/NodeServices';
 import { expect, layer } from '@effect/vitest';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
+import { ProcessTable } from '@rasm/process/table';
 import { ProcessTree } from '@rasm/process/tree';
-import { Effect, FileSystem, Number, Option, Path, Schema } from 'effect';
+import { Effect, FileSystem, Layer, Number, Option, Path, Schema } from 'effect';
 import { HeadlessSession } from '#/headless-session';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -13,7 +14,7 @@ const when: unknown = expect.any(String);
 
 const decodeStarted = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.StructWithRest(Schema.Struct({ pid: Schema.Int, supervisor: Schema.Int, folder: Schema.String }), [Schema.Record(Schema.String, Schema.Json)]) }));
 const isRunning = (pid: number) => ProcessTree.read.pipe(Effect.map((tree) => Option.isSome(tree.get(pid))));
-const kill = (...targets: readonly string[]) => run(['kill', '-s', 'KILL', '--', ...targets]);
+const kill = (...targets: readonly string[]) => runProcess(['kill', '-s', 'KILL', '--', ...targets]);
 const start = ({ evaluate }: HeadlessSession['Service'], key: string, script: string, operation = 'DetachedProcesses.start') =>
     evaluate(operation, key, script).pipe(
         Effect.flatMap(decodeStarted),
@@ -23,7 +24,7 @@ const session = HeadlessSession.make({ plugin: 'sample-plugin' });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(nodeServices, { excludeTestServices: true })('detached programs of running sessions', (it) => {
+layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestServices: true })('detached programs of running sessions', (it) => {
     it.effect(
         'keeps a program of the running Claude Code process past the event that started it, held by key for the copy that claims it',
         Effect.fnUntraced(function* () {

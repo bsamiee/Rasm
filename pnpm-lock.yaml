@@ -1891,6 +1891,9 @@ importers:
       '@rasm/http':
         specifier: workspace:*
         version: link:../../network/http
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../system/process
       '@rasm/search':
         specifier: workspace:*
         version: link:../../text/search
@@ -3033,6 +3036,9 @@ importers:
       '@rasm/object-storage':
         specifier: workspace:*
         version: link:../../data/object-storage
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../system/process
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../observability/telemetry
@@ -3341,6 +3347,9 @@ importers:
       '@rasm/premierepro':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/adobe/applications/premierepro
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/system/process
       '@rasm/rpc':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/network/rpc
@@ -4280,9 +4289,9 @@ importers:
       '@rasm/automation-tools':
         specifier: workspace:*
         version: link:../../../../libs/typescript/ai/automation-tools
-      '@rasm/mcp':
+      '@rasm/process':
         specifier: workspace:*
-        version: link:../../../../libs/typescript/ai/mcp
+        version: link:../../../../libs/typescript/system/process
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=05e28bfbd64d398ee8cf6ed60239449a26b3394ba46cb6b541128a8386885e14)
@@ -5417,6 +5426,9 @@ importers:
       '@rasm/mcp':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/ai/mcp
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/system/process
       '@rasm/rpc':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/network/rpc
@@ -6149,6 +6161,9 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/system/process
+      '@rasm/testing-process':
+        specifier: workspace:*
+        version: link:../../../../support/typescript/process
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -7601,6 +7616,28 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
+      vitest:
+        specifier: 'catalog:'
+        version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
+
+  tests/support/typescript/process:
+    dependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=05e28bfbd64d398ee8cf6ed60239449a26b3394ba46cb6b541128a8386885e14))(redis@6.3.1(@opentelemetry/api@1.10.0))
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=05e28bfbd64d398ee8cf6ed60239449a26b3394ba46cb6b541128a8386885e14))(vitest@5.2.0-beta.3)
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/system/process
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.2(patch_hash=05e28bfbd64d398ee8cf6ed60239449a26b3394ba46cb6b541128a8386885e14)
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)

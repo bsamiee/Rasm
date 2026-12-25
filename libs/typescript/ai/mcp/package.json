@@ -25,6 +25,7 @@
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/http": "workspace:*",
+        "@rasm/process": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/telemetry": "workspace:*"
     },

@@ -1,6 +1,7 @@
-import { Signal } from '@rasm/process/posix/signal';
+import { Signal } from '@rasm/process/signal';
+import { ProcessTable } from '@rasm/process/table';
 import type { ChildSignal, EngineInterface, FsBytes, FsReadBytesOptions, FsStat, FsStatOptions, HttpInit, HttpStreamChunk, PluginOptions, ProcessSpawnResult } from 'claude-code';
-import { Array, Boolean, ByteSize, Cause, Clock, ConfigProvider, DateTime, Deferred, Duration, Effect, Exit, type Fiber, FileSystem, Function, Layer, Logger, Match, Number, Option, Path, PlatformError, Predicate, Queue, Record, Redacted, Result, Scheduler, Sink, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Boolean, ByteSize, Cause, Clock, ConfigProvider, DateTime, Deferred, Duration, Effect, Exit, type Fiber, FileSystem, Function, Layer, Logger, Match, Number, Option, Path, PlatformError, Predicate, Queue, Record, Redacted, Result, Scheduler, Schema, Sink, Stream, Struct, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Cookies, Headers, HttpClient, HttpClientError, HttpServerResponse } from 'effect/http';
 import { KeyValueStore } from 'effect/persistence';
@@ -45,6 +46,7 @@ const revealWord = Match.type<CommandLine.Word>().pipe(Match.when(Redacted.isRed
 const joinPath = (folder: string, name: string) => (folder === '' || folder.endsWith('/') ? `${folder}${name}` : `${folder}/${name}`);
 const decodeBytesPiece = (piece: Partial<HttpStreamChunk>) => UndefinedOr.match(piece.base64, { onUndefined: () => ENCODER.encode(piece.text), onDefined: Uint8Array.fromBase64 });
 const encodeBytes = (bytes: Uint8Array): EncodedBody => (bytes.byteLength === 0 ? {} : { body: { base64: bytes.toBase64() } });
+const decodeSignal = Schema.decodeOption(Signal);
 const notFound = (method: string, pathOrDescriptor: string) => PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method, pathOrDescriptor });
 const tolerate = (effect: Effect.Effect<void, PlatformError.PlatformError>, force: boolean) => (force ? Effect.catchReason(effect, 'PlatformError', 'NotFound', () => Effect.void) : effect);
 const toFileInfo = ({ kind, mtimeMs, size }: FsStat, link: boolean): FileSystem.File.Info => ({ ...EMPTY_FILE_INFO, type: link ? 'SymbolicLink' : KINDS[kind], mtime: Option.map(DateTime.make(mtimeMs), DateTime.toDateUtc), size: ByteSize.bytes(size) });
@@ -226,7 +228,7 @@ function hostServices($: EngineInterface, pluginOptions: PluginOptions) {
                     Effect.fromOption(Option.fromNullOr(result.code), () => PlatformError.systemError({ _tag: 'Unknown', module: 'ChildProcess', method: 'exitCode', pathOrDescriptor: command, description: `ended by ${result.signal}`, cause: result })).pipe(Effect.map(ChildProcessSpawner.ExitCode)),
                 ),
                 exitStatus: Effect.map(ended, ({ code, signal }): ChildProcessSpawner.ExitStatus =>
-                    Option.match(Option.fromNullOr(code), { onNone: () => ({ _tag: 'Signaled', signal: Option.fromNullOr(signal).pipe(Option.flatMap(Signal.parse), Option.getOrElse(Function.constant('SIGTERM' as const))) }), onSome: (status) => ({ _tag: 'Exited', code: ChildProcessSpawner.ExitCode(status) }) }),
+                    Option.match(Option.fromNullOr(code), { onNone: () => ({ _tag: 'Signaled', signal: Option.fromNullOr(signal).pipe(Option.flatMap(decodeSignal), Option.getOrElse(Function.constant('SIGTERM' as const))) }), onSome: (status) => ({ _tag: 'Exited', code: ChildProcessSpawner.ExitCode(status) }) }),
                 ),
                 isRunning: running,
                 kill: (killOptions) =>
@@ -266,7 +268,7 @@ function hostServices($: EngineInterface, pluginOptions: PluginOptions) {
         ),
         (hookEnv) => ConfigProvider.make((path) => Effect.flatMap(hookEnv, (provider) => provider.load(path))).pipe(ConfigProvider.orElse(ConfigProvider.fromUnknown(pluginOptions))),
     );
-    return Layer.mergeAll(
+    const services = Layer.mergeAll(
         Effect.succeed(httpClient).pipe(HttpClient.layerMergedContext),
         Layer.succeed(FileSystem.FileSystem)(
             FileSystem.FileSystem.of({
@@ -296,6 +298,7 @@ function hostServices($: EngineInterface, pluginOptions: PluginOptions) {
         Layer.succeed(Scheduler.Scheduler)(new TimeSlicedScheduler()),
         Logger.layer([Logger.map(Logger.formatSimple, (line) => $.ui.log(line, { to: 'debug' }))]),
     );
+    return Layer.provideMerge(ProcessTable.layer, services);
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

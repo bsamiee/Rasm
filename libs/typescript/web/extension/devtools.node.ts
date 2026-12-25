@@ -1,4 +1,4 @@
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Data, Duration, Effect, Formatter, Option, Schema, Struct } from 'effect';
 import { ExtensionError } from '#/errors';
 import { ExtensionManifest } from '#/manifest';
@@ -37,10 +37,10 @@ class AccessibilityNode extends Schema.Opaque<AccessibilityNode>()(
 class DevTools extends Data.Class<{ readonly id: number; readonly url: string }> {
     static readonly daemon = { status: ['chrome-devtools', 'status'], connected: '--auto-connect', start: ['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/'] } as const;
     static readonly invoke = Effect.fnUntraced(function* (...argv: readonly [string, ...string[]]) {
-        const { stdout } = yield* run(['chrome-devtools', ...argv, '--output-format', 'json']);
+        const { stdout } = yield* runProcess(['chrome-devtools', ...argv, '--output-format', 'json']);
         return yield* Effect.mapError(decodeOutput(stdout), ExtensionError.from({ _tag: 'Undecodable' }, `chrome-devtools ${argv.join(' ')}`));
     });
-    static readonly connect = Effect.flatMap(run(DevTools.daemon.status), ({ stdout }) => (stdout.includes(DevTools.daemon.connected) ? Effect.void : run(DevTools.daemon.start)));
+    static readonly connect = Effect.flatMap(runProcess(DevTools.daemon.status), ({ stdout }) => (stdout.includes(DevTools.daemon.connected) ? Effect.void : runProcess(DevTools.daemon.start)));
     static readonly flatten = (node: AccessibilityNode): Array.NonEmptyReadonlyArray<AccessibilityNode> => [node, ...(node.children ?? []).flatMap(DevTools.flatten)];
     static readonly open = (url: string) =>
         Effect.acquireRelease(

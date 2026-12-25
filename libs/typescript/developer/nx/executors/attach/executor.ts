@@ -1,6 +1,6 @@
 import { hash } from 'node:crypto';
 import { basename, join } from 'node:path';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Cause, Console, Effect, FileSystem, Function, Option, Record, Result, Schema } from 'effect';
 import { CommandLine } from 'effect/process';
 import { executor } from '#/executor';
@@ -28,13 +28,13 @@ const attach = executor(
         const create = ['gh', 'release', 'create', tag, '--verify-tag', ...packed, ...__unparsed__] as const;
         yield* dryRun ? Cause.done(`would run: ${CommandLine.display(upload(packed))}\nwould run with no release of the tag: ${CommandLine.display(create)}`) : Effect.void;
         const query = `query($owner: String!, $name: String!, $tag: String!, $endCursor: String) { repository(owner:$owner, name:$name) { release(tagName:$tag) { releaseAssets(first:100, after:$endCursor) { nodes { ${Record.keys(Asset.fields).join(' ')} } pageInfo { hasNextPage endCursor } } } } }`;
-        const pages = yield* run(['gh', 'api', 'graphql', '--paginate', '--slurp', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', `query=${query}`], { cwd: root }).pipe(Effect.flatMap(({ stdout }) => decodePublishedRelease(stdout)));
+        const pages = yield* runProcess(['gh', 'api', 'graphql', '--paginate', '--slurp', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', `query=${query}`], { cwd: root }).pipe(Effect.flatMap(({ stdout }) => decodePublishedRelease(stdout)));
         const assets = Record.fromEntries(pages.flatMap(({ data }) => data.repository.release?.releaseAssets.nodes ?? []).map(({ name, digest }) => [name, digest] as const));
         const [matched, missing] = Array.partition(packed, (file) => Result.liftPredicate(file, (held) => Record.has(assets, basename(held)), Function.identity));
         const digests = Record.fromEntries(yield* Effect.forEach(matched, (file) => Effect.map(fs.readFile(join(root, file)), (bytes) => [basename(file), hash('sha256', bytes, 'hex')] as const)));
         yield* Schema.decodeUnknownEffect(Schema.Struct(Record.map(digests, (local) => Schema.Literal(`sha256:${local}`))), { errors: 'all' })(assets);
         yield* Effect.forEach(Record.keys(digests), (name) => Console.log(`skipped ${name} on ${tag}: digest matches`), { discard: true });
-        yield* pages[0].data.repository.release === null ? run(create, { cwd: root }) : Effect.when(run(upload(missing), { cwd: root }), Effect.succeed(Array.isReadonlyArrayNonEmpty(missing)));
+        yield* pages[0].data.repository.release === null ? runProcess(create, { cwd: root }) : Effect.when(runProcess(upload(missing), { cwd: root }), Effect.succeed(Array.isReadonlyArrayNonEmpty(missing)));
     },
 );
 

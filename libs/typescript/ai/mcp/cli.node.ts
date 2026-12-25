@@ -8,9 +8,8 @@ import { layer as dnsLayer } from '@effect/platform-node/NodeDns';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layer as httpPlatformLayer } from '@effect/platform-node/NodeHttpPlatform';
 import { make } from '@effect/platform-node/NodeHttpServer';
-import { runMain } from '@effect/platform-node/NodeRuntime';
-import { layer as nodeServices } from '@effect/platform-node/NodeServices';
 import { layer as sqliteLayer } from '@effect/sql-sqlite-node/SqliteClient';
+import { main } from '@rasm/process/main.node';
 import { lookup } from '@rasm/search/lookup';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { Array, type Cause, Config, ConfigProvider, Console, Context, DateTime, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, Path, type PlatformError, Record, Schema, String, Struct } from 'effect';
@@ -31,8 +30,6 @@ const callProtocol = Option.getOrThrow(Array.findFirst(Server.protocols, (adapte
 type StdioTransport = Pick<Parameters<typeof McpServer.runStdio>[0], 'protocols' | 'extensions' | 'cacheHints' | 'onStdinEnd' | 'maxBufferSize'>;
 
 class Cli extends Context.Service<Cli, { readonly identifier: string; readonly cache: (owner: string, kind: string) => string; readonly logs: string; readonly state: string }>()('@rasm/mcp/cli.node/Cli') {
-    static readonly run = <A, E>(program: Effect.Effect<A, E, Command.Environment>) => program.pipe(Effect.provide(nodeServices), runMain({ teardown: NodeTelemetry.teardown }));
-
     static readonly serve = <A, E, R, E2 = never, R2 = never, R3 = never, const Flags extends Parameters<typeof Command.withGlobalFlags>[1] = readonly []>({
         identifier,
         registrations,
@@ -182,7 +179,7 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
                             : CliOutput.defaultPresenter.present(event),
                 }),
             ),
-        ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, NodeTelemetry.configProvider(name, provider)));
+        ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, main.configProvider({ name, preferences: [provider] })));
     };
 }
 

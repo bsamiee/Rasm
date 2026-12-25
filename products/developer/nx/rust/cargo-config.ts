@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, parse, resolve } from 'node:path';
 import process from 'node:process';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Effect, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 
@@ -41,7 +41,7 @@ const CargoConfig = {
         const fromDirectory = (at: string) => resolve(directory, at);
         const cargoHome = Option.match(readEnv('CARGO_HOME'), { onNone: () => join(homedir(), '.cargo'), onSome: fromDirectory });
         const searched = Array.dedupe([...NxWorkspace.ancestorsOrSelf(directory).map((at) => join(at, '.cargo')), cargoHome]).flatMap((folder) => ['config', 'config.toml'].map((name) => join(folder, name)));
-        const { stdout, subject } = yield* run(['cargo', '-Zunstable-options', 'config', 'get', '--show-origin'], { cwd: directory, env: { RUSTC_BOOTSTRAP: '1' }, extendEnv: true });
+        const { stdout, subject } = yield* runProcess(['cargo', '-Zunstable-options', 'config', 'get', '--show-origin'], { cwd: directory, env: { RUSTC_BOOTSTRAP: '1' }, extendEnv: true });
         const { build, resolver, unstable, env = {}, registries, install } = yield* NxWorkspace.decode(Merged, subject, { parse: Toml.parse })(stdout);
         const lines = stdout.split('\n');
         const defining = Array.dedupe(lines.flatMap((line) => Array.fromNullishOr(ORIGIN.exec(line)?.groups?.['file'])));
@@ -73,7 +73,7 @@ const CargoConfig = {
                   Option.orElse(() => target),
                   Option.map(Array.ensure),
               );
-        const host = yield* Option.exists(targets, Array.contains('host-tuple')) ? Effect.map(run(['rustc', '--print', 'host-tuple'], { cwd: directory }), ({ stdout: tuple }) => tuple.trim()) : Effect.succeed('host-tuple');
+        const host = yield* Option.exists(targets, Array.contains('host-tuple')) ? Effect.map(runProcess(['rustc', '--print', 'host-tuple'], { cwd: directory }), ({ stdout: tuple }) => tuple.trim()) : Effect.succeed('host-tuple');
         const [contained, installed] = Array.partition(Array.dedupe([...searched, ...defining]), (at) => Result.fromOption(Option.liftPredicate(relativize(at), NxWorkspace.isContained), () => at));
         return {
             files: defining.map(relativize).filter(NxWorkspace.isContained),

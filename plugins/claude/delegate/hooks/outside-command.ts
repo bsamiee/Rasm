@@ -77,7 +77,7 @@ const isFields = Schema.is(Fields);
 
 const sample = Effect.fnUntraced(function* (pid: number) {
     const subtree = yield* Effect.flatMap(ProcessTree.read, (tree) => Effect.fromOption(tree.subtree(pid)));
-    const [writes, cpu] = yield* Effect.all([subtree.openWrites(), subtree.cpu()], { concurrency: 'unbounded' });
+    const [writes, cpu] = yield* Effect.all([subtree.filesOpenForWrite(), subtree.cpuTime()], { concurrency: 'unbounded' });
     return { processes: subtree.processes, cpu, write: Array.head(writes) };
 });
 

@@ -2,7 +2,7 @@ import { hash } from 'node:crypto';
 import { Container, type ContainerArgs, Network, Provider, RemoteImage, Volume } from '@pulumi/docker';
 import dockerBuild from '@pulumi/docker-build';
 import { getOrganization, getProject, type Input, interpolate, jsonStringify, secret, StackReference } from '@pulumi/pulumi';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Session } from '@rasm/web-hosting/auth/session';
 import { Config, Data, Effect, Option, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
 import { Inventory } from '#/inventory';
@@ -25,7 +25,7 @@ class DockerHost extends Data.Class<{ readonly engine: Effect.Success<ReturnType
     static readonly engine = Effect.fnUntraced(function* (domain: string) {
         const { engines, preview, endpoint } = yield* Inventory.docker;
         const host = yield* Config.NonEmptyString('DOCKER_HOST').pipe(Config.withDefault(endpoint));
-        const { ID, Name } = yield* Effect.flatMap(run(['docker', '--host', host, 'info', '--format', '{{json .}}']), ({ stdout }) => decodeEngine(stdout));
+        const { ID, Name } = yield* Effect.flatMap(runProcess(['docker', '--host', host, 'info', '--format', '{{json .}}']), ({ stdout }) => decodeEngine(stdout));
         const name = engines.includes(Name) ? Name : null;
         return { preview, host, domain, name, stackName: ['local', name ?? hash('sha256', ID).slice(0, 12), domain].join('.') };
     });

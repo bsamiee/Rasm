@@ -63,11 +63,11 @@ const cpuTime = FileSystem.FileSystem.use((files) => files.readFileString('/proc
     Effect.orElseSucceed(Record.empty<string, number>),
 );
 
-const child = Effect.promise(() => import('@rasm/process/child/run'));
+const child = Effect.promise(() => import('@rasm/process/run'));
 
 const compilerRows = Config.String('RUSTC_WRAPPER').pipe(
     Effect.filterOrFail((wrapper) => basename(wrapper) === caches.compiler),
-    Effect.flatMap((wrapper) => Effect.flatMap(child, ({ run }) => run([wrapper, '--show-stats', '--stats-format', 'json']))),
+    Effect.flatMap((wrapper) => Effect.flatMap(child, ({ runProcess }) => runProcess([wrapper, '--show-stats', '--stats-format', 'json']))),
     Effect.flatMap(({ stdout }) => Schema.decodeEffect(CompilerCache)(stdout)),
     Effect.zip(
         Config.String('SCCACHE_SERVER_UDS').pipe(
@@ -88,7 +88,7 @@ const compilerRows = Config.String('RUSTC_WRAPPER').pipe(
     Effect.orElseSucceed(() => []),
 );
 
-const lintRows = Effect.flatMap(child, ({ run }) => run([caches.lint, '--print-stats'])).pipe(
+const lintRows = Effect.flatMap(child, ({ runProcess }) => runProcess([caches.lint, '--print-stats'])).pipe(
     Effect.flatMap(({ stdout }) => Schema.decodeEffect(LintCache)(stdout)),
     Effect.map((levels) =>
         Record.toEntries(levels).flatMap(([level, { hit_count, miss_count }]) =>

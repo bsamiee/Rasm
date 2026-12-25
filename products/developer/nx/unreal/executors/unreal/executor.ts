@@ -6,7 +6,7 @@ import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Console, Effect, FileSystem, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Engine } from '#/engine';
 import { Manifest } from '#/manifest';
@@ -74,7 +74,7 @@ const runAutomation = Effect.fnUntraced(function* (root: string, name: string, f
             );
             yield* fs.remove(reports, { recursive: true, force: true });
             const before = yield* crashes;
-            const execution = yield* Effect.result(run([join(editor.root, 'Engine', 'Binaries', editor.host.name, 'UnrealEditor-Cmd'), editor.project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${reports}`, `-abslog=${log}`, ...extra], shell));
+            const execution = yield* Effect.result(runProcess([join(editor.root, 'Engine', 'Binaries', editor.host.name, 'UnrealEditor-Cmd'), editor.project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${reports}`, `-abslog=${log}`, ...extra], shell));
             const index = yield* NxWorkspace.decodeFile(Report, join(reports, 'index.json')).pipe(Effect.result);
             const failing = Result.match(index, { onFailure: () => [], onSuccess: ({ tests }) => tests.filter(({ state }) => state !== 'Success').map(({ fullTestPath, state }) => `${fullTestPath} ${state}`) });
             const after = yield* crashes;
@@ -179,7 +179,7 @@ const unreal = executor(Options, function* (options, { host, root, project }) {
         (editor) =>
             Effect.andThen(
                 stagePackages(root, packages, editor),
-                run([join(editor.scripts, 'RunUBT.sh'), '-TargetType=Editor', editor.host.name, `-Project=${editor.project}`, '-WaitMutex', '-NoHotReload', ...options.arguments, ...(databases.length > 0 ? [`-OutputDir=${dir}`] : []), ...(report === undefined ? __unparsed__ : [])], shell),
+                runProcess([join(editor.scripts, 'RunUBT.sh'), '-TargetType=Editor', editor.host.name, `-Project=${editor.project}`, '-WaitMutex', '-NoHotReload', ...options.arguments, ...(databases.length > 0 ? [`-OutputDir=${dir}`] : []), ...(report === undefined ? __unparsed__ : [])], shell),
             ),
         { discard: true },
     );
@@ -195,7 +195,7 @@ const unreal = executor(Options, function* (options, { host, root, project }) {
             yield* fs.makeDirectory(dirname(destination), { recursive: true });
             const staged = join(yield* fs.makeTempDirectoryScoped({ directory: dirname(destination) }), name);
             yield* stagePackages(root, packages, engine);
-            yield* run([join(engine.scripts, 'RunUAT.sh'), 'BuildPlugin', `-Plugin=${plugin}`, `-Package=${staged}`, '-StrictIncludes', ...dependencies.map((at) => `-Dependencies=${resolve(root, at)}`), ...__unparsed__], { ...shell, env: { uebp_LogFolder: resolve(root, log, engine.version) } });
+            yield* runProcess([join(engine.scripts, 'RunUAT.sh'), 'BuildPlugin', `-Plugin=${plugin}`, `-Package=${staged}`, '-StrictIncludes', ...dependencies.map((at) => `-Dependencies=${resolve(root, at)}`), ...__unparsed__], { ...shell, env: { uebp_LogFolder: resolve(root, log, engine.version) } });
             yield* install([[staged, destination]]);
         }, Effect.scoped),
         { discard: true },

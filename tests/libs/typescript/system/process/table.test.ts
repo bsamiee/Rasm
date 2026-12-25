@@ -3,10 +3,10 @@ import { layer as nodeServices } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { runProcess } from '@rasm/process/run';
 import { ProcessTable } from '@rasm/process/table';
+import { processTableCases } from '@rasm/testing-process/process-table-cases';
 import { Array, DateTime, Duration, Effect, FileSystem, Layer, Option, PlatformError, Record, Ref, Schema, Stream, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { Assert } from 'effect/testing';
-import { conformance } from '#/conformance';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -14,9 +14,9 @@ const encodeRusage = Schema.encodeSync(Schema.fromJsonString(Schema.Struct({ tim
 const rusage = (user: bigint, system: bigint) => new Uint8Array(new BigUint64Array([0n, 0n, user, system, ...Array.replicate(0n, 8)]).buffer);
 const failing = (reason: PlatformError.SystemErrorTag, cause?: unknown) => Effect.fail(PlatformError.systemError({ _tag: reason, module: 'host', method: 'read', cause }));
 
-const answering = (answers: Record.ReadonlyRecord<string, { readonly stdout?: string; readonly stderr?: string; readonly code?: number }>, files: Partial<FileSystem.FileSystem> = {}) =>
-    Effect.map(Ref.make<readonly (readonly string[])[]>([]), (asked) => ({
-        asked: Ref.get(asked),
+const fakeTable = (answers: Record.ReadonlyRecord<string, { readonly stdout?: string; readonly stderr?: string; readonly code?: number }>, files: Partial<FileSystem.FileSystem> = {}) =>
+    Effect.map(Ref.make<readonly (readonly string[])[]>([]), (commands) => ({
+        commands: Ref.get(commands),
         layer: Layer.provide(ProcessTable.layer, [
             Layer.succeed(FileSystem.FileSystem, FileSystem.make(FileSystem.makeNoop({ access: (path) => (path.startsWith('/proc') ? failing('NotFound') : Effect.void), realPath: (path) => (path === '/missing.log' ? failing('NotFound') : Effect.succeed(path)), ...files }))),
             ChildProcessSpawner.ChildProcessSpawner.pipe(
@@ -25,7 +25,7 @@ const answering = (answers: Record.ReadonlyRecord<string, { readonly stdout?: st
                         const words = ChildProcess.isStandardCommand(command) ? [command.command, ...command.args.map(String)] : [];
                         return Option.match(Record.get(answers, words[0] ?? ''), {
                             onNone: () => failing('NotFound'),
-                            onSome: ({ stdout = '', stderr = '', code = 0 }) => Effect.andThen(Ref.update(asked, Array.append(words)), node.spawn(ChildProcess.make('/bin/sh', ['-c', 'cat; printf %s "$1" >&2; exit "$2"', 'sh', stderr, `${code}`], { stdin: Stream.encodeText(Stream.make(stdout)) }))),
+                            onSome: ({ stdout = '', stderr = '', code = 0 }) => Effect.andThen(Ref.update(commands, Array.append(words)), node.spawn(ChildProcess.make('/bin/sh', ['-c', 'cat; printf %s "$1" >&2; exit "$2"', 'sh', stderr, `${code}`], { stdin: Stream.encodeText(Stream.make(stdout)) }))),
                         });
                     }),
                 ),
@@ -48,13 +48,13 @@ const file = (seconds: number) =>
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-conformance(ProcessTable.layer);
+processTableCases(ProcessTable.layer);
 
 describe(ProcessTable, () => {
     it.effect(
         'reads padded rows with their start in UTC, keeps the spacing inside a command, and drops lines that are no row',
         Effect.fnUntraced(function* () {
-            const { layer } = yield* answering({ ps: { stdout: '    1     0 Fri Dec 18 04:39:00 2026     (launchd)\nnot a process row\n   20     1 Mon Jan  5 08:07:06 2026 /usr/bin/child  --title a:b\n   30     1 not-a-date /usr/bin/other\n' } });
+            const { layer } = yield* fakeTable({ ps: { stdout: '    1     0 Fri Dec 18 04:39:00 2026     (launchd)\nnot a process row\n   20     1 Mon Jan  5 08:07:06 2026 /usr/bin/child  --title a:b\n   30     1 not-a-date /usr/bin/other\n' } });
             assert.deepStrictEqual(yield* ProcessTable.use(({ processes }) => processes).pipe(Effect.provide(layer)), [
                 { pid: 1, instance: '1797568740', parent: 0, started: DateTime.makeUnsafe('2026-12-18T04:39:00.000Z'), command: '(launchd)' },
                 { pid: 20, instance: '1767600426', parent: 1, started: DateTime.makeUnsafe('2026-01-05T08:07:06.000Z'), command: '/usr/bin/child  --title a:b' },
@@ -87,7 +87,9 @@ describe(ProcessTable, () => {
         'counts a process that ends between the opening and the read of its record as nothing, and fails on a record it cannot read',
         Effect.fnUntraced(function* () {
             const reading = (cause: NodeJS.ErrnoException) =>
-                Effect.flatMap(answering({}, { access: () => Effect.void, readFile: (path) => (path === BOOT_ID || path === '/proc/self/stat' ? Effect.succeed(new TextEncoder().encode('boot\n')) : failing('Unknown', cause)) }), ({ layer }) => ProcessTable.use(({ cpuTime }) => cpuTime([row(1)])).pipe(Effect.provide(layer)));
+                Effect.flatMap(fakeTable({}, { access: () => Effect.void, readFile: (path) => (path === BOOT_ID || path === '/proc/self/stat' ? Effect.succeed(new TextEncoder().encode('boot\n')) : failing('Unknown', cause)) }), ({ layer }) =>
+                    ProcessTable.use(({ cpuTime }) => cpuTime([row(1)])).pipe(Effect.provide(layer)),
+                );
             assert.deepStrictEqual(yield* reading(Object.assign(new Error('read'), { code: 'ESRCH' })), Duration.zero);
             assert.strictEqual((yield* Effect.flip(reading(Object.assign(new Error('read'), { code: 'EMFILE' }))))._tag, 'PlatformError');
         }),
@@ -138,7 +140,7 @@ describe(ProcessTable, () => {
     it.effect(
         'asks ps where a program may read every record but its own, as in Claude Code, so that it finds itself too',
         Effect.fnUntraced(function* () {
-            const { layer } = yield* answering({ ps: ps(process.pid) }, { access: () => Effect.void, readFile: (path) => (path.startsWith('/proc/self/') ? failing('Unknown') : Effect.succeed(new TextEncoder().encode('boot\n'))) });
+            const { layer } = yield* fakeTable({ ps: ps(process.pid) }, { access: () => Effect.void, readFile: (path) => (path.startsWith('/proc/self/') ? failing('Unknown') : Effect.succeed(new TextEncoder().encode('boot\n'))) });
             const listed = yield* ProcessTable.use(({ processes }) => processes).pipe(Effect.provide(layer));
             assert.deepStrictEqual(listed.map(Struct.get('pid')), [process.pid]);
         }),
@@ -148,7 +150,7 @@ describe(ProcessTable, () => {
         it.effect(
             'reads the CPU time ps states where the system runs no JavaScript for Automation',
             Effect.fnUntraced(function* () {
-                const { layer } = yield* answering({ ps: { stdout: `${ps(10, 20, 30).stdout}   0:01.50\n  02:03:04\n1-00:00:01\n` } });
+                const { layer } = yield* fakeTable({ ps: { stdout: `${ps(10, 20, 30).stdout}   0:01.50\n  02:03:04\n1-00:00:01\n` } });
                 assert.deepStrictEqual(yield* ProcessTable.use(({ cpuTime }) => cpuTime([10, 20, 30].map(row))).pipe(Effect.provide(layer)), Duration.fromInputUnsafe({ days: 1, hours: 2, minutes: 3, seconds: 6.5 }));
             }),
         );
@@ -156,7 +158,7 @@ describe(ProcessTable, () => {
         it.effect(
             'converts Mach ticks by the timebase and counts an ended process as nothing',
             Effect.fnUntraced(function* () {
-                const { layer } = yield* answering({ ps: ps(10, 20, 30), osascript: { stdout: encodeRusage({ timebase: new Uint8Array(new Uint32Array([125, 3]).buffer), usage: [rusage(2400n, 600n), null, rusage(900n, 300n)] }) } });
+                const { layer } = yield* fakeTable({ ps: ps(10, 20, 30), osascript: { stdout: encodeRusage({ timebase: new Uint8Array(new Uint32Array([125, 3]).buffer), usage: [rusage(2400n, 600n), null, rusage(900n, 300n)] }) } });
                 assert.deepStrictEqual(yield* ProcessTable.use(({ cpuTime }) => cpuTime([10, 20, 30].map(row))).pipe(Effect.provide(layer)), Duration.nanos(175_000n));
             }),
         );
@@ -165,7 +167,7 @@ describe(ProcessTable, () => {
             'lists each regular file lsof states open for writing once for each process',
             Effect.fnUntraced(function* () {
                 const stdout = ['p10\0\nf3\0aw\0tREG\0n/written.log\0\nf4\0aw\0tREG\0n/written.log\0\nf5\0au\0tREG\0n/updated.log\0\nf6\0ar\0tREG\0n/read.log\0\nf7\0au\0tCHR\0n/dev/tty\0', 'p20\0\nf3\0au\0tREG\0n/written.log\0\n'].join('\n');
-                const { layer } = yield* answering({ ps: ps(10, 20), lsof: { stdout } }, { stat: (path) => file(path === '/updated.log' ? 2 : 1) });
+                const { layer } = yield* fakeTable({ ps: ps(10, 20), lsof: { stdout } }, { stat: (path) => file(path === '/updated.log' ? 2 : 1) });
                 assert.deepStrictEqual(yield* ProcessTable.use(({ filesOpenForWrite }) => filesOpenForWrite([10, 20].map(row))).pipe(Effect.provide(layer)), [
                     { pid: 10, path: '/updated.log', modified: DateTime.makeUnsafe(2000) },
                     { pid: 10, path: '/written.log', modified: DateTime.makeUnsafe(1000) },
@@ -177,11 +179,11 @@ describe(ProcessTable, () => {
         it.effect(
             'asks lsof for each stated file that exists once, and for none where all are missing',
             Effect.fnUntraced(function* () {
-                const { asked, layer } = yield* answering({ ps: ps(10), lsof: { code: 1 } }, { realPath: (path) => (path === '/missing.log' ? failing('NotFound') : Effect.succeed(`/real${path}`)) });
+                const { commands, layer } = yield* fakeTable({ ps: ps(10), lsof: { code: 1 } }, { realPath: (path) => (path === '/missing.log' ? failing('NotFound') : Effect.succeed(`/real${path}`)) });
                 const search = (...paths: readonly string[]) => ProcessTable.use(({ filesOpenForWrite }) => filesOpenForWrite([row(10)], paths)).pipe(Effect.provide(layer));
                 assert.deepStrictEqual([yield* search('/missing.log'), yield* search('/a.log', '/missing.log', '/a.log', '/b.log')], [[], []]);
                 assert.deepStrictEqual(
-                    (yield* asked).filter(([program]) => program === 'lsof').map((words) => words.slice(words.indexOf('-a') + 1)),
+                    (yield* commands).filter(([program]) => program === 'lsof').map((words) => words.slice(words.indexOf('-a') + 1)),
                     [['/real/a.log', '/real/b.log']],
                 );
             }),
@@ -193,7 +195,7 @@ describe(ProcessTable, () => {
         ])(
             'fails on exit $code of lsof with stderr "$stderr"',
             Effect.fnUntraced(function* ({ code, stderr }) {
-                const { layer } = yield* answering({ ps: ps(10), lsof: { code, stderr } });
+                const { layer } = yield* fakeTable({ ps: ps(10), lsof: { code, stderr } });
                 const refused = yield* ProcessTable.use(({ filesOpenForWrite }) => filesOpenForWrite([row(10)])).pipe(Effect.flip, Effect.provide(layer));
                 Assert.hasTag(refused, 'ProcessError');
                 assert.deepStrictEqual({ reason: refused.reason, stderr: refused.stderr }, { reason: { _tag: 'Exited', code }, stderr });
@@ -209,7 +211,7 @@ describe(ProcessTable, () => {
     ])(
         '$name, as $shell reports it',
         Effect.fnUntraced(function* ({ code, stderr, expected }) {
-            const { layer } = yield* answering({ ps: ps(10, 20), sh: { code, stderr } });
+            const { layer } = yield* fakeTable({ ps: ps(10, 20), sh: { code, stderr } });
             const sent = yield* ProcessTable.use(({ signal }) => signal([10, 20].map(row), 'SIGTERM')).pipe(Effect.exit, Effect.provide(layer));
             assert.strictEqual(sent._tag, expected);
         }),

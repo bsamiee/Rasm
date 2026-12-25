@@ -2,7 +2,7 @@ import { relative, resolve } from 'node:path';
 import { stderr } from 'node:process';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Effect, Graph, Predicate, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 
@@ -31,7 +31,7 @@ const analyze = executor(
     }),
     function* ({ config, groups }, { root, project, parallel }) {
         const packageOptions = Effect.fnUntraced(function* (name: string) {
-            const { stdout } = yield* run(['pkg-config', '--cflags', name], { cwd: root });
+            const { stdout } = yield* runProcess(['pkg-config', '--cflags', name], { cwd: root });
             const flags = (yield* Effect.fromResult(CommandLine.template(Object.assign([stdout], { raw: [stdout] })))).filter(Predicate.isString);
             const options = flags.flatMap((flag, index) => {
                 const prefix = SEARCH_FLAGS.find((option) => flag.startsWith(option));
@@ -42,7 +42,7 @@ const analyze = executor(
         const packages = new Map(yield* Effect.forEach(Array.dedupe(groups.flatMap(Struct.get('pkgConfig'))), packageOptions, { concurrency: parallel }));
         const tasks = groups.flatMap(({ units, includes, pkgConfig }) => {
             const search = Array.dedupe([...includes.map((at) => `-I${at}`), ...pkgConfig.flatMap((name) => packages.get(name) ?? [])]);
-            const compile = (...args: readonly string[]) => run(['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...search, '-x', 'metal', ...args], { cwd: root });
+            const compile = (...args: readonly string[]) => runProcess(['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...search, '-x', 'metal', ...args], { cwd: root });
             return units.flatMap((unit) => [
                 compile('--analyze', unit).pipe(Effect.map((analyzed) => ({ diagnostics: analyzed.stderr, passed: true }))),
                 compile('-S', '-emit-llvm', '-gline-tables-only', '-o', '-', unit).pipe(
@@ -64,7 +64,7 @@ const analyze = executor(
         });
         const reports = yield* Effect.forEach(
             tasks,
-            Effect.catchTag('ExitError', (error) => Effect.succeed({ diagnostics: error.stderr || `${error.message}\n`, passed: false })),
+            Effect.catchTag('ProcessError', (error) => Effect.succeed({ diagnostics: error.stderr || `${error.message}\n`, passed: false })),
             { concurrency: parallel },
         );
         const blocks = new Map(reports.flatMap(({ diagnostics }) => diagnostics.split(DIAGNOSTIC_SPLIT).map((block) => [block.replace(/^(?:In file included from [^\n]*\n)+/v, ''), block] as const)));

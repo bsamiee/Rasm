@@ -5,9 +5,8 @@ import type { Suite } from '@rasm/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
-import { spawn } from '@rasm/process/child/spawn';
-import { Array, Cause, Config, Console, Effect, FileSystem, Iterable, Match, Option, Record, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
+import { runProcess } from '@rasm/process/run';
+import { Array, Cause, Config, Console, Effect, FileSystem, Function, Iterable, Match, Option, Record, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { runSanitized } from '#/run-sanitized';
 import { SwiftPackage } from '#/swift-package';
 
@@ -48,7 +47,7 @@ const decodeValues = Schema.decodeUnknownEffect(Schema.NonEmptyArray(Schema.Stri
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const gpuIdentity = run(['system_profiler', 'SPDisplaysDataType', '-json']).pipe(
+const gpuIdentity = runProcess(['system_profiler', 'SPDisplaysDataType', '-json']).pipe(
     Effect.flatMap(({ stdout }) => decodeDisplays(stdout)),
     Effect.mapBoth({ onSuccess: ({ SPDisplaysDataType: [{ sppci_model, sppci_cores }] }) => `${String.toLowerCase(sppci_model).replaceAll(/[^0-9a-z]+/gv, '-')}-${sppci_cores}-core`, onFailure: NxError.from({ _tag: 'Unavailable' }, 'GPU model and core count') }),
 );
@@ -120,16 +119,14 @@ const bench = benchmarkExecutor(
         const cwd = join(root, packagePath);
         const scratch = resolve(root, SwiftPackage.scratch(NxWorkspace.cacheRoot(root, nxJsonConfiguration), packagePath));
         const execute = Effect.fnUntraced(function* (argv: readonly [string, ...string[]], directory: string, environment: Record.ReadonlyRecord<string, string> & { readonly BENCHMARK_MODE: string }) {
-            const handle = yield* spawn(argv, { cwd: directory, env: yield* runSanitized.env(environment), stdin: 'inherit' });
-            const lines = (stream: typeof handle.stdout, echo: (line: string) => Effect.Effect<void>) => stream.pipe(Stream.decodeText, Stream.splitLines, Stream.tap(echo), Stream.runCollect);
-            const [output, errors, code] = yield* Effect.all([lines(handle.stdout, Console.log), lines(handle.stderr, Console.error), handle.exitCode], { concurrency: 'unbounded' });
-            const refusals = errors.flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
+            const ended = yield* runProcess(argv, { cwd: directory, env: yield* runSanitized.env(environment), stdin: 'inherit', accepts: Function.constTrue, onLine: (line, from) => (from === 'stdout' ? Console.log(line) : Console.error(line)) });
+            const refusals = Array.fromIterable(String.linesIterator(ended.stderr)).flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
             yield* Array.match(refusals, {
                 onNonEmpty: (findings) => Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `${environment.BENCHMARK_MODE} benchmark run refused by its host`, findings }, project.name)),
-                onEmpty: () => (code === 0 ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `swift package benchmark exited ${code} in ${environment.BENCHMARK_MODE} mode` }, project.name))),
+                onEmpty: () => (ended.exited(0) ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `swift package benchmark failed in ${environment.BENCHMARK_MODE} mode` }, project.name, ended.toError()))),
             });
-            return output;
-        }, Effect.scoped);
+            return ended.lines;
+        });
         const invoke = (selected: keyof typeof MODES, exported: readonly string[], at: { readonly cwd: string; readonly scratch: string; readonly environment: Record.ReadonlyRecord<string, string> }) => {
             const { environment, traits, flags } = MODES[selected];
             const argv = [

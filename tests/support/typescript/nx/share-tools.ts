@@ -6,7 +6,7 @@ import { basename, join } from 'node:path';
 import { platform } from 'node:process';
 import { finished } from 'node:stream/promises';
 import { layer } from '@effect/platform-node/NodeServices';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { provideScoped } from '@rasm/testing/provide-scoped';
 import { Array, Cause, Effect, Function, RcMap, type Record, Schema, Scope, Semaphore } from 'effect';
 import type { TestProject } from 'vitest/node';
@@ -76,7 +76,7 @@ const [runs, compilers] = Effect.all([
             const project = join(folder, 'Compiler.csproj');
             const pipe = `${basename(folder)}.roslyn`;
             yield* Effect.promise((signal) => writeFile(project, '<Project Sdk="Microsoft.NET.Sdk" />', { signal }));
-            const { stdout } = yield* run(['dotnet', 'msbuild', project, '-getProperty:RoslynTargetsPath'], { cwd: folder, env: { TMPDIR: folder } });
+            const { stdout } = yield* runProcess(['dotnet', 'msbuild', project, '-getProperty:RoslynTargetsPath'], { cwd: folder, env: { TMPDIR: folder } });
             yield* lease('--remove', join('/tmp', pipe), '--', 'dotnet', join(stdout.trim(), 'bincore', 'VBCSCompiler.dll'), `-pipename:${pipe}`);
             return { MSBUILDDISABLENODEREUSE: '1', SharedCompilationId: pipe, UseSharedCompilation: 'true' };
         }, Effect.provide(layer)),

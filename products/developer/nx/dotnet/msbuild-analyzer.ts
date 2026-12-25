@@ -6,11 +6,10 @@ import { escapeGlob, hashArray } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
-import { spawn } from '@rasm/process/child/spawn';
-import { ExitError } from '@rasm/process/errors';
+import { runProcess } from '@rasm/process/run';
 import { Boolean, Cache, Config, Effect, FileSystem, Iterable, Option, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
+import { ChildProcess } from 'effect/process';
 import { sharedDataDirectory } from 'nx/src/utils/cache-directory';
 import { hashWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
@@ -21,7 +20,7 @@ const ENVIRONMENT = { DOTNET_CLI_USE_MSBUILD_SERVER: '0', DOTNET_EnableDiagnosti
 const PACKAGED = fileURLToPath(import.meta.resolve('#/msbuild/dist/MsbuildAnalyzer.dll'));
 const PROJECT = format({ dir: dirname(dirname(PACKAGED)), name: parse(PACKAGED).name, ext: '.csproj' });
 const SDK_ROW = /^(?<version>\S+) \[(?<folder>.+)\]$/gmv;
-const sdkVersions = Cache.make({ lookup: (cwd: string) => Effect.map(run(['dotnet', '--version'], { cwd, env: ENVIRONMENT }), Struct.get('stdout')), capacity: Number.POSITIVE_INFINITY, requireServicesAt: 'lookup' }).pipe(Effect.runSync);
+const sdkVersions = Cache.make({ lookup: (cwd: string) => Effect.map(runProcess(['dotnet', '--version'], { cwd, env: ENVIRONMENT }), Struct.get('stdout')), capacity: Number.POSITIVE_INFINITY, requireServicesAt: 'lookup' }).pipe(Effect.runSync);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -54,7 +53,7 @@ const locate = Effect.fnUntraced(function* (workspaceRoot: string) {
         const publish = Effect.gen(function* () {
             const stage = yield* fs.makeTempDirectoryScoped({ directory: store });
             const output = join(stage, 'publish');
-            yield* run([dotnet, 'publish', PROJECT, '--artifacts-path', join(stage, 'artifacts'), '--output', output, '-consoleLoggerParameters:ErrorsOnly;NoSummary', ...options], { cwd, env: ENVIRONMENT }).pipe(Effect.catchTag('ExitError', (failed) => ExitError.of({ ...failed, stderr: failed.stdout })));
+            yield* runProcess([dotnet, 'publish', PROJECT, '--artifacts-path', join(stage, 'artifacts'), '--output', output, '-consoleLoggerParameters:ErrorsOnly;NoSummary', ...options], { cwd, env: ENVIRONMENT }).pipe(Effect.catchTag('ProcessError', (failed) => failed.withOutput({ stderr: failed.stdout })));
             yield* fs.rename(output, directory);
         });
         yield* Runtime.hold(`${directory}.lock`).pipe(Effect.andThen(Effect.when(publish, absent)), Effect.when(absent));
@@ -72,13 +71,13 @@ const MsbuildAnalyzer = {
     settings,
     sdkVersion: (workspaceRoot: string) => Cache.get(sdkVersions, workspaceRoot),
     startCompilerServer: (workspaceRoot: string) =>
-        Effect.all([Cache.get(sdkVersions, workspaceRoot), run(['dotnet', '--list-sdks'], { cwd: workspaceRoot, env: ENVIRONMENT })], { concurrency: 'unbounded' }).pipe(
+        Effect.all([Cache.get(sdkVersions, workspaceRoot), runProcess(['dotnet', '--list-sdks'], { cwd: workspaceRoot, env: ENVIRONMENT })], { concurrency: 'unbounded' }).pipe(
             Effect.map(([version, { stdout }]) =>
                 Iterable.findFirst(stdout.matchAll(SDK_ROW), ({ groups }) => groups?.['version'] === version.trim()).pipe(
                     Option.flatMapNullishOr(({ groups }) => groups?.['folder']),
                     Option.map((folder) => join(folder, version.trim(), 'Roslyn', 'bincore', 'VBCSCompiler.dll')),
                     Option.map((server) => ({ server, pipe: hashArray([userInfo().username, server]) })),
-                    Option.map(({ server, pipe }) => spawn(['dotnet', server, `-pipename:${pipe}`], { cwd: dirname(server), env: ENVIRONMENT, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).pipe(Effect.flatMap(Struct.get('unref')), Effect.as(pipe))),
+                    Option.map(({ server, pipe }) => ChildProcess.make('dotnet', [server, `-pipename:${pipe}`], { cwd: dirname(server), env: ENVIRONMENT, extendEnv: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).pipe(Effect.flatMap(Struct.get('unref')), Effect.as(pipe))),
                 ),
             ),
             Effect.flatMap(Effect.transposeOption),

@@ -1,6 +1,7 @@
 import { expect, layer } from '@effect/vitest';
+import { ProcessTable } from '@rasm/process/table';
 import { ProcessTree } from '@rasm/process/tree';
-import { Boolean, DateTime, Effect, FileSystem, Option, Path, Schedule, Schema } from 'effect';
+import { Boolean, DateTime, Effect, FileSystem, Layer, Option, Path, Schedule, Schema } from 'effect';
 import { HeadlessSession } from '#/headless-session';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -11,7 +12,7 @@ const decodeId = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.String
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(HeadlessSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: true })('commands of a running session', (it) => {
+layer(Layer.provideMerge(ProcessTable.layer, HeadlessSession.layer({ plugin: 'shell-plugin' })), { excludeTestServices: true })('commands of a running session', (it) => {
     it.effect(
         'runs one simple command, and refuses every other form',
         Effect.fnUntraced(function* () {

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { hyperfine } from '@rasm/benchmark/hyperfine';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Option, Record, Schema } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -46,7 +46,7 @@ const openNxSession = Effect.fnUntraced(function* ({ workspace, environment, mod
     const directories = NxWorkspace.isolatedDirectories(data);
     yield* fs.copy(NxWorkspace.dataDirectory(workspace, 'cpp'), join(directories.NX_WORKSPACE_DATA_DIRECTORY, 'cpp')).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void));
     const variables = { ...Record.filter({ ...process.env, ...environment }, (_, key) => key !== 'NO_COLOR' && !INHERITED.test(key)), NX_DAEMON: 'false', ...directories, NX_SOCKET_DIR: socket, NX_TUI: 'false', NX_NO_CLOUD: 'true', NODE_COMPILE_CACHE: join(data, 'compile'), FORCE_COLOR: '0' };
-    const nxRun = (args: readonly string[], added: Record.ReadonlyRecord<string, string> = {}) => run([...nx, ...args], { cwd: workspace, env: { ...variables, ...added }, extendEnv: false });
+    const nxRun = (args: readonly string[], added: Record.ReadonlyRecord<string, string> = {}) => runProcess([...nx, ...args], { cwd: workspace, env: { ...variables, ...added }, extendEnv: false });
     const files = fs.readFileString(join(variables.NX_WORKSPACE_DATA_DIRECTORY, 'file-map.json')).pipe(
         Effect.flatMap(Schema.decodeEffect(FileMap)),
         Effect.map(({ fileMap }) => fileMap.projectFileMap),

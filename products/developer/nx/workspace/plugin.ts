@@ -63,8 +63,8 @@ const plugin = Plugin({
             const live = Effect.map(Predicate.isNullish(dryRun) ? Config.withDefault(Config.Boolean('NX_DRY_RUN'), false) : Effect.succeed(dryRun), (dry) => dry !== true && dry !== 'true');
             yield* clean === undefined || cache === false || cache === 'false'
                 ? Effect.void
-                : Effect.promise(() => import('@rasm/process/child/run')).pipe(
-                      Effect.flatMap(({ run }) => run([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx')), 'reset', '--only-workspace-data', '--only-daemon'], { cwd: workspaceRoot, stdout: 'inherit', stderr: 'inherit' })),
+                : Effect.promise(() => import('@rasm/process/run')).pipe(
+                      Effect.flatMap(({ runProcess }) => runProcess([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx')), 'reset', '--only-workspace-data', '--only-daemon'], { cwd: workspaceRoot, stdout: 'inherit', stderr: 'inherit' })),
                       Effect.when(live),
                   );
             yield* recordTasks(context);

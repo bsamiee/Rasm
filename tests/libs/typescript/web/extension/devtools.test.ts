@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { chromium } from '@playwright/test';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { DevTools } from '@rasm/web-extension/devtools.node';
 import { Effect, FileSystem } from 'effect';
 import { prepareChrome } from '#/prepare-chrome';
@@ -11,7 +11,7 @@ import { prepareChrome } from '#/prepare-chrome';
 
 const FORMS = [
     { form: 'the driver', install: (folder: string) => Effect.asVoid(DevTools.install(folder)) },
-    { form: 'the command another machine runs', install: (folder: string) => Effect.asVoid(run(DevTools.installCommand(folder))) },
+    { form: 'the command another machine runs', install: (folder: string) => Effect.asVoid(runProcess(DevTools.installCommand(folder))) },
 ];
 
 const connect = (address: string) => Effect.acquireDisposable(Effect.promise(() => chromium.connectOverCDP(address)));

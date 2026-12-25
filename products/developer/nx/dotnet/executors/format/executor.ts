@@ -1,6 +1,6 @@
 import { join, posix, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Console, Effect, FileSystem, Formatter, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { restore } from '#/executors/restore/executor';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
@@ -45,9 +45,9 @@ const format = executor.batch(
                     );
                     const scoped = __unparsed__.some((word) => word === '--include' || word.startsWith('--include='));
                     const scope = scoped ? [] : ['--include', ...Array.dedupe(group.flatMap(({ options }) => options.sources)), ...(nested.length > 0 ? ['--exclude', ...nested] : [])];
-                    const { success, stdout, stderr, message } = yield* run(['dotnet', ...command, solution, '--no-restore', ...scope, ...__unparsed__], { cwd: root, env: { ...MsbuildAnalyzer.environment, ...stated, TMPDIR: directory } }).pipe(
+                    const { success, stdout, stderr, message } = yield* runProcess(['dotnet', ...command, solution, '--no-restore', ...scope, ...__unparsed__], { cwd: root, env: { ...MsbuildAnalyzer.environment, ...stated, TMPDIR: directory } }).pipe(
                         Effect.map((ran) => ({ ...ran, stdout: '', success: true, message: '' })),
-                        Effect.catchTag('ExitError', (failed) => Effect.succeed({ stdout: failed.stdout, stderr: failed.stderr, success: false, message: failed.message })),
+                        Effect.catchTag('ProcessError', (failed) => Effect.succeed({ stdout: failed.stdout, stderr: failed.stderr, success: false, message: failed.message })),
                     );
                     const owners = Array.map(group, ({ id, options }) => ({ id, suffix: `[${resolve(root, options.project)}]` }));
                     const findings = Array.dedupe(Array.fromIterable(String.linesIterator(stderr)).filter(String.isNonEmpty)).map((line) => ({ line, owner: owners.find(({ suffix }) => line.endsWith(suffix))?.id }));

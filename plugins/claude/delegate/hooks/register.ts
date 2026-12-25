@@ -8,6 +8,7 @@ import { CurrentToolCall } from '@rasm/claude-mods/session/current-tool-call';
 import { DetachedProcesses } from '@rasm/claude-mods/session/detached-processes';
 import { Engine } from '@rasm/claude-mods/session/engine';
 import { Format } from '@rasm/intl/format';
+import { ProcessTable } from '@rasm/process/table';
 import type { AgentStatus, On, PluginOptions } from 'claude-code';
 import { Array, DateTime, Duration, Effect, FileSystem, Layer, Option, Path, Predicate, Record, Schema } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
@@ -81,7 +82,7 @@ const toolkit = Toolkit.make(
         parameters: Run,
         success: Schema.String,
         failure: Schema.String,
-        dependencies: [Bash, ChildProcessSpawner.ChildProcessSpawner, DetachedProcesses, Engine, FileSystem.FileSystem, Path.Path, CurrentToolCall],
+        dependencies: [Bash, ChildProcessSpawner.ChildProcessSpawner, DetachedProcesses, Engine, FileSystem.FileSystem, Path.Path, CurrentToolCall, ProcessTable],
     }).annotate(Tool.DeferLoading, true),
 );
 
