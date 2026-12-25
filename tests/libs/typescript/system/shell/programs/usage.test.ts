@@ -207,7 +207,12 @@ layer(
             const bound = Option.map(Array.head(yield* script.invocations), Struct.get('arguments'));
             const spell = ({ field }: Option.Option.Value<typeof bound>['subcommands'][number]) => Option.getOrElse(field.text, () => `${field.prefix}*${field.suffix}`);
             assert.deepStrictEqual(
-                Option.map(bound, (held) => ({ subcommands: held.subcommands.map(spell), flags: held.flags.map(({ spelling, values }) => [spelling, ...values.map(spell)]), operands: held.operands.map(({ word, roles }) => [spell(word), ...roles]), ambiguous: held.ambiguous })),
+                Option.map(bound, (boundArguments) => ({
+                    subcommands: boundArguments.subcommands.map(spell),
+                    flags: boundArguments.flags.map(({ spelling, values }) => [spelling, ...values.map(spell)]),
+                    operands: boundArguments.operands.map(({ word, roles }) => [spell(word), ...roles]),
+                    ambiguous: boundArguments.ambiguous,
+                })),
                 Option.some({ subcommands, flags, operands, ambiguous }),
             );
         }),

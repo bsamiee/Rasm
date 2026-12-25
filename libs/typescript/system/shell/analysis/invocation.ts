@@ -75,8 +75,8 @@ class Invocation extends Data.Class<{
         return Option.all(this.words.slice(1).map(({ text }) => text));
     }
 
-    operand(at = 0): Option.Option<string> {
-        return Option.flatMap(Array.get(this.arguments.operands, at), ({ word }) => word.text);
+    operand(index = 0): Option.Option<string> {
+        return Option.flatMap(Array.get(this.arguments.operands, index), ({ word }) => word.text);
     }
 
     // --- [FLAGS]

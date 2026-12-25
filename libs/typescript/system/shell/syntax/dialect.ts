@@ -106,15 +106,16 @@ const builtins = [
     'unset',
     'wait',
 ] as const;
-const without = (...absent: readonly (keyof typeof features)[]) => new Set(Struct.keys(features)).difference(new Set(absent));
+const featuresExcept = (...absent: readonly (keyof typeof features)[]) => new Set(Struct.keys(features)).difference(new Set(absent));
 const bash = {
-    features: without('wide', 'parameterQuotes'),
+    features: featuresExcept('wide', 'parameterQuotes'),
     settings: { braceexpand: true, globskipdots: true, noglob: false, patsub_replacement: true },
-    adds: ['declare', 'mapfile', 'readarray', 'shopt'],
-    sets: 'BASH BASHOPTS BASHPID BASH_ARGV0 BASH_COMMAND BASH_EXECUTION_STRING BASH_LOADABLES_PATH BASH_MONOSECONDS BASH_SUBSHELL BASH_VERSION COMP_WORDBREAKS EPOCHREALTIME EPOCHSECONDS EUID HISTCMD HOSTNAME HOSTTYPE LINENO MACHTYPE OPTERR OPTIND OSTYPE PATH PPID PS4 RANDOM SECONDS SHELL SHELLOPTS SHLVL SRANDOM TERM UID _'.split(
-        ' ',
-    ),
-    lists: 'BASH_ALIASES BASH_ARGC BASH_ARGV BASH_CMDS BASH_LINENO BASH_SOURCE BASH_VERSINFO DIRSTACK GROUPS'.split(' '),
+    extraBuiltins: ['declare', 'mapfile', 'readarray', 'shopt'],
+    shellVariables:
+        'BASH BASHOPTS BASHPID BASH_ARGV0 BASH_COMMAND BASH_EXECUTION_STRING BASH_LOADABLES_PATH BASH_MONOSECONDS BASH_SUBSHELL BASH_VERSION COMP_WORDBREAKS EPOCHREALTIME EPOCHSECONDS EUID HISTCMD HOSTNAME HOSTTYPE LINENO MACHTYPE OPTERR OPTIND OSTYPE PATH PPID PS4 RANDOM SECONDS SHELL SHELLOPTS SHLVL SRANDOM TERM UID _'.split(
+            ' ',
+        ),
+    shellArrays: 'BASH_ALIASES BASH_ARGC BASH_ARGV BASH_CMDS BASH_LINENO BASH_SOURCE BASH_VERSINFO DIRSTACK GROUPS'.split(' '),
 };
 const shells = {
     bash: { ...bash, variant: LangVariant.LangBash },
@@ -123,22 +124,24 @@ const shells = {
         variant: LangVariant.LangMirBSDKorn,
         features: new Set<keyof typeof features>(['unicode', 'wide', 'negativeLength', 'quotedArithmetic', 'commandQuotes', 'parameterQuotes', 'leadingNulls']),
         settings: { braceexpand: true, noglob: false },
-        adds: [],
-        sets: 'BASHPID EPOCHREALTIME KSHEGID KSHGID KSHUID KSH_VERSION LINENO OPTIND PATH PGRP PPID PS1 PS2 PS3 PS4 RANDOM SECONDS SHELL TMOUT USER_ID _'.split(' '),
-        lists: 'PIPESTATUS'.split(' '),
+        extraBuiltins: [],
+        shellVariables: 'BASHPID EPOCHREALTIME KSHEGID KSHGID KSHUID KSH_VERSION LINENO OPTIND PATH PGRP PPID PS1 PS2 PS3 PS4 RANDOM SECONDS SHELL TMOUT USER_ID _'.split(' '),
+        shellArrays: 'PIPESTATUS'.split(' '),
     },
-    sh: { variant: LangVariant.LangPOSIX, features: new Set<keyof typeof features>(), settings: { noglob: false, posix: true }, adds: [], sets: 'LINENO OPTIND PATH PPID PS1 PS2 PS4'.split(' '), lists: [] },
+    sh: { variant: LangVariant.LangPOSIX, features: new Set<keyof typeof features>(), settings: { noglob: false, posix: true }, extraBuiltins: [], shellVariables: 'LINENO OPTIND PATH PPID PS1 PS2 PS4'.split(' '), shellArrays: [] },
     zsh: {
         variant: LangVariant.LangZsh,
-        features: without('caseModification', 'narrow', 'parameterTransformation'),
+        features: featuresExcept('caseModification', 'narrow', 'parameterTransformation'),
         settings: { aliases: true, braceexpand: true, equals: true, glob: true, multios: true, nomatch: true },
-        adds: ['declare', 'setopt', 'unsetopt'],
-        sets: 'ARGC CDPATH COLUMNS CPUTYPE EGID EUID FIGNORE FPATH FUNCNEST GID HISTCHARS HISTCMD HISTSIZE HOME HOST KEYTIMEOUT LINENO LINES LISTMAX LOGNAME MACHTYPE MAILCHECK MAILPATH MANPATH MODULE_PATH NULLCMD OPTARG OPTIND OSTYPE PATH PPID PROMPT PROMPT2 PROMPT3 PROMPT4 PS1 PS2 PS3 PS4 PSVAR RANDOM READNULLCMD SAVEHIST SECONDS SHLVL SPROMPT TERM TIMEFMT TMPPREFIX TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT TTY TTYIDLE UID USERNAME VENDOR WATCH WORDCHARS ZSH_ARGZERO ZSH_EVAL_CONTEXT ZSH_EXECUTION_STRING ZSH_NAME ZSH_PATCHLEVEL ZSH_SUBSHELL ZSH_VERSION _ histchars prompt status'.split(
-            ' ',
-        ),
-        lists: 'aliases argv builtins cdpath commands dirstack fignore fpath funcfiletrace funcsourcetrace funcstack functions functrace galiases history historywords jobdirs jobstates jobtexts keymaps mailpath manpath module_path modules nameddirs options parameters patchars path pipestatus psvar reswords saliases signals termcap terminfo userdirs usergroups watch widgets zsh_eval_context'.split(
-            ' ',
-        ),
+        extraBuiltins: ['declare', 'setopt', 'unsetopt'],
+        shellVariables:
+            'ARGC CDPATH COLUMNS CPUTYPE EGID EUID FIGNORE FPATH FUNCNEST GID HISTCHARS HISTCMD HISTSIZE HOME HOST KEYTIMEOUT LINENO LINES LISTMAX LOGNAME MACHTYPE MAILCHECK MAILPATH MANPATH MODULE_PATH NULLCMD OPTARG OPTIND OSTYPE PATH PPID PROMPT PROMPT2 PROMPT3 PROMPT4 PS1 PS2 PS3 PS4 PSVAR RANDOM READNULLCMD SAVEHIST SECONDS SHLVL SPROMPT TERM TIMEFMT TMPPREFIX TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT TTY TTYIDLE UID USERNAME VENDOR WATCH WORDCHARS ZSH_ARGZERO ZSH_EVAL_CONTEXT ZSH_EXECUTION_STRING ZSH_NAME ZSH_PATCHLEVEL ZSH_SUBSHELL ZSH_VERSION _ histchars prompt status'.split(
+                ' ',
+            ),
+        shellArrays:
+            'aliases argv builtins cdpath commands dirstack fignore fpath funcfiletrace funcsourcetrace funcstack functions functrace galiases history historywords jobdirs jobstates jobtexts keymaps mailpath manpath module_path modules nameddirs options parameters patchars path pipestatus psvar reswords saliases signals termcap terminfo userdirs usergroups watch widgets zsh_eval_context'.split(
+                ' ',
+            ),
     },
 } as const;
 
@@ -160,36 +163,36 @@ class Dialect extends Data.Class<{
     readonly complete: boolean;
 }> {
     static of(shell: keyof typeof shells, { binary = shell, environment }: { readonly binary?: string; readonly environment?: Record.ReadonlyRecord<string, string> } = {}): Dialect {
-        const { variant, settings, adds, sets, lists, ...spoken } = shells[shell];
+        const { variant, settings, extraBuiltins, shellVariables, shellArrays, ...spoken } = shells[shell];
         const variable = (name: string, value: Option.Option<string>, ...traits: readonly string[]) => [name, { value, attributes: new Set(traits) }] as const;
-        const own = environment === undefined ? [] : [...sets.map((name) => variable(name, Option.none())), ...lists.map((name) => variable(name, Option.none(), 'array'))];
-        const variables = [...own, ...Record.toEntries(environment ?? {}).map(([name, value]) => variable(name, Option.some(value), 'export'))];
-        return new Dialect({ ...spoken, variant, binary, environment: environment ?? {}, settings: new Map(Object.entries(settings)), builtins: new Set([...builtins, ...adds]), aliases: new Map(), suffixes: new Map(), variables: new Map(variables), complete: environment !== undefined });
+        const unread = environment === undefined ? [] : [...shellVariables.map((name) => variable(name, Option.none())), ...shellArrays.map((name) => variable(name, Option.none(), 'array'))];
+        const variables = [...unread, ...Record.toEntries(environment ?? {}).map(([name, value]) => variable(name, Option.some(value), 'export'))];
+        return new Dialect({ ...spoken, variant, binary, environment: environment ?? {}, settings: new Map(Object.entries(settings)), builtins: new Set([...builtins, ...extraBuiltins]), aliases: new Map(), suffixes: new Map(), variables: new Map(variables), complete: environment !== undefined });
     }
 
     static switches(words: readonly string[]): readonly Parameters<Dialect['configure']>[0][] {
-        const signOf = (at: number) => /^(?<sign>[+\-])[A-Za-z]*o$/v.exec(words[at - 1] ?? '')?.groups?.['sign'];
-        return Array.takeWhile(words, (word, at) => /^[+\-][A-Za-z]/v.test(word) || signOf(at) !== undefined).map((word, at) => (signOf(at) === undefined ? Array.fromIterable(word.slice(1)).map((letter) => [letter, word.startsWith('-')] as const) : [[word, signOf(at) === '-'] as const]));
+        const signOf = (index: number) => /^(?<sign>[+\-])[A-Za-z]*o$/v.exec(words[index - 1] ?? '')?.groups?.['sign'];
+        return Array.takeWhile(words, (word, index) => /^[+\-][A-Za-z]/v.test(word) || signOf(index) !== undefined).map((word, index) => (signOf(index) === undefined ? Array.fromIterable(word.slice(1)).map((letter) => [letter, word.startsWith('-')] as const) : [[word, signOf(index) === '-'] as const]));
     }
 
     static readonly probe = (parse: (source: string, dialect: Dialect) => Effect.Effect<File, ShellError>) =>
         Effect.fnUntraced(function* ({ environment, ...request }: Request): Effect.fn.Return<Dialect, ShellError, ChildProcessSpawner.ChildProcessSpawner> {
             const { binary } = request;
             const records = Array.chunksOf((yield* ask({ environment, ...request })).split('\0'), 3).filter(Predicate.isTupleOf(3));
-            const stated = new Map(records.map(([kind, name, value]) => [kind === 'feature' ? name : kind, kind === 'feature' ? value : name]));
+            const answers = new Map(records.map(([kind, name, value]) => [kind === 'feature' ? name : kind, kind === 'feature' ? value : name]));
             const shell = Option.getOrElse(
-                Array.findFirst(Struct.keys(shells), (name) => name === stated.get('shell')),
+                Array.findFirst(Struct.keys(shells), (name) => name === answers.get('shell')),
                 () => 'sh' as const,
             );
-            const plain = new Dialect({ ...Dialect.of(shell, { binary, environment }), features: new Set(Struct.keys(features).filter((feature) => stated.get(features[feature][0]) === features[feature][1])) });
-            const reading = { role: 'Argument', split: Option.none, secret: Function.constFalse, programs: new Map(), scope: Scope.start({ dialect: plain }) } as const;
-            const listed = yield* Effect.forEach(records, ([kind, name, value]) => {
+            const baseDialect = new Dialect({ ...Dialect.of(shell, { binary, environment }), features: new Set(Struct.keys(features).filter((feature) => answers.get(features[feature][0]) === features[feature][1])) });
+            const reading = { role: 'Argument', split: Option.none, secret: Function.constFalse, programs: new Map(), scope: Scope.start({ dialect: baseDialect }) } as const;
+            const parsedRows = yield* Effect.forEach(records, ([kind, name, value]) => {
                 const listing = name === '' && value !== '' ? Record.get(listings, kind) : Option.none();
                 const row: readonly Row[] = name === '' ? [] : [[name, value]];
-                return Option.match(listing, { onNone: () => Effect.succeed(row), onSome: (rowsOf) => Effect.map(parse(value, plain), ({ stmts }) => stmts.flatMap(({ cmd }) => (cmd?.type === 'CallExpr' || cmd?.type === 'DeclClause' ? rowsOf(cmd, (word) => Expansion.of(word, reading).text) : []))) });
+                return Option.match(listing, { onNone: () => Effect.succeed(row), onSome: (rowsOf) => Effect.map(parse(value, baseDialect), ({ stmts }) => stmts.flatMap(({ cmd }) => (cmd?.type === 'CallExpr' || cmd?.type === 'DeclClause' ? rowsOf(cmd, (word) => Expansion.of(word, reading).text) : []))) });
             });
             const rows = Record.map(
-                Array.groupBy(Array.zip(records, listed), ([[kind]]) => kind),
+                Array.groupBy(Array.zip(records, parsedRows), ([[kind]]) => kind),
                 Array.flatMap(([, found]) => found),
             );
             const { option = [], builtin = [], alias = [], global = [], suffix = [], variable = [], exported = [], readonly = [], value = [] } = rows;
@@ -203,8 +206,8 @@ class Dialect extends Data.Class<{
             );
             const values = new Map(value.flatMap(([name, written]) => (written.startsWith('1') ? [[name, Option.liftPredicate(written.slice(1), (text) => name === 'IFS' || environment[name] === text)] as const] : [])));
             return new Dialect({
-                ...plain,
-                settings: new Map([...(shell === 'sh' ? plain.settings : []), ...option.map(([name, state]) => [name, state === 'on'] as const)]),
+                ...baseDialect,
+                settings: new Map([...(shell === 'sh' ? baseDialect.settings : []), ...option.map(([name, state]) => [name, state === 'on'] as const)]),
                 builtins: new Set(builtin.map(([name]) => name)),
                 aliases: new Map([...alias.map((row) => [row, false] as const), ...global.map((row) => [row, true] as const)].map(([[name, text], isGlobal]) => [name, { text, global: isGlobal }])),
                 suffixes: new Map(suffix),
@@ -323,14 +326,14 @@ esac`,
         Effect.flatMap(Effect.fromOption),
         Effect.mapError(ShellError.from({ _tag: 'Unavailable' }, binary)),
     );
-const named = ({ args }: CallExpr | DeclClause, read: (word: Word) => Option.Option<string>): readonly Row[] => args.flatMap((arg) => (arg.type === 'Assign' ? Array.fromNullishOr(arg.name?.value) : Option.toArray(read(arg)).flatMap((text) => /^[A-Z_a-z]\w*(?==)/v.exec(text) ?? []))).map((name) => [name, '']);
+const declaredNames = ({ args }: CallExpr | DeclClause, read: (word: Word) => Option.Option<string>): readonly Row[] => args.flatMap((arg) => (arg.type === 'Assign' ? Array.fromNullishOr(arg.name?.value) : Option.toArray(read(arg)).flatMap((text) => /^[A-Z_a-z]\w*(?==)/v.exec(text) ?? []))).map((name) => [name, '']);
 const listings: Record.ReadonlyRecord<string, (call: CallExpr | DeclClause, read: (word: Word) => Option.Option<string>) => readonly Row[]> = {
     variable: (call, read) => {
         const flags = call.type === 'DeclClause' ? call.args.flatMap(({ name, value }) => (name === null && value !== null ? Option.toArray(read(value)) : [])) : [];
         return (call.type === 'DeclClause' ? call.args : call.assigns).flatMap(({ name, naked, array }): readonly Row[] => (name === null || naked ? [] : [[name.value, `${flags.join('')}${array === null ? '' : 'a'}`]]));
     },
-    exported: named,
-    readonly: named,
+    exported: declaredNames,
+    readonly: declaredNames,
     alias: ({ args, assigns }, read) => {
         const assigned = assigns.flatMap(({ name, value }) => (name === null || value === null ? [] : Option.toArray(Option.map(read(value), (text): Row => [name.value, text]))));
         const spelled = args

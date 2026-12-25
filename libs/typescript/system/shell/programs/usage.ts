@@ -100,19 +100,19 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const disjoint = (flags: Usage['flags']) => {
-    const taken = new Set(flags.flatMap(Struct.get('spellings')));
-    return ({ spellings }: Usage['flags'][number]) => taken.isDisjointFrom(new Set(spellings));
+    const usedSpellings = new Set(flags.flatMap(Struct.get('spellings')));
+    return ({ spellings }: Usage['flags'][number]) => usedSpellings.isDisjointFrom(new Set(spellings));
 };
 
 const overlay = (base: Usage['flags'], over: Usage['flags'], absorbs: boolean): Usage['flags'] =>
     over.reduce((flags, flag) => {
-        const taken = new Set(flag.spellings);
+        const usedSpellings = new Set(flag.spellings);
         const [cut, whole] = Array.partition(flags, (given) => {
             const spellings = new Set(given.spellings);
-            return taken.isDisjointFrom(spellings) ? Result.fail(given) : Result.succeed({ arity: given.arity, spellings: [...spellings.difference(taken)] });
+            return usedSpellings.isDisjointFrom(spellings) ? Result.fail(given) : Result.succeed({ arity: given.arity, spellings: [...spellings.difference(usedSpellings)] });
         });
-        const kept = cut.flatMap(({ arity, spellings }) => (Array.isArrayNonEmpty(spellings) ? [{ arity, spellings }] : []));
-        return [...whole, ...(absorbs ? [{ arity: flag.arity, spellings: Array.appendAll(flag.spellings, kept.flatMap(Struct.get('spellings'))) }] : [...kept, flag])];
+        const remainders = cut.flatMap(({ arity, spellings }) => (Array.isArrayNonEmpty(spellings) ? [{ arity, spellings }] : []));
+        return [...whole, ...(absorbs ? [{ arity: flag.arity, spellings: Array.appendAll(flag.spellings, remainders.flatMap(Struct.get('spellings'))) }] : [...remainders, flag])];
     }, base);
 
 const index = Function.memoize((usage: Usage) => ({
