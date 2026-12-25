@@ -236,6 +236,8 @@ public struct ImageEffectChain: ComputeEffect {
         degradesOnReduceTransparency = effects.contains(where: \.degradesOnReduceTransparency)
     }
 
+    public var withoutFlashes: Self { Self(effects.map { effect in effect.withoutFlashes }) }
+
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {

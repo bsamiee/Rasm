@@ -30,6 +30,7 @@ struct BackgroundEffectTests {
     @Test func lightningFlashesOnceASecondUnlessItsCallerSaysMore() {
         expectNoDifference(Lightning().flashesPerSecond, 1)
         expectNoDifference(Lightning().withoutFlashes.drivers, [])
+        expectNoDifference(ImageEffectChain([Lightning()]).withoutFlashes.drivers, [])
     }
 
     @Test func aPulseEndsWithItsLastRing() throws {
