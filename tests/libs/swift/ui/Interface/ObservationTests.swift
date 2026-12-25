@@ -6,6 +6,12 @@ internal import Testing
 
 @testable internal import Interface
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: false)
+private let covered = WindowState(windowNumber: 1, isVisible: true, isOccluded: true)
+private let miniaturized = WindowState(windowNumber: 1, isMiniaturized: true, isOccluded: false)
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct ObservationTests {
@@ -18,38 +24,61 @@ internal import Testing
         expectNoDifference(WindowState(frame: state.frame, contentLayoutRect: state.contentLayoutRect).availableScreenHeight, 0)
     }
 
-    @Test func windowEventsPreserveTransitionOrder() {
-        let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: false)
-        let covered = WindowState(windowNumber: 1, isVisible: true, isOccluded: true)
+    // --- [EVENTS]
+
+    @Test(
+        arguments: [
+            (.changedOcclusion, covered, [.changedOcclusion, .stateChanged(covered)]), (.changedOcclusion, visible, [.changedOcclusion]), (nil, covered, [.stateChanged(covered)]), (nil, visible, []),
+            (.willClose, covered, [.willClose])
+        ] as [(WindowEvent?, WindowState, [WindowEvent])]) func aWindowTellsWhatHappenedAndThenWhatChanged(event: WindowEvent?, state: WindowState, told: [WindowEvent])
+    {
         let observer = WindowObserver(state: visible)
-        var recorded: [WindowEvent] = []
-        let recording = WindowObservation(observer) { event, _ in recorded.append(event) }
+        var events: [WindowEvent] = []
+        withExtendedLifetime(WindowObservation(observer) { event, _ in events.append(event) }) { observer.receive(event, state: state) }
+        expectNoDifference(events, told)
+    }
+
+    @Test func anObservationThatIsLetGoHearsNothingMore() {
+        let observer = WindowObserver(state: visible)
+        var events: [WindowEvent] = []
+        withExtendedLifetime(WindowObservation(observer) { event, _ in events.append(event) }) { observer.receive(.moved, state: visible) }
+        observer.receive(.resized, state: visible)
+        expectNoDifference(events, [.moved])
+    }
+
+    // --- [INTERRUPTIONS]
+
+    @Test(
+        arguments: [
+            (.changedOcclusion, covered, .visibility), (.changedOcclusion, visible, nil), (.willMiniaturize, visible, .visibility), (.activeSpaceChanged, visible, .visibility), (.moved, visible, nil)
+        ] as [(WindowEvent, WindowState, WindowInputInterruption?)]) func aPressEndsOnceItsWindowIsOutOfSight(event: WindowEvent, state: WindowState, interruption: WindowInputInterruption?)
+    { expectNoDifference(WindowInputInterruption.classify(event, state: state, window: nil), interruption) }
+
+    @Test(arguments: [(.titled, false, .application), (.nonactivatingPanel, false, nil), (.nonactivatingPanel, true, .application)] as [(NSWindow.StyleMask, Bool, WindowInputInterruption?)])
+    func aPressInAPanelThatStaysOutlastsItsApp(style: NSWindow.StyleMask, hidesWithApp: Bool, interruption: WindowInputInterruption?) {
+        let panel = NSPanel(contentRect: .zero, styleMask: style, backing: .buffered, defer: true)
+        panel.hidesOnDeactivate = hidesWithApp
+        expectNoDifference(WindowInputInterruption.classify(.willResignActive, state: visible, window: panel), interruption)
+    }
+
+    // --- [ACTIVITY]
+
+    @Test(arguments: [(covered, .paused), (miniaturized, .paused), (visible, .active)] as [(WindowState, RenderActivity)]) func drawingRestsWhileItsWindowIsOutOfSight(
+        state: WindowState, activity: RenderActivity
+    ) {
+        let observer = WindowObserver(state: visible)
         let gate = SurfaceSleepGate()
         gate.attach(to: observer)
-        var interruptions: [WindowInputInterruption] = []
-        withExtendedLifetime(WindowObservation(observer) { event, state in WindowInputInterruption.classify(event, state: state, window: nil).map { interruptions.append($0) } }) {
-            observer.receive(.changedOcclusion, state: visible)
-            observer.receive(.willMiniaturize, state: visible)
-            observer.receive(.changedOcclusion, state: covered)
-            observer.receive(nil, state: covered)
-            expectNoDifference(gate.activity, .paused)
-            observer.receive(.activeSpaceChanged, state: visible)
-            expectNoDifference(gate.activity, .active)
-        }
-        observer.receive(.willClose, state: WindowState(windowNumber: 1, frame: CGRect(x: 50, y: 40, width: 800, height: 600), isVisible: true, isOccluded: false))
-        expectNoDifference(gate.activity, .paused)
-        expectNoDifference(observer.state, .detached)
-        expectNoDifference(interruptions, [.visibility, .visibility, .visibility])
-        withExtendedLifetime(recording) {}
-        expectNoDifference(recorded, [.changedOcclusion, .willMiniaturize, .changedOcclusion, .stateChanged(covered), .activeSpaceChanged, .stateChanged(visible), .willClose])
+        observer.receive(nil, state: state)
+        expectNoDifference(gate.activity, activity)
     }
 
     @Test func aWindowShownAgainAfterItsCloseIsStillObserved() {
-        let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: false)
         let observer = WindowObserver(state: visible)
         let gate = SurfaceSleepGate()
         gate.attach(to: observer)
         observer.receive(.willClose, state: visible)
+        expectNoDifference(observer.state, .detached)
         expectNoDifference(gate.activity, .paused)
         observer.receive(.changedOcclusion, state: visible)
         expectNoDifference(observer.state, visible)
