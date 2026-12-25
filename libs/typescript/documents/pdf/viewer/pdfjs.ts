@@ -1,7 +1,7 @@
 import { Array, type Cause, Deferred, Duration, Effect, Exit, FiberSet, Function, Match, Number, Option, Predicate, Queue, Record, Result, Schema, Stream, String, Struct, SubscriptionRef, type Types, UndefinedOr } from 'effect';
 import { Atom } from 'effect/reactivity';
 import { HtmlMount } from 'effect/ui/html';
-import { AnnotationEditorType, getDocument, PasswordException, PasswordResponses, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist';
+import { AnnotationEditorType, getDocument, InvalidPDFException, PasswordException, PasswordResponses, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist';
 import type { DocumentInitParameters } from 'pdfjs-dist/types/src/display/api.js';
 import type { PDFViewerOptions } from 'pdfjs-dist/types/web/pdf_viewer.js';
 import type { DEFAULT_SCALE_VALUE, MAX_SCALE, MIN_SCALE, TextLayerMode } from 'pdfjs-dist/types/web/ui_utils.js';
@@ -75,8 +75,8 @@ const classifyOpenError = Match.type<unknown>().pipe(
         (cause: unknown) => cause instanceof ResponseException && cause.missing === true,
         () => ({ _tag: 'Missing' }) as const,
     ),
-    Match.when(Match.instanceOf(ResponseException), () => ({ _tag: 'Unavailable' }) as const),
-    Match.orElse(() => ({ _tag: 'Malformed' }) as const),
+    Match.when(Match.instanceOf(InvalidPDFException), () => ({ _tag: 'Malformed' }) as const),
+    Match.orElse(() => ({ _tag: 'Unavailable' }) as const),
 );
 
 const pageLabel = (labels: readonly string[] | null, index: number) => Array.get(labels ?? [], index).pipe(Option.filter(String.isNonEmpty));

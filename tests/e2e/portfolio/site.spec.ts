@@ -253,3 +253,20 @@ portfolio('moves a zoomed sheet under a dragging pointer with Pan on, and leaves
     await expect.poll(read).toStrictEqual({ left: before.left + 20, top: before.top + 25, page: before.page });
     await expect(drawing).toHaveCSS('touch-action', 'none');
 });
+
+portfolio('says that an enlarged sheet is loading, why it failed, and opens it on a second try', { tag: ['@engines', '@webkit'] }, async ({ app, page, problems }) => {
+    const file = `**/api/assets/${app.content.files[3].asset.id}`;
+    const waiting = Promise.withResolvers<undefined>();
+    problems.expect(/^GET .*\/api\/assets\//v);
+    await page.goto('/');
+    await page.route(file, (route) => waiting.promise.then(() => route.abort('connectionreset')));
+
+    await page.getByRole('button', { name: 'Expand drawing-set.pdf · Sheet 1 of 1' }).click();
+
+    await expect(sheet(page).getByText('Loading…')).toBeVisible();
+    waiting.resolve(undefined);
+    await expect(sheet(page).getByText('PDF failed to load')).toBeVisible();
+    await page.unroute(file);
+    await sheet(page).getByRole('button', { name: 'Retry' }).click();
+    await expect(sheet(page).getByText('Harbour section', { exact: true })).toBeVisible();
+});
