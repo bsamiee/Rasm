@@ -289,7 +289,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                         case (.some, nil), (nil, _): move(tab, to: .group(pane))
                         }
                     }))
-        }.panel(title(pane)).commands(LocalizedStringResource("Tabs", bundle: .module)) {
+        }.panel(title(pane)).commands(LocalizedStringResource("Tabs", bundle: .module), placement: .after(.saveItem)) {
             commands(in: pane, group: group, panel: group.selected.flatMap { tab in entries[tab.id]?.containerValues.workbenchPanel })
         }
     }
@@ -461,7 +461,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             },
             Command(
                 "interface.workbench.tabs.close-others", LocalizedStringResource("Close Other Tabs", bundle: .module), shortcuts: [.key("w", modifiers: [.command, .option])],
-                isEnabled: !others.isEmpty
+                alternate: .init(of: "interface.workbench.tabs.close"), isEnabled: !others.isEmpty
             ) { await close(others[...]) },
             Command(
                 "interface.workbench.tabs.reopen", LocalizedStringResource("Reopen Closed Tab", bundle: .module), shortcuts: [.key("t", modifiers: [.command, .shift])],

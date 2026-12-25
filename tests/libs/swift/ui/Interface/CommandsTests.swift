@@ -137,4 +137,19 @@ struct CommandsTests {
         expectNoDifference(hasRun, isEnabled)
         expectNoDifference(runs, expected)
     }
+
+    @MainActor @Test func menusKeepWhatAProductDeclaresWhileNoWindowIsOpen() {
+        let catalog = [
+            CommandSection("Layout") { Command("grid", "Show Grid", shortcuts: [.key("g")]) },
+            CommandSection("Tabs", placement: .after(.saveItem)) {
+                Command("close", "Close Tab", shortcuts: [.key("w")])
+                Command("new", "New Tab", shortcuts: [.key("t")]) {}
+            }, CommandSection("Layout") { Command("ruler", "Show Ruler", shortcuts: [.key("g")]) }
+        ]
+        let menus = CommandMenus.menus(of: catalog, in: KeyWindowCommands())
+        expectNoDifference(menus.map(\.title), ["Layout", "Tabs"])
+        expectNoDifference(menus.map { menu in menu.entries.map(\.id) }, [["grid", "ruler"], ["close", "new"]])
+        expectNoDifference(menus.map { menu in menu.entries.map(\.command.canPerform) }, [[false, false], [false, true]])
+        expectNoDifference(menus.map { menu in menu.entries.map(\.shortcut) }, [[KeyboardShortcut("g"), nil], [KeyboardShortcut("w"), KeyboardShortcut("t")]])
+    }
 }

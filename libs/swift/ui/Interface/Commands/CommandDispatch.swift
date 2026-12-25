@@ -9,7 +9,7 @@ public import Observation
 internal import OrderedCollections
 public import SwiftUI
 
-private let commandLogger = Logger(label: "Interface.Commands")
+let commandLogger = Logger(label: "Interface.Commands")
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,6 +19,7 @@ private struct CommandContribution: Equatable {
     let overlayID: UUID?
     let scopeDepth: Int?
     let title: LocalizedStringResource
+    let placement: CommandPlacement
     let commands: IdentifiedArrayOf<Command>
     weak var actions: CommandSectionActions?
 
@@ -35,7 +36,7 @@ enum WindowCommandAdmission: Equatable {
 }
 
 @MainActor @Observable public final class CommandCenter {
-    fileprivate struct Route: Equatable {
+    struct Route: Equatable {
         let source: Namespace.ID
         let overlayID: UUID?
         let target: ConcurrencyExtras.AnyHashableSendable?
@@ -57,7 +58,7 @@ enum WindowCommandAdmission: Equatable {
     @ObservationIgnored weak var parent: CommandCenter?
     @ObservationIgnored private weak var parentContext: Overlay.Presentation?
     private var runners: [ExecutionKey: ActionRun] = [:]
-    fileprivate private(set) var routes: [CommandID: Route] = [:]
+    private(set) var routes: [CommandID: Route] = [:]
     @ObservationIgnored private var registrations: OrderedDictionary<Namespace.ID, CommandContribution> = [:]
     @ObservationIgnored private weak var overlays: OverlayController?
     @ObservationIgnored private var reportedCollisions: Set<ShortcutCollision> = []
@@ -73,7 +74,7 @@ enum WindowCommandAdmission: Equatable {
 
     public var sections: [CommandSection] {
         groups.map { group in
-            CommandSection(group.title) {
+            CommandSection(group.title, placement: group.placement) {
                 group.ids.compactMap { id in
                     inventory[id].map { command in
                         var listed = command.answering(isEnabled: canSubmit(id) && allowsWindowRoute(id)) { [weak self] () async throws(any Error) in
@@ -146,7 +147,7 @@ enum WindowCommandAdmission: Equatable {
         let grouped = OrderedDictionary(grouping: contributions.enumerated()) { entry in titles.firstIndex(of: entry.element.title) ?? entry.offset }
         groups = grouped.compactMap { offset, entries in
             let ids = OrderedSet(entries.flatMap { _, section in routed[section.source]?.map(\.id) ?? [] })
-            return ids.isEmpty ? nil : CommandInventory.Section(title: titles[offset], ids: Array(ids))
+            return ids.isEmpty ? nil : entries.first.map { first in CommandInventory.Section(title: titles[offset], ids: Array(ids), placement: first.element.placement) }
         }
         windowCommands?.reconcile()
     }
@@ -193,7 +194,7 @@ enum WindowCommandAdmission: Equatable {
 
     fileprivate func admitsChild(_ child: CommandCenter) -> Bool { allowsWindowRoute(overlay: overlays?.parent(child.parentContext)) }
 
-    fileprivate func allowsWindowRoute(_ id: CommandID) -> Bool { allowsWindowRoute(overlay: routes[id]?.overlayID) }
+    func allowsWindowRoute(_ id: CommandID) -> Bool { allowsWindowRoute(overlay: routes[id]?.overlayID) }
 
     func allowsWindowRoute(overlay id: UUID?) -> Bool { overlays?.isBlocked(id) != true }
 
@@ -217,7 +218,7 @@ enum WindowCommandAdmission: Equatable {
         return enabled && runner(for: id)?.isRunning != true
     }
 
-    fileprivate func execution(for id: CommandID) -> ExecutionState<any Error> { runner(for: id)?.execution ?? .idle }
+    func execution(for id: CommandID) -> ExecutionState<any Error> { runner(for: id)?.execution ?? .idle }
 
     @discardableResult public func run(_ id: CommandID) -> Bool { allowsWindowRoute(id) && submit(id) }
 
@@ -273,13 +274,13 @@ enum WindowCommandAdmission: Equatable {
     }
 }
 
-@MainActor @Observable private final class KeyWindowCommands {
+@MainActor @Observable final class KeyWindowCommands {
     static let shared = KeyWindowCommands()
     private weak var routing: WindowCommands?
 
     var centers: [CommandCenter] { routing?.keyboardCenters ?? [] }
 
-    func update(_ routing: WindowCommands, isKey: Bool) {
+    fileprivate func update(_ routing: WindowCommands, isKey: Bool) {
         switch self.routing {
         case _ where isKey: self.routing = routing
         case let previous? where previous === routing: self.routing = nil
@@ -288,6 +289,8 @@ enum WindowCommandAdmission: Equatable {
     }
 
     func owner(of id: CommandID) -> CommandCenter? { centers.first { $0.routes[id] != nil } }
+
+    func isTaken(_ shortcut: KeyboardShortcut) -> Bool { centers.contains { center in center.inventory.command(matching: shortcut.key, modifiers: shortcut.modifiers) != nil } }
 
     func shortcut(for command: Command, in center: CommandCenter) -> KeyboardShortcut? {
         let shortcut = center.inventory.shortcut(for: command)
@@ -703,6 +706,7 @@ private struct WindowCommandScopeProbe: NSViewRepresentable {
 
 private struct CommandRegistration: ViewModifier {
     let title: LocalizedStringResource
+    let placement: CommandPlacement
     let commands: [Command]
     @Namespace private var source
     @Environment(\.commandCenter) private var center
@@ -727,7 +731,7 @@ private struct CommandRegistration: ViewModifier {
                 }
         }
         let contribution = CommandContribution(
-            center: center, source: source, overlayID: overlays?.parent(overlayPresentation), scopeDepth: scopeDepth, title: title,
+            center: center, source: source, overlayID: overlays?.parent(overlayPresentation), scopeDepth: scopeDepth, title: title, placement: placement,
             commands: IdentifiedArray(forwarded, uniquingIDsWith: { _, last in last }), actions: actions)
         return content.onAppear { install(contribution) }.onChange(of: contribution) { _, current in
             switch registered {
@@ -755,98 +759,6 @@ private struct CommandRegistration: ViewModifier {
     }
 }
 
-public struct CommandMenus: Commands {
-    private struct MenuSections: Commands {
-        struct Route: Identifiable {
-            let id: CommandID
-            let center: CommandCenter
-        }
-
-        struct Section {
-            let title: LocalizedStringResource
-            let routes: [Route]
-        }
-
-        let sections: ArraySlice<Section>
-
-        var body: some Commands {
-            switch sections.first {
-            case let first?:
-                CommandMenu(first.title) {
-                    ForEach(first.routes) { route in
-                        route.center.inventory[route.id].map { command in
-                            CommandControl(command: command, center: route.center, isMenu: true).keyboardShortcut(KeyWindowCommands.shared.shortcut(for: command, in: route.center))
-                        }
-                    }
-                }
-                Self(sections: sections.dropFirst())
-            default: EmptyCommands()
-            }
-        }
-    }
-
-    public init() {}
-
-    public var body: some Commands {
-        let routing = KeyWindowCommands.shared
-        let sections = routing.centers.flatMap { center in center.groups.map { (center, $0) } }
-        let titles = sections.map { _, section in section.title }
-        let grouped = OrderedDictionary(grouping: sections.enumerated()) { entry in titles.firstIndex(of: entry.element.1.title) ?? entry.offset }
-        let menus: [MenuSections.Section] = grouped.compactMap { offset, entries in
-            let routes: [MenuSections.Route] = entries.flatMap { _, entry in entry.1.ids.compactMap { id in routing.owner(of: id) === entry.0 ? MenuSections.Route(id: id, center: entry.0) : nil } }
-            return routes.isEmpty ? nil : MenuSections.Section(title: titles[offset], routes: routes)
-        }
-        MenuSections(sections: menus[...])
-    }
-}
-
-public struct CommandButton: View {
-    @Environment(\.commandCenter) private var center
-    @Environment(\.commandScopeDepth) private var scopeDepth
-    private let id: CommandID
-
-    public init(_ id: CommandID) { self.id = id }
-
-    public var body: some View {
-        center.flatMap { center in center.inventory[id].map { command in CommandControl(command: command, center: center).disabled(scopeDepth == nil && (center.routes[id]?.scopeDepth ?? 0) > 0) } }
-    }
-}
-
-private struct CommandControl: View {
-    let command: Command
-    let center: CommandCenter
-    var isMenu = false
-
-    var body: some View {
-        let presentation = command.presentation
-        let id = command.id
-        let route = center.routes[id]
-        let canSubmit = center.canSubmit(id) && center.allowsWindowRoute(id)
-        let execution = center.execution(for: id)
-        let value: Text? =
-            switch execution {
-            case .running: Text("In progress", bundle: .module)
-            case .idle, .succeeded, .failed: nil
-            }
-        let shortcut = center.inventory.shortcuts(running: command).first.map { ShortcutDisplayFormatter.format($0) }
-        return Button(role: presentation.role) {
-            let current = center.routes[id] == route && (!isMenu || KeyWindowCommands.shared.owner(of: id) === center) ? center : nil
-            current?.run(id)
-        } label: {
-            switch presentation.systemImage {
-            case let symbol?:
-                Label {
-                    Text(presentation.title)
-                } icon: {
-                    SystemSymbol(symbol).resolved
-                }
-            case nil: Text(presentation.title)
-            }
-        }.disabled(!canSubmit).environment(\.actionExecution, execution).accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).accessibilityHint(
-            shortcut.map { Text(verbatim: $0) } ?? Text(verbatim: ""), isEnabled: shortcut != nil)
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
@@ -855,7 +767,9 @@ extension EnvironmentValues {
 }
 
 extension View {
-    public func commands(_ title: LocalizedStringResource, @CommandBuilder _ commands: () -> [Command]) -> some View { modifier(CommandRegistration(title: title, commands: commands())) }
+    public func commands(_ title: LocalizedStringResource, placement: CommandPlacement = .menu, @CommandBuilder _ commands: () -> [Command]) -> some View {
+        modifier(CommandRegistration(title: title, placement: placement, commands: commands()))
+    }
 
     func windowCommandScope(_ center: CommandCenter, admission: WindowCommandAdmission, parent: CommandCenter?, context: Overlay.Presentation?) -> some View {
         background { WindowCommandScopeProbe(center: center, admission: admission, parent: parent, parentContext: context).allowsHitTesting(false).accessibilityHidden(true) }

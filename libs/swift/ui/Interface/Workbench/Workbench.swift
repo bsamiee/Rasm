@@ -179,9 +179,8 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
             tree: tree, activePane: active, sizes: sizes, hostsTabs: steps != nil, window: window, onTreeChanged: { next in commit(next) }, onFocusChanged: { pane in activate(pane) },
             content: { [isDragging = dragSource != nil] pane in paneView(pane, entries: entries, tree: tree, isActive: active == pane, isDragging: isDragging) })
         let commandTarget = active.flatMap { entries[$0] == nil ? nil : $0 }
-        return host.commands(LocalizedStringResource("Panels", bundle: .module)) { commands(tree: tree, active: commandTarget, entries: entries) }.onChange(of: admission) { _, admission in
-            history = history.mapping(admission.apply)
-        }.onChange(of: [desired, shown], initial: true) {
+        return host.commands(LocalizedStringResource("Panels", bundle: .module), placement: .after(.sidebar)) { commands(tree: tree, active: commandTarget, entries: entries) }.onChange(of: admission)
+        { _, admission in history = history.mapping(admission.apply) }.onChange(of: [desired, shown], initial: true) {
             history.commit(shown.tree)
             $layout.commit(shown)
         }.task(id: closeRequest) {

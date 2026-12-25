@@ -43,8 +43,16 @@ public enum CommandShortcut: Hashable, Sendable {
         public var keywords: [String]
         public var role: ButtonRole?
         public var shortcuts: [CommandShortcut]
+        public var alternate: Alternate?
         public var isEnabled: Bool
         public var recordsRecent: Bool
+    }
+
+    public struct Alternate: Equatable, Sendable {
+        public var command: CommandID
+        public var modifiers: EventModifiers
+
+        public init(of command: CommandID, holding modifiers: EventModifiers = .option) { (self.command, self.modifiers) = (command, modifiers) }
     }
 
     public let id: CommandID
@@ -54,12 +62,12 @@ public enum CommandShortcut: Hashable, Sendable {
 
     public init(
         _ id: CommandID, _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, keywords: [String] = [], role: ButtonRole? = nil,
-        shortcuts: [CommandShortcut] = [], isEnabled: Bool = true, recordsRecent: Bool = true, action: (@MainActor @Sendable () async throws(any Error) -> Void)? = nil
+        shortcuts: [CommandShortcut] = [], alternate: Alternate? = nil, isEnabled: Bool = true, recordsRecent: Bool = true, action: (@MainActor @Sendable () async throws(any Error) -> Void)? = nil
     ) {
         self.id = id
         self.action = action.map(Self.completing)
         presentation = Presentation(
-            title: title, subtitle: subtitle, systemImage: systemImage, keywords: keywords, role: role, shortcuts: shortcuts, isEnabled: isEnabled, recordsRecent: recordsRecent)
+            title: title, subtitle: subtitle, systemImage: systemImage, keywords: keywords, role: role, shortcuts: shortcuts, alternate: alternate, isEnabled: isEnabled, recordsRecent: recordsRecent)
     }
 
     public subscript<Value>(dynamicMember path: WritableKeyPath<Presentation, Value>) -> Value {
@@ -101,11 +109,21 @@ public enum CommandShortcut: Hashable, Sendable {
     }
 }
 
+public enum CommandPlacement: Sendable {
+    case menu
+    case before(CommandGroupPlacement)
+    case after(CommandGroupPlacement)
+    case replacing(CommandGroupPlacement)
+}
+
 public struct CommandSection: Sendable {
     public var title: LocalizedStringResource
+    public var placement: CommandPlacement
     public var commands: [Command]
 
-    public init(_ title: LocalizedStringResource, @CommandBuilder commands: () -> [Command]) { (self.title, self.commands) = (title, commands()) }
+    public init(_ title: LocalizedStringResource, placement: CommandPlacement = .menu, @CommandBuilder commands: () -> [Command]) {
+        (self.title, self.placement, self.commands) = (title, placement, commands())
+    }
 }
 
 @resultBuilder public enum CommandBuilder: Sendable {
@@ -140,6 +158,9 @@ struct CommandInventory: Sendable {
     struct Section: Equatable, Sendable {
         let title: LocalizedStringResource
         let ids: [CommandID]
+        var placement = CommandPlacement.menu
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.title == rhs.title && lhs.ids == rhs.ids }
     }
 
     private final class SearchIndexes: Sendable {
