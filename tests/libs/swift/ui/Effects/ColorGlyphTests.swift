@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import CoreText
 internal import Foundation
+internal import Rendering
 internal import Testing
 internal import simd
 
@@ -32,5 +33,10 @@ struct ColorGlyphTests {
         }
         let largest = try #require(errors.max())
         #expect(largest < 2)
+    }
+
+    @Test(arguments: [CGColorSpace.genericCMYK, CGColorSpace.extendedLinearGray]) func aColorGlyphRefusesASpaceWithoutRedGreenAndBlue(_ name: CFString) throws {
+        let space = try #require(CGColorSpace(name: name))
+        #expect(throws: RenderingError.self) { try GlyphVisualization.instances(in: [], source: "", color: .one, rasterColorSpace: space) }
     }
 }

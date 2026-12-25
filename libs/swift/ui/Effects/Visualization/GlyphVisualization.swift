@@ -374,7 +374,7 @@ public enum GlyphVisualization: Sendable {
     public static func instances(
         in lines: [(line: CTLine, clipTransform: simd_float4x4)], source: String, color: SIMD4<Float>, rasterScale: CGFloat = 1, rasterColorSpace: CGColorSpace? = nil
     ) throws(RenderingError) -> [Instance] {
-        try RenderingError.require(rasterScale.isFinite && rasterScale > 0, .parameters)
+        try RenderingError.require(rasterScale.isFinite && rasterScale > 0 && (rasterColorSpace?.model ?? .rgb) == .rgb, .parameters)
         let characters = source as NSString
         try RenderingError.require(
             lines.allSatisfy { entry in
