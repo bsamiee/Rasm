@@ -3,9 +3,7 @@ internal import Darwin
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CGEvent {
-    public func uptime(readAt now: Duration = SuspendingClock().systemEpoch.duration(to: .now)) -> Duration { Duration(eventTime: timestamp, readAt: now, timebase: .system) }
-}
+extension CGEvent { public func uptime(readAt now: Duration = SuspendingClock().systemEpoch.duration(to: .now)) -> Duration { Duration(eventTime: timestamp, readAt: now, timebase: .system) } }
 
 extension Duration {
     init(eventTime: CGEventTimestamp, readAt now: Self, timebase: mach_timebase_info_data_t) {

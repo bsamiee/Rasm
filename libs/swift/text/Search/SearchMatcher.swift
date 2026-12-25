@@ -111,9 +111,11 @@ public struct SearchMatcher: Sendable {
     }
 
     private func nearestPhrase(in title: String, starts: (String) -> [String.Index]) -> Hit? {
-        isEmpty ? Hit(.title) : title.ranges(ofFolded: phrase).map { range in (range: range, tier: tier(of: range, in: title, starts: starts)) }.min { $0.tier.rawValue < $1.tier.rawValue }.map { nearest in
-            Hit(nearest.tier, title: RangeSet(nearest.range))
-        }
+        isEmpty
+            ? Hit(.title)
+            : title.ranges(ofFolded: phrase).map { range in (range: range, tier: tier(of: range, in: title, starts: starts)) }.min { $0.tier.rawValue < $1.tier.rawValue }.map { nearest in
+                Hit(nearest.tier, title: RangeSet(nearest.range))
+            }
     }
 
     private func tier(of range: Range<String.Index>, in title: String, starts: (String) -> [String.Index]) -> Tier {

@@ -22,4 +22,3 @@ public final class HeldClock: Clock {
         instant.withLock { now in now = max(now, deadline) }
     }
 }
-

@@ -73,7 +73,9 @@ internal import System
                                 return String("\(said)\(line)\n".suffix(limit))
                             }
                             let peer = Peer(messages: wire.messages(in: execution.standardOutput.map(ByteBuffer.init)), processIdentifier: execution.processIdentifier)
-                            let outcome = await Result { () async throws(JSONRPCError) in try await wire.exchange(peer, write: { message in try await channel.write(wire.framing.framed(message)) }, body) }
+                            let outcome = await Result { () async throws(JSONRPCError) in
+                                try await wire.exchange(peer, write: { message in try await channel.write(wire.framing.framed(message)) }, body)
+                            }
                             output.finish()
                             await execution.teardown(using: ending)
                             return (outcome, try await diagnostics)

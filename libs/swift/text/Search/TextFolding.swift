@@ -68,9 +68,7 @@ struct TextFolding: Sendable {
         }
     }
 
-    private func withoutMarks(_ text: String) -> String {
-        options.contains(.diacriticInsensitive) ? String(String.UnicodeScalarView(text.unicodeScalars.filter { !$0.properties.isUnread })) : text
-    }
+    private func withoutMarks(_ text: String) -> String { options.contains(.diacriticInsensitive) ? String(String.UnicodeScalarView(text.unicodeScalars.filter { !$0.properties.isUnread })) : text }
 }
 
 final class WordBreaker {

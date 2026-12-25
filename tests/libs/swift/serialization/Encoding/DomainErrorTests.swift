@@ -128,8 +128,7 @@ private let statedErrors: [(any DomainError, String)] = [
         SampleError.caused(SampleError.pair(3, "items")),
         #"{"_tag":"SampleError","cause":{"_tag":"SampleError","message":"pair 3, items","reason":"pair","values":["3","items"]},"message":"caused pair 3, items","reason":"caused","values":["pair 3, items"]}"#
     ), (StatedError.denied(403), #"{"_tag":"StatedError","message":"denied 403","reason":"denied","recoverySuggestion":"Sign in again","values":["403"]}"#),
-    (Session.Failure.ended, #"{"_tag":"Session.Failure","message":"ended","reason":"ended","values":[]}"#),
-    (Stepped.ended, #"{"_tag":"Stepped","message":"ended","reason":"ended","values":[]}"#),
+    (Session.Failure.ended, #"{"_tag":"Session.Failure","message":"ended","reason":"ended","values":[]}"#), (Stepped.ended, #"{"_tag":"Stepped","message":"ended","reason":"ended","values":[]}"#),
     (Routed.undelivered, #"{"_tag":"Routed","cause":{"message":"offline","name":"PlainFailure"},"message":"undelivered","reason":"undelivered","values":[]}"#),
     (SampleError.waited(.microseconds(300), optional: nil), #"{"_tag":"SampleError","message":"waited 300μs","reason":"waited","values":["300μs"]}"#),
     (SampleError.aggregate(function: "max"), #"{"_tag":"SampleError","message":"aggregate max","reason":"aggregate","values":["max"]}"#)

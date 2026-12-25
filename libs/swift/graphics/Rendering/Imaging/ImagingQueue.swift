@@ -372,8 +372,8 @@ extension Renderer {
     ) async throws(RenderingError) -> CGImage { try await self.image(from: CIImage(cgImage: image), bundle: bundle, color: color, outputRole: outputRole, highlights: highlights, program: program) }
 
     public func image(
-        from source: ImageTexture, bundle: ShaderBundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, waitingFor producer: GPUSubmission? = nil, gpuWaits: [QueueEventWait] = [],
-        highlights: HighlightMapping? = nil, program: ((ImageTexture, ImagingQueue) throws(RenderingError) -> (output: ImageTexture, passes: [Pass]))? = nil
+        from source: ImageTexture, bundle: ShaderBundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, waitingFor producer: GPUSubmission? = nil,
+        gpuWaits: [QueueEventWait] = [], highlights: HighlightMapping? = nil, program: ((ImageTexture, ImagingQueue) throws(RenderingError) -> (output: ImageTexture, passes: [Pass]))? = nil
     ) async throws(RenderingError) -> CGImage {
         switch ObjectIdentifier(source.texture.device) {
         case ObjectIdentifier(device):

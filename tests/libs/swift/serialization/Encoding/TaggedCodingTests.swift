@@ -156,10 +156,9 @@ struct TaggedCodingTests {
         }
     }
 
-    @Test(arguments: [("_tag", "parts"), ("leaves", "number"), ("_tag", "number")] as [(StringCodingKey, StringCodingKey)])
-    func refusesANestedPayloadContainerUnderAKeyItsCaseWrites(list: StringCodingKey, object: StringCodingKey) {
-        #expect(throws: EncodingError.self) { try JSONEncoder().encode(Branch.grown(Nested(list: list, object: object), number: 1)) }
-    }
+    @Test(arguments: [("_tag", "parts"), ("leaves", "number"), ("_tag", "number")] as [(StringCodingKey, StringCodingKey)]) func refusesANestedPayloadContainerUnderAKeyItsCaseWrites(
+        list: StringCodingKey, object: StringCodingKey
+    ) { #expect(throws: EncodingError.self) { try JSONEncoder().encode(Branch.grown(Nested(list: list, object: object), number: 1)) } }
 
     @Test func refusesTheFieldsOfASuperclassUnderAKeyItsCaseWrites() { #expect(throws: EncodingError.self) { try JSONEncoder().encode(Wood.grown(Tree(), super: 1)) } }
 

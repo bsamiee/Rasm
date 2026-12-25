@@ -72,7 +72,9 @@ private let operations = Gen.oneOf(
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct BoundedCacheTests {
-    @Test(arguments: [(3, nil), (4, 15), (100, 20), (nil, 15), (nil, nil), (0, nil), (-1, nil)] as [(Int?, Int?)]) func keepsTheEntriesALeastRecentlyUsedListKeeps(capacity: Int?, costLimit: Int?) async {
+    @Test(arguments: [(3, nil), (4, 15), (100, 20), (nil, 15), (nil, nil), (0, nil), (-1, nil)] as [(Int?, Int?)]) func keepsTheEntriesALeastRecentlyUsedListKeeps(
+        capacity: Int?, costLimit: Int?
+    ) async {
         await propertyCheck(
             input: operations,
             perform: { operations in

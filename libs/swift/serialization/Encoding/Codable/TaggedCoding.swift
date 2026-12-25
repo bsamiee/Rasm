@@ -27,7 +27,8 @@ public enum TagCasing: Sendable {
 @attached(extension, conformances: Codable, names: named(encode(to:)), named(init(from:))) public macro TaggedCodable(tag: String = "_tag", cases: TagCasing = .declared) =
     #externalMacro(module: "EncodingMacros", type: "TaggedCodableMacro")
 
-@attached(extension, conformances: Codable, names: named(CodingKeys), named(encode(to:)), named(init(from:))) public macro DefaultedCodable() = #externalMacro(module: "EncodingMacros", type: "DefaultedCodableMacro")
+@attached(extension, conformances: Codable, names: named(CodingKeys), named(encode(to:)), named(init(from:))) public macro DefaultedCodable() =
+    #externalMacro(module: "EncodingMacros", type: "DefaultedCodableMacro")
 
 // --- [ENCODERS]
 
@@ -68,7 +69,8 @@ private struct PayloadEncodingFields<Key: CodingKey>: KeyedEncodingContainerProt
 
     private func refusal(of key: String) -> EncodingError? {
         encoder.record.keys.insert(key)
-        return encoder.reserved.contains(key) ? .invalidValue(key, .init(codingPath: codingPath + [StringCodingKey(stringValue: key)], debugDescription: "The case around this payload writes key '\(key)' itself")) : nil
+        return encoder.reserved.contains(key)
+            ? .invalidValue(key, .init(codingPath: codingPath + [StringCodingKey(stringValue: key)], debugDescription: "The case around this payload writes key '\(key)' itself")) : nil
     }
 
     private func unreserved(_ key: Key) throws(any Error) -> Key {
@@ -95,9 +97,7 @@ private struct PayloadEncodingFields<Key: CodingKey>: KeyedEncodingContainerProt
         discarding(key.stringValue)?.container(keyedBy: type) ?? base.nestedContainer(keyedBy: type, forKey: key)
     }
 
-    mutating func nestedUnkeyedContainer(forKey key: Key) -> any UnkeyedEncodingContainer {
-        discarding(key.stringValue)?.unkeyedContainer() ?? base.nestedUnkeyedContainer(forKey: key)
-    }
+    mutating func nestedUnkeyedContainer(forKey key: Key) -> any UnkeyedEncodingContainer { discarding(key.stringValue)?.unkeyedContainer() ?? base.nestedUnkeyedContainer(forKey: key) }
 
     mutating func superEncoder() -> any Encoder { discarding("super") ?? base.superEncoder() }
     mutating func superEncoder(forKey key: Key) -> any Encoder { discarding(key.stringValue) ?? base.superEncoder(forKey: key) }
@@ -179,9 +179,7 @@ extension Decoder {
         }
     }
 
-    public func decodePayload<Value: Decodable>(_ type: Value.Type = Value.self, besides reserved: Set<String> = []) throws(any Error) -> Value {
-        try decodePayload(type, besides: reserved) { _ in }
-    }
+    public func decodePayload<Value: Decodable>(_ type: Value.Type = Value.self, besides reserved: Set<String> = []) throws(any Error) -> Value { try decodePayload(type, besides: reserved) { _ in } }
 
     func decodePayload<Value: Decodable>(_ type: Value.Type, besides reserved: Set<String>, didRead: @escaping (String) -> Void) throws(any Error) -> Value {
         let position: StringCodingKey = "_0"

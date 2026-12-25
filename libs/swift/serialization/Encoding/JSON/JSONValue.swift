@@ -89,7 +89,8 @@ extension JSONValue {
         switch (self, target) {
         case _ where self == target: nil
         case (.object(let fields), .object(let edited)):
-            .object(Dictionary(uniqueKeysWithValues: Set(fields.keys).union(edited.keys).compactMap { key in (fields[key] ?? .null).difference(to: edited[key] ?? .null).map { change in (key, change) } }))
+            .object(
+                Dictionary(uniqueKeysWithValues: Set(fields.keys).union(edited.keys).compactMap { key in (fields[key] ?? .null).difference(to: edited[key] ?? .null).map { change in (key, change) } }))
         default: target
         }
     }

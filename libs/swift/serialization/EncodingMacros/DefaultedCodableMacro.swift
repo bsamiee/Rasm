@@ -31,7 +31,8 @@ public struct DefaultedCodableMacro: ExtensionMacro, Sendable {
         case let grouped where !grouped.isEmpty: throw DiagnosticsError(diagnostics: grouped.map { Diagnostic(at: $0, "Each field needs a name of its own") })
         default:
             extensionDeclaration(
-                of: type, attachedTo: declaration, conformingTo: protocols.map { "Swift::\($0.trimmedDescription)" }, bounds: genericBounds(on: generics, namedIn: fields.compactMap(\.type), to: "Swift::Codable"),
+                of: type, attachedTo: declaration, conformingTo: protocols.map { "Swift::\($0.trimmedDescription)" },
+                bounds: genericBounds(on: generics, namedIn: fields.compactMap(\.type), to: "Swift::Codable"),
                 codingKeys + [
                     """
                     \(access)init(from decoder: any Swift::Decoder) throws(any Swift::Error) {

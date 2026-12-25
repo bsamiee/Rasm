@@ -68,9 +68,9 @@ extension OpenEnum: CodingKeyRepresentable where Known.RawValue: CodingKeyRepres
 
 extension SingleValueDecodingContainer {
     public func decodeIfMatching<Value: Decodable>(_ type: Value.Type) throws(any Error) -> Value? {
-        do { return try decode(type) } catch DecodingError.typeMismatch(_, let context) where context.codingPath.count == codingPath.count {
-            return nil
-        } catch DecodingError.valueNotFound(_, let context) where context.codingPath.count == codingPath.count { return nil }
+        do { return try decode(type) } catch DecodingError.typeMismatch(_, let context) where context.codingPath.count == codingPath.count { return nil } catch DecodingError.valueNotFound(
+            _, let context) where context.codingPath.count == codingPath.count
+        { return nil }
     }
 }
 

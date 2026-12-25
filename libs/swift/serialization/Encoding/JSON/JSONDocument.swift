@@ -14,7 +14,8 @@ public struct JSONDocument<Known: Codable>: Codable {
             switch try decoder.objectKeys().subtracting(fields.allKeys.map(\.stringValue)).min() {
             case nil: try Dictionary(uniqueKeysWithValues: fields.allKeys.filter { !read.contains($0.stringValue) }.map { ($0.stringValue, try fields.decode(JSONValue.self, forKey: $0)) })
             case let renamed?:
-                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "A document keeps each field under its written name, and the decoder's key strategy renames '\(renamed)'"))
+                throw DecodingError.dataCorrupted(
+                    .init(codingPath: decoder.codingPath, debugDescription: "A document keeps each field under its written name, and the decoder's key strategy renames '\(renamed)'"))
             }
     }
 
