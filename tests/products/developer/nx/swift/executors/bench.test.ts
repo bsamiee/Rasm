@@ -70,9 +70,9 @@ describe(bench, () => {
     });
 
     it.for([
-        { case: 'a GPU export labelled as a count', overrides: {}, variables: { BENCH_GPU_HEADER: 'gpu_ns (#)' }, refusal: /undecodable.*gpu_ns/v },
+        { case: 'a GPU export labelled as a count', overrides: {}, variables: { BENCH_GPU_HEADER: 'gpu_ns (#)' }, refusal: /gpu_ns.*undecodable/v },
         { case: 'a run reporting an export it failed to write', overrides: {}, variables: { BENCH_EXPORT_FAILURE: '1' }, refusal: /failed to write to file.*no space left on device/iv },
-        { case: 'a hexadecimal allocation count', overrides: {}, variables: { BENCH_ALLOC_COUNT: '0x190' }, refusal: /undecodable.*mallocCountTotal/v },
+        { case: 'a hexadecimal allocation count', overrides: {}, variables: { BENCH_ALLOC_COUNT: '0x190' }, refusal: /mallocCountTotal.*undecodable/v },
         { case: 'an allocation count with a scale', overrides: {}, variables: { BENCH_MALLOC_HEADER: 'Malloc (total) (K)' }, refusal: /undecodable/v },
         { case: 'a target the merge base measures and the workspace dropped', overrides: {}, variables: { BENCH_BASE_ONLY: '1' }, refusal: /dropped from the head.*PreviousBenchmarks/v },
         { case: 'a run its host refuses, naming the reason', overrides: {}, variables: { BENCH_REFUSAL: 'host busy: thermal state 2, low power false' }, refusal: /refused by its host.*host busy/v },
