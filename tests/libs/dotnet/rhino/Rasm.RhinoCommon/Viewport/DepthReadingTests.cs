@@ -1,7 +1,10 @@
 using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 #if !WINDOWS
 using Rasm.RhinoCommon.Documents;
 #endif
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Depth;
@@ -19,9 +22,9 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
     public enum Source { Captured, Drawn, Cropped, Computed }
 
     [Theory]
-    [InlineData(Source.Captured)]
+    [InlineData(Source.Captured, Traits = [nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.OSX)])]
 #if !WINDOWS
-    [InlineData(Source.Drawn)]
+    [InlineData(Source.Drawn, Traits = [nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.OSX)])]
     [InlineData(Source.Cropped)]
     [InlineData(Source.Computed)]
 #endif
@@ -46,6 +49,7 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
                 Assert.True(port.ZoomBoundingBox(extent));
                 view.Redraw();
             })
+            from settled in MainLoop.Turn
             let size = source is Source.Drawn ? view.DisplayPipeline.FrameSize : port.Size
             let target = new ViewportTarget.Serial(view.RuntimeSerialNumber)
             from projection in use(() => new ViewportInfo(port) { ScreenPort = new Rectangle(System.Drawing.Point.Empty, size) })
