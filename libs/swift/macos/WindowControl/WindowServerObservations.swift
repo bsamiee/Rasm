@@ -113,9 +113,10 @@ extension WindowServerSession {
             return WindowSnapshot(
                 id: id, pid: record.ownerPID, bundleID: application?.bundleIdentifier ?? prior?.bundleID ?? "", appName: application?.localizedName ?? prior?.appName ?? "",
                 title: identity?.title ?? record.title ?? prior?.title ?? "", frame: record.bounds, displayID: display.id, spaceID: spaceID, nativeMembershipConfirmed: !record.spaceIDs.isEmpty,
-                role: identity?.role?.rawValue ?? prior?.role, subrole: identity?.subrole?.rawValue ?? prior?.subrole, cornerRadii: record.resolvedCornerRadii,
-                isMinimized: record.tags.contains(.minimized), isHidden: record.tags.contains(.hidden) || application?.isHidden == true, isFullscreen: record.tags.contains(.fullscreen),
-                isSticky: record.tags.contains(.sticky), opacity: record.alpha, mruRank: prior?.mruRank ?? rank ?? state.nextMRURank, stackingOrder: rank ?? prior?.stackingOrder ?? .max,
+                role: identity?.role?.rawValue ?? prior?.role, subrole: identity?.subrole?.rawValue ?? prior?.subrole,
+                cornerRadii: record.cornerRadii ?? prior?.cornerRadii ?? state.policy.fallbackWindowCornerRadii, isMinimized: record.tags.contains(.minimized),
+                isHidden: record.tags.contains(.hidden) || application?.isHidden == true, isFullscreen: record.tags.contains(.fullscreen), isSticky: record.tags.contains(.sticky),
+                opacity: record.alpha, mruRank: prior?.mruRank ?? rank ?? state.nextMRURank, stackingOrder: rank ?? prior?.stackingOrder ?? .max,
                 creationRank: prior?.creationRank ?? state.nextCreationRank, tabGroupID: identity.map(\.tabGroupID) ?? prior?.tabGroupID, process: identity?.process ?? prior?.process,
                 documentURL: identity.map(\.documentURL) ?? prior?.documentURL)
         }

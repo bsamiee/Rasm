@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import Encoding
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,7 +27,7 @@ public enum DropZone: Hashable, Codable, Sendable {
     }
 }
 
-public struct ContainerStyle: RawRepresentable, Hashable, Codable, Sendable, CaseIterable {
+@MemberwiseInit(.public) public struct ContainerStyle: RawRepresentable, Hashable, Codable, Sendable, CaseIterable {
     public enum Kind: String, Hashable, Codable, Sendable, CaseIterable {
         case tiles
         case accordion
@@ -41,9 +42,7 @@ public struct ContainerStyle: RawRepresentable, Hashable, Codable, Sendable, Cas
     public static let allCases = Kind.allCases.flatMap { kind in [Self(kind: kind), Self(kind: kind, axis: .vertical)] }
 
     public let kind: Kind
-    public let axis: LayoutAxis
-
-    public init(kind: Kind, axis: LayoutAxis = .horizontal) { (self.kind, self.axis) = (kind, axis) }
+    @Init(default: LayoutAxis.horizontal) public let axis: LayoutAxis
 
     public init?(rawValue: String) {
         switch (rawValue.prefix(2), Kind(rawValue: rawValue), Kind(rawValue: String(rawValue.dropFirst(2)))) {

@@ -1,9 +1,10 @@
 internal import Algorithms
 public import CoreGraphics
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct CompoundSnapArea: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct CompoundSnapArea: Hashable, Codable, Sendable {
     public static let halvesAndThirds: [Self] =
         [DisplayDirection.left, .right].flatMap { edge in strip(edge, [edge.snapRegions.low, edge.snapRegions.side, edge.snapRegions.side, edge.snapRegions.high]) }
         + strip(.up, [WindowPlacement.leftThird, WindowPlacement.centerThird, WindowPlacement.rightThird]) + strip(.down, [WindowPlacement.leftHalf, WindowPlacement.rightHalf])
@@ -14,12 +15,6 @@ public struct CompoundSnapArea: Hashable, Codable, Sendable {
     public let edge: DisplayDirection
     public let triggerRange: ClosedRange<Double>
     public let region: CGRect
-
-    public init(edge: DisplayDirection, triggerRange: ClosedRange<Double>, region: CGRect) {
-        self.edge = edge
-        self.triggerRange = triggerRange
-        self.region = region
-    }
 
     public static func grid(columns: Int, rows: Int) -> [Self] {
         let (columns, rows) = (max(1, columns), max(1, rows))

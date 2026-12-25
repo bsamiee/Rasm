@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import Encoding
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -79,14 +80,10 @@ public enum MeasurementUnit: String, Hashable, Codable, Sendable {
     case coordinates(point: CGPoint)
 }
 
-public struct CustomPlacement: Hashable, Codable, Sendable {
-    public let unit: MeasurementUnit
-    public let sizeMode: CustomSizeMode
+@MemberwiseInit(.public) public struct CustomPlacement: Hashable, Codable, Sendable {
     public let positionMode: CustomPositionMode
-
-    public init(positionMode: CustomPositionMode, sizeMode: CustomSizeMode = .preserve, unit: MeasurementUnit = .points) {
-        (self.positionMode, self.sizeMode, self.unit) = (positionMode, sizeMode, unit)
-    }
+    @Init(default: CustomSizeMode.preserve) public let sizeMode: CustomSizeMode
+    @Init(default: MeasurementUnit.points) public let unit: MeasurementUnit
 
     fileprivate func frame(in bounds: CGRect, current: CGSize?, initial: CGSize?, centerGap: Double) -> CGRect? {
         let size: CGSize? =

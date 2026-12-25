@@ -136,7 +136,7 @@ public struct WindowSnapshot: Identifiable, Hashable, Codable, Sendable {
     public internal(set) var nativeMembershipConfirmed = true
     public internal(set) var role: String?
     public internal(set) var subrole: String?
-    public internal(set) var cornerRadii = BezelRadii.uniform(BezelRadii.standardWindowCorner)
+    public internal(set) var cornerRadii: BezelRadii
     public internal(set) var isMinimized = false
     public internal(set) var isHidden = false
     public internal(set) var isFullscreen = false
@@ -246,6 +246,7 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
     public var displayOrder = DisplaySelector.Order.clockwise
     public var wrapDisplays = true
     public var cascade = WindowArrangement.CascadeMetrics.standard
+    public var fallbackWindowCornerRadii = BezelRadii.uniform(16)
     public var openWindowOnActiveMonitor = false
     public var cursorFollowFocus = false
     public var cooperativeResizeTolerance = 6.0

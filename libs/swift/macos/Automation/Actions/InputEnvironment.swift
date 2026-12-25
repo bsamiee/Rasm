@@ -46,9 +46,8 @@ extension ActionStep {
                         }
                     }
                     return (
-                        frames: Dictionary(uniqueKeysWithValues: (points ? Display.screens() : []).compactMap { display in display.refreshInterval.map { interval in (display.id, interval) } }),
-                        doubleClick: Duration.seconds(NSEvent.doubleClickInterval), delay: Duration.seconds(NSEvent.keyRepeatDelay), interval: Duration.seconds(NSEvent.keyRepeatInterval),
-                        keyboard: keyboard
+                        displays: points ? Display.screens() : [], doubleClick: Duration.seconds(NSEvent.doubleClickInterval), delay: Duration.seconds(NSEvent.keyRepeatDelay),
+                        interval: Duration.seconds(NSEvent.keyRepeatInterval), keyboard: keyboard
                     )
                 }
             }.mapError(AutomationError.init).get()
@@ -56,7 +55,7 @@ extension ActionStep {
             var generator = SystemRandomNumberGenerator()
             let chunks = try inputs.map { input throws(AutomationError) in
                 let events = try input.timeline(
-                    doubleClick: host.doubleClick, keyRepeat: keyRepeat, frame: { at throws(AutomationError) in try frame(at: at, intervals: host.frames) },
+                    doubleClick: host.doubleClick, keyRepeat: keyRepeat, frame: { at throws(AutomationError) in try frame(at: at, among: host.displays) },
                     layout: { character, modifiers in host.keyboard?.strokes(typing: character, holding: modifiers) }, clickState: clickState, using: &generator, source: source,
                     timing: policy.inputTiming)
                 let dwell = input.stationaryHover && (input.modifiers.isEmpty || !input.edges.contains(.up)) ? input.hold : .zero
@@ -81,12 +80,12 @@ extension ActionStep {
             return Input.Timeline(source: source, events: events, partials: partials, dwellAfterLastEvent: chunks.last?.dwell ?? .zero)
         }
 
-        private func frame(at: SIMD2<Double>, intervals: [Display.ID: Duration]) throws(AutomationError) -> Duration {
-            let displays = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(DesktopError) in try Display.ids(.at(CGPoint(x: at.x, y: at.y))) }
-            return switch (displays.first, displays.compactMap { id in intervals[id] }.max()) {
-            case (nil, _): throw .init(.outsideDisplays)
-            case (_?, let refresh?): refresh
-            case (_?, nil): throw .init(.absent)
+        private func frame(at: SIMD2<Double>, among displays: [Display]) throws(AutomationError) -> Duration {
+            let shown = displays.filter { display in display.bounds.contains(CGPoint(x: at.x, y: at.y)) }
+            return switch (shown.isEmpty, shown.compactMap(\.refreshInterval).max()) {
+            case (true, _): throw .init(.outsideDisplays)
+            case (false, let refresh?): refresh
+            case (false, nil): throw .init(.absent)
             }
         }
     }

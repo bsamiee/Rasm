@@ -1019,7 +1019,8 @@ public actor WindowController: Service {
             receipt = (Dictionary(active.map { ($0.windowID, .applied($0.targetFrame)) }, uniquingKeysWith: { _, last in last }), [])
         case (nil, _):
             switch Result(catching: liveSession) {
-            case .success(let session): receipt = await session.write(active, in: next.displays, motion: motion, proxyStyle: next.settings.overlays.proxy)
+            case .success(let session):
+                receipt = await session.write(active, in: next.displays, motion: motion, proxyStyle: next.settings.overlays.proxy, fallbackCornerRadii: next.policy.fallbackWindowCornerRadii)
             case .failure(let error):
                 requests.forEach { request in _ = next.settle(request, with: nil, from: previous) }
                 throw error

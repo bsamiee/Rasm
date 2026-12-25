@@ -4,10 +4,11 @@ internal import CoreGraphics
 internal import Foundation
 internal import Host
 internal import Keyboard
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct LoginSession: Codable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct LoginSession: Codable, Equatable, Sendable {
     public enum Availability: Equatable, Sendable {
         case available
         case notOnConsole
@@ -20,8 +21,6 @@ public struct LoginSession: Codable, Equatable, Sendable {
     public let asleep: Bool
     public let secureInput: Bool
 
-    public init(onConsole: Bool, locked: Bool, asleep: Bool, secureInput: Bool) { (self.onConsole, self.locked, self.asleep, self.secureInput) = (onConsole, locked, asleep, secureInput) }
-
     public var availability: Availability {
         switch (onConsole, locked, asleep) {
         case (false, _, _): .notOnConsole
@@ -33,14 +32,14 @@ public struct LoginSession: Codable, Equatable, Sendable {
 
     public static func current() -> Self {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        let displays: [CGDirectDisplayID] =
-            switch Result(catching: { () throws(DesktopError) in try Display.ids(.online).map(\.rawValue) }) {
-            case .success(let ids): ids
-            case .failure: [CGMainDisplayID()]
+        let displays: [Display.Configuration] =
+            switch Result(catching: { () throws(DesktopError) in try Display.Configuration.list(.online) }) {
+            case .success(let online): online
+            case .failure: [.main]
             }
         return Self(
-            onConsole: session?[kCGSessionOnConsoleKey] as? Bool == true, locked: session?["CGSSessionScreenIsLocked"] as? Bool == true,
-            asleep: !displays.isEmpty && displays.allSatisfy { display in CGDisplayIsAsleep(display) != 0 }, secureInput: isSecureInputEnabled())
+            onConsole: session?[kCGSessionOnConsoleKey] as? Bool == true, locked: session?["CGSSessionScreenIsLocked"] as? Bool == true, asleep: !displays.isEmpty && displays.allSatisfy(\.isAsleep),
+            secureInput: isSecureInputEnabled())
     }
 
     public static func changes(read: @escaping @Sendable () -> Self = current) throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable { changes(on: try systemEvents(), read: read) }

@@ -24,7 +24,7 @@ struct DisplayTests {
             let column = index % 3
             let row = index / 3
             let x = column == 2 && row < 2 ? 4600 : column * 1920
-            return Display(id: Display.ID(rawValue: CGDirectDisplayID(index + 1)), bounds: CGRect(origin: CGPoint(x: x, y: row * 1080), size: size), isMain: index == 0)
+            return Display(unobstructed: .init(id: Display.ID(rawValue: CGDirectDisplayID(index + 1)), bounds: CGRect(origin: CGPoint(x: x, y: row * 1080), size: size), isMain: index == 0))
         }
         let first = try #require(displays.first { display in display.id == 1 })
         let ordered = sequence(first: first) { current in DisplaySelector.next.destination(from: current.id, in: displays.reversed()) }.prefix(displays.count).map(\.id)
@@ -32,10 +32,10 @@ struct DisplayTests {
     }
 
     @Test func neighborAndContainingResolveSyntheticDisplayLayouts() {
-        let left = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), isMain: true)
-        let right = Display(id: 2, bounds: CGRect(x: 1920, y: 0, width: 1920, height: 1080))
-        let sleeping = Display(id: 3, bounds: right.bounds, isAsleep: true)
-        let overflowing = Display(id: 4, bounds: CGRect(x: CGFloat.greatestFiniteMagnitude, y: 0, width: CGFloat.greatestFiniteMagnitude, height: 1080))
+        let left = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), isMain: true))
+        let right = Display(unobstructed: .init(id: 2, bounds: CGRect(x: 1920, y: 0, width: 1920, height: 1080)))
+        let sleeping = Display(unobstructed: .init(id: 3, bounds: right.bounds, isAsleep: true))
+        let overflowing = Display(unobstructed: .init(id: 4, bounds: CGRect(x: CGFloat.greatestFiniteMagnitude, y: 0, width: CGFloat.greatestFiniteMagnitude, height: 1080)))
         let displays = [sleeping, right, overflowing, left]
         let east = DisplaySelector.direction(direction: .right)
 
@@ -47,8 +47,8 @@ struct DisplayTests {
     }
 
     @Test func stepSupportsBackwardDirectionNoWrapAndSmallLayouts() {
-        let left = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), isMain: true)
-        let right = Display(id: 2, bounds: CGRect(x: 1920, y: 0, width: 1920, height: 1080))
+        let left = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), isMain: true))
+        let right = Display(unobstructed: .init(id: 2, bounds: CGRect(x: 1920, y: 0, width: 1920, height: 1080)))
         let pair = [right, left]
 
         expectNoDifference(DisplaySelector.previous.destination(from: 1, in: pair, wraps: false), nil)
@@ -60,7 +60,7 @@ struct DisplayTests {
     }
 
     @Test func edgeSnappingUsesPhysicalCornersAndExcludesTheMenuBarFromPreviews() throws {
-        let withMenuBar = Display(id: 3, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), usableBounds: CGRect(x: 0, y: 30, width: 1440, height: 870))
+        let withMenuBar = Display(configuration: .init(id: 3, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900)), usableBounds: CGRect(x: 0, y: 30, width: 1440, height: 870))
         let topRight = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1439, y: 1), on: withMenuBar))
         expectNoDifference(topRight.action, .region(rect: WindowPlacement.gridRegion(columns: 2, rows: 2, column: 1, row: 0)))
         expectNoDifference(topRight.activeEdge, .up)
@@ -78,10 +78,10 @@ struct DisplayTests {
     }
 
     @Test func displaysWithoutAReadUUIDTakeOneFromTheirID() {
-        let display = Display(id: 7, bounds: CGRect(x: 0, y: -1080, width: 1920, height: 1080), usableBounds: CGRect(x: 0, y: -1048, width: 1920, height: 1048), scale: 2)
+        let display = Display(configuration: .init(id: 7, bounds: CGRect(x: 0, y: -1080, width: 1920, height: 1080), scale: 2), usableBounds: CGRect(x: 0, y: -1048, width: 1920, height: 1048))
         expectNoDifference(display.paddedBounds(using: .standard, stageManager: (.left, 120)), CGRect(x: 120, y: -1048, width: 1800, height: 1048))
         expectNoDifference(display.pixelSize, CGSize(width: 3840, height: 2160))
-        expectNoDifference(Display(id: 7, bounds: .zero).uuid, display.uuid)
-        #expect(Display(id: 8, bounds: .zero).uuid != display.uuid)
+        expectNoDifference(Display(unobstructed: .init(id: 7, bounds: .zero)).uuid, display.uuid)
+        #expect(Display(unobstructed: .init(id: 8, bounds: .zero)).uuid != display.uuid)
     }
 }

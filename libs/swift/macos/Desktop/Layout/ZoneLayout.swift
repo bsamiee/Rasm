@@ -2,6 +2,7 @@ internal import Algorithms
 public import CoreGraphics
 internal import Encoding
 public import Foundation
+internal import MemberwiseInit
 public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -165,11 +166,9 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
     }
 }
 
-public struct CanvasZoneModel: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct CanvasZoneModel: Hashable, Codable, Sendable {
     public let referenceSize: CGSize
     public let zones: [CGRect]
-
-    public init(referenceSize: CGSize, zones: [CGRect]) { (self.referenceSize, self.zones) = (referenceSize, zones) }
 
     fileprivate func resolved(in bounds: CGRect, gap: Double) -> [CGRect] {
         let scale = CGSize(width: bounds.width / referenceSize.width, height: bounds.height / referenceSize.height)
@@ -317,20 +316,16 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
     }
 }
 
-public struct ZoneSurfaceKey: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct ZoneSurfaceKey: Hashable, Codable, Sendable {
     public let displayUUID: UUID
     public let spaceID: Tagged<Space, UInt64>
-
-    public init(displayUUID: UUID, spaceID: Tagged<Space, UInt64>) { (self.displayUUID, self.spaceID) = (displayUUID, spaceID) }
 }
 
-public struct AppZoneKey: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct AppZoneKey: Hashable, Codable, Sendable {
     public let bundleID: String
-    public let role: String?
-    public let subrole: String?
     public let surface: ZoneSurfaceKey
-
-    public init(bundleID: String, surface: ZoneSurfaceKey, role: String? = nil, subrole: String? = nil) { (self.bundleID, self.role, self.subrole, self.surface) = (bundleID, role, subrole, surface) }
+    @Init(default: nil) public let role: String?
+    @Init(default: nil) public let subrole: String?
 }
 
 public struct ZoneStore: Hashable, Codable, Sendable {

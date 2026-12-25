@@ -109,8 +109,6 @@ public struct WindowRecord: Hashable, Sendable, Identifiable {
     public var isSticky: Bool? { hasPrivateMetadata ? !tags.isDisjoint(with: [.sticky, .superSticky]) : nil }
 
     package var acceptsPointerInput: Bool { isOrderedIn && alpha > 0 && tags.isDisjoint(with: [.hidden, .minimized, .ignoreEvents]) }
-
-    package var resolvedCornerRadii: BezelRadii { cornerRadii ?? .uniform(BezelRadii.standardWindowCorner) }
 }
 
 extension WindowRecord {

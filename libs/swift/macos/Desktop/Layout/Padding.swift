@@ -1,21 +1,15 @@
 public import CoreGraphics
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct PaddingInsets: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct PaddingInsets: Hashable, Codable, Sendable {
     public static let zero = uniform(0)
 
     public let top: Double
     public let bottom: Double
     public let left: Double
     public let right: Double
-
-    public init(top: Double, bottom: Double, left: Double, right: Double) {
-        self.top = top
-        self.bottom = bottom
-        self.left = left
-        self.right = right
-    }
 
     public static func uniform(_ inset: Double) -> Self { Self(top: inset, bottom: inset, left: inset, right: inset) }
 
@@ -24,29 +18,16 @@ public struct PaddingInsets: Hashable, Codable, Sendable {
     }
 }
 
-public struct PaddingPolicy: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct PaddingPolicy: Hashable, Codable, Sendable {
     public static let standard = Self()
 
-    public let outer: PaddingInsets
-    public let externalBar: Double
-    public let windowGap: Double
-    public let ignoreNotch: Bool
-    public let minimumDiagonalInches: Double
-    public let stageManagerStrip: ClosedRange<Double>
-    public let skipInnerGapForCentering: Bool
-
-    public init(
-        outer: PaddingInsets = .zero, externalBar: Double = 0, windowGap: Double = 0, ignoreNotch: Bool = false, minimumDiagonalInches: Double = 0, stageManagerStrip: ClosedRange<Double> = 50...250,
-        skipInnerGapForCentering: Bool = true
-    ) {
-        self.outer = outer
-        self.externalBar = externalBar
-        self.windowGap = windowGap
-        self.ignoreNotch = ignoreNotch
-        self.minimumDiagonalInches = minimumDiagonalInches
-        self.stageManagerStrip = stageManagerStrip
-        self.skipInnerGapForCentering = skipInnerGapForCentering
-    }
+    @Init(default: PaddingInsets.zero) public let outer: PaddingInsets
+    @Init(default: 0.0) public let externalBar: Double
+    @Init(default: 0.0) public let windowGap: Double
+    @Init(default: false) public let ignoreNotch: Bool
+    @Init(default: 0.0) public let minimumDiagonalInches: Double
+    @Init(default: 50.0...250.0) public let stageManagerStrip: ClosedRange<Double>
+    @Init(default: true) public let skipInnerGapForCentering: Bool
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

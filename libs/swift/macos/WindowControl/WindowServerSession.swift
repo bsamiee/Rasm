@@ -81,7 +81,7 @@ struct WindowServerSession: Sendable {
     }
 
     func write(
-        _ requests: [FrameWriteRequest], in displays: [Display], motion: WindowMotion, proxyStyle: WindowProxyStyle
+        _ requests: [FrameWriteRequest], in displays: [Display], motion: WindowMotion, proxyStyle: WindowProxyStyle, fallbackCornerRadii: BezelRadii
     ) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
         @Sendable func apply(_ requests: [FrameWriteRequest]) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
             connection.frameWriter.enqueue(requests.span)
@@ -123,8 +123,9 @@ struct WindowServerSession: Sendable {
                 let source = request.lane == .ordinary ? connection.window(id: request.windowID) : nil
                 return source.map { window in
                     let proxy = WindowProxyInstanceInput(
-                        bounds: window.bounds.applying(.quartzToAppKit), targetBounds: request.targetFrame.applying(.quartzToAppKit), progress: 0, cornerRadii: window.resolvedCornerRadii,
-                        opacity: window.alpha, pixelBlockSize: proxyStyle.pixelBlockSize, edgePeekExtent: proxyStyle.edgePeekExtent, feather: proxyStyle.feather, shadowPad: proxyStyle.shadowPad)
+                        bounds: window.bounds.applying(.quartzToAppKit), targetBounds: request.targetFrame.applying(.quartzToAppKit), progress: 0,
+                        cornerRadii: window.cornerRadii ?? fallbackCornerRadii, opacity: window.alpha, pixelBlockSize: proxyStyle.pixelBlockSize, edgePeekExtent: proxyStyle.edgePeekExtent,
+                        feather: proxyStyle.feather, shadowPad: proxyStyle.shadowPad)
                     return ProxyAnimationItem(id: window.id, proxy: proxy, mode: mode, ownerPID: window.ownerPID)
                 }
             }

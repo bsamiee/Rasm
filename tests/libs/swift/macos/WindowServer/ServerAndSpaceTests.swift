@@ -198,7 +198,7 @@ struct ServerAndSpaceTests {
                 c += 1
                 return c
             }
-            let display = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), uuid: displayUUID, usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876))
+            let display = Display(configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), uuid: displayUUID), usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876))
             return DisplayTopology(displays: [display], spacesByDisplay: [displayUUID: count >= 3 ? 2 : 1], activeDisplayID: 1)
         }
 
@@ -225,7 +225,6 @@ struct ServerAndSpaceTests {
         try connection.performTransaction([.alpha(10, 0.5), .order(10, placement: .above)])
         expectNoDifference(double.state.withLock(\.transactionBatches).count, 1)
         expectNoDifference(connection.windows(matching: .strict).map(\.id), [1])
-        expectNoDifference(windows[0].resolvedCornerRadii.topLeading, BezelRadii.standardWindowCorner)
     }
 
     @Test func appKitDefinedEventTypeMatchesAppKitActivationAndDeactivation() throws {

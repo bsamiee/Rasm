@@ -81,7 +81,7 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
     public var glassRimIntensity: Float = 0.3
     public var lighting: OverlayLighting?
     public var continuousCorners = true
-    public var cornerRadii = BezelRadii.uniform(BezelRadii.standardWindowCorner)
+    public var cornerRadii = BezelRadii.uniform(16)
     public var padding: CGFloat = 24
     public var visibility: Visibility?
     public var matchesWindowCornerRadii: Bool?

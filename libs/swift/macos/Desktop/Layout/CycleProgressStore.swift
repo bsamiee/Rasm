@@ -9,22 +9,18 @@ public enum CycleTransition: String, Codable, Sendable {
     case restart
 }
 
-public struct CycleKey<WindowID: Hashable & Sendable, CycleID: Hashable & Sendable>: Hashable, Sendable {
+@MemberwiseInit(.public) public struct CycleKey<WindowID: Hashable & Sendable, CycleID: Hashable & Sendable>: Hashable, Sendable {
     public let windowID: WindowID
     public let cycleID: CycleID
-
-    public init(windowID: WindowID, cycleID: CycleID) { (self.windowID, self.cycleID) = (windowID, cycleID) }
 }
 
 extension CycleKey: Codable where WindowID: Codable, CycleID: Codable {}
 
 public struct CycleProgressStore<WindowID: Hashable & Sendable, CycleID: Hashable & Sendable, Step: Hashable & Sendable, Origin: Hashable & Sendable>: Hashable, Sendable {
-    public struct Cursor: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Cursor: Hashable, Sendable {
         public let step: Step
         public let index: Int
-        public let origin: Origin?
-
-        public init(step: Step, index: Int, origin: Origin? = nil) { (self.step, self.index, self.origin) = (step, index, origin) }
+        @Init(default: nil) public let origin: Origin?
     }
 
     public private(set) var cursors: [CycleKey<WindowID, CycleID>: Cursor]

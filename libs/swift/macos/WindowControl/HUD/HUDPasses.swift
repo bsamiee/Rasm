@@ -252,7 +252,7 @@ struct WindowProxyInstanceInput: Equatable {
     var targetBounds: CGRect
     var progress: Float
     var uvBounds = CGRect(x: 0, y: 0, width: 1, height: 1)
-    var cornerRadii = BezelRadii.uniform(BezelRadii.standardWindowCorner)
+    var cornerRadii: BezelRadii
     var opacity: Float = 1
     var pixelBlockSize = WindowProxyStyle.standard.pixelBlockSize
     var edgePeekExtent = WindowProxyStyle.standard.edgePeekExtent
@@ -408,8 +408,8 @@ extension Collection {
 
 extension ZoneInstance {
     init(
-        bounds: CGRect, fillColor: SIMD4<Float>, accentColor: SIMD4<Float>, borderColor: SIMD4<Float>, cornerRadii: BezelRadii = .uniform(BezelRadii.standardWindowCorner), borderWidth: Float = 1,
-        glowRadius: Float = 8, sensitivityHalo: Float = 0, haloWidth: Float = 1, progress: Float = 1, flags: ZoneFlags = .continuousCorners, shadowOffset: SIMD2<Float> = .zero
+        bounds: CGRect, fillColor: SIMD4<Float>, accentColor: SIMD4<Float>, borderColor: SIMD4<Float>, cornerRadii: BezelRadii, borderWidth: Float = 1, glowRadius: Float = 8,
+        sensitivityHalo: Float = 0, haloWidth: Float = 1, progress: Float = 1, flags: ZoneFlags = .continuousCorners, shadowOffset: SIMD2<Float> = .zero
     ) {
         self.init(
             bounds: bounds.overlayBounds, cornerRadii: cornerRadii.overlayRadii, fillColor: fillColor, accentColor: accentColor, borderColor: borderColor, borderWidth: borderWidth,

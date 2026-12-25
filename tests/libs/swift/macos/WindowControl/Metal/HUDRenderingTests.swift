@@ -45,7 +45,7 @@ internal import Testing
         func proxy(_ progress: Float) -> HUDPass {
             let instance = WindowProxyInstanceInput(
                 bounds: CGRect(x: 8, y: 8, width: 48, height: 48), targetBounds: CGRect(x: 24, y: 56, width: 16, height: 8), progress: progress, uvBounds: CGRect(x: 0.25, y: 0, width: 0.5, height: 1),
-                flags: [.selected])
+                cornerRadii: .uniform(16), flags: [.selected])
             return .windowProxies(WindowProxyPassInput(mode: mode, instances: [instance]), texture: texture)
         }
         let start = try await render(proxy(0))
@@ -63,7 +63,7 @@ internal import Testing
         var style = WindowProxyStyle.standard
         style.burnColor = SIMD4(0, 1, 0, 1)
         style.hdrBoost = 0
-        let instance = WindowProxyInstanceInput(bounds: CGRect(x: 8, y: 8, width: 48, height: 48), targetBounds: .zero, progress: 0.5)
+        let instance = WindowProxyInstanceInput(bounds: CGRect(x: 8, y: 8, width: 48, height: 48), targetBounds: .zero, progress: 0.5, cornerRadii: .uniform(16))
         let image = try await render(.windowProxies(WindowProxyPassInput(style: style, mode: .burn, instances: [instance]), texture: texture))
         #expect(image.values.contains { $0.y > 20 && $0.w > 20 })
     }

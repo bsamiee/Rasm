@@ -2,6 +2,7 @@ internal import Algorithms
 public import CoreGraphics
 internal import Encoding
 public import Foundation
+internal import MemberwiseInit
 public import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -47,16 +48,10 @@ public enum OffsetTransition: Hashable, Sendable {
     }
 }
 
-public struct ViewportState: Hashable, Sendable {
-    public let activeColumnIndex: Int
-    public let viewOffset: Double
-    public let transition: OffsetTransition?
-
-    public init(activeColumnIndex: Int = 0, viewOffset: Double = 0, transition: OffsetTransition? = nil) {
-        self.activeColumnIndex = activeColumnIndex
-        self.viewOffset = viewOffset
-        self.transition = transition
-    }
+@MemberwiseInit(.public) public struct ViewportState: Hashable, Sendable {
+    @Init(default: 0) public let activeColumnIndex: Int
+    @Init(default: 0.0) public let viewOffset: Double
+    @Init(default: nil) public let transition: OffsetTransition?
 
     public func rebased(by delta: Double) -> Self { Self(activeColumnIndex: activeColumnIndex, viewOffset: viewOffset + delta, transition: transition?.rebased(by: delta)) }
 

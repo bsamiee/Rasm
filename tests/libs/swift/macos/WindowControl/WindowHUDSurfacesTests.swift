@@ -96,20 +96,22 @@ struct WindowHUDSurfacesTests {
         let bounds = CGRect(x: 100, y: 100, width: 800, height: 600)
         let dockBounds = CGRect(x: 480, y: 16, width: 40, height: 40)
 
-        let completed = ProxyAnimationItem(id: 42, proxy: WindowProxyInstanceInput(bounds: bounds, targetBounds: dockBounds, progress: 1))
+        let completed = ProxyAnimationItem(id: 42, proxy: WindowProxyInstanceInput(bounds: bounds, targetBounds: dockBounds, progress: 1, cornerRadii: .uniform(16)))
         let shaderInstance = completed.instance(in: bounds)
         expectNoDifference(shaderInstance.progress, 1)
         expectNoDifference(shaderInstance.opacity, 0)
 
         let reducedMotion = ProxyAnimationItem(
-            id: 99, proxy: WindowProxyInstanceInput(bounds: bounds, targetBounds: dockBounds, progress: 0.5, flags: [.continuousCorners, .reduceMotion]), mode: .genie)
+            id: 99, proxy: WindowProxyInstanceInput(bounds: bounds, targetBounds: dockBounds, progress: 0.5, cornerRadii: .uniform(16), flags: [.continuousCorners, .reduceMotion]), mode: .genie)
         expectNoDifference(reducedMotion.transform, CGAffineTransform.identity)
         expectNoDifference(reducedMotion.alpha, 0.5)
     }
 
     @Test func proxyGeometryLocalizesAndYFlipsWhenCanvasBoundsProvided() {
         let item = ProxyAnimationItem(
-            id: 42, proxy: WindowProxyInstanceInput(bounds: CGRect(x: 150, y: 800, width: 300, height: 150), targetBounds: CGRect(x: 200, y: 250, width: 100, height: 50), progress: 0.25), mode: .card,
+            id: 42,
+            proxy: WindowProxyInstanceInput(
+                bounds: CGRect(x: 150, y: 800, width: 300, height: 150), targetBounds: CGRect(x: 200, y: 250, width: 100, height: 50), progress: 0.25, cornerRadii: .uniform(16)), mode: .card,
             direction: .vanish)
         let canvas = CGRect(x: 100, y: 200, width: 1000, height: 800)
         let localized = item.instance(in: canvas)

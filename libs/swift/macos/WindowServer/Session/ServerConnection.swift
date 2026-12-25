@@ -301,7 +301,7 @@ extension ServerTransport {
         windowAt: SkyLightRegistry.window(at:on:),
         windowSpaces: { connection, window, options in
             (copySkyLightWindowSpaces(connection: connection, windows: [window].span, options: options, backend: .preferred) as? [NSNumber])?.map(\.uint64Value)
-        }, spaceLayout: { NSScreen.screensHaveSeparateSpaces ? .separate : .shared(primary: Display.main.uuid) },
+        }, spaceLayout: { NSScreen.screensHaveSeparateSpaces ? .separate : .shared(primary: Display.Configuration.main.uuid) },
         spaceChanges: {
             let workspace = NSWorkspace.shared
             let center = workspace.notificationCenter
@@ -637,7 +637,7 @@ enum SkyLightRegistry {
         let dock = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").map(\.processIdentifier))
         let windowManager = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.WindowManager").map(\.processIdentifier))
         let displays: [CGRect] =
-            switch Result(catching: { () throws(DesktopError) in try Display.ids(.online).map { id in CGDisplayBounds(id.rawValue) } }) {
+            switch Result(catching: { () throws(DesktopError) in try Display.Configuration.list(.online).map(\.bounds) }) {
             case .success(let bounds): bounds
             case .failure: []
             }
