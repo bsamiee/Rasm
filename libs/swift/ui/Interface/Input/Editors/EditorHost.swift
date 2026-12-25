@@ -249,7 +249,7 @@ internal import os
         connect(requested, presentation: presentation)
         (restyles ? applyConfiguration : nil)?()
         (previous?.version == document.version ? nil : self)?.syncTextStorage(for: document, from: previous?.version)
-        highlighting.stylesSpans = !requested.appearance.resolved.traits.isEmpty
+        highlighting.stylesSpans = !requested.appearance.traits.isEmpty
         highlighting.update(for: document, mode: requested.mode, isParked: requested.isSuspended) { [weak self] in
             self?.invalidateSyntax()
             self?.refreshMarkdownLayout()
@@ -331,7 +331,7 @@ internal import os
             textView.isEditable = configuration.isEditable
             textView.isRichText = false
             textView.textContainerInset = look.metrics.textContainerInset
-            textView.backgroundColor = NSColor(theme.canvas.swiftUIColor)
+            textView.backgroundColor = NSColor(theme[.codeCanvas].swiftUIColor)
             textView.currentLineColor = configuration.highlightsCurrentLine ? NSColor(theme[.currentLine].swiftUIColor) : nil
             textView.insertionPointColor = NSColor(theme[.insertionPoint].swiftUIColor)
             textView.promptColor = NSColor(theme[.comment].swiftUIColor)
@@ -426,7 +426,7 @@ internal import os
                 markdown.marks.apply(to: attributed, at: range, runs: runs, isRevealed: isRevealed, dimmed: NSColor(theme[.punctuation].swiftUIColor))
             case .code: ()
             }
-            theme.applyTraits(to: attributed, at: range, spans: highlighting.spans, font: font, in: host.fontContext)
+            host.appearance.traits.apply(to: attributed, at: range, spans: highlighting.spans, font: font, in: host.fontContext)
             return NSTextParagraph(attributedString: attributed)
         default: return nil
         }
@@ -753,12 +753,12 @@ internal import os
 
 struct EditorHost: NSViewRepresentable {
     struct Appearance: Equatable {
-        let syntax: SyntaxTheme
         let palette: Palette
+        let traits: [SyntaxRole: InlinePresentationIntent]
         let colorScheme: ColorScheme
         let contrast: ColorSchemeContrast
 
-        var resolved: ResolvedSyntaxTheme { syntax.resolved(palette: palette, colorScheme: colorScheme, contrast: contrast) }
+        var resolved: ResolvedPalette { palette.resolved(for: colorScheme, contrast: contrast) }
     }
 
     struct Look: Equatable {
@@ -834,7 +834,6 @@ struct EditorHost: NSViewRepresentable {
     @Environment(\.editorMetrics) var editorMetrics
     @Environment(\.locale) var locale
     @Environment(\.layoutDirection) var layoutDirection
-    @Environment(\.syntaxTheme) var syntaxTheme
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.colorSchemeContrast) var contrast
     @Environment(\.resolvedFocusModality) var focusModality
@@ -845,7 +844,7 @@ struct EditorHost: NSViewRepresentable {
     @Environment(\.editorBehavior) var behavior
 
     var document: EditorDocument { session.document }
-    var appearance: Appearance { Appearance(syntax: syntaxTheme, palette: theme.colors, colorScheme: colorScheme, contrast: contrast) }
+    var appearance: Appearance { Appearance(palette: theme.colors, traits: theme.codeTraits, colorScheme: colorScheme, contrast: contrast) }
 
     var isSuspended: Bool { renderActivity == .paused || windowObserver.map { observer in observer.windowNumber != 0 && observer.isOccluded } ?? false }
 

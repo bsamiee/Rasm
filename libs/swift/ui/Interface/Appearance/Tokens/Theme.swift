@@ -1,5 +1,6 @@
 public import Color
 public import CoreFoundation
+public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
 
@@ -11,6 +12,7 @@ public import SwiftUI
 
     public var colors: Palette = .default
     public var typography: Typography = .init()
+    public var codeTraits: [SyntaxRole: InlinePresentationIntent] = [:]
     public var spacing: SpacingScale = .regular
     public var radii: CornerRadii = .regular
     public var elevation: Elevation = .init()

@@ -59,11 +59,11 @@ public enum Indentation: Hashable, Sendable {
             }
         }
 
-        func color(in theme: ResolvedSyntaxTheme) -> PerceptualColor {
+        func color(in palette: ResolvedPalette) -> PerceptualColor {
             switch self {
-            case .note: theme[SyntaxRole.comment]
-            case .warning: theme[SyntaxHighlight.diagnosticWarning]
-            case .error: theme[SyntaxHighlight.diagnosticError]
+            case .note: palette[SyntaxRole.comment]
+            case .warning: palette[ColorToken.diagnosticWarning]
+            case .error: palette[ColorToken.diagnosticError]
             }
         }
     }

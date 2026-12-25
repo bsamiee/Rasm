@@ -1,3 +1,4 @@
+internal import Algorithms
 public import Color
 public import CoreTransferable
 internal import Encoding
@@ -87,6 +88,7 @@ internal import UniformTypeIdentifiers
         case name
         case parent
         case colors
+        case tokens
         case seeds
         case variant
         case metrics
@@ -115,6 +117,9 @@ internal import UniformTypeIdentifiers
                     return (role, AdaptiveColor(overrides: layers, fallback: palette.unresolved(role)))
                 })
             palette.overrides.merge(roleOverrides) { _, child in child }
+            let tokenOverrides = Dictionary(
+                uniqueKeysWithValues: Set(document.tokens.values.flatMap(\.keys)).map { name in (name, document.tokens.compactMapValues { colors in colors[name].map(AdaptiveColor.init(uniform:)) }) })
+            palette.tokenOverrides = inherited.colors.tokenOverrides.merging(tokenOverrides) { held, own in held.merging(own) { _, child in child } }
             var theme = inherited
             theme.colors = palette
             theme.typography = document.typography?.merging(over: inherited.typography) ?? inherited.typography
@@ -133,21 +138,34 @@ internal import UniformTypeIdentifiers
     public var id: UUID = UUID()
     public var parent: UUID? = nil
     public var colors: [Appearance: [SolvedColorScheme.Role: PerceptualColor]] = [:]
+    public var tokens: [Appearance: [String: PerceptualColor]] = [:]
     public var seeds: [Seed: PerceptualColor] = [:]
     public var variant: SolvedColorScheme.Variant? = nil
     public var metrics: MetricsOverride? = nil
     public var typography: Typography? = nil
 
-    public func duplicate(name: String) -> Self { Self(name: name, parent: parent, colors: colors, seeds: seeds, variant: variant, metrics: metrics, typography: typography) }
+    public func duplicate(name: String) -> Self { Self(name: name, parent: parent, colors: colors, tokens: tokens, seeds: seeds, variant: variant, metrics: metrics, typography: typography) }
 
     private static func channels(_ color: PerceptualColor) -> SIMD4<Float> {
         let linear = color.linear(.sRGB)
         return SIMD4(Float(linear.x), Float(linear.y), Float(linear.z), Float(color.alpha))
     }
 
-    private static func invalidField(name: String, colors: [Appearance: [SolvedColorScheme.Role: SIMD4<Float>]]) -> (key: CodingKeys, description: String)? {
+    private static func color(_ channels: SIMD4<Float>) -> PerceptualColor {
+        PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(channels.x), Double(channels.y), Double(channels.z)), alpha: Double(channels.w))
+    }
+
+    private static func flattened<Name: Hashable>(_ layers: [Appearance: [Name: PerceptualColor]], over inherited: [Appearance: [Name: PerceptualColor]]?) -> [Appearance: [Name: PerceptualColor]] {
+        Dictionary(
+            uniqueKeysWithValues: Appearance.resolvedCases.map { appearance in
+                let base = inherited?[appearance] ?? [:]
+                return (appearance, appearance.layers.compactMap { layer in layers[layer] }.reduce(base) { result, overrides in result.merging(overrides) { _, child in child } })
+            })
+    }
+
+    private static func invalidField(name: String, colors: some Sequence<SIMD4<Float>>) -> (key: CodingKeys, description: String)? {
         let invalidName = name.allSatisfy(\.isWhitespace) ? (CodingKeys.name, "Empty theme name") : nil
-        let invalidColor = colors.values.lazy.flatMap(\.values).first { channels in !channels.x.isFinite || !channels.y.isFinite || !channels.z.isFinite || !(0...1).contains(channels.w) }
+        let invalidColor = colors.first { channels in !channels.x.isFinite || !channels.y.isFinite || !channels.z.isFinite || !(0...1).contains(channels.w) }
         return invalidName ?? invalidColor.map { _ in (.colors, "Invalid linear color components") }
     }
 
@@ -168,22 +186,22 @@ internal import UniformTypeIdentifiers
         let id = try fields.decode(UUID.self, forKey: .id)
         let name = try fields.decode(String.self, forKey: .name)
         let linearColors = try fields.decodeIfPresent([Appearance: [SolvedColorScheme.Role: SIMD4<Float>]].self, forKey: .colors) ?? [:]
-        switch Self.invalidField(name: name, colors: linearColors) {
+        let linearTokens = try fields.decodeIfPresent([Appearance: [String: SIMD4<Float>]].self, forKey: .tokens) ?? [:]
+        switch Self.invalidField(name: name, colors: chain(linearColors.values.flatMap(\.values), linearTokens.values.flatMap(\.values))) {
         case let invalid?: throw DecodingError.dataCorruptedError(forKey: invalid.key, in: fields, debugDescription: invalid.description)
         case nil: break
         }
-        let decodedColors = linearColors.mapValues { layer in
-            layer.mapValues { channels in PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(channels.x), Double(channels.y), Double(channels.z)), alpha: Double(channels.w)) }
-        }
         self = Self(
-            name: name, id: id, parent: try fields.decodeIfPresent(UUID.self, forKey: .parent), colors: decodedColors,
-            seeds: try fields.decodeIfPresent([Seed: PerceptualColor].self, forKey: .seeds) ?? [:], variant: try fields.decodeIfPresent(SolvedColorScheme.Variant.self, forKey: .variant),
-            metrics: try fields.decodeIfPresent(MetricsOverride.self, forKey: .metrics), typography: try fields.decodeIfPresent(Typography.self, forKey: .typography))
+            name: name, id: id, parent: try fields.decodeIfPresent(UUID.self, forKey: .parent), colors: linearColors.mapValues { layer in layer.mapValues(Self.color) },
+            tokens: linearTokens.mapValues { layer in layer.mapValues(Self.color) }, seeds: try fields.decodeIfPresent([Seed: PerceptualColor].self, forKey: .seeds) ?? [:],
+            variant: try fields.decodeIfPresent(SolvedColorScheme.Variant.self, forKey: .variant), metrics: try fields.decodeIfPresent(MetricsOverride.self, forKey: .metrics),
+            typography: try fields.decodeIfPresent(Typography.self, forKey: .typography))
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         let linearColors: [Appearance: [SolvedColorScheme.Role: SIMD4<Float>]] = colors.mapValues { layer in layer.mapValues(Self.channels) }
-        switch Self.invalidField(name: name, colors: linearColors) {
+        let linearTokens: [Appearance: [String: SIMD4<Float>]] = tokens.mapValues { layer in layer.mapValues(Self.channels) }
+        switch Self.invalidField(name: name, colors: chain(linearColors.values.flatMap(\.values), linearTokens.values.flatMap(\.values))) {
         case let invalid?: throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath + [invalid.key], debugDescription: invalid.description))
         case nil: break
         }
@@ -193,6 +211,7 @@ internal import UniformTypeIdentifiers
         try fields.encode(name, forKey: .name)
         try fields.encodeIfPresent(parent, forKey: .parent)
         try fields.encode(linearColors, forKey: .colors)
+        try fields.encodeIfPresent(linearTokens.isEmpty ? nil : linearTokens, forKey: .tokens)
         try fields.encodeIfPresent(seeds.isEmpty ? nil : seeds, forKey: .seeds)
         try fields.encodeIfPresent(variant, forKey: .variant)
         try fields.encodeIfPresent(metrics, forKey: .metrics)
@@ -277,17 +296,11 @@ internal import UniformTypeIdentifiers
     }
 
     private func resolving(over inherited: Resolved?) -> Result<Resolved, InterfaceError> {
-        let channels = colors.mapValues { layer in layer.mapValues(Self.channels) }
+        let channels = chain(colors.values.flatMap(\.values), tokens.values.flatMap(\.values)).map(Self.channels)
         return Self.invalidField(name: name, colors: channels).map { invalid in Result.failure(invalid.key == .name ? .invalidName(id) : .invalidColor(id)) } ?? merging(over: inherited)
     }
 
     private func merging(over inherited: Resolved?) -> Result<Resolved, InterfaceError> {
-        let flattened = Dictionary(
-            uniqueKeysWithValues: Appearance.resolvedCases.map { appearance in
-                let base = inherited?.document.colors[appearance] ?? [:]
-                let merged = appearance.layers.compactMap { layer in colors[layer] }.reduce(base) { result, overrides in result.merging(overrides) { _, child in child } }
-                return (appearance, merged)
-            })
         let mergedSeeds = (inherited?.document.seeds ?? [:]).merging(seeds) { _, own in own }
         let mergedVariant = variant ?? inherited?.document.variant
         let mergedMetrics = metrics?.merging(over: inherited?.document.metrics) ?? inherited?.document.metrics
@@ -301,7 +314,9 @@ internal import UniformTypeIdentifiers
                     return try Palette(seeds: solving, variant: mergedVariant ?? .fidelity)
                 }
             }
-        let resolvedDocument = Self(name: name, id: id, colors: flattened, seeds: mergedSeeds, variant: mergedVariant, metrics: mergedMetrics, typography: mergedTypography)
+        let resolvedDocument = Self(
+            name: name, id: id, colors: Self.flattened(colors, over: inherited?.document.colors), tokens: Self.flattened(tokens, over: inherited?.document.tokens), seeds: mergedSeeds,
+            variant: mergedVariant, metrics: mergedMetrics, typography: mergedTypography)
 
         return solvedPalette.map { Resolved(source: self, document: resolvedDocument, solvedPalette: $0) }.mapError { InterfaceError.colorScheme(id, $0) }
     }

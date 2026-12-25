@@ -7,6 +7,35 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+private enum EditedColor: Hashable {
+    case role(SolvedColorScheme.Role)
+    case token(ColorToken)
+
+    var title: Text {
+        switch self {
+        case .role(let role): Text(role.title)
+        case .token(let token): token.title.map { title in Text(title) } ?? Text(verbatim: token.name)
+        }
+    }
+
+    func drawn(in palette: ResolvedPalette) -> (color: PerceptualColor, adjustment: ResolvedPalette.Adjustment?) {
+        switch self {
+        case .role(let role): (palette[role], palette.adjustments[role])
+        case .token(let token): (palette[token], palette.adjustment(of: token))
+        }
+    }
+
+    func options(in palette: ResolvedPalette, scheme: SolvedColorScheme) -> ColorOptions {
+        let (ground, stated): (PerceptualColor, Contrast?) =
+            switch self {
+            case .role(let role): (palette[.canvas].withAlpha(1), scheme.configuration.contrast(of: role))
+            case .token(let token): (palette.ground(of: token), token.requirement)
+            }
+        let required = stated?.promoted(for: Contrast.Preference(palette.appearance.contrast))
+        return ColorOptions(backdrop: required == nil ? nil : ground, contrast: required ?? .text)
+    }
+}
+
 public struct ThemeEditor<Preview: View>: View {
     @Environment(\.theme) private var inherited
     @Environment(\.colorScheme) private var systemScheme
@@ -15,25 +44,27 @@ public struct ThemeEditor<Preview: View>: View {
     @Environment(\.undoManager) private var undoManager
 
     @State private var layer: ThemeDocument.Appearance = .all
-    @State private var role: SolvedColorScheme.Role = .accent
+    @State private var edited: EditedColor = .role(.accent)
     @State private var fontRole: Typography.Role = .body
     @State private var reducesTransparency: Bool?
     @State private var saveRequest: UUID?
     @State private var saveError: (draft: ThemeDocument, error: InterfaceError)?
 
     private let session: ThemeEditorSession
+    private let tokens: [ColorToken]
     private let preview: Preview
 
-    public init(_ session: ThemeEditorSession, @ContentBuilder preview: () -> Preview) {
+    public init(_ session: ThemeEditorSession, tokens: [ColorToken] = [], @ContentBuilder preview: () -> Preview) {
         self.session = session
+        self.tokens = tokens
         self.preview = preview()
     }
 
-    public init(_ session: ThemeEditorSession) where Preview == ThemePreview { self.init(session) { ThemePreview() } }
+    public init(_ session: ThemeEditorSession, tokens: [ColorToken] = []) where Preview == ThemePreview { self.init(session, tokens: tokens) { ThemePreview() } }
 
     private var appearance: (ColorScheme, ColorSchemeContrast) { layer.traits ?? (systemScheme, systemContrast) }
 
-    private var transparency: Binding<Bool> { Binding(get: { reducesTransparency ?? systemReducesTransparency }, set: { reducesTransparency = $0 }) }
+    private var transparency: Binding<Bool> { $reducesTransparency[default: systemReducesTransparency] }
 
     private var draft: Binding<ThemeDocument> { Binding(get: { session.draft }, set: { updated in session.edit(undoManager: undoManager) { $0 = updated } }) }
 
@@ -103,9 +134,7 @@ public struct ThemeEditor<Preview: View>: View {
         let isSolvedAnew = session.parent?.document.variant == nil && !session.draft.seeds.isEmpty
         let variant: SolvedColorScheme.Variant = isSolvedAnew ? .fidelity : followed.colors.standardScheme.configuration.variant
         let color = { (seed: ThemeDocument.Seed) in
-            Binding<PerceptualColor>(
-                get: { session.draft.seeds[seed] ?? session.preview?.document.seeds[seed] ?? SolvedColorScheme.default.configuration.seeds[keyPath: seed.path] },
-                set: { draft.seeds.wrappedValue[seed] = $0 })
+            draft.seeds[dynamicMember: \.[seed]][default: session.preview?.document.seeds[seed] ?? SolvedColorScheme.default.configuration.seeds[keyPath: seed.path]]
         }
         return Section {
             InheritedPicker(LocalizedStringResource("Scheme", bundle: .module), selection: draft.variant, inherited: variant, values: SolvedColorScheme.Variant.allCases) { Text($0.title) }
@@ -119,33 +148,29 @@ public struct ThemeEditor<Preview: View>: View {
     private func colors(_ palette: Palette) -> some View {
         let (scheme, contrast) = appearance
         let drawn = palette.resolved(for: scheme, contrast: contrast)
-        let requirement = palette.standardScheme.configuration.contrast(of: role)?.promoted(for: Contrast.Preference(contrast))
-        let options = ColorOptions(backdrop: requirement == nil ? nil : drawn[.canvas].withAlpha(1), contrast: requirement ?? .text)
-        let adjustments = (layer == .all ? ThemeDocument.Appearance.resolvedCases : [layer]).compactMap { appearance in
-            appearance.traits.map { traits in (appearance: appearance, roles: palette.resolved(for: traits.scheme, contrast: traits.contrast).adjustments) }
+        let shown = (layer == .all ? ThemeDocument.Appearance.resolvedCases : [layer]).compactMap { appearance in
+            appearance.traits.map { traits in (appearance: appearance, palette: palette.resolved(for: traits.scheme, contrast: traits.contrast)) }
         }
-        let color = Binding<PerceptualColor>(
-            get: { session.draft.colors[layer]?[role] ?? palette.unresolved(role).color(for: scheme, contrast: contrast) }, set: { draft.colors.wrappedValue[layer, default: [:]][role] = $0 })
+        let (color, adjustment) = edited.drawn(in: drawn)
         return Section {
             Picker(LocalizedStringResource("Appearance", bundle: .module), selection: $layer) {
                 ForEach([.all] + ThemeDocument.Appearance.resolvedCases, id: \.self) { appearance in Text(appearance.title).tag(appearance) }
             }
             Toggle(LocalizedStringResource("Reduce Transparency", bundle: .module), isOn: transparency)
-            Picker(LocalizedStringResource("Role", bundle: .module), selection: $role) {
-                ForEach(SolvedColorScheme.Role.allCases, id: \.self) { role in
+            Picker(LocalizedStringResource("Role", bundle: .module), selection: $edited) {
+                ForEach(Array(chain(SolvedColorScheme.Role.allCases.map(EditedColor.role), tokens.map(EditedColor.token))), id: \.self) { choice in
                     Label {
-                        Text(role.title)
+                        choice.title
                     } icon: {
-                        adjustments.contains { $0.roles[role] != nil } ? Image(systemName: "circle.lefthalf.filled") : nil
-                    }.tag(role)
+                        shown.contains { choice.drawn(in: $0.palette).adjustment != nil } ? Image(systemName: "circle.lefthalf.filled") : nil
+                    }.tag(choice)
                 }
             }
-            ColorField(LocalizedStringResource("Color", bundle: .module), color: color, options: options)
-            ForEach(adjustments, id: \.appearance) { shown in shown.roles[role].map { adjustment in correction(adjustment, in: shown.appearance) } }
-            Button(LocalizedStringResource("Reset Color", bundle: .module)) {
-                let layerColors = (session.draft.colors[layer] ?? [:]).filter { entry in entry.key != role }
-                draft.colors.wrappedValue[layer] = layerColors.isEmpty ? nil : layerColors
-            }.disabled(session.draft.colors[layer]?[role] == nil)
+            ColorField(
+                LocalizedStringResource("Color", bundle: .module), color: draft[dynamicMember: \.[edited, in: layer]][default: adjustment?.authored ?? color],
+                options: edited.options(in: drawn, scheme: palette.standardScheme))
+            ForEach(shown, id: \.appearance) { shown in edited.drawn(in: shown.palette).adjustment.map { adjustment in correction(adjustment, in: shown.appearance) } }
+            Button(LocalizedStringResource("Reset Color", bundle: .module)) { draft.wrappedValue[edited, in: layer] = nil }.disabled(session.draft[edited, in: layer] == nil)
         } header: {
             Text("Colors", bundle: .module)
         }
@@ -156,7 +181,7 @@ public struct ThemeEditor<Preview: View>: View {
         return LabeledContent {
             HStack(spacing: inherited.spacing.item) {
                 ColorChip(color: color).frame(width: inherited.colorEditor.swatchSize, height: inherited.colorEditor.swatchSize).accessibilityHidden(true)
-                Button(LocalizedStringResource("Use This Color", bundle: .module)) { draft.colors.wrappedValue[appearance, default: [:]][role] = color }
+                Button(LocalizedStringResource("Use This Color", bundle: .module)) { draft.wrappedValue[edited, in: appearance] = color }
             }
         } label: {
             Text("Drawn As", bundle: .module)
@@ -166,7 +191,7 @@ public struct ThemeEditor<Preview: View>: View {
     }
 
     private func layout(_ theme: Theme, following followed: Theme) -> some View {
-        let metrics = overrides(draft.metrics, empty: MetricsOverride())
+        let metrics = draft.metrics[omitting: MetricsOverride()]
         let density = session.parent?.document.metrics?.density ?? Density.allCases.first { density in density.metrics == (followed.spacing, followed.radii) }
         return Section {
             InheritedPicker(LocalizedStringResource("Density", bundle: .module), selection: metrics.density, inherited: density, values: Density.allCases) { Text($0.title) }
@@ -174,8 +199,7 @@ public struct ThemeEditor<Preview: View>: View {
                 number(title, selection: metrics[dynamicMember: field], inherited: Double(theme[keyPath: resolved]), number: { Double($0) }, value: { $0 < 0 ? nil : CGFloat($0) })
             }
             ForEach(CornerRadii.Tier.allCases, id: \.self) { tier in
-                let radius = Binding(get: { metrics.wrappedValue.radii[tier] }, set: { metrics.wrappedValue.radii[tier] = $0 })
-                number(tier.title, selection: radius, inherited: Double(theme.radii[tier]), number: { Double($0) }, value: { $0 < 0 ? nil : CGFloat($0) })
+                number(tier.title, selection: metrics.radii[dynamicMember: \.[tier]], inherited: Double(theme.radii[tier]), number: { Double($0) }, value: { $0 < 0 ? nil : CGFloat($0) })
             }
         } header: {
             Text("Layout", bundle: .module)
@@ -183,7 +207,7 @@ public struct ThemeEditor<Preview: View>: View {
     }
 
     private func typography(_ typography: Typography, following followed: Typography) -> some View {
-        let own = overrides(draft.typography, empty: Typography())
+        let own = draft.typography[omitting: Typography()]
         let range = Typography.Scale.range
         return Section {
             number(
@@ -202,10 +226,6 @@ public struct ThemeEditor<Preview: View>: View {
             (LocalizedStringResource("Item Spacing", bundle: .module), \.itemSpacing, \.spacing.item),
             (LocalizedStringResource("Content Padding", bundle: .module), \.contentPadding, \.spacing.contentPadding)
         ]
-    }
-
-    private func overrides<Value: Equatable & Sendable>(_ selection: Binding<Value?>, empty: Value) -> Binding<Value> {
-        Binding(get: { selection.wrappedValue ?? empty }, set: { selection.wrappedValue = $0 == empty ? nil : $0 })
     }
 
     private func number<Value: Equatable & Sendable>(
@@ -230,7 +250,7 @@ public struct ThemeEditor<Preview: View>: View {
 
     private func styleFields(_ styles: Binding<[Typography.Role: Typography.Style]>, preview: Typography, following followed: Typography) -> some View {
         let role = fontRole
-        let style = overrides(Binding(get: { styles.wrappedValue[role] }, set: { styles.wrappedValue[role] = $0 }), empty: Typography.Style())
+        let style = styles[dynamicMember: \.[role]][omitting: Typography.Style()]
         let installed = InstalledFonts.shared.names(for: role).map(Typography.Face.custom(postScriptName:))
         let faces = Array(chain(chain([Typography.Face.system], installed), [style.wrappedValue.face].compacted()).uniqued())
         let named: [AttributedString.LineHeight] = [.variable, .tight, .normal, .loose]
@@ -295,6 +315,27 @@ public struct ThemePreview: View {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ThemeDocument {
+    fileprivate subscript(color: EditedColor, in appearance: Appearance) -> PerceptualColor? {
+        get {
+            switch color {
+            case .role(let role): colors[appearance]?[role]
+            case .token(let token): tokens[appearance]?[token.name]
+            }
+        }
+        set {
+            switch color {
+            case .role(let role):
+                colors[appearance, default: [:]][role] = newValue
+                colors = colors.filter { layer in !layer.value.isEmpty }
+            case .token(let token):
+                tokens[appearance, default: [:]][token.name] = newValue
+                tokens = tokens.filter { layer in !layer.value.isEmpty }
+            }
+        }
+    }
+}
 
 extension AttributedString.LineHeight {
     fileprivate var title: LocalizedStringResource {

@@ -12,7 +12,7 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
     case removal
     case modification
 
-    var highlight: SyntaxHighlight {
+    public var token: ColorToken {
         switch self {
         case .addition: .addition
         case .removal: .removal
@@ -122,7 +122,7 @@ final class CodeLineGutterView: NSView {
 
     weak var textView: NSTextView?
     var lineIndex = CodeLineIndex() { didSet { needsDisplay = true } }
-    var resolvedTheme: ResolvedSyntaxTheme? { didSet { (oldValue == resolvedTheme ? nil : self)?.refreshPalette() } }
+    var resolvedTheme: ResolvedPalette? { didSet { (oldValue == resolvedTheme ? nil : self)?.refreshPalette() } }
     @Invalidating(.display) var font: NSFont = .monospacedSystemFont(ofSize: 12, weight: .regular)
     @Invalidating(.display) var activeLineIndex: Int? = 0
     @Invalidating(.display) var diffMarkers: [Int: CodeDiffMarker] = [:]
@@ -257,9 +257,9 @@ final class CodeLineGutterView: NSView {
         needsDisplay = true
         drawPalette = resolvedTheme.map { theme in
             DrawPalette(
-                background: NSColor(theme.gutterBackground.swiftUIColor), divider: NSColor(theme.gutterDivider.swiftUIColor), lineNumber: NSColor(theme[.lineNumber].swiftUIColor),
+                background: NSColor(theme[.codeGutter].swiftUIColor), divider: NSColor(theme[.borderSubtle].swiftUIColor), lineNumber: NSColor(theme[.lineNumber].swiftUIColor),
                 activeNumber: NSColor(theme[.plain].swiftUIColor), currentLine: NSColor(theme[.currentLine].swiftUIColor), breakpoint: NSColor(theme[.diagnosticError].swiftUIColor),
-                diff: Dictionary(uniqueKeysWithValues: CodeDiffMarker.allCases.map { marker in (marker, NSColor(theme[marker.highlight].swiftUIColor)) }),
+                diff: Dictionary(uniqueKeysWithValues: CodeDiffMarker.allCases.map { marker in (marker, NSColor(theme[marker.token].swiftUIColor)) }),
                 symbols: Dictionary(uniqueKeysWithValues: CodeDiagnostic.Severity.allCases.compactMap { severity in severity.image(in: theme).map { image in (severity, image) } }))
         }
     }
@@ -389,7 +389,7 @@ public struct CodeEditor: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CodeDiagnostic.Severity {
-    fileprivate func image(in theme: ResolvedSyntaxTheme) -> NSImage? {
+    fileprivate func image(in theme: ResolvedPalette) -> NSImage? {
         NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?.withSymbolConfiguration(.init(paletteColors: [NSColor(color(in: theme).swiftUIColor)]))
     }
 }

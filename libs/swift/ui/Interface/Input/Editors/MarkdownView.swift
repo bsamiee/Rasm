@@ -72,7 +72,6 @@ public struct MarkdownView<Picture: View>: View {
     private let picture: (URL, String) -> Picture
 
     @Environment(\.theme) private var theme
-    @Environment(\.syntaxTheme) private var syntaxTheme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var rendering = MarkdownRendering()
@@ -89,7 +88,7 @@ public struct MarkdownView<Picture: View>: View {
 
     public var body: some View {
         let sections = rendering.sections ?? MarkdownRendering.cached(request) ?? []
-        let syntax = syntaxTheme.resolved(palette: theme.colors, colorScheme: colorScheme, contrast: contrast)
+        let syntax = theme.colors.resolved(for: colorScheme, contrast: contrast)
         LazyVStack(alignment: .leading, spacing: theme.spacing.sm) {
             ForEach(sections) { section in
                 MarkdownNodesView(
@@ -115,7 +114,7 @@ extension MarkdownView where Picture == MarkdownImage {
 private struct MarkdownNodesView<Picture: View>: View {
     let nodes: [MarkdownNode]
     let spacing: CGFloat
-    let syntax: ResolvedSyntaxTheme
+    let syntax: ResolvedPalette
     let highlight: CodeHighlighter?
     let toggle: (@MainActor (Int, Bool) -> Void)?
     let picture: (URL, String) -> Picture
@@ -252,7 +251,7 @@ private struct MarkdownCodeBlockView: View {
 
     let language: String?
     let code: String
-    let syntax: ResolvedSyntaxTheme
+    let syntax: ResolvedPalette
     let highlight: CodeHighlighter?
 
     @Environment(\.theme) private var theme
@@ -271,7 +270,7 @@ private struct MarkdownCodeBlockView: View {
             ScrollView(.horizontal) {
                 Text(styled).accessibilityTextContentType(.sourceCode).textRole(.code).foregroundStyle(syntax[.plain].swiftUIColor).frame(maxWidth: .infinity, alignment: .leading)
             }
-        }.padding(theme.spacing.sm).background(syntax.canvas.swiftUIColor, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape).task(
+        }.padding(theme.spacing.sm).background(syntax[.codeCanvas].swiftUIColor, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape).task(
             id: Request(language: language, code: code, highlighter: highlight?.id)
         ) {
             let next = await highlight?.highlight(language, code)
@@ -285,7 +284,7 @@ private struct MarkdownCodeBlockView: View {
             switch Range(span.range, in: text) {
             case let range?:
                 text[range].foregroundColor = syntax[span.role].swiftUIColor
-                text[range].inlinePresentationIntent = syntax.traits[span.role]
+                text[range].inlinePresentationIntent = theme.codeTraits[span.role]
             case nil: break
             }
         }

@@ -125,6 +125,28 @@ struct TokensTests {
         expectNoDifference(resolved.adjustments[.primary], nil)
     }
 
+    @Test func aColorOfAnAppIsMadeReadableOnItsGroundAndStatesWhatItReplaced() throws {
+        let label = ColorToken(name: "note.label", source: .hue(90), ground: .token(ColorToken(name: "note.paper", source: .hue(90, lightness: 0.9...0.9, chroma: 0.05), requirement: nil)))
+        let pale = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.95, 0.95, 0.95))
+        var palette = Palette.default
+        let standard = palette.resolved(for: .dark)
+        #expect(standard[label].meets(.text, against: [standard.ground(of: label)]))
+        palette[label] = AdaptiveColor(uniform: pale)
+        let changed = palette.resolved(for: .dark)
+        expectNoDifference(changed.adjustment(of: label)?.authored, pale)
+        #expect(changed[label].meets(.text, against: [changed.ground(of: label)]))
+    }
+
+    @Test func aStoredColorOfAnAppReadsBackByNameAndLeavesOtherAppearancesAlone() throws {
+        let mark = ColorToken(name: "note.mark", source: .role(.success), requirement: nil)
+        let ink = PerceptualColor(gamut: .sRGB, encoded: SIMD3(1, 0, 0))
+        let document = ThemeDocument(name: "Paper", tokens: [.dark: [mark.name: ink]])
+        let stored = try JSONDecoder().decode(ThemeDocument.self, from: document.encoded())
+        let colors = try stored.resolve { _ in nil }.applying(to: .default).colors
+        #expect(colors.resolved(for: .dark)[mark].deltaE(to: ink) < PerceptualColor.jnd)
+        expectNoDifference(colors.resolved(for: .light)[mark], Palette.default.resolved(for: .light)[.success])
+    }
+
     @Test(arguments: [ColorScheme.light, .dark]) func aSystemColorFollowsTheContrastChosenForAView(scheme: ColorScheme) {
         let color = AdaptiveColor(SwiftUI.Color(nsColor: .secondaryLabelColor))
         #expect(color.color(for: scheme) != color.color(for: scheme, contrast: .increased))

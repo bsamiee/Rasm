@@ -91,9 +91,10 @@ struct MarkdownTests {
 
     @Test func solvesInkForTheCanvasAThemeStates() {
         let canvas = PerceptualColor(oklch: .init(lightness: 0.2, chroma: 0, hue: 0))
-        let theme = SyntaxTheme(traits: [.comment: .emphasized], canvas: AdaptiveColor(uniform: canvas)).resolved(palette: .default, colorScheme: .light, contrast: .standard)
-        expectNoDifference(theme.canvas, canvas)
-        expectNoDifference(theme.traits, [.comment: .emphasized])
-        SyntaxRole.allCases.forEach { role in #expect(theme[role].oklch.lightness > 0.5, "\(role)") }
+        var palette = Palette.default
+        palette[.codeCanvas] = AdaptiveColor(uniform: canvas)
+        let colors = palette.resolved(for: .light)
+        expectNoDifference(colors[.codeCanvas], canvas)
+        SyntaxRole.allCases.forEach { role in #expect(colors[role].oklch.lightness > 0.5, "\(role)") }
     }
 }

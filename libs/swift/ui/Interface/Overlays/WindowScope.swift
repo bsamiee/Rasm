@@ -39,8 +39,8 @@ extension View {
 
     func captureWindowScope(_ scope: WindowScope) -> some View {
         inheritedByPanels(\.configuredTheme).inheritedByPanels(\.themeAccent).inheritedByPanels(\._colorSchemeContrast).inheritedByPanels(\.requestedMotionPolicy).inheritedByPanels(\.fieldChrome)
-            .inheritedByPanels(\.syntaxTheme).inheritedByPanels(\.locale).inheritedByPanels(\.layoutDirection).inheritedByPanels(\.dynamicTypeSize).inheritedByPanels(\.legibilityWeight)
-            .inheritedByPanels(\.controlSize).environment(scope)
+            .inheritedByPanels(\.locale).inheritedByPanels(\.layoutDirection).inheritedByPanels(\.dynamicTypeSize).inheritedByPanels(\.legibilityWeight).inheritedByPanels(\.controlSize).environment(
+                scope)
     }
 
     package func inheritedWindowScope(_ scope: WindowScope?) -> some View { transformEnvironment(\.self) { environment in scope?.apply(to: &environment) }.environment(scope).observingSystemColors() }

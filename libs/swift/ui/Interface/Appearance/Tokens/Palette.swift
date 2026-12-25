@@ -144,7 +144,7 @@ public struct ResolvedPalette: Hashable, Sendable {
         public let solution: Contrast.Solution
         public let requirement: Contrast
 
-        fileprivate var isVisible: Bool { !solution.isMet || solution.color.alpha != authored.alpha || solution.color.deltaE(to: authored) >= PerceptualColor.jnd }
+        var isVisible: Bool { !solution.isMet || solution.color.alpha != authored.alpha || solution.color.deltaE(to: authored) >= PerceptualColor.jnd }
     }
 
     private static let nextRevision = Atomic<UInt64>(1)
@@ -152,6 +152,9 @@ public struct ResolvedPalette: Hashable, Sendable {
     public let colors: [SolvedColorScheme.Role: PerceptualColor]
     public let chartSeries: [PerceptualColor]
     public let adjustments: [SolvedColorScheme.Role: Adjustment]
+    let tokenOverrides: [String: PerceptualColor]
+    let usesNativeColors: Bool
+    let appearance: ResolvedAppearance
     let revision = Self.nextRevision.wrappingAdd(1, ordering: .relaxed).oldValue
 
     public subscript(role: SolvedColorScheme.Role) -> PerceptualColor { colors[role] ?? .clear }
@@ -161,10 +164,16 @@ public struct ResolvedPalette: Hashable, Sendable {
         case .role(let role): self[role]
         case .unadjusted(let role): adjustments[role]?.authored ?? self[role]
         case .chart(let index): chartSeries.indices.contains(index) ? chartSeries[index] : .clear
+        case .named(let token): self[token]
         }
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.revision == rhs.revision || (lhs.colors, lhs.chartSeries, lhs.adjustments) == (rhs.colors, rhs.chartSeries, rhs.adjustments) }
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.revision == rhs.revision
+            || (lhs.colors, lhs.chartSeries, lhs.adjustments, lhs.tokenOverrides, lhs.usesNativeColors, lhs.appearance) == (
+                rhs.colors, rhs.chartSeries, rhs.adjustments, rhs.tokenOverrides, rhs.usesNativeColors, rhs.appearance
+            )
+    }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(colors)
@@ -185,6 +194,7 @@ public struct ResolvedPalette: Hashable, Sendable {
         public var highContrastScheme: SolvedColorScheme? = nil
         public var accentSource: Accent = .scheme
         public var overrides: [SolvedColorScheme.Role: AdaptiveColor] = [:]
+        public var tokenOverrides: [String: [ThemeDocument.Appearance: AdaptiveColor]] = [:]
         public var chartOverride: [AdaptiveColor]? = nil
         public var usesNativeColors: Bool = false
 
@@ -196,7 +206,8 @@ public struct ResolvedPalette: Hashable, Sendable {
                 case .fixed(let color): [color]
                 case .system, .preferred, .scheme: []
                 }
-            return accent + overrides.values + (chartOverride ?? [])
+            let tokens: [AdaptiveColor] = tokenOverrides.values.flatMap(\.values)
+            return [accent, Array(overrides.values), chartOverride ?? [], tokens].flatMap(\.self)
         }
     }
 
@@ -204,6 +215,7 @@ public struct ResolvedPalette: Hashable, Sendable {
         case role(SolvedColorScheme.Role)
         case unadjusted(SolvedColorScheme.Role)
         case chart(Int)
+        case named(ColorToken)
     }
 
     private struct Context: Hashable, Sendable {
@@ -279,6 +291,8 @@ public struct ResolvedPalette: Hashable, Sendable {
     }
 
     func unresolved(_ role: SolvedColorScheme.Role) -> AdaptiveColor { AdaptiveColor(.unadjusted(role), in: self) }
+
+    func color(of token: ColorToken) -> AdaptiveColor { AdaptiveColor(.named(token), in: self) }
 
     public var canvas: AdaptiveColor { self[.canvas] }
     public var surface: AdaptiveColor { self[.surface] }
@@ -434,7 +448,9 @@ public struct ResolvedPalette: Hashable, Sendable {
         let chart = zip(standard.light.chart.keys, roles.chart.values.cycled()).map { index, repeated in roles.chart[index] ?? repeated }
         return ResolvedPalette(
             colors: colors.merging(borders + fills) { _, solved in solved }, chartSeries: configuration.chartOverride?.map { color in color.color(in: environment) } ?? chart,
-            adjustments: adjustments.filter { _, adjustment in adjustment.isVisible })
+            adjustments: adjustments.filter { _, adjustment in adjustment.isVisible },
+            tokenOverrides: configuration.tokenOverrides.compactMapValues { layers in context.appearance.layers.reversed().firstNonNil { layer in layers[layer] }?.color(in: environment) },
+            usesNativeColors: configuration.usesNativeColors, appearance: ResolvedAppearance(colorScheme: environment.colorScheme, contrast: environment.colorSchemeContrast))
     }
 
     public func foreground(_ preferred: AdaptiveColor, on background: AdaptiveColor, requirement: Contrast = .text) -> SolvedForeground {
