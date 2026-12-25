@@ -19,7 +19,7 @@ public enum OverlayCapability: CaseIterable, Sendable {
                 && [#selector(setter: CALayer.cornerRadii), #selector(setter: CALayer.rimColor), #selector(setter: CALayer.rimWidth), #selector(setter: CALayer.rimOpacity)].allSatisfy(
                     CALayer.instancesRespond(to:))
         case .layerContext:
-            SLSSetWindowLayerContext != nil && isLayerContextAvailable() && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
+            SLSSetWindowLayerContext != nil && SLSSetWindowTags != nil && isLayerContextAvailable() && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
                 && [#selector(setter: CAContext.layer), #selector(setter: CAContext.colorSpace), #selector(CAContext.invalidate)].allSatisfy(CAContext.instancesRespond(to:))
         case .glassVariant: [#selector(getter: NSGlassEffectView._variant), #selector(setter: NSGlassEffectView._variant)].allSatisfy(NSGlassEffectView.instancesRespond(to:))
         case .sdfLayer: isSDFLayerAvailable()
@@ -38,7 +38,8 @@ public enum OverlayCapability: CaseIterable, Sendable {
     private let releaseWindow: (Int32, CGWindowID) -> Void
 
     public init(
-        frame: CGRect, connectionID: Int32? = nil, backingScale: CGFloat = 2, ignoreForScreenCapture: Bool = true, colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
+        frame: CGRect, connectionID: Int32? = nil, backingScale: CGFloat = 2, ignoreForScreenCapture: Bool = true, tags: WindowTags = [.floating, .ignoreEvents],
+        colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
     ) throws(WindowServerError) {
         let connection = try SkyLightRegistry.connectionID(connectionID)
         let (create, release) =
@@ -67,6 +68,7 @@ public enum OverlayCapability: CaseIterable, Sendable {
         let region = try SkyLightRegistry.region(frame)
         let status = unsafe create(connection, Int32(NSWindow.BackingStoreType.buffered.rawValue), 0, 0, region, &window)
         try WindowServerError.check(status == .success && window == kCGNullWindowID ? .failure : status)
+        try WindowServerError.check(withUnsafePointer(to: tags.rawValue) { bits in unsafe SLSSetWindowTags?(connection, window, bits, Int32(UInt64.bitWidth)) } ?? .notImplemented)
         let layer = CALayer()
         (layer.frame, layer.contentsScale, context.colorSpace, context.layer) = (CGRect(origin: .zero, size: frame.size), backingScale, colorSpace, layer)
         try WindowServerError.check(SLSSetWindowLayerContext?(connection, window, context) ?? .notImplemented)
@@ -125,9 +127,8 @@ extension NSGlassEffectView {
     public var overlayVariant: Int? { OverlaySurface.capabilities.contains(.glassVariant) ? _variant : nil }
 
     @discardableResult public func applyVariant(_ variant: Int) -> Bool {
-        let clamped = min(max(variant, Self.variantRange.lowerBound), Self.variantRange.upperBound)
-        let varied = OverlaySurface.capabilities.contains(.glassVariant) ? self : nil
-        varied?._variant = clamped
-        return varied?._variant == clamped
+        let varied = OverlaySurface.capabilities.contains(.glassVariant) && Self.variantRange.contains(variant) ? self : nil
+        varied?._variant = variant
+        return varied?._variant == variant
     }
 }

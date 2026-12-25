@@ -84,7 +84,7 @@ private actor SystemCursors {
         let names = await pending.value
         table = names == nil && table == pending ? nil : table
         return connection.withQueryConnection { id in
-            readCursorLocation(connectionID: id).map { location in
+            (CGEvent(source: nil)?.location).map { location in
                 var scale: Float = 1
                 let scaled = unsafe SLSGetCursorScale?(id, &scale)
                 let shape: DesktopCursor.Shape? = CursorImage.global.read(connectionID: id).map { image in
@@ -124,9 +124,4 @@ extension ServerConnection {
     public func desktopCursor(among windows: IdentifiedArrayOf<WindowRecord>? = nil) async -> DesktopCursor? {
         await SystemCursors.shared.current(connection: self, draggingFrame: DesktopCursor.draggedFrame(in: windows ?? self.windows()))
     }
-}
-
-private func readCursorLocation(connectionID id: Int32) -> CGPoint? {
-    var location = CGPoint.zero
-    return unsafe SLSGetCurrentCursorLocation?(id, &location) == .success ? location : CGEvent(source: nil)?.location
 }
