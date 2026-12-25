@@ -1,5 +1,13 @@
 @property --hold { inherits: true; initial-value: 0; syntax: '<number>'; }
 
+@property --grows { inherits: true; initial-value: 1; syntax: '<number>'; }
+
+@property --radius { inherits: true; initial-value: 96px; syntax: '<length>'; }
+
+@property --slot-count { inherits: true; initial-value: 1; syntax: '<integer>'; }
+
+@property --slot-index { inherits: true; initial-value: 0; syntax: '<integer>'; }
+
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
@@ -42,7 +50,7 @@
 
         &[data-outcome='waiting']::before { inline-size: 1em; aspect-ratio: 1; border: 0.125em solid color-mix(in oklab, currentcolor 25%, transparent); border-block-start-color: currentcolor; border-radius: 50%; animation: outcome-turn calc(var(--motion-cycle, 4s) / 4) linear infinite var(--motion-ambient, running); }
 
-        &[data-outcome='success']::before { inline-size: 0.35em; block-size: 0.7em; border: solid; border-width: 0 0.125em 0.125em 0; rotate: 45deg; }
+        &[data-outcome='success']::before { inline-size: 0.35em; block-size: 0.7em; border: solid; direction: ltr; border-block-width: 0 0.125em; border-inline-width: 0 0.125em; rotate: 45deg; }
 
         &[data-outcome='failure']::before { inline-size: 0.2em; block-size: 0.9em; background: linear-gradient(currentcolor 60%, transparent 0 80%, currentcolor 0); }
 
@@ -67,7 +75,7 @@
 
         &[data-pressing] { --hold: 1; }
 
-        @media (forced-colors: active) { forced-color-adjust: none; color: ButtonText; background-color: ButtonFace; border-color: ButtonBorder; }
+        @media (forced-colors: active) { color: ButtonText; forced-color-adjust: none; background-color: ButtonFace; border-color: ButtonBorder; }
     }
 
     /* --- [MENU] */
@@ -89,7 +97,7 @@
         padding: var(--space-3xs);
         overflow: auto;
         overscroll-behavior: contain;
-        transform-origin: var(--transform-origin);
+        transform-origin: var(--transform-origin, center);
 
         > * { grid-column: 1 / -1; }
     }
@@ -106,32 +114,32 @@
 
         &[hidden] { display: none; }
 
-        > [part~='leading'] { grid-column: 1; display: grid; place-items: center; }
+        > [part~='leading'] { display: grid; grid-column: 1; place-items: center; }
 
-        > :is([part~='label'], [part~='text']) { grid-column: 2; display: grid; }
+        > :is([part~='label'], [part~='text']) { display: grid; grid-column: 2; }
 
         > [part~='trailing'] { grid-column: 3; margin-inline-start: var(--space-s); color: var(--color-muted); }
     }
 
     [part~='Menu-section'] { display: contents; }
 
-    [part~='Menu-groupLabel'] { grid-column: 1 / -1; padding: var(--control-padding-block) var(--control-padding-inline); }
+    [part~='Menu-groupLabel'] { grid-column: 1 / -1; padding-block: var(--control-padding-block); padding-inline: var(--control-padding-inline); }
 
     [part~='Menu-separator'] { grid-column: 1 / -1; margin-block: var(--space-3xs); }
 
-    [part~='menuHeading'] { grid-column: 1 / -1; padding: var(--control-padding-block) var(--control-padding-inline); }
+    [part~='menuHeading'] { grid-column: 1 / -1; padding-block: var(--control-padding-block); padding-inline: var(--control-padding-inline); }
 
     [part~='menuIndicator'] {
         display: inline-block;
         inline-size: 1em;
         block-size: 1em;
 
-        &[data-control='check'][data-checked]::before { display: block; inline-size: 0.35em; block-size: 0.7em; margin: auto; content: ''; border: solid; border-width: 0 0.125em 0.125em 0; rotate: 45deg; }
+        &[data-control='check'][data-checked]::before { display: block; inline-size: 0.35em; block-size: 0.7em; margin: auto; content: ''; border: solid; direction: ltr; border-block-width: 0 0.125em; border-inline-width: 0 0.125em; rotate: 45deg; }
 
-        &[data-control='radio'][data-checked]::before { display: block; inline-size: 0.5em; block-size: 0.5em; margin: 0.25em auto; content: ''; border: 0.25em solid; border-radius: 50%; }
+        &[data-control='radio'][data-checked]::before { display: block; inline-size: 0.5em; block-size: 0.5em; margin-block: 0.25em; margin-inline: auto; content: ''; border: 0.25em solid; border-radius: 50%; }
     }
 
-    [part~='submenuIndicator'] { display: inline-block; inline-size: 0.5em; aspect-ratio: 1; border: solid; border-width: 0.125em 0.125em 0 0; rotate: calc(45deg * var(--inline-direction, 1)); &:dir(rtl) { rotate: -135deg; } }
+    [part~='submenuIndicator'] { display: inline-block; inline-size: 0.5em; aspect-ratio: 1; border: solid; border-block-width: 0.125em 0; border-inline-width: 0 0.125em; rotate: 45deg; &:dir(rtl) { rotate: -45deg; } }
 
     [part~='Menubar-root'] { display: inline-flex; gap: var(--space-3xs); }
 
@@ -159,13 +167,28 @@
             transform-origin: 50% 100%;
             transition: scale var(--motion-effects-fast);
 
-            &:is(:has(+ [part~='button']:is(:hover, :focus-visible)), :is(:hover, :focus-visible) + [part~='button']) { scale: calc((1 + var(--grows)) / 2); }
+            &:is(:has(+ [part~='button']:focus-visible), :focus-visible + [part~='button']) { scale: calc((1 + var(--grows)) / 2); }
 
-            &:is(:hover, :focus-visible) { scale: var(--grows); }
+            @media (hover: hover) {
+                &:is(:has(+ [part~='button']:hover), :hover + [part~='button']) { scale: calc((1 + var(--grows)) / 2); }
+
+                &:hover { scale: var(--grows); }
+            }
+
+            &:focus-visible { scale: var(--grows); }
         }
     }
 
-    [part~='menuEllipsis'] { inline-size: 0.2em; block-size: 0.2em; margin-inline: 0.4em; background: currentcolor; border-radius: 50%; box-shadow: -0.4em 0 currentcolor, 0.4em 0 currentcolor; @media (forced-colors: active) { background: CanvasText; border: 0.1em solid; } }
+    [part~='menuEllipsis'] {
+        inline-size: 0.2em;
+        block-size: 0.2em;
+        margin-inline: 0.4em;
+        background: currentcolor;
+        border-radius: 50%;
+        box-shadow: -0.4em 0 currentcolor, 0.4em 0 currentcolor;
+
+        @media (forced-colors: active) { background: CanvasText; border: 0.1em solid; }
+    }
 
     [part~='Toolbar-group'] { display: inherit; flex-direction: inherit; gap: inherit; }
 
@@ -213,13 +236,22 @@
                 --half: calc(var(--turn) / 2);
 
                 position: absolute;
-                inset: 50% auto auto 50%;
+                inset-block: 50% auto;
+                content: '';
+                inset-inline: 50% auto;
                 z-index: -1;
                 inline-size: 200vmax;
                 block-size: 200vmax;
-                margin: -100vmax 0 0 -100vmax;
-                clip-path: polygon(50% 50%, calc(50% - 50% * sin(var(--half))) calc(50% - 50% * cos(var(--half))), calc(50% - 50% * sin(var(--half) / 2)) calc(50% - 50% * cos(var(--half) / 2)), 50% 0%, calc(50% + 50% * sin(var(--half) / 2)) calc(50% - 50% * cos(var(--half) / 2)), calc(50% + 50% * sin(var(--half))) calc(50% - 50% * cos(var(--half))));
-                content: '';
+                margin-block: -100vmax 0;
+                margin-inline: -100vmax 0;
+                clip-path: polygon(
+                    50% 50%,
+                    calc(50% - 50% * sin(var(--half))) calc(50% - 50% * cos(var(--half))),
+                    calc(50% - 50% * sin(var(--half) / 2)) calc(50% - 50% * cos(var(--half) / 2)),
+                    50% 0%,
+                    calc(50% + 50% * sin(var(--half) / 2)) calc(50% - 50% * cos(var(--half) / 2)),
+                    calc(50% + 50% * sin(var(--half))) calc(50% - 50% * cos(var(--half)))
+                );
                 rotate: var(--angle);
                 translate: calc(var(--x) * -1) calc(var(--y) * -1);
             }
@@ -230,7 +262,7 @@
 /* --- [MOTION] ----------------------------------------------------------------------- */
 
 @layer motion {
-    [part~='button'][data-pressing] { transition: --hold var(--hold-delay) linear; }
+    [part~='button'][data-pressing] { transition: --hold var(--hold-delay, 0s) linear; }
 
     [data-ending-style] [part~='item'][data-highlighted] { animation: menu-picked var(--motion-effects-fast); }
 
