@@ -1,4 +1,4 @@
-import { Array, Number, Option, Record, Result, Struct } from 'effect';
+import { Array, Number, Option, Order, Record, Result, Struct } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
 import { AdaptiveColor } from '#/theme/adaptive';
@@ -17,7 +17,7 @@ const material = (
     }: {
         readonly backdrops: Array.NonEmptyReadonlyArray<Color>;
         readonly tints?: Array.NonEmptyReadonlyArray<number> | undefined;
-        readonly legible?: readonly (typeof ColorScheme.Token)['Type'][] | undefined;
+        readonly legible?: Array.NonEmptyReadonlyArray<(typeof ColorScheme.Token)['Type']> | undefined;
         readonly level?: typeof Color.Contrast.Type | undefined;
         readonly viewing?: ColorScheme['viewing'] | undefined;
     },
@@ -29,9 +29,15 @@ const material = (
                 const view = conditions.view();
                 const inks = legible.map((token) => scheme.colors[token][mode]);
                 const fills = Array.map(tints, (ratio) => canvas.mix(elevated, { ratio }).to(Color.gamuts[scheme.gamut].space));
-                const laid = (alpha: number) => ({ alpha, surfaces: Array.flatMap(fills, (fill) => Array.map(backdrops, (backdrop) => fill.withAlpha(alpha).compositeOver(backdrop))) });
-                return Color.solve(laid, ({ surfaces }) => inks.every((color) => color.meetsMinimum(surfaces, { level, view })), { start: 0, end: 1 }).pipe(
-                    Result.fromOption(() => ColorError.of({ _tag: 'Unsolved', residual: 1 - Number.ReducerMin.combineAll(inks.map((color) => color.margin(laid(1).surfaces, { level, view }))) }, `${mode} material`)),
+                const compositeAt = (alpha: number) => ({ alpha, surfaces: Array.flatMap(fills, (fill) => Array.map(backdrops, (backdrop) => fill.withAlpha(alpha).compositeOver(backdrop))) });
+                return Color.solve(compositeAt, ({ surfaces }) => inks.every((color) => color.meetsMinimum(surfaces, { level, view })), { start: 0, end: 1 }).pipe(
+                    Result.fromOption(() => {
+                        const { token, measure, required, reached } = Array.min(
+                            Array.map(legible, (name) => ({ token: name, ...Option.getOrThrow(scheme.colors[name][mode].weakest(compositeAt(1).surfaces, { level, view })) })),
+                            Order.mapInput(Number.Order, (reading) => reading.reached / reading.required),
+                        );
+                        return ColorError.of({ _tag: 'Unsolved', measure, required, reached }, `${mode} ${token} on material`);
+                    }),
                     Result.map(({ alpha, surfaces }) => ({ fills: Array.map(fills, (fill) => fill.withAlpha(alpha)), hairline: conditions.tint(ink, 2 * scheme.distinction, surfaces), specular: conditions.tint(Color.white, Math.min(4 * scheme.distinction, canvas.deltaE(Color.white, 'OK') / 2), [canvas]) })),
                 );
             }),

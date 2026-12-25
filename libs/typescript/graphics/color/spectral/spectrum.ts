@@ -14,6 +14,8 @@ class Spectrum extends Schema.Class<Spectrum, { readonly brand: unique symbol }>
 
     static readonly Observer = Schema.Literals(Spectrum.#engine.getObservers().map(({ name }) => name));
 
+    static readonly Viewing = Schema.Struct({ illuminant: Schema.optionalKey(Spectrum.Illuminant), observer: Schema.optionalKey(Spectrum.Observer), adaptation: Schema.optionalKey(Color.Adaptation) });
+
     static readonly fromColor = (color: Color): Spectrum =>
         Spectrum.make({
             start: 380,
@@ -31,7 +33,7 @@ class Spectrum extends Schema.Class<Spectrum, { readonly brand: unique symbol }>
         return Spectrum.make({ start, step, values: Array.makeBy(count, (index) => at(Color.clampUnit((start + index * step - this.start) / (this.step * this.values.length)))) });
     }
 
-    color({ illuminant = 'D65', observer = '2', adaptation }: { readonly illuminant?: typeof Spectrum.Illuminant.Type | undefined; readonly observer?: typeof Spectrum.Observer.Type | undefined; readonly adaptation?: typeof Color.Adaptation.Type | undefined } = {}): Color {
+    color({ illuminant = 'D65', observer = '2', adaptation }: { readonly [Key in keyof typeof Spectrum.Viewing.Type]?: (typeof Spectrum.Viewing.Type)[Key] | undefined } = {}): Color {
         const light = Spectrum.#engine.getIlluminant(illuminant);
         const eye = Spectrum.#engine.getObserver(observer);
         const first = Math.max(0, Math.ceil((Math.max(light.startnm, eye.startnm) - this.start) / this.step));

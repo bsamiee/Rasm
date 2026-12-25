@@ -1,7 +1,7 @@
 import { type Methods, defaults, spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { fixupHueDecreasing, fixupHueIncreasing, fixupHueLonger, fixupHueShorter, interpolatorSplineBasis, interpolatorSplineBasisClosed, interpolatorSplineMonotone, interpolatorSplineMonotone2, interpolatorSplineMonotoneClosed, interpolatorSplineNatural, interpolatorSplineNaturalClosed } from 'culori/fn';
-import { Array, Data, Function, Number, Option, Predicate, Record } from 'effect';
+import { Array, Data, Function, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -43,16 +43,22 @@ class Gradient extends Data.Class<{ readonly at: (position: number) => Color; re
 
     static readonly linear = (stops: Stops, interpolation?: typeof Color.Interpolation.Type): Gradient => Gradient.piecewise(stops, (from, into) => Color.between(from, into, interpolation));
 
-    static readonly spline = (stops: Stops, { curve = 'natural', space = spaces.OKLab, hue = 'shorter', premultiplied = true }: typeof Color.Interpolation.Type & { readonly curve?: keyof typeof SPLINES | undefined } = {}): Gradient => {
-        const { at, pieces } = Gradient.linear(stops, { space, hue, premultiplied });
-        const through = Array.makeBy(pieces + 1, (index) => at(index / pieces));
-        const alphas = through.map(({ alpha }) => alpha ?? 1);
-        const opacity = SPLINES[curve](alphas);
+    static readonly Interpolation = Schema.Struct({ ...Color.Interpolation.fields, curve: Schema.optionalKey(Schema.Literals(['linear', ...Struct.keys(SPLINES)])) });
+
+    static readonly of = (stops: Stops, { curve = 'linear', ...interpolation }: typeof Gradient.Interpolation.Type = {}): Gradient => {
+        const straight = Gradient.linear(stops, interpolation);
+        return curve === 'linear' ? straight : Gradient.#splined(straight, SPLINES[curve], interpolation);
+    };
+
+    static readonly #splined = ({ at, pieces }: Gradient, spline: (typeof SPLINES)[keyof typeof SPLINES], { space = spaces.OKLab, hue = 'shorter', premultiplied = true }: typeof Color.Interpolation.Type): Gradient => {
+        const stopColors = Array.makeBy(pieces + 1, (index) => at(index / pieces));
+        const alphas = stopColors.map(({ alpha }) => alpha ?? 1);
+        const opacity = spline(alphas);
         const axes = Record.values(space.coords).map((_coord, axis) => {
-            const values = through.map(({ coords }) => coords[axis] ?? 0);
-            const turning = SPLINES[curve](ARCS[hue](values));
-            const covered = SPLINES[curve](premultiplied ? Array.zipWith(values, alphas, Number.multiply) : values);
-            return axis === space.hueIndex ? (t: number) => constrain(turning(t)) : (t: number, cover: number) => Number.max(space.isPolar ? 0 : Number.Number.NEGATIVE_INFINITY, covered(t) / cover);
+            const values = stopColors.map(({ coords }) => coords[axis] ?? 0);
+            const hueSpline = spline(ARCS[hue](values));
+            const coordinateSpline = spline(premultiplied ? Array.zipWith(values, alphas, Number.multiply) : values);
+            return axis === space.hueIndex ? (t: number) => constrain(hueSpline(t)) : (t: number, cover: number) => Number.max(space.isPolar ? 0 : Number.Number.NEGATIVE_INFINITY, coordinateSpline(t) / cover);
         });
         return new Gradient({
             pieces,
@@ -70,26 +76,26 @@ class Gradient extends Data.Class<{ readonly at: (position: number) => Color; re
     }
 
     samples(count: number, spacing?: Spacing): Array.NonEmptyArray<Color> {
-        return this.#spaced(() => count, spacing);
+        return this.#sampleEvenly(() => count, spacing);
     }
 
     steps(distance: number, spacing?: Spacing): Array.NonEmptyArray<Color> {
-        return this.#spaced((length) => Math.ceil(length / distance) + 1, spacing);
+        return this.#sampleEvenly((length) => Math.ceil(Option.getOrElse(Number.divide(length, distance > 0 ? distance : length / 1024), () => 0)) + 1, spacing);
     }
 
-    #spaced(count: (length: number) => number, { gamut = 'sRGB', method = 'OK' }: Spacing = {}): Array.NonEmptyArray<Color> {
-        const apart = (from: Color, into: Color) =>
+    #sampleEvenly(count: (length: number) => number, { gamut = 'sRGB', method = 'OK' }: Spacing = {}): Array.NonEmptyArray<Color> {
+        const differenceOver = (from: Color, into: Color) =>
             Array.max(
                 Array.map(Array.make(Color.black, Color.white), (backdrop) => from.compositeOver(backdrop).deltaE(into.compositeOver(backdrop), method)),
                 Number.Order,
             );
         const knot = (position: number) => ({ position, color: this.at(position) });
-        const stretch = (from: ReturnType<typeof knot>, into: ReturnType<typeof knot>) => ({ from, into, length: apart(from.color, into.color) });
+        const stretch = (from: ReturnType<typeof knot>, into: ReturnType<typeof knot>) => ({ from, into, length: differenceOver(from.color, into.color) });
         const coarse = Array.window(
             Array.map(Array.range(0, 4 * this.pieces), (step) => knot(step / (4 * this.pieces))),
             2,
         ).map(([from, into]) => stretch(from, into));
-        const allowed = apart(Color.black, Color.white) * 10 ** -defaults.precision;
+        const allowed = differenceOver(Color.black, Color.white) * 10 ** -defaults.precision;
         const refine = ({ from, into, length }: ReturnType<typeof stretch>): readonly ReturnType<typeof stretch>[] => {
             const width = into.position - from.position;
             const middle = knot((from.position + into.position) / 2);

@@ -51,6 +51,6 @@ describe(material, () => {
 
     it('refuses a contrast no color reaches', () => {
         const error = material(ColorScheme.default, { backdrops: BACKDROPS, level: { WCAG21: 22 } }).pipe(Result.flip, Result.getOrThrow);
-        assert.strictEqual(error.reason._tag, 'Unsolved');
+        assert.match(error.message, /^(?:dark|light) (?:accent-text|muted|neutral-text) on material: unsolved \(measure WCAG21, required 22, reached \d/v);
     });
 });

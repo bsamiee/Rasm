@@ -1,7 +1,7 @@
 import colorSpace from 'color-space';
 import { type IccOptions, profile } from 'color-space/icc';
 import { ColorSpace, type PlainColorObject, RGBColorSpace, deltaEOK, spaces, to } from 'colorjs.io/fn';
-import { Array, Function, Iterable, Match, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Function, Match, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import { embeddedContainerType, extractEmbeddedProfile, findProfileInBytes } from 'jscolorengine/src/embeddedProfile.js';
 import { Color } from '#/color';
@@ -37,7 +37,7 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
     fingerprint: Schema.OptionFromUndefinedOr(Schema.String),
     space: Schema.OptionFromUndefinedOr(Color.fields.space),
 }) {
-    static readonly decode = (bytes: Uint8Array) => described(Source.cases.Bytes.make({ bytes: bytes.slice() }));
+    static readonly decode = (bytes: Uint8Array) => describe(Source.cases.Bytes.make({ bytes: bytes.slice() }));
 
     static readonly extract = (container: Uint8Array) =>
         Option.fromNullOr(extractEmbeddedProfile(container)).pipe(
@@ -45,7 +45,7 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
             Option.match({ onNone: () => Result.fail(ColorError.of({ _tag: 'Profile' }, 'container')), onSome: IccProfile.decode }),
         );
 
-    static readonly builtin = (name: jsColorEngine.VirtualProfileName) => described(Source.cases.Builtin.make({ name }));
+    static readonly builtin = (name: jsColorEngine.VirtualProfileName) => describe(Source.cases.Builtin.make({ name }));
 
     static readonly synthesize = (space: ColorSpace | Parameters<typeof profile>[0], options?: Omit<IccOptions, 'xyz'>) =>
         Result.flatMap(
@@ -103,11 +103,35 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
                     },
                     catch: fail,
                 }).pipe(Result.flatMap((points) => Result.mapError(decodeResolution(points), fail))));
-            const levels = Array.makeBy(grid, (step) => step / (grid - 1));
-            const faces = (remaining: number, onSurface: boolean, coordinates: readonly number[]): Iterable<readonly number[]> =>
-                remaining === 1 ? Iterable.map(onSurface ? levels : [Array.headNonEmpty(levels), Array.lastNonEmpty(levels)], (level) => [...coordinates, level]) : Iterable.flatMap(levels, (level) => faces(remaining - 1, onSurface || level === 0 || level === 1, [...coordinates, level]));
-            const surface = yield* Array.match(channels > 0 ? Array.fromIterable(faces(channels, false, [])) : [], { onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: channels }, loaded.name)), onNonEmpty: Result.succeed });
-            return GamutBoundary.fromSurface(yield* measure(loaded, surface), grid);
+            const axes = Array.makeBy(channels, Function.identity);
+            const pairs = channels === 1 ? [[0, 0] as const] : axes.flatMap((first) => axes.slice(first + 1).map((second) => [first, second] as const));
+            const faces = Array.cartesian(pairs, Array.makeBy(2 ** channels, Function.identity)).filter(([free, corner]) => free.every((axis) => ((corner >> axis) & 1) === 0));
+            const points = faces.flatMap(([[first, second], corner]) =>
+                Array.makeBy(grid ** 2, (cell) =>
+                    axes
+                        .map((axis) => (corner >> axis) & 1)
+                        .with(first, Math.floor(cell / grid) / (grid - 1))
+                        .with(second, (cell % grid) / (grid - 1)),
+                ),
+            );
+            const triangles = faces.flatMap((_face, face) => Array.makeBy((grid - 1) ** 2, (cell) => face * grid ** 2 + Math.floor(cell / (grid - 1)) * grid + (cell % (grid - 1))).flatMap((at) => [[at, at + 1, at + grid] as const, [at + 1, at + grid + 1, at + grid] as const]));
+            const surface = yield* Array.match(points, { onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: channels }, loaded.name)), onNonEmpty: Result.succeed });
+            const measured = yield* measure(loaded, surface);
+            const corners = Array.zip(surface, measured)
+                .filter(([device]) => device.every((level) => level === 0 || level === 1))
+                .map(([, seen]) => Color.fromPlain(seen).components(spaces.OKLCH))
+                .filter(([, chroma]) => chroma > Color.jnd)
+                .map((coordinates) => coordinates[2]);
+            return GamutBoundary.fromSurface(
+                { points: measured, triangles },
+                {
+                    hues: Array.appendAll(
+                        Array.makeBy(grid, (step) => (step * 360) / grid),
+                        corners,
+                    ),
+                    levels: grid,
+                },
+            );
         });
     }
 }
@@ -124,7 +148,7 @@ const loadProfile = Function.memoize((source: IccProfile['source']) => {
     );
 });
 
-const described = (source: IccProfile['source']) =>
+const describe = (source: IccProfile['source']) =>
     Result.gen(function* () {
         const loaded = yield* loadProfile(source);
         const { header, version } = yield* decodeFacts({ header: { profileClass: loaded.header.pClass, dataSpace: loaded.colorSpace, pcs: loaded.pcs }, version: Predicate.isString(loaded.header.version) ? loaded.header.version : `${loaded.version}.0.0` }).pipe(

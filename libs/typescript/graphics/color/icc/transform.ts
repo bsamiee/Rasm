@@ -1,5 +1,5 @@
 import { type ColorSpace, spaces } from 'colorjs.io/fn';
-import { Array, Data, Formatter, Option, Result, Schema, UndefinedOr } from 'effect';
+import { Array, Data, Option, Record, Result, Schema, UndefinedOr } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
@@ -77,7 +77,9 @@ class IccTransform implements Disposable {
         });
 
     static readonly fromPortableLut = (json: string, options?: { readonly verify?: boolean }) =>
-        IccTransform.#make(({ dataFormat }) => Result.try({ try: () => jsColorEngine.Transform.fromJSON(json, { ...options, dataFormat }), catch: ColorError.from({ _tag: 'Transform' }, 'portable LUT') }), { input: Option.none(), output: Option.none() });
+        Result.flatMap(Result.mapError(decodePortable(json), ColorError.from({ _tag: 'Transform' }, 'portable LUT')), ({ spaces: ends, ...lut }) =>
+            IccTransform.#make(({ dataFormat }) => Result.try({ try: () => jsColorEngine.Transform.fromJSON(lut, { ...options, dataFormat }), catch: ColorError.from({ _tag: 'Transform' }, 'portable LUT') }), { input: Option.fromUndefinedOr(ends?.input), output: Option.fromUndefinedOr(ends?.output) }),
+        );
 
     get inputChannels(): number {
         return this.#device.inputChannels;
@@ -135,7 +137,7 @@ class IccTransform implements Disposable {
     }
 
     toPortableLut(options?: { readonly dataType?: 'u8' | 'u16' }) {
-        return Result.flatMap(this.#lut('int16'), (lut) => Result.try({ try: () => Formatter.formatJson(lut.toJSON(options)), catch: ColorError.from({ _tag: 'Transform' }, 'portable LUT') }));
+        return Result.flatMap(this.#lut('int16'), (lut) => Result.try({ try: () => encodePortable({ ...lut.toJSON(options), spaces: Record.getSomes(this.#spaces) }), catch: ColorError.from({ _tag: 'Transform' }, 'portable LUT') }));
     }
 
     [Symbol.dispose](): void {
@@ -173,7 +175,7 @@ class IccTransform implements Disposable {
             ({ space }) => Option.match(this.#spaces.input, { onNone: () => this.inputChannels === CHANNELS.Opaque.order.length, onSome: (bound) => bound === space }),
             ({ space }) => ColorError.of({ _tag: 'Profile' }, space.id),
         ).pipe(
-            Result.flatMap((held) => Result.liftPredicate(held.arrange({ channels }).data, isIntegerArray, (samples: Raster['data']) => ColorError.of({ _tag: 'Transform' }, samples[Symbol.toStringTag]))),
+            Result.flatMap((accepted) => Result.liftPredicate(accepted.arrange({ channels }).data, isIntegerArray, (samples: Raster['data']) => ColorError.of({ _tag: 'Transform' }, samples[Symbol.toStringTag]))),
             Result.map((data) => ({ channels: channels.order.length, data: Raster.Channels.guards.Premultiplied(channels) ? jsColorEngine.alpha.unpremultiply(data, raster.width * raster.height) : data })),
         );
     }
@@ -189,11 +191,17 @@ const lutGamut = GamutCheck.match({
 
 const labOf = (color: Color) => jsColorEngine.color.Lab(...color.components(spaces.Lab));
 
-const flattened = (data: typeof Integer.Type, background: Color, held: Option.Option<ColorSpace>) =>
-    Result.map(Result.fromOption(held, ColorError.from({ _tag: 'Profile' }, 'background')), (space) => {
+const flattened = (data: typeof Integer.Type, background: Color, source: Option.Option<ColorSpace>) =>
+    Result.map(Result.fromOption(source, ColorError.from({ _tag: 'Profile' }, 'background')), (space) => {
         const fill = background.toGamut({ space }).components(space);
         return jsColorEngine.alpha.flatten(data, data.length / (fill.length + 1), { background: fill.map((component) => component * Raster.maxSample(data)), premultiplied: false });
     });
+
+const Portable = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ spaces: Schema.optionalKey(Schema.Struct({ input: Schema.optionalKey(Color.fields.space), output: Schema.optionalKey(Color.fields.space) })) }), [Schema.Record(Schema.String, Schema.Unknown)]));
+
+const decodePortable = Schema.decodeResult(Portable);
+
+const encodePortable = Schema.encodeSync(Portable);
 
 const isRaster = Schema.is(Raster);
 

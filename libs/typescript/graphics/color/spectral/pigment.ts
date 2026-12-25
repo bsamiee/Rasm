@@ -45,10 +45,10 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
 
     static readonly mix = (mixture: typeof Pigment.Mixture.Type): Pigment => {
         const [head] = Array.headNonEmpty(mixture);
-        const on = grid(head.absorption);
+        const wavelengths = grid(head.absorption);
         return Pigment.make(
             Record.map(Pigment.fields, (_schema, side) => {
-                const bands = Array.map(mixture, ([pigment, concentration]) => Array.map(pigment[side].resample(on).values, (value) => concentration * value));
+                const bands = Array.map(mixture, ([pigment, concentration]) => Array.map(pigment[side].resample(wavelengths).values, (value) => concentration * value));
                 return Spectrum.make({ ...head[side], values: Array.map(Array.headNonEmpty(bands), (_value, band) => Number.sumAll(bands.map((row) => Array.getUnsafe(row, band)))) });
             }),
         );
@@ -70,14 +70,14 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
 
     static readonly recipe = (target: Color | Spectrum, palette: Array.NonEmptyReadonlyArray<Pigment>, viewing?: Parameters<Spectrum['color']>[0]): Result.Result<{ readonly concentrations: Array.NonEmptyReadonlyArray<number>; readonly color: Color; readonly distance: number }, ColorError> =>
         Result.gen(function* () {
-            const on = grid(Array.headNonEmpty(palette).absorption);
-            const bands = Array.map(palette, (pigment) => Record.map(Pigment.fields, (_schema, side) => pigment[side].resample(on).values));
+            const wavelengths = grid(Array.headNonEmpty(palette).absorption);
+            const bands = Array.map(palette, (pigment) => Record.map(Pigment.fields, (_schema, side) => pigment[side].resample(wavelengths).values));
             const { measured, objective } = Match.value(target).pipe(
                 Match.when(isSpectrum, (spectrum) => ({ measured: spectrum, objective: spectrum.color(viewing) })),
                 Match.orElse((color) => ({ measured: Spectrum.fromColor(color), objective: color })),
             );
-            const ratios = Array.map(measured.resample(on).values, ratio);
-            const mixed = (concentrations: readonly number[]) => Pigment.Mixture.makeOption(Array.map(palette, (pigment, index) => [pigment, Array.getUnsafe(concentrations, index)] as const));
+            const ratios = Array.map(measured.resample(wavelengths).values, ratio);
+            const mixtureOf = (concentrations: readonly number[]) => Pigment.Mixture.makeOption(Array.map(palette, (pigment, index) => [pigment, Array.getUnsafe(concentrations, index)] as const));
             const shares = (concentrations: readonly number[]) => {
                 const total = Number.sumAll(concentrations);
                 return Array.map(palette, (_pigment, index) => Array.getUnsafe(concentrations, index) / total);
@@ -87,15 +87,15 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
             const { parameterValues } = levenbergMarquardt(
                 { x: goal.map((_coord, axis) => axis), y: goal },
                 (concentrations) => {
-                    const coords = Option.match(mixed(concentrations), { onNone: () => goal.map(Function.constant(Number.Number.NaN)), onSome: (mixture) => Pigment.mix(mixture).color(viewing).components(spaces.OKLab) });
+                    const coords = Option.match(mixtureOf(concentrations), { onNone: () => goal.map(Function.constant(Number.Number.NaN)), onSome: (mixture) => Pigment.mix(mixture).color(viewing).components(spaces.OKLab) });
                     return (axis) => coords[axis] ?? Number.Number.NaN;
                 },
                 { initialValues: shares(seed), minValues: seed.map(Function.constant(0)) },
             );
             const concentrations = shares(parameterValues);
-            const color = Pigment.mix(yield* Result.fromOption(mixed(concentrations), ColorError.from({ _tag: 'Domain' }, 'recipe'))).color(viewing);
+            const color = Pigment.mix(yield* Result.fromOption(mixtureOf(concentrations), ColorError.from({ _tag: 'Domain' }, 'recipe'))).color(viewing);
             const residual = color.deltaE(objective, 'OK');
-            return residual > Color.jnd ? yield* Result.fail(ColorError.of({ _tag: 'Unsolved', residual }, 'recipe')) : { concentrations, color, distance: color.deltaE(objective) };
+            return residual > Color.jnd ? yield* Result.fail(ColorError.of({ _tag: 'Unsolved', measure: 'OK', required: Color.jnd, reached: residual }, 'recipe', undefined, { closest: color })) : { concentrations, color, distance: color.deltaE(objective) };
         });
 
     // --- [MEASUREMENTS]
