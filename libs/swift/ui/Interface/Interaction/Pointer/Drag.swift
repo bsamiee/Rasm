@@ -324,6 +324,23 @@ extension Drag {
     }
 }
 
+enum DragPress: CaseIterable, Sendable {
+    case absent
+    case held
+    case foreign
+
+    func next(from state: NSGestureRecognizer.State, on phase: MouseButton.Phase, isOwn: Bool, hasCrossed: Bool) -> NSGestureRecognizer.State? {
+        switch (state, phase, isOwn, self) {
+        case (.possible, .down, true, .absent) where hasCrossed, (.possible, .dragged, true, .held) where hasCrossed: .began
+        case (.began, .dragged, true, .held), (.changed, .dragged, true, .held): .changed
+        case (.began, .up, true, .held), (.changed, .up, true, .held): .ended
+        case (.began, .up, true, _), (.changed, .up, true, _): .cancelled
+        case (.possible, .up, true, _), (.possible, .up, false, .absent): .failed
+        default: nil
+        }
+    }
+}
+
 @MainActor private final class DragPanRecognizer: NSGestureRecognizer {
     var minimumDistance: CGFloat = 2
     var button: MouseButton = .left
@@ -404,18 +421,15 @@ extension Drag {
 
     override func mouseCancelled(with event: NSEvent) {
         super.mouseCancelled(with: event)
-        switch startEvent {
-        case let start? where (event.window ?? start.window) === start.window && event.timestamp >= start.timestamp: invalidateGesture()
-        default: break
-        }
+        invalidateGesture()
     }
 
     @discardableResult private func invalidateGesture() -> Bool {
-        switch (state, startEvent) {
-        case (.began, _), (.changed, _):
+        switch state {
+        case .began, .changed:
             state = .cancelled
             return true
-        case (.possible, .some):
+        case .possible:
             state = .failed
             return true
         default: return false
@@ -423,31 +437,28 @@ extension Drag {
     }
 
     private func receive(_ event: NSEvent) {
-        let change = event.timestamp.isFinite && event.locationInWindow.isFinite ? MouseButton.Change(event) : nil
-        let start = startEvent.flatMap { start in start.window === event.window && event.timestamp >= start.timestamp ? start : nil }
-        switch (state, change, start, event.window) {
-        case (.possible, .button(button, .down), nil, let window?) where startEvent == nil:
+        let isReadable = event.timestamp.isFinite && event.locationInWindow.isFinite
+        let press: DragPress = startEvent.map { start in isReadable && start.window === event.window && event.timestamp >= start.timestamp ? .held : .foreign } ?? .absent
+        switch (MouseButton.Change(event), press, event.window) {
+        case (.button(button, .down), .absent, let window?) where state == .possible && isReadable:
             startEvent = event
             currentEvent = event
             interruption = DragInterruption(in: window, since: event.timestamp, cancelsOnEscape: cancelsOnEscape) { [weak self] _ in self?.invalidateGesture() ?? false }
-            activationEvent = minimumDistance <= 0 ? event : nil
-            switch activationEvent {
-            case .some: state = .began
-            case nil: break
-            }
-        case (.possible, .button(button, .dragged), let start?, _)
-        where hypot(event.locationInWindow.x - start.locationInWindow.x, event.locationInWindow.y - start.locationInWindow.y) >= minimumDistance:
-            activationEvent = event
-            currentEvent = event
-            state = .began
-        case (.began, .button(button, .dragged), .some, _), (.changed, .button(button, .dragged), .some, _):
-            currentEvent = event
-            state = .changed
-        case (.began, .button(button, .up), .some, _), (.changed, .button(button, .up), .some, _):
-            currentEvent = event
-            state = .ended
-        case (.possible, .button(button, .up), .some, _): state = .failed
-        default: break
+            advance(event, phase: .down, isOwn: true, press: press)
+        case (.button(button, .down), .absent, _): ()
+        case (.button(let changed, let phase), _, _): advance(event, phase: phase, isOwn: changed == button, press: press)
+        case (.cancelled, _, _), (nil, _, _): ()
+        }
+    }
+
+    private func advance(_ event: NSEvent, phase: MouseButton.Phase, isOwn: Bool, press: DragPress) {
+        let travel = startEvent.map { start in hypot(event.locationInWindow.x - start.locationInWindow.x, event.locationInWindow.y - start.locationInWindow.y) } ?? 0
+        switch press.next(from: state, on: phase, isOwn: isOwn, hasCrossed: travel >= minimumDistance) {
+        case let next?:
+            activationEvent = next == .began ? event : activationEvent
+            currentEvent = next == .failed || next == .cancelled ? currentEvent : event
+            state = next
+        case nil: ()
         }
     }
 }

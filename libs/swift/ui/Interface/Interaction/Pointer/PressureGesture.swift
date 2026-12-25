@@ -95,6 +95,23 @@ public struct PressureStageMachine: Equatable, Sendable {
         receive(.ended)
     }
 
+    override func rightMouseUp(with event: NSEvent) {
+        super.rightMouseUp(with: event)
+        releaseOther()
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        super.otherMouseUp(with: event)
+        releaseOther()
+    }
+
+    private func releaseOther() {
+        switch observation {
+        case nil: receive(.ended)
+        case .some: ()
+        }
+    }
+
     override func mouseCancelled(with event: NSEvent) {
         super.mouseCancelled(with: event)
         receive(.cancelled)
@@ -161,6 +178,7 @@ private struct PressureGestureRepresentable: NSGestureRecognizerRepresentable {
 
     func makeNSGestureRecognizer(context: Context) -> PressureRecognizer {
         let recognizer = PressureRecognizer(target: nil, action: nil)
+        recognizer.allowedTouchTypes = []
         recognizer.isCancellableByScrollGesture = true
         recognizer.pressureConfiguration = configuration
         updateNSGestureRecognizer(recognizer, context: context)
