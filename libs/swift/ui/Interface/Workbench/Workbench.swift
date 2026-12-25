@@ -61,57 +61,24 @@ public struct WorkbenchMetrics: Codable, Hashable, Sendable {
     private static func sanitizedMetric(_ value: CGFloat?) -> CGFloat? { value.flatMap { metric in metric.isFinite && metric >= 0 ? metric : nil } }
 }
 
-public struct PanelSize: Equatable, Sendable {
-    private static let keepsWidthHoldingPriority: Float = NSLayoutConstraint.Priority.defaultLow.rawValue + 10
-
-    let minimum: CGFloat
-    let maximum: CGFloat
-    let isCollapsible: Bool
-    let holdingPriority: Float?
-
-    public static func range(_ range: ClosedRange<CGFloat>, isCollapsible: Bool = false, keepsWidth: Bool = false, holdingPriority: Float? = nil) -> Self {
-        let priority =
-            holdingPriority.flatMap { priority in priority.isFinite ? min(max(1, priority), NSLayoutConstraint.Priority.required.rawValue) : nil }
-            ?? (keepsWidth ? Self.keepsWidthHoldingPriority : nil)
-        return Self(
-            minimum: range.lowerBound.isFinite ? max(0, range.lowerBound) : NSSplitViewItem.unspecifiedDimension,
-            maximum: range.upperBound.isFinite ? max(0, range.upperBound) : NSSplitViewItem.unspecifiedDimension, isCollapsible: isCollapsible, holdingPriority: priority)
-    }
-}
-
-struct PanelDescriptor: Sendable {
-    var title: LocalizedStringResource
-    var systemImage: String?
-    var size: PanelSize?
-    var isDirty = false
-    var isPinned = false
-    var closePrompt: LocalizedStringResource?
-    var shouldClose: (@MainActor @Sendable () async -> Bool)?
-
-    static func closeTitle(_ title: LocalizedStringResource) -> LocalizedStringResource { LocalizedStringResource("Close \(String(localized: title))", bundle: .module) }
-
-    @MainActor func permitsClose(confirm: (LocalizedStringResource) async -> Bool) async -> Bool {
-        let confirmed: Bool =
-            switch (isPinned, closePrompt) {
-            case (true, _): false
-            case (false, let prompt?): await confirm(prompt)
-            case (false, nil): true
-            }
-        return switch (confirmed, shouldClose) {
-        case (true, let shouldClose?): await shouldClose()
-        case (true, nil): true
-        case (false, _): false
-        }
-    }
-}
-
 @MainActor final class WorkbenchWindow<Pane> {
     weak var window: NSWindow?
     var neighbor: ((Pane, MoveCommandDirection) -> Pane?)?
     var requestFocus: ((Pane) -> Void)?
 
-    func confirmClose(_ prompt: LocalizedStringResource, overlays: OverlayController?) async -> Bool {
-        await overlays?.confirm(prompt, action: LocalizedStringResource("Close", bundle: .module)) ?? false
+    func permitsClose(_ panel: PanelDescriptor?, overlays: OverlayController?) async -> Bool {
+        await panel?.permitsClose { question in
+            switch overlays {
+            case let overlays?: return await overlays.ask(question.title, message: question.message, answers: question.answers)
+            case nil:
+                workbenchLogger.warning("A panel stays open, as no overlay controller is in its environment to ask with", metadata: ["panel": "\(String(localized: question.title))"])
+                return nil
+            }
+        } report: { error in
+            _ = await overlays?.ask(
+                LocalizedStringResource("“\(String(localized: panel?.title ?? ""))” could not be saved.", bundle: .module), message: "\(error.localizedDescription)",
+                answers: [Overlay.Answer(LocalizedStringResource("OK", bundle: .module), value: ())])
+        } ?? true
     }
 }
 
@@ -447,7 +414,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         case (true, false, false):
             closing.insert(pane)
             defer { closing.remove(pane) }
-            let permitted = await descriptor?.permitsClose { prompt in await window.confirmClose(prompt, overlays: overlays) } ?? true
+            let permitted = await window.permitsClose(descriptor, overlays: overlays)
             let canRemove = permitted && !Task.isCancelled && !pinned.contains(pane) && history.current.contains(pane)
             switch canRemove ? pane : nil {
             case let target?: commit(history.current.removing(target))
@@ -520,20 +487,8 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ContainerValues {
-    @Entry var workbenchPanel: PanelDescriptor?
-    @Entry fileprivate var workbenchPaneID: ConcurrencyExtras.AnyHashableSendable?
-}
+extension ContainerValues { @Entry fileprivate var workbenchPaneID: ConcurrencyExtras.AnyHashableSendable? }
 
 extension EnvironmentValues { @Entry public var workbenchMetrics = WorkbenchMetrics.standard }
 
-extension View {
-    public func panel(
-        _ title: LocalizedStringResource, systemImage: String? = nil, size: PanelSize? = nil, isDirty: Bool = false, isPinned: Bool = false, closePrompt: LocalizedStringResource? = nil,
-        shouldClose: (@MainActor @Sendable () async -> Bool)? = nil
-    ) -> some View {
-        containerValue(\.workbenchPanel, PanelDescriptor(title: title, systemImage: systemImage, size: size, isDirty: isDirty, isPinned: isPinned, closePrompt: closePrompt, shouldClose: shouldClose))
-    }
-
-    public func workbenchMetrics(_ metrics: WorkbenchMetrics) -> some View { environment(\.workbenchMetrics, metrics) }
-}
+extension View { public func workbenchMetrics(_ metrics: WorkbenchMetrics) -> some View { environment(\.workbenchMetrics, metrics) } }

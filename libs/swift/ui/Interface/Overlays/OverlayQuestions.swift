@@ -114,7 +114,7 @@ extension OverlayController {
         shown.forEach { answer in
             let button = alert.addButton(withTitle: String(localized: answer.title))
             button.hasDestructiveAction = answer.role == .destructive
-            button.keyEquivalent = answer.role == .cancel ? "\u{1b}" : answer.role == .destructive ? "" : button.keyEquivalent
+            button.keyEquivalent = answer.role == .cancel ? "\u{1b}" : answer.role == .destructive && button.keyEquivalent == "\r" ? "" : button.keyEquivalent
         }
         let response = await response(to: alert)
         let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue

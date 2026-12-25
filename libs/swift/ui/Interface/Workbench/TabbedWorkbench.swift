@@ -488,7 +488,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         case (let tab?, false) where tab.kind != .pinned:
             closing.insert(id)
             defer { closing.remove(id) }
-            let permitted = await panel?.permitsClose { prompt in await window.confirmClose(prompt, overlays: overlays) } ?? true
+            let permitted = await window.permitsClose(panel, overlays: overlays)
             switch (permitted && !Task.isCancelled && !pinned.contains(id), layout.owner(of: id)) {
             case (true, let owner?):
                 let next = layout.closing(id, in: owner)

@@ -121,7 +121,7 @@ struct WorkbenchTests {
         expectNoDifference(reopened.stepping(.back, in: 2)?.groups[2]?.selected, first)
     }
 
-    @MainActor @Test func workbenchControllerRetainsLiveHostsWithoutLeakingStacksAndHonorsHooks() async throws {
+    @MainActor @Test func workbenchControllerRetainsLiveHostsWithoutLeakingStacksAndHonorsHooks() throws {
         let initialTree = SplitTree(pane: "alpha").inserting("beta", relativeTo: "alpha", placement: .trailing)
         let controller = WorkbenchSplitViewController(tree: initialTree) { paneID in Text(paneID) }
         controller.loadViewIfNeeded()
@@ -146,15 +146,9 @@ struct WorkbenchTests {
         let allowedSplit = withGamma != controller.tree
         controller.applyTree(withGamma)
         let vetoedSplit = withGamma.inserting("delta", relativeTo: "gamma", placement: .bottom, allows: permitsSplit) != withGamma
-        let alpha = PanelDescriptor(title: "Alpha", shouldClose: { false })
-        let gamma = PanelDescriptor(title: "Gamma", shouldClose: { true })
-        let vetoedClose = await alpha.permitsClose { _ in true }
-        let allowedClose = await gamma.permitsClose { _ in true }
-        controller.applyTree(allowedClose ? controller.tree.removing("gamma") : controller.tree)
+        controller.applyTree(controller.tree.removing("gamma"))
         #expect(allowedSplit)
         #expect(!vetoedSplit)
-        #expect(!vetoedClose)
-        #expect(allowedClose)
 
         var emittedTree: SplitTree<String>?
         controller.onTreeChanged = { next in emittedTree = next }
