@@ -128,7 +128,7 @@ private actor SystemCursors {
 
 extension ServerConnection {
     public func desktopCursor(among windows: IdentifiedArrayOf<WindowRecord>? = nil) async -> DesktopCursor? {
-        await desktopCursor(dragging: DesktopCursor.draggedFrame(in: windows ?? self.windows()))
+        await desktopCursor(dragging: DesktopCursor.draggedFrame(in: windows ?? (try? self.windows(reading: [])) ?? []))
     }
 
     public func desktopCursor(dragging frame: CGRect?) async -> DesktopCursor? { await SystemCursors.shared.current(connection: self, draggingFrame: frame) }

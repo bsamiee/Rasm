@@ -52,7 +52,7 @@ extension ActionStep {
 
         private func isUnrelated(window number: CGWindowID?) -> Bool {
             let process = session.instance.process.pid
-            let owner = number.flatMap { number in windowRecords[id: number]?.ownerPID ?? session.connection.window(id: number, reading: [])?.ownerPID }
+            let owner = number.flatMap { number in windowRecords[id: number]?.ownerPID ?? (try? session.connection.window(id: number, reading: []))?.ownerPID }
             return owner.map { owner in owner != process && Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: owner) }) != .success(process) } ?? foreign
         }
 
@@ -106,7 +106,7 @@ extension ActionStep {
                 }
             }
             let allowed = InputRoute.Kind.allowed(from: step.from, through: environment.policy.through)
-            let barred = foreign && InstanceState.Window.listed(in: session.connection, where: \.statusBar).contains { bar in bar.number == prepared.planned.window }
+            let barred = try foreign ? InstanceState.Window.listed(in: session.connection, where: \.statusBar).contains { bar in bar.number == prepared.planned.window } : false
             let target = prepared.planned.window ?? entry.number
             let process = session.instance.process.pid
             let front = try ProcessSerial.frontPID
@@ -116,8 +116,8 @@ extension ActionStep {
                 && (step.from == .focused
                     || (step.from ?? .accessibility) == .accessibility && front != process
                         && inputs.contains { input in input.contact.key != nil || input.contact.text != nil || input.contact.button != nil })
-                && ((windowRecords[id: entry.number] ?? session.connection.window(id: entry.number, reading: []))?.isTransientSurface != true)
-                && ((windowRecords[id: target] ?? session.connection.window(id: target, reading: []))?.isTransientSurface != true)
+                && ((windowRecords[id: entry.number] ?? (try? session.connection.window(id: entry.number, reading: [])))?.isTransientSurface != true)
+                && ((windowRecords[id: target] ?? (try? session.connection.window(id: target, reading: [])))?.isTransientSurface != true)
             let route: InputRoute =
                 switch (lifted, entry) {
                 case (let lifted?, _): lifted.route
@@ -171,7 +171,7 @@ extension ActionStep {
             case (nil, _, _), (_, nil, _), (_?, _?, _?): ()
             }
             let hosted = { () throws(AutomationError) -> Set<CGWindowID> in
-                let rows = InstanceState.Window.listed(in: session.connection, where: \.onScreen)
+                let rows = try InstanceState.Window.listed(in: session.connection, where: \.onScreen)
                 let served = try InstanceState.Window.servers(among: rows, for: process)
                 return Set(rows.lazy.filter { row in served.contains(row.owner) }.map(\.number))
             }

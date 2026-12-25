@@ -295,7 +295,7 @@ extension ApplicationSession {
         shut(open.values.filter { container in !gone.isDisjoint(with: enclosing(container.ref)) })
         reconciliation.notifiedWindows.removeAll { _, element in marked[element]?.names.contains(.uiElementDestroyed) == true }
         let candidateWindows: [AXUIElement] = noticed(windowNamingNotifications).filter { element in !reconciliation.notifiedWindows.values.contains(element) }
-        let records: IdentifiedArrayOf<WindowRecord> = candidateWindows.isEmpty ? [] : connection.windows()
+        let records = try AutomationError.catching { try connection.windows(candidateWindows.isEmpty ? [] : nil) }
         let namedResults = await accessibility.access(candidateWindows) { target throws(WindowServerError) -> CGWindowID? in
             try target.WindowServer::value(.role)?.text == NSAccessibility.Role.window.rawValue ? target.drawingWindow(using: records) : nil
         }

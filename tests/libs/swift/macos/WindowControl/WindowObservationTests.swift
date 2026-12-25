@@ -19,7 +19,7 @@ struct WindowObservationTests {
     }
 
     private func publicRecord(onscreen: Bool) -> WindowRecord {
-        var record = WindowRecord(id: 1, ownerPID: 100, bounds: bounds, attributes: onscreen ? 1 << 1 : 0)
+        var record = WindowRecord(id: 1, ownerPID: 100, bounds: bounds, isOrderedIn: onscreen)
         record.hasPrivateMetadata = false
         return record
     }

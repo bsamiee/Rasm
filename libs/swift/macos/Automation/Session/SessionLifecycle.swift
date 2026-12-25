@@ -377,9 +377,9 @@ extension ApplicationSession {
     func refresh() {
         let process = instance.process.pid
         switch Result(catching: { () throws(AutomationError) in
-            let desktop = InstanceState.Window.listed(in: connection, reading: [])
+            let desktop = try InstanceState.Window.listed(in: connection, reading: [])
             let listed = try InstanceState.Window.listed(among: desktop, responsibleFor: process, in: connection)
-            connection.addObservedWindows(listed.map(\.number))
+            connection.updateNotifiedWindows { windows in windows.formUnion(listed.map(\.number)) }
             let ordered = exchange(&reconciliation.reordered, with: false)
             let blocking = state.running?.status.unresponsive != nil
             let before = windows(blocking: blocking).keyed(by: \.number)
@@ -391,7 +391,7 @@ extension ApplicationSession {
             let turned: [InstanceState.Window] = shown.filter { row in before[row.number].map { held in held.onScreen != row.onScreen && (row.spaces.isEmpty || held.hidden != row.hidden) } == true }
             let hidden = Set(turned.filter { row in !row.onScreen }.map(\.number))
             let appeared = created.union(turned.filter(\.onScreen).map(\.number))
-            connection.removeObservedWindows(destroyed)
+            connection.updateNotifiedWindows { windows in windows.subtract(destroyed) }
             reconciliation.notifiedWindows.removeAll { number, _ in after[number] == nil }
             switch appeared.first(where: { number in after[number]?.container == nil }) {
             case .some:

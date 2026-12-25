@@ -108,8 +108,12 @@ extension Standing {
     ) async throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] {
         let raises = broken.contains(.windowOrder) ? raises(in: landed, by: target) : []
         let watched = Set(raises)
-        let added = connection.addObservedWindows(watched)
-        defer { connection.removeObservedWindows(added) }
+        let added = connection.updateNotifiedWindows { (windows: inout Set<CGWindowID>) -> Set<CGWindowID> in
+            let missing = watched.subtracting(windows)
+            windows.formUnion(missing)
+            return missing
+        }
+        defer { connection.updateNotifiedWindows { windows in windows.subtract(added) } }
         let reorders = watched.isEmpty ? nil : Result { () throws(WindowServerError) in try connection.notifications(for: [.windowReordered]) }
         let owners: [CGWindowID: pid_t] = Dictionary(stack.map { window in (window.id, window.ownerPID) }) { first, _ in first }
         let holders: Set<pid_t> = Set(raises.compactMap { number in owners[number] })

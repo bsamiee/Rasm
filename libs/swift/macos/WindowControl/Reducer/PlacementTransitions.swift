@@ -250,10 +250,10 @@ extension DesktopState {
     private mutating func confirmTransfer(of target: WindowSnapshot, observed: WindowRecord?) -> WindowServerError? {
         let id = target.id
         let match = observed.flatMap { record in displays.display(holding: record.bounds, preferring: windows[id]?.displayID) }
-        switch (observed, match, observed?.spaceIDs.first) {
+        switch (observed, match, observed?.spaceIDs?.first) {
         case (let record?, let screen?, let first?) where record.ownerPID == target.pid && record.bounds.isFiniteNonEmpty:
-            let reached = record.spaceIDs.contains(target.spaceID.rawValue)
-            let space = reached ? target.spaceID : .init(rawValue: first)
+            let reached = record.spaceIDs?.contains(target.spaceID) == true
+            let space = reached ? target.spaceID : first
             let actual = positioning(target, at: record.bounds, on: screen, in: space, from: target).with { window in window.nativeMembershipConfirmed = true }
             windows[id] = actual
             switch workspaceKey(for: actual) {

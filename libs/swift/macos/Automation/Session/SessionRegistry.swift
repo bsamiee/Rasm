@@ -297,15 +297,15 @@ public actor SessionRegistry {
         _ notifications: Set<WindowServerNotification>, from owner: pid_t? = nil, delivering report: @Sendable (WindowServerEvent) async -> Void
     ) async throws(AutomationError) {
         let connection = try self.connection.get()
-        let listed = notifications.isDisjoint(with: WindowServerNotification.windows) ? [] : connection.windows(reading: [])
-        connection.addObservedWindows(listed.filter { record in owner.map { owner in owner == record.ownerPID } ?? true }.map(\.id))
+        let listed = try AutomationError.catching { try connection.windows(notifications.isDisjoint(with: WindowServerNotification.windows) ? [] : nil, reading: []) }
+        connection.updateNotifiedWindows { windows in windows.formUnion(listed.filter { record in owner == nil || owner == record.ownerPID }.map(\.id)) }
         try await AutomationError.catching {
             var owners = listed.keyed(by: \.id).mapValues(\.ownerPID)
             try await connection.notifications(for: notifications).forEach { event in
                 let subject: pid_t? =
                     switch event {
-                    case .window(let window, .created): connection.window(id: window)?.ownerPID
-                    case .window(let window, _): owners[window] ?? connection.window(id: window)?.ownerPID
+                    case .window(let window, .created): (try? connection.window(id: window, reading: []))?.ownerPID
+                    case .window(let window, _): owners[window] ?? (try? connection.window(id: window, reading: []))?.ownerPID
                     case .application(let process, _), .frontmostApplicationChanged(let process): process
                     case .activeSpaceChanged, .missionControlChanged, .secureInputChanged: owner
                     }
@@ -313,10 +313,10 @@ public actor SessionRegistry {
                 switch event {
                 case .window(let window, .created):
                     owners[window] = subject
-                    _ = isWatched ? connection.addObservedWindows([window]) : nil
+                    _ = isWatched ? connection.updateNotifiedWindows { windows in windows.formUnion([window]) } : nil
                 case .window(let window, .destroyed):
                     owners[window] = nil
-                    _ = isWatched ? connection.removeObservedWindows([window]) : nil
+                    _ = isWatched ? connection.updateNotifiedWindows { windows in windows.subtract([window]) } : nil
                 case .window(let window, _): owners[window] = subject
                 case .application, .frontmostApplicationChanged, .activeSpaceChanged, .missionControlChanged, .secureInputChanged: ()
                 }
@@ -536,7 +536,9 @@ public actor SessionRegistry {
             center.addObserver(of: workspace, for: NSWorkspace.DidDeactivateApplicationMessage.self) { _ in relist.yield() }
         ]
         let running = workspace.observe(\.runningApplications) { _, _ in recount.yield() }
-        let listing: @Sendable () -> Result<[InstanceState.Window], AutomationError> = { [connection] in connection.map { connection in InstanceState.Window.listed(in: connection) } }
+        let listing: @Sendable () -> Result<[InstanceState.Window], AutomationError> = { [connection] in
+            connection.flatMap { connection in Result { () throws(AutomationError) in try InstanceState.Window.listed(in: connection) } }
+        }
         let hosts = ServerConnection.statusItemHosts.keys.map { host in
             Result { () throws(AutomationError) -> AXObserverSession in
                 let observer = try AutomationError.catching { try AXObserverSession(pid: host) { _, _, _ in recount.yield() } }

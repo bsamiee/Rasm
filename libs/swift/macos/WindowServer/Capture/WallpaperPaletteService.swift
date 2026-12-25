@@ -100,15 +100,18 @@ internal import Tagged
     public func invalidate() { state.withLock { held in held = State(generation: held.generation + 1) } }
 
     public func invalidate(for change: WindowServerEvent, on connection: ServerConnection) {
-        let changed =
+        let isOutdated =
             switch change {
             case .activeSpaceChanged: true
             case .window(let id, .created), .window(let id, .shown), .window(let id, .titleChanged), .window(let id, .addedToSpace):
-                state.withLock(\.isRequested) && connection.window(id: id, reading: .title)?.wallpaperRank != nil
+                state.withLock(\.isRequested) && (try? connection.window(id: id, reading: .title))?.wallpaperRank != nil
             case .window(let id, .destroyed), .window(let id, .hidden), .window(let id, .removedFromSpace): state.withLock { held in held.samples.values.contains { sample in sample.windowID == id } }
-            default: false
+            case .window(_, .moved), .window(_, .resized), .window(_, .reordered), .application, .frontmostApplicationChanged, .missionControlChanged, .secureInputChanged: false
             }
-        (changed ? invalidate : nil)?()
+        switch isOutdated {
+        case true: invalidate()
+        case false: ()
+        }
     }
 }
 
@@ -125,7 +128,7 @@ extension ImagePalette.Swatch {
 
 extension CaptureService {
     @concurrent public func captureWallpaper(over area: CGRect? = nil) async throws(WindowServerError) -> CapturedWindowFrame? {
-        let windows = connection.windows(reading: .title)
+        let windows = try connection.windows(reading: .title)
         let ranked = windows.compactMap { window -> (record: WindowRecord, rank: Int, area: CGFloat)? in
             let shared = area.map(window.bounds.intersection) ?? window.bounds
             return shared.isFiniteNonEmpty ? window.wallpaperRank.map { rank in (window, rank, shared.width * shared.height) } : nil

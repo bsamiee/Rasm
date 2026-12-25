@@ -42,7 +42,7 @@ extension WindowServerSession {
     func observations(in state: DesktopState, pending: WorkspacePlacementPlan? = nil) async -> [DesktopEvent] {
         let pid = state.frontmostPID
         let process = ProcessInfo.processInfo.processIdentifier
-        switch connection.observedWindows(matching: state.settings.input.windows, reading: .all) {
+        switch try? connection.windows(matching: state.settings.input.windows) {
         case let rows?:
             let records = rows.filter { record in
                 record.ownerPID != process && pending?.expectsWindow(bundleID: NSRunningApplication(processIdentifier: record.ownerPID)?.bundleIdentifier, pid: record.ownerPID) != false
@@ -50,7 +50,7 @@ extension WindowServerSession {
             async let observed = windowObservations(records, in: state, ranked: pending == nil)
             switch (pending, pid) {
             case (nil, let pid?):
-                switch await focusCandidate(of: pid, visibleSpaces: state.activeSpaceByDisplay.values.map(\.rawValue), fallingBackTo: records) {
+                switch await focusCandidate(of: pid, visibleSpaces: Array(state.activeSpaceByDisplay.values), fallingBackTo: records) {
                 case .success(let focused):
                     let candidate = focused.flatMap { id in records[id: id] }.flatMap { record in record.ownerPID == pid ? record : nil }
                     return await observed + [.focusObserved(candidate.map { WindowSnapshot.ID(rawValue: $0.id) })]
@@ -64,7 +64,7 @@ extension WindowServerSession {
     }
 
     func focusCandidate(
-        of pid: pid_t, visibleSpaces spaces: some Collection<UInt64>, fallingBackTo records: @autoclosure () -> IdentifiedArrayOf<WindowRecord>?
+        of pid: pid_t, visibleSpaces spaces: some Collection<Tagged<Space, UInt64>>, fallingBackTo records: @autoclosure () -> IdentifiedArrayOf<WindowRecord>?
     ) async -> Result<CGWindowID?, WindowServerError> {
         switch await Result(catching: { () async throws(WindowServerError) in try await connection.focusedWindow(of: pid) }) {
         case .success(let id): .success(id)
@@ -78,7 +78,7 @@ extension WindowServerSession {
     }
 
     func windowObservations(_ id: CGWindowID, in state: DesktopState) async -> [DesktopEvent] {
-        switch connection.window(id: id) {
+        switch try? connection.window(id: id) {
         case let record?: await windowObservations([record], in: state)
         case nil: []
         }
@@ -132,8 +132,8 @@ extension WindowSnapshot {
         self.init(
             id: id, pid: record.ownerPID, bundleID: application.bundleID ?? prior?.bundleID ?? "", appName: application.name ?? prior?.appName ?? "",
             title: identity?.title ?? record.title ?? prior?.title ?? "", frame: record.bounds, displayID: display.id,
-            spaceID: record.spaceIDs.first.map(Tagged<Space, UInt64>.init(rawValue:)) ?? prior?.spaceID ?? state.activeSpaceByDisplay[display.uuid] ?? 0,
-            nativeMembershipConfirmed: !record.spaceIDs.isEmpty, role: identity?.role?.rawValue ?? prior?.role, subrole: identity?.subrole?.rawValue ?? prior?.subrole,
+            spaceID: record.spaceIDs?.first ?? prior?.spaceID ?? state.activeSpaceByDisplay[display.uuid] ?? 0, nativeMembershipConfirmed: record.spaceIDs?.isEmpty == false,
+            role: identity?.role?.rawValue ?? prior?.role, subrole: identity?.subrole?.rawValue ?? prior?.subrole,
             cornerRadii: record.cornerRadii ?? prior?.cornerRadii ?? state.policy.fallbackWindowCornerRadii, isMinimized: record.isMinimized ?? (!record.isOrderedIn && prior?.isMinimized == true),
             isHidden: application.isHidden || record.isClosed(whileOwnerIsHidden: application.isHidden, tabGroupID: tabGroupID) || record.isHidden ?? (!record.isOrderedIn && prior?.isHidden == true),
             isFullscreen: record.isFullscreen ?? prior?.isFullscreen ?? false, isSticky: record.isSticky ?? prior?.isSticky ?? false, opacity: record.alpha,
@@ -181,5 +181,8 @@ extension ServerConnection {
 extension WindowRecord {
     func isClosed(whileOwnerIsHidden isOwnerHidden: Bool, tabGroupID: String?) -> Bool { !isOrderedIn && isMinimized == false && !isOwnerHidden && tabGroupID == nil }
 
-    func matches(visibleSpaces spaces: some Collection<UInt64>) -> Bool { spaces.isEmpty || spaceIDs.isEmpty || spaceIDs.contains(where: spaces.contains) || isSticky == true }
+    func matches(visibleSpaces spaces: some Collection<Tagged<Space, UInt64>>) -> Bool {
+        let own = spaceIDs ?? []
+        return spaces.isEmpty || own.isEmpty || own.contains(where: spaces.contains) || isSticky == true
+    }
 }

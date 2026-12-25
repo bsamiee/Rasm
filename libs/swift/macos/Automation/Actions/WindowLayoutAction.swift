@@ -72,9 +72,10 @@ extension ApplicationSession {
         let worker = try worker(for: element)
         let read = await worker.attributes([.role, .enabled, .position, .size], of: [element])[0]
         let values: [NSAccessibility.Attribute: AttributeValue<AXElementHandle>] = read[case: \.success]?.values ?? [:]
+        let listed = try AutomationError.catching { try connection.windows() }
         let (number, before, display): (CGWindowID, CGRect, Display) =
             switch (
-                element.process == instance.process.pid ? element.drawingWindow(using: connection.windows()) : nil, read, values.role, values[.enabled], values.frame,
+                element.process == instance.process.pid ? element.drawingWindow(using: listed) : nil, read, values.role, values[.enabled], values.frame,
                 values.frame.flatMap { frame in displays.display(holding: frame) }
             ) {
             case (nil, _, _, _, _, _): throw .notOpen(nearest: nil)
@@ -102,7 +103,7 @@ extension ApplicationSession {
         let restored = AutomationError(restorations.withLock { held in held })
         let current = Result(catching: { () throws(AutomationError) -> AXUIElement in
             let held = try window(target, held: id, as: element, allowCancelled: true)
-            return switch held.drawingWindow(using: connection.windows()) {
+            return switch try held.drawingWindow(using: AutomationError.catching { try connection.windows() }) {
             case number: held
             case _: throw stale(target.control)
             }

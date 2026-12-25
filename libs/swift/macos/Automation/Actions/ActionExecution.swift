@@ -80,7 +80,7 @@ extension ActionStep {
 
     private func execute(on session: ApplicationSession, environment: InputEnvironment<some Clock<Duration>>) async throws(AutomationError) -> StepOutcome {
         let process = session.instance.process.pid
-        let windowRecords = session.connection.windows()
+        let windowRecords = try AutomationError.catching { try session.connection.windows() }
         let changes = await session.messages()
         let placed = await session.placements()
         let initialContainer = await session.container(of: aimed)
@@ -96,7 +96,8 @@ extension ActionStep {
             case (.arrange, _, _), (.copy, _, _), (_, nil, _): throw .refused
             }
         let foreign =
-            prepared.planned.window.flatMap { number in windowRecords[id: number]?.ownerPID ?? session.connection.window(id: number, reading: [])?.ownerPID }.map { owner in owner != process } ?? false
+            prepared.planned.window.flatMap { number in windowRecords[id: number]?.ownerPID ?? (try? session.connection.window(id: number, reading: []))?.ownerPID }.map { owner in owner != process }
+            ?? false
         let targetContainer = await session.container(of: prepared.aimed) ?? initialContainer
         let receiver = ApplicationSession.ActionTarget(window: (foreign ? prepared.landing?.host : nil) ?? prepared.planned.window, control: prepared.aimed, container: targetContainer, placed: placed)
         return try await Delivery(

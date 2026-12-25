@@ -256,7 +256,7 @@ struct MultitouchClient: Sendable {
         Self(
             attachedDevices: MultitouchDevice.attached, startDevice: { device, handler throws(WindowControlError) in try WindowControlError.catching { try device.subscribe(handler).cancel } },
             actuateHaptic: { haptic, device in do throws(TrackpadError) { try device.actuate(haptic) } catch { Logger().error("A trackpad played no haptic: \(error.localizedDescription)") } },
-            windowDistanceAtCursor: { (CGEvent(source: nil)?.location).flatMap { point in connection.window(at: point).map { window in Double(point.y - window.bounds.minY) } } })
+            windowDistanceAtCursor: { (CGEvent(source: nil)?.location).flatMap { point in (try? connection.window(at: point)).map { window in Double(point.y - window.bounds.minY) } } })
     }
 }
 

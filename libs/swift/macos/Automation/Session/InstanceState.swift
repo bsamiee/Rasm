@@ -13,6 +13,7 @@ internal import IdentifiedCollections
 public import Processes
 internal import Subprocess
 public import System
+internal import Tagged
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,7 +24,7 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
     public let shown: Bool
     public let display: UUID?
 
-    init(_ record: SpaceRecord, display: UUID?) { (id, type, shown, self.display) = (record.id, record.rawType, record.isOrderedIn, display) }
+    init(_ record: SpaceRecord, display: UUID?) { (id, type, shown, self.display) = (record.id.rawValue, record.rawType, record.isOrderedIn, display) }
 }
 
 @CasePathable @dynamicMemberLookup @TaggedEncodable public enum InstanceState: Equatable, Sendable {
@@ -192,15 +193,17 @@ extension InstanceState.Window {
     var statusBar: Bool { onScreen && layer == CGWindowLevelForKey(.mainMenuWindow) }
 
     static func front(among rows: [Self], in connection: ServerConnection) -> CGWindowID? {
-        rows.first { row in row.onScreen && row.kind != .menu && connection.window(id: row.number, reading: [])?.isTransientSurface != true }?.number
+        rows.first { row in row.onScreen && row.kind != .menu && (try? connection.window(id: row.number, reading: []))?.isTransientSurface != true }?.number
     }
 
     static func described(_ number: CGWindowID, in connection: ServerConnection) -> Self? {
-        projected(connection.window(id: number, reading: [.spaces, .title]).map { record in [record] } ?? [], in: connection).first
+        projected((try? connection.window(id: number, reading: [.spaces, .title])).map { record in [record] } ?? [], in: connection).first
     }
 
-    static func listed(in connection: ServerConnection, of owner: pid_t? = nil, reading fields: WindowRecord.Fields = [.title], where included: (Self) -> Bool = { _ in true }) -> [Self] {
-        let records = connection.windows(reading: fields.union(.spaces))
+    static func listed(
+        in connection: ServerConnection, of owner: pid_t? = nil, reading fields: WindowRecord.Fields = [.title], where included: (Self) -> Bool = { _ in true }
+    ) throws(AutomationError) -> [Self] {
+        let records = try AutomationError.catching { try connection.windows(reading: fields.union(.spaces)) }
         return projected(owner.map { owner in records.filter { record in record.ownerPID == owner } } ?? records, in: connection).filter(included)
     }
 
@@ -210,7 +213,7 @@ extension InstanceState.Window {
         let candidates = others.filter { row in hosts[row.frame] != nil }
         let serving = try servers(among: candidates, for: owner)
         let served = candidates.filter { row in serving.contains(row.owner) }
-        let records: IdentifiedArrayOf<WindowRecord> = owned.isEmpty ? [] : connection.windows((owned + served).map(\.number), reading: [.title])
+        let records = try AutomationError.catching { try connection.windows(owned.isEmpty ? [] : (owned + served).map(\.number), reading: [.title]) }
         let titled = { (row: Self) -> Self in
             var read = row
             read.title = records[id: row.number]?.title.flatMap { title in title.isEmpty ? nil : title }
@@ -239,14 +242,14 @@ extension InstanceState.Window {
     }
 
     private static func projected(_ records: IdentifiedArrayOf<WindowRecord>, in connection: ServerConnection) -> [Self] {
-        let placements: [(UInt64, (record: SpaceRecord, display: UUID?))] = connection.managedDisplays().flatMap { display in
+        let placements: [(SpaceRecord.ID, (record: SpaceRecord, display: UUID?))] = connection.managedDisplays().flatMap { display in
             display.spaces.map { record in (record.id, (record: record, display: Optional(display.displayUUID))) }
         }
-        let spaces: [UInt64: SpaceSnapshot] = Dictionary(placements) { shared, next in (next.record, shared.display == next.display ? next.display : nil) }.mapValues { placed in
+        let spaces: [SpaceRecord.ID: SpaceSnapshot] = Dictionary(placements) { shared, next in (next.record, shared.display == next.display ? next.display : nil) }.mapValues { placed in
             SpaceSnapshot(placed.record, display: placed.display)
         }
         return records.filter { record in record.level >= 0 && !record.bounds.isEmpty }.map { record in
-            let placed = record.spaceIDs.compactMap { id in spaces[id] }
+            let placed = (record.spaceIDs ?? []).compactMap { id in spaces[id] }
             let shown = record.isOrderedIn && record.alpha > 0 && (placed.isEmpty || placed.contains(where: \.shown)) && record.tags.isDisjoint(with: [.hidden, .minimized])
             return Self(
                 owner: record.ownerPID, number: record.id, frame: record.bounds, layer: record.level, onScreen: shown, title: record.title.flatMap { title in title.isEmpty ? nil : title },

@@ -190,8 +190,8 @@ public actor WindowController: Service {
                     let notifications = try server.mapError { error in WindowControlError.windowServer(error) }.get()
                     let displays = try topology.mapError { error in WindowControlError.desktop(error) }.get().map { (snapshot: DisplayTopology) -> DesktopEvent in
                         .displaysChanged(
-                            displays: snapshot.displays, activeDisplayID: snapshot.activeDisplayID, spacesByDisplay: snapshot.spacesByDisplay.mapValues(Tagged<Space, UInt64>.init(rawValue:)),
-                            managed: OrderedSet(snapshot.managedSpaces.flatMap { display, spaces in spaces.map { space in ZoneSurfaceKey(displayUUID: display, spaceID: .init(rawValue: space)) } }))
+                            displays: snapshot.displays, activeDisplayID: snapshot.activeDisplayID, spacesByDisplay: snapshot.spacesByDisplay,
+                            managed: OrderedSet(snapshot.managedSpaces.flatMap { display, spaces in spaces.map { space in ZoneSurfaceKey(displayUUID: display, spaceID: space) } }))
                     }
                     try await self.installInputs(hotkeys)
                     let native = notifications.map { change -> DesktopEvent in
@@ -392,13 +392,10 @@ public actor WindowController: Service {
 
     private func removeExcludedWindows(from session: WindowServerSession, matching filter: WindowFilterPolicy) async -> [WindowControlError] {
         let tracked = state.windows.keys.sorted()
-        let queried = tracked.isEmpty ? [] : session.connection.observedWindows(tracked.map(\.rawValue), reading: .all)
         let records: IdentifiedArrayOf<WindowRecord>
-        switch queried {
-        case let confirmed?: records = confirmed
-        case nil:
-            let refusal = WindowServerError.unanswered
-            return [WindowControlError.windowServer(refusal)]
+        switch Result(catching: { () throws(WindowServerError) in try session.connection.windows(tracked.map(\.rawValue)) }) {
+        case .success(let confirmed): records = confirmed
+        case .failure(let refusal): return [WindowControlError.windowServer(refusal)]
         }
         let excluded = records.filter { record in
             let id = WindowSnapshot.ID(rawValue: record.id)
@@ -533,10 +530,13 @@ public actor WindowController: Service {
     }
 
     private func refreshDragTargets(in session: WindowServerSession) {
-        let records =
-            state.settings.input.eventTap.drag.map { _ in session.connection.windows(matching: state.settings.input.windows, reading: [.onscreen, .spaces]).filter(state.acceptsDragTarget).elements }
-            ?? []
-        tap?.update { context in context.windows = records }
+        let input = state.settings.input
+        switch Result(catching: { () throws(WindowServerError) in try session.connection.windows(input.eventTap.drag == nil ? [] : nil, matching: input.windows, reading: [.onscreen, .spaces]) }) {
+        case .success(let listed):
+            let records = listed.filter(state.acceptsDragTarget).elements
+            tap?.update { context in context.windows = records }
+        case .failure(let error): logger.debug("Drag targets stay as they were: \(error)")
+        }
     }
 
     @discardableResult private func refreshDevices(policy: MultitouchPolicy? = nil) -> WindowControlError? {
@@ -623,7 +623,7 @@ public actor WindowController: Service {
         case .input(.eventTapRestored): eventTapError = nil
         case .input(.dragHover(let hover)) where !hover.grip.isModifierDrag:
             let interval = state.settings.input.eventTap.drag?.confirmationInterval ?? .zero
-            let confirmed = dragConfirmation.admit(hover, at: .now, askingEvery: interval) { session.connection.window(id: hover.grip.window.id, reading: []) }
+            let confirmed = dragConfirmation.admit(hover, at: .now, askingEvery: interval) { try? session.connection.window(id: hover.grip.window.id, reading: []) }
             await apply(observations: confirmed.map { hover in .input(.dragHover(hover)) })
         case .windowServer(.secureInputChanged(let isActive)):
             tap?.update { context in context.secureInputActive = isActive }
@@ -640,7 +640,7 @@ public actor WindowController: Service {
             switch pid {
             case let pid?:
                 let remaining = state.windows.values.filter { window in window.pid == pid }.map(\.id.rawValue).sorted()
-                let records = remaining.isEmpty ? [] : session.connection.windows(remaining)
+                let records = (try? session.connection.windows(remaining)) ?? []
                 await apply(observations: session.windowObservations(records, in: state))
             case nil: ()
             }
@@ -654,10 +654,10 @@ public actor WindowController: Service {
             await observeFrontmost(pid, in: session)
             await apply(observations: [event])
         case .windowServer(.window(_, .reordered)):
-            await apply(observations: [.windowsReordered(ServerConnection.stackedWindows.map { record in .init(rawValue: record.id) })])
+            await apply(observations: [.windowsReordered(ServerConnection.stackedWindowIDs.map(WindowSnapshot.ID.init(rawValue:)))])
             refreshDragTargets(in: session)
         case .windowServer(.window(let id, .moved)), .windowServer(.window(let id, .resized)):
-            let record = session.connection.window(id: id, reading: state.windows[.init(rawValue: id)] == nil ? .all : [.spaces])
+            let record = try? session.connection.window(id: id, reading: state.windows[.init(rawValue: id)] == nil ? .all : [.spaces])
             let snapshot = record.flatMap { session.snapshot(of: $0, in: state) }
             let target = record.flatMap { value in snapshot != nil && state.acceptsDragTarget(value) ? value : nil }
             tap?.update { context in context.replace(id, with: target) }
@@ -708,8 +708,8 @@ public actor WindowController: Service {
         switch owner {
         case let pid? where state.frontmostPID == pid && !Task.isCancelled:
             let filter = state.settings.input.windows
-            let spaces = state.activeSpaceByDisplay.values.map(\.rawValue)
-            switch await session.focusCandidate(of: pid, visibleSpaces: spaces, fallingBackTo: session.connection.observedWindows(matching: filter, reading: [.spaces])) {
+            let spaces = Array(state.activeSpaceByDisplay.values)
+            switch await session.focusCandidate(of: pid, visibleSpaces: spaces, fallingBackTo: try? session.connection.windows(matching: filter, reading: [.spaces])) {
             case .success(let focused) where !Task.isCancelled:
                 let id = focused.map(WindowSnapshot.ID.init(rawValue:))
                 switch id {
@@ -861,7 +861,7 @@ public actor WindowController: Service {
                     }
                 let switched = try await WindowControlError.catching { try await connection.switchSpace(to: target, settlingWithin: next.policy.spaceSwitchTimeout, on: display, clock: self.clock) }
                 spaceSwitch = switched
-                let space = Tagged<Space, UInt64>(rawValue: switched.spaceID)
+                let space = switched.spaceID
                 switch await connection.spaceLayout {
                 case .separate: next.activeSpaceByDisplay[switched.displayUUID] = space
                 case .shared: next.activeSpaceByDisplay = Dictionary(uniqueKeysWithValues: next.displays.map { display in (display.uuid, space) })
@@ -994,7 +994,7 @@ public actor WindowController: Service {
         let unsettled = await WindowControlError.failure { () async throws(WindowControlError) in try await show(next.overlays, in: next) }
         failures += [unsettled].compactMap(\.self)
         let live = previous.windows.keys == next.windows.keys ? nil : session
-        live?.connection.setObservedWindows(next.windows.keys.sorted().lazy.map(\.rawValue))
+        live?.connection.updateNotifiedWindows { windows in windows = Set(next.windows.keys.lazy.map(\.rawValue)) }
         switch session {
         case let session? where !unconfirmedFocus.isEmpty:
             let front = await MainActor.run { NSWorkspace.shared.frontmostApplication?.processIdentifier }
@@ -1008,7 +1008,7 @@ public actor WindowController: Service {
                 default: nil
                 }
             let affected = OrderedSet(unconfirmedFocus + [focused].compactMap(\.self))
-            let observed = await session.windowObservations(session.connection.windows(Array(affected)), in: state)
+            let observed = await session.windowObservations((try? session.connection.windows(Array(affected))) ?? [], in: state)
             await apply(observations: [.frontmostChanged(front)] + observed)
             do throws(WindowControlError) { _ = try await apply(.focusObserved(focused.map(WindowSnapshot.ID.init(rawValue:))), reconciling: restored) } catch { logger.error("\(error)") }
         default: ()
@@ -1056,7 +1056,7 @@ public actor WindowController: Service {
                         failures.append(error)
                         id.map { window in
                             state.windows[window]?.nativeMembershipConfirmed = false
-                            session.flatMap { session in session.connection.window(id: window.rawValue, reading: .all).flatMap { session.snapshot(of: $0, in: state) } }.map { observed in
+                            session.flatMap { session in (try? session.connection.window(id: window.rawValue)).flatMap { session.snapshot(of: $0, in: state) } }.map { observed in
                                 feedback.yield(.windowObserved(observed))
                             }
                         }
@@ -1159,7 +1159,7 @@ public actor WindowController: Service {
                 let target = next.windows[id].flatMap(next.workspaceSurface(for:))
                 return source != nil && source != target && next.stash[id: id] == nil ? request.windowID : nil
             })
-        let arrivals = transfers.isEmpty ? [] : session?.connection.windows(Array(transfers), reading: [.spaces]) ?? []
+        let arrivals = (try? session?.connection.windows(Array(transfers), reading: [.spaces])) ?? []
         let failures: [WindowServerError] =
             requests.compactMap { request in
                 let result = receipt.writes[request.windowID]
@@ -1182,7 +1182,7 @@ public actor WindowController: Service {
 
 extension DesktopState {
     fileprivate func acceptsDragTarget(_ window: WindowRecord) -> Bool {
-        window.ownerPID != ownPID && window.acceptsPointerInput && !window.tags.contains(.fullscreen) && window.matches(visibleSpaces: activeSpaceByDisplay.values.lazy.map(\.rawValue))
+        window.ownerPID != ownPID && window.acceptsPointerInput && !window.tags.contains(.fullscreen) && window.matches(visibleSpaces: activeSpaceByDisplay.values)
     }
 }
 

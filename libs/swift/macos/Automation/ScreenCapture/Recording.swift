@@ -228,7 +228,7 @@ extension ApplicationSession {
                         let selected = content.windows.filter { window in wanted.contains(window.windowID) && window.owningApplication?.processID == (owners[window.windowID] ?? pid) }
                         let area = (requested == nil ? plans.map(\.frame) : selected.map(\.frame)).reduce(CGRect.null) { joint, frame in joint.union(frame) }
                         let displays = content.displays.filter { display in display.frame.intersects(area) }
-                        let framing = Recording.Framing(
+                        let framing = try Recording.Framing(
                             wanted, over: area, on: displays.map(\.frame), among: InstanceState.Window.listed(in: connection, reading: []) { row in recorded.contains(row.owner) })
                         let region = { (display: SCDisplay) in (scope: StreamedWindowFrame.Scope.region(area.intersection(display.frame)), origin: Optional(display.frame.origin)) }
                         let (filter, (scope, origin)): (SCContentFilter, (scope: StreamedWindowFrame.Scope, origin: CGPoint?)) =

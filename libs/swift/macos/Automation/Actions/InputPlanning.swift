@@ -120,7 +120,7 @@ extension ActionStep {
         let (contact, path, modifiers) = (input.contact, input.path, input.modifiers)
         let policy = environment.policy
         let process = session.instance.process.pid
-        let rows = InstanceState.Window.listed(in: session.connection, reading: [], where: \.onScreen)
+        let rows = try InstanceState.Window.listed(in: session.connection, reading: [], where: \.onScreen)
         let namedWindows = Set(windows)
         let scoped = rows.filter { row in namedWindows.contains(row.number) }
         let owned = try InstanceState.Window.servers(among: scoped, for: process)

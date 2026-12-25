@@ -131,7 +131,11 @@ extension InputRoute {
     // --- [ACTIVATION]
 
     static func activation(for number: CGWindowID, host: pid_t, connection: ServerConnection, windowRecords: IdentifiedArrayOf<WindowRecord> = []) throws(AutomationError) -> WindowActivation? {
-        let described = windowRecords[id: number] ?? connection.window(id: number, reading: [])
+        let described: WindowRecord? =
+            switch windowRecords[id: number] {
+            case let known?: known
+            case nil: try AutomationError.catching { try connection.window(id: number, reading: []) }
+            }
         return switch described {
         case nil: nil
         case let described? where described.isTransientSurface: nil
@@ -158,7 +162,7 @@ extension InputRoute {
                 case nil: throw AutomationError.absent
                 }
             let hostProcess = try AutomationError.catching { try ProcessInstance(of: host) }
-            let rows = windowRecords.isEmpty ? connection.windows(reading: []) : windowRecords
+            let rows = try windowRecords.isEmpty ? AutomationError.catching { try connection.windows(reading: []) } : windowRecords
             let hostWindow: CGWindowID =
                 described.parentID.flatMap { parent in rows[id: parent].flatMap { row in row.ownerPID == host ? row.id : nil } } ?? rows.first { row in
                     row.ownerPID == host && row.isVisible && row.bounds == described.bounds
@@ -361,7 +365,7 @@ extension InputRoute {
         connection: ServerConnection
     ) throws(AutomationError) -> Target {
         let described: WindowRecord =
-            switch connection.window(id: number, reading: []) {
+            switch try AutomationError.catching({ try connection.window(id: number, reading: []) }) {
             case let described?: described
             case nil: throw .absent
             }
@@ -385,8 +389,9 @@ extension InputRoute {
         }
         let direct: UInt32? = try (described.ownerConnection != 0 ? described.ownerConnection : nil).flatMap(served)
         let owned: UInt32? = try (direct == nil ? serial : nil).flatMap { serial throws(AutomationError) in try AutomationError.catching { try serial.owner()?.version } }
-        let scanned: UInt32? = try (direct == nil && owned == nil ? connection.windows(reading: []).first { row in row.ownerPID == receiver && row.ownerConnection != 0 }?.ownerConnection : nil)
-            .flatMap(served)
+        let scanned: UInt32? = try
+            (direct == nil && owned == nil
+            ? AutomationError.catching { try connection.windows(reading: []) }.first { row in row.ownerPID == receiver && row.ownerConnection != 0 }?.ownerConnection : nil).flatMap(served)
         let version = direct ?? owned ?? scanned
         switch (keyboard, version) {
         case (.some, nil): throw unserved

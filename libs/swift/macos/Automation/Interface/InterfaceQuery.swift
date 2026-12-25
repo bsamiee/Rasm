@@ -513,7 +513,7 @@ extension ApplicationSession {
     private func queryPoint(_ point: CGPoint, in number: CGWindowID?) async throws(AutomationError) -> ScopedQueryElement {
         let absent = AutomationError.absent
         let scope = instance.process
-        let records = number == nil ? [] : connection.windows(reading: [.title])
+        let records = try AutomationError.catching { try connection.windows(number == nil ? [] : nil, reading: [.title]) }
         let window: WindowRecord? =
             switch (Float(point.x).isFinite && Float(point.y).isFinite, number) {
             case (false, _): throw .outsideDisplays
@@ -552,7 +552,7 @@ extension ApplicationSession {
                     }
                 }
             }
-            return switch connection.window(id: window.id, reading: []) {
+            return switch try AutomationError.catching({ try connection.window(id: window.id, reading: []) }) {
             case let current? where matches && current.ownerPID == window.ownerPID && current.bounds == window.bounds: hit
             case .some, nil: throw absent
             }
@@ -560,7 +560,7 @@ extension ApplicationSession {
     }
 
     private func queryWindow(_ number: CGWindowID, missing: AutomationError) async throws(AutomationError) -> ScopedQueryElement {
-        let records = connection.windows(reading: [.title])
+        let records = try AutomationError.catching { try connection.windows(reading: [.title]) }
         let scope = instance.process
         let selection: (row: WindowRecord, app: ScopedQueryElement) =
             switch records[id: number].flatMap({ row in ScopedQueryElement(AXUIElementCreateApplication(row.ownerPID), in: scope).map { (row, $0) } }) {
@@ -596,7 +596,7 @@ extension ApplicationSession {
         try requireOpen()
         let direct = matches.filter(\.direct)
         let candidates = direct.isEmpty ? matches : direct
-        return switch (candidates.count, connection.window(id: number)?.ownerPID) {
+        return switch (candidates.count, (try? connection.window(id: number, reading: []))?.ownerPID) {
         case (1, let owner?) where owner == row.ownerPID && Result(catching: { () throws(Errno) in try app.owner.presence() })[case: \.success] == .living: candidates[0].target
         case (2..., _): throw .unmatched(SearchError(subject: "accessibility window", reason: .ambiguous))
         case (_, _): throw missing

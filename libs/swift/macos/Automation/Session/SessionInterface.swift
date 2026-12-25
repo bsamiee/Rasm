@@ -73,11 +73,10 @@ extension ApplicationSession {
 
     func walk(
         _ starts: [(id: ElementID, reach: Reach, depth: Int)], page: AccessibilitySnapshot.Page?, preferNewSurfaces: Bool = false, trees: Int = 1
-    ) async throws(AutomationError) -> (
-        elements: [ElementID: AccessibilityElement<ElementID>], headers: Set<ElementID>, truncated: [ElementID], prioritized: Set<ElementID>
-    ) {
+    ) async throws(AutomationError) -> (elements: [ElementID: AccessibilityElement<ElementID>], headers: Set<ElementID>, truncated: [ElementID], prioritized: Set<ElementID>) {
         let (budget, isLimitless) = policy.walkBudget.multipliedReportingOverflow(by: trees)
-        var walk = Walk<AccessibilityElement<ElementID>>(from: starts, budget: isLimitless ? .max : budget, patience: accessibility.policy.circuitBreakerFailureThreshold, prefersNewSurfaces: preferNewSurfaces)
+        var walk = Walk<AccessibilityElement<ElementID>>(
+            from: starts, budget: isLimitless ? .max : budget, patience: accessibility.policy.circuitBreakerFailureThreshold, prefersNewSurfaces: preferNewSurfaces)
         while let wave = try await visit(walk.next(isStopped: Task.isCancelled), page: page, room: walk.room) {
             walk.record(wave.answers, unanswered: wave.unanswered, asked: wave.asked) { node in node.values[.parent]?.element }
         }
@@ -184,7 +183,7 @@ extension ApplicationSession {
             listedWindows: app.values[.windows]?.list.map { _ in Set(windows) }, full: effectiveFull, headers: effectiveHeaders, prioritized: !walked.prioritized.isEmpty, runs: runs, page: page)
         let (described, hosts, _) = read.coverage(within: policy.windowFrameMatchTolerance)
         let remote: [InstanceState.Window] = read.windows.filter { row in row.remote != nil && !described.contains(row.number) && (row.container == nil || hosts[row.number] != nil) }
-        let records: IdentifiedArrayOf<WindowRecord> = remote.isEmpty ? [] : connection.windows()
+        let records = try AutomationError.catching { try connection.windows(remote.isEmpty ? [] : nil) }
         let servedElements: [(handle: AXElementHandle, host: ElementID?)] =
             (try await remote.concurrentMap { [accessibility] row async throws(AutomationError) -> (handle: AXElementHandle, host: ElementID?)? in
                 let owner = row.remote.flatMap { number in records[id: number]?.ownerPID }

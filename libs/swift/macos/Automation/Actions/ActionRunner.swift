@@ -315,6 +315,7 @@ extension ApplicationSession {
 
     private nonisolated func popUps() -> [CGWindowID] {
         let level = CGWindowLevelForKey(.popUpMenuWindow)
-        return InstanceState.Window.listed(in: connection, of: instance.process.pid, reading: []) { row in row.onScreen && row.layer >= level }.map(\.number)
+        let drawn = (try? InstanceState.Window.listed(in: connection, of: instance.process.pid, reading: []) { row in row.onScreen && row.layer >= level }) ?? []
+        return drawn.map(\.number)
     }
 }

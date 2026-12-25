@@ -76,11 +76,11 @@ private final class TestSpaceState: Sendable {
         var createStatus = CGError.success
         var moveStatus = CGError.success
         var createdSpaces: [ParkedWindowEntry.ParkingSpace] = []
-        var destroyedSpaces: [UInt64] = []
+        var destroyedSpaces: [SpaceRecord.ID] = []
         var frames: [CGWindowID: CGRect] = [:]
-        var memberships: [CGWindowID: [UInt64]] = [:]
-        var switchedSpaces: [(displayUUID: UUID, spaceID: UInt64)] = []
-        var visibilityUpdates: [(spaceIDs: [UInt64], visible: Bool)] = []
+        var memberships: [CGWindowID: [SpaceRecord.ID]] = [:]
+        var switchedSpaces: [(displayUUID: UUID, spaceID: SpaceRecord.ID)] = []
+        var visibilityUpdates: [(spaceIDs: [SpaceRecord.ID], visible: Bool)] = []
         var endedSessions: Set<Int32> = []
     }
 
@@ -98,7 +98,7 @@ private final class TestSpaceState: Sendable {
             create: { [self] _ throws(WindowServerError) in
                 try state.withLock { current throws(WindowServerError) in
                     try WindowServerError.check(current.createStatus)
-                    let space = ParkedWindowEntry.ParkingSpace(id: UInt64(900 + current.createdSpaces.count), token: UUID(), bridged: false)
+                    let space = ParkedWindowEntry.ParkingSpace(id: SpaceRecord.ID(rawValue: UInt64(900 + current.createdSpaces.count)), token: UUID(), bridged: false)
                     current.createdSpaces.append(space)
                     return space
                 }
@@ -131,7 +131,7 @@ private final class TestSpaceState: Sendable {
                 state.withLock { current in
                     displays.map { display in
                         let switched = current.switchedSpaces.last { $0.displayUUID == display.displayUUID }?.spaceID
-                        return ManagedDisplayRecord(displayUUID: display.displayUUID, spaces: display.spaces, currentSpaceID: switched ?? display.currentSpaceID)
+                        return ManagedDisplayRecord(displayUUID: display.displayUUID, spaces: display.spaces, currentSpaceID: switched ?? display.activation.current)
                     }
                 }
             },
@@ -169,10 +169,10 @@ struct ServerAndSpaceTests {
     @Test func windowsAreAskedForOnceEachInOneBatch() throws {
         let double = TestServerTransport()
         let connection = try ServerConnection(transport: double.makeTransport())
-        connection.addObservedWindows([10, 20, 10])
-        connection.addObservedWindows([20, 30])
+        connection.updateNotifiedWindows { windows in windows.formUnion([10, 20, 10]) }
+        connection.updateNotifiedWindows { windows in windows.formUnion([20, 30]) }
         try connection.flushScheduledWindowNotifications()
-        connection.removeObservedWindows([20])
+        connection.updateNotifiedWindows { windows in windows.subtract([20]) }
         try connection.flushScheduledWindowNotifications()
         expectNoDifference(double.state.withLock(\.notificationBatches).suffix(2), [[10, 20, 30], [10, 30]])
     }
@@ -222,16 +222,34 @@ struct ServerAndSpaceTests {
     @Test func listsTheWindowsAPolicyAdmitsOnTheSpaceInFront() throws {
         let displayUUID = UUID()
         let windows = [
-            WindowRecord(id: 1, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), level: 0, attributes: 1 << 1, spaceIDs: [1]),
+            WindowRecord(id: 1, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), isOrderedIn: true, spaceIDs: [1]),
             WindowRecord(id: 2, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 12, height: 12), level: 0, spaceIDs: [1]),
             WindowRecord(id: 3, ownerPID: 10, bounds: CGRect(x: 50, y: 50, width: 400, height: 300), level: 0, tags: [.minimized], spaceIDs: [1])
         ]
         let displays = [ManagedDisplayRecord(displayUUID: displayUUID, spaces: [SpaceRecord(id: 1), SpaceRecord(id: 2, attributes: [.orderedIn])], currentSpaceID: 1)]
         let connection = try ServerConnection(transport: TestServerTransport().makeTransport(windows: windows, displays: displays))
 
-        expectNoDifference(connection.windows(matching: .standard, on: 1).map(\.id), [1])
+        let admitted = try connection.windows(matching: .standard, on: 1)
+        expectNoDifference(admitted.map(\.id), [1])
         expectNoDifference(connection.currentSpacesByDisplay()[displayUUID], 1)
-        expectNoDifference(connection.window(at: CGPoint(x: 100, y: 100))?.id, 1)
+        let struck = try connection.window(at: CGPoint(x: 100, y: 100))
+        expectNoDifference(struck?.id, 1)
+    }
+
+    @Test func aServerThatGaveNoAnswerIsNoDesktopWithoutWindows() throws {
+        let silent = try ServerConnection(transport: ServerTransport(windows: { _, _, _ in nil }))
+        #expect(throws: WindowServerError.unanswered) { try silent.windows() }
+        #expect(throws: WindowServerError.unanswered) { try silent.windows(matching: .standard) }
+        #expect(throws: WindowServerError.unanswered) { try silent.window(id: 1) }
+    }
+
+    @Test func askingForNoWindowsListsNoneInPlaceOfAll() throws {
+        let desktop = [WindowRecord(id: 1, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 800, height: 600))]
+        let connection = try ServerConnection(transport: TestServerTransport().makeTransport(windows: desktop))
+        let (none, every, unnumbered) = try (connection.windows([]), connection.windows(), connection.window(id: kCGNullWindowID))
+        expectNoDifference(none.map(\.id), [])
+        expectNoDifference(every.map(\.id), [1])
+        expectNoDifference(unnumbered, nil)
     }
 
     @Test func leavesOutATopologyEqualToTheOneBefore() async throws {
@@ -285,7 +303,8 @@ struct ServerAndSpaceTests {
         let connection = try ServerConnection(transport: double.makeTransport(windows: windows))
         try connection.performTransaction([.alpha(10, 0.5), .order(10, placement: .above)])
         expectNoDifference(double.state.withLock(\.transactionBatches).count, 1)
-        expectNoDifference(connection.windows(matching: .strict).map(\.id), [1])
+        let admitted = try connection.windows(matching: .strict)
+        expectNoDifference(admitted.map(\.id), [1])
     }
 
     @Test(arguments: [(true, NSEvent.EventSubtype.applicationActivated), (false, .applicationDeactivated)]) func appKitReadsTheActivationAWindowIsSent(
@@ -383,6 +402,18 @@ struct ServerAndSpaceTests {
         withExtendedLifetime(earlier) {}
     }
 
+    @Test(.temporaryFolder) func aJournalNobodyCanReadIsReportedOnceAndStopsNoLaterParking() async throws {
+        let double = TestSpaceState()
+        let registry = try makeRegistry(for: double)
+        try Data(#"[{"id": 77, "placement": {"space": {"id": 900}}}]"#.utf8).write(to: TemporaryFolder.current.url.appending(component: "spaces-journal.json"))
+        let refusal = await #expect(throws: WindowServerError.self) { try await registry.recoverPendingJournal() }
+        #expect(refusal?.is(\.recoveryPending) == true)
+        let parked = try await registry.park(windowID: 77, displayBounds: Self.display)
+        expectNoDifference(parked.id, 77)
+        try await registry.shutdown()
+        expectNoDifference(double.state.withLock(\.memberships), [77: [5]])
+    }
+
     private func loggingOut(ended: Bool = true, spaceSurvives: Bool = false, _ body: (UnmanagedSpaceRegistry, TestSpaceState) async throws -> Void) async throws {
         let directory = try TemporaryFolder.current.path
         let double = TestSpaceState()
@@ -396,7 +427,9 @@ struct ServerAndSpaceTests {
         withExtendedLifetime(earlier) {}
     }
 
-    @Test(.temporaryFolder, arguments: [(false, [UInt64]()), (true, [900])]) func aWindowParkedBeforeALogoutIsForgottenOnceItsProcessHasEnded(spaceSurvives: Bool, destroyed: [UInt64]) async throws {
+    @Test(.temporaryFolder, arguments: [(false, [SpaceRecord.ID]()), (true, [900])]) func aWindowParkedBeforeALogoutIsForgottenOnceItsProcessHasEnded(
+        spaceSurvives: Bool, destroyed: [SpaceRecord.ID]
+    ) async throws {
         try await loggingOut(spaceSurvives: spaceSurvives) { registry, double in
             let recovered = try await registry.recoverPendingJournal()
             expectNoDifference(recovered, [])
@@ -412,7 +445,9 @@ struct ServerAndSpaceTests {
     @Test(.temporaryFolder) func aNumberThatAnEndedProcessLeftParkedCanBeParkedAgain() async throws {
         try await loggingOut { registry, double in
             let parked = try await registry.park(windowID: 77, displayBounds: Self.display)
-            expectNoDifference(parked.placement, .space(id: 900, restore: 5))
+            let created = double.state.withLock(\.createdSpaces)
+            let owned = try #require(created.first)
+            expectNoDifference(parked.placement, .space(owned, restore: 5))
             try await registry.shutdown()
             expectNoDifference(double.state.withLock(\.memberships), [77: [5]])
         }
@@ -452,7 +487,7 @@ struct ServerAndSpaceTests {
         await #expect(throws: WindowServerError.refused) { try await connection.switchSpace(to: .space(3), settlingWithin: .zero) }
     }
 
-    @Test(arguments: [(1, false), (2, true), (nil, false)] as [(UInt64?, Bool)]) func aDisplayIsInFullScreenWhileItsFullScreenSpaceIsInFront(current: UInt64?, isFullScreen: Bool) {
+    @Test(arguments: [(1, false), (2, true), (nil, false)] as [(SpaceRecord.ID?, Bool)]) func aDisplayIsInFullScreenWhileItsFullScreenSpaceIsInFront(current: SpaceRecord.ID?, isFullScreen: Bool) {
         let display = ManagedDisplayRecord(displayUUID: UUID(), spaces: [SpaceRecord(id: 1), SpaceRecord(id: 2, rawType: 4)], currentSpaceID: current)
         #expect(display.showsFullScreenSpace == isFullScreen)
     }

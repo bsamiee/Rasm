@@ -165,6 +165,7 @@ SPI_WEAK_SYMBOL(CGError,
 
 // --- [WINDOWS]
 
+SPI_WEAK_IMPORT(CF_RETURNS_RETAINED CFArrayRef _Nullable, cg_window_list_create, CGWindowListCreate, uint32_t option, CGWindowID relative_to);
 SPI_WEAK_SYMBOL(CGError, cgs_new_region_with_rect, CGSNewRegionWithRect, const CGRect* rect, cgs_region_ref _Nullable CF_RETURNS_RETAINED* region);
 SPI_WEAK_SYMBOL(CGError, sls_new_window, SLSNewWindow, int32_t connection, int32_t backing, float origin_x, float origin_y, cgs_region_ref region, CGWindowID* window);
 SPI_WEAK_SYMBOL(void, sls_release_window, SLSReleaseWindow, int32_t connection, CGWindowID window);

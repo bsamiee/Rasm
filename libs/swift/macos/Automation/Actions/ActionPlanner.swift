@@ -49,7 +49,7 @@ extension ActionStep {
 
         var receiving: InputRoute {
             get throws(AutomationError) {
-                switch try element.inputWindow(using: session.connection.windows(), fallback: located) {
+                switch try element.inputWindow(using: AutomationError.catching { try session.connection.windows() }, fallback: located) {
                 case let number?: .window(number: number)
                 case nil: throw .absent
                 }
@@ -68,7 +68,7 @@ extension ActionStep {
                 case .some, nil: revealed = nil
                 }
             }
-            return switch (revealed, try element.inputWindow(using: session.connection.windows(), fallback: located)) {
+            return switch (revealed, try element.inputWindow(using: AutomationError.catching { try session.connection.windows() }, fallback: located)) {
             case (let sample?, let number?): .posting(route: .window(number: number), inputs: [Input(.button(.left), along: [sample])], readBack: .change)
             case (nil, _), (.some, nil): throw .absent
             }
@@ -521,7 +521,7 @@ extension ActionStep {
         let drawn: (number: CGWindowID, host: pid_t?)? =
             switch (named, element.process, sample) {
             case (nil, let process?, let sample?):
-                try await Self.window(holding: sample, of: process, among: [], windowRecords: session.connection.windows(), on: session, policy: policy).map { found in
+                try await Self.window(holding: sample, of: process, among: [], windowRecords: AutomationError.catching { try session.connection.windows() }, on: session, policy: policy).map { found in
                     (number: found.number, host: found.owner == process ? nil : found.owner)
                 }
             case (.some, _, _), (nil, nil, _), (nil, .some, nil): nil
@@ -558,7 +558,7 @@ extension ApplicationSession {
     private func place(_ element: AXUIElement, at frame: CGRect, within displays: [Display], policy: ActionPolicy) async throws(AutomationError) -> ActionStep.Planned {
         let read = try await accessibility.ask(element) { element throws(AutomationError) in try element.element(requesting: Self.placeRequest).element }
         let named: CGWindowID? = read.window ?? element.drawingWindowID
-        let window: CGWindowID? = read.role == .window ? element.drawingWindow(using: connection.windows()) : nil
+        let window: CGWindowID? = try read.role == .window ? element.drawingWindow(using: AutomationError.catching { try connection.windows() }) : nil
         let target: CGWindowID =
             switch (read.secured ?? read.disabled, window ?? named) {
             case (let reason?, _): throw reason

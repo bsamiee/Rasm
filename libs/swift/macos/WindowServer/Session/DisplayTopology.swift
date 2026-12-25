@@ -5,14 +5,15 @@ internal import CoreGraphics
 public import Desktop
 public import Foundation
 internal import Host
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct DisplayTopology: Equatable, Sendable {
     public let displays: [Display]
-    public let spacesByDisplay: [UUID: UInt64]
+    public let spacesByDisplay: [UUID: SpaceRecord.ID]
     public let activeDisplayID: Display.ID?
-    public internal(set) var managedSpaces: [UUID: [UInt64]] = [:]
+    public internal(set) var managedSpaces: [UUID: [SpaceRecord.ID]] = [:]
     public internal(set) var fullScreenDisplays: Set<UUID> = []
 
     public static func changes(on connection: ServerConnection) throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable {

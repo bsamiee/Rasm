@@ -53,13 +53,13 @@ extension ActionStep {
         let named = numbers.isEmpty || !Set(numbers).isDisjoint(with: [drawing, reported, presenting].compactMap(\.self))
         let reached = (named ? drawing : nil).flatMap { InstanceState.Window.described($0, in: connection) }.flatMap { row in row.onScreen && row.frame.contains(point) ? row : nil }
         let owned = try reached.map { row throws(AutomationError) in try InstanceState.Window.servers(among: [row], for: process).contains(row.owner) } ?? false
+        let holding =
+            try owned ? [] : InstanceState.Window.listed(in: connection, of: process) { row in row.onScreen && (numbers.isEmpty || numbers.contains(row.number)) && row.frame.contains(point) }
         let shown: (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect)? =
             (owned ? reached : nil).map { row in (number: row.number, owner: row.owner, element: under, host: presenting, frame: row.frame) }
-            ?? InstanceState.Window.listed(in: connection, of: process, where: { row in row.onScreen && (numbers.isEmpty || numbers.contains(row.number)) && row.frame.contains(point) }).first.map {
-                row in (number: row.number, owner: process, element: row.number == drawing || row.number == reported ? under : nil, host: Optional(row.number), frame: row.frame)
-            }
+            ?? holding.first.map { row in (number: row.number, owner: process, element: row.number == drawing || row.number == reported ? under : nil, host: Optional(row.number), frame: row.frame) }
         let bar =
-            shown == nil
+            try shown == nil
             ? InstanceState.Window.listed(in: connection) { bar in bar.statusBar && bar.owner != process && (numbers.isEmpty || numbers.contains(bar.number)) && bar.frame.contains(point) }.first : nil
         let served = try await bar == nil ? nil : hit(at: point, in: AXUIElementCreateSystemWide(), through: accessibility, onBehalfOf: process)
         let isServed = served.flatMap { served in served.actualProcess ?? served.process } == process
@@ -171,7 +171,8 @@ extension ActionStep {
                             let host =
                                 reached?.host
                                 ?? area.frame.flatMap { frame in
-                                    InstanceState.Window.listed(in: session.connection, of: process) { row in row.onScreen && row.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }.first?.number
+                                    (try? InstanceState.Window.listed(in: session.connection, of: process) { row in row.onScreen && row.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) })?.first?
+                                        .number
                                 }
                             let position = input.modifiers.isEmpty && input.pacing.edge == nil ? scrollers.map(\.before) : []
                             return (window: window, host: host, position: position, proof: proof, reporting: reporting)

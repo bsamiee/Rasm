@@ -324,7 +324,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
 
     private func proxyPaintOrder(_ items: [ProxyAnimationItem], on connection: ServerConnection) -> [ProxyAnimationItem] {
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let ordered = connection.windows(reading: [.onscreen]).reversed().compactMap { byID[$0.id] }
+        let ordered = ((try? connection.windows(reading: [.onscreen])) ?? []).reversed().compactMap { byID[$0.id] }
         let orderedIDs = Set(ordered.map(\.id))
         return items.filter { !orderedIDs.contains($0.id) } + ordered
     }

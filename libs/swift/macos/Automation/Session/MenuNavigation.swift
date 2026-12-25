@@ -110,7 +110,7 @@ extension ApplicationSession {
 
     private func rows(drawing menus: [(root: AccessibilityElement<ElementID>, menu: AXUIElement)]) async throws(AutomationError) -> [ElementID: InstanceState.Window] {
         let remote = menus.filter { entry in entry.root.window != nil && entry.menu.isRemoteWebContent }
-        let records: IdentifiedArrayOf<WindowRecord> = remote.isEmpty ? [] : connection.windows()
+        let records = try AutomationError.catching { try connection.windows(remote.isEmpty ? [] : nil) }
         let answers = await accessibility.access(records.isEmpty ? [] : remote.map(\.menu)) { target throws(WindowServerError) -> CGWindowID? in target.drawingWindow(using: records) }
         let drawing: [(ElementID, CGWindowID?)] = try zip(remote, answers).map { entry, answer throws(AutomationError) -> (ElementID, CGWindowID?) in
             try (entry.root.id, answer.mapError(AutomationError.init).get())
@@ -140,7 +140,7 @@ extension ApplicationSession {
     var hasTransientSurface: Bool {
         open.values.contains { container in
             container.kind != .menu && (container.window.map { number in InstanceState.Window.described(number, in: connection)?.onScreen == true } ?? true)
-                && (container.kind == .popover || container.window.flatMap { number in connection.window(id: number, reading: [])?.isTransientSurface } == true)
+                && (container.kind == .popover || container.window.flatMap { number in (try? connection.window(id: number, reading: []))?.isTransientSurface } == true)
         }
     }
 
@@ -151,7 +151,7 @@ extension ApplicationSession {
             activation.active = true
             let activations = messages()
             let frontChanges = try AutomationError.catching { try connection.notifications(for: [.frontmostApplicationChanged]) }
-            let backWindow = InstanceState.Window.front(among: InstanceState.Window.listed(in: connection, of: back.process.pid), in: connection)
+            let backWindow = try InstanceState.Window.front(among: InstanceState.Window.listed(in: connection, of: back.process.pid), in: connection)
             let restored: Bool =
                 switch ProcessSerial.of(back.process.pid).map({ target in Result { () throws(WindowServerError) in try target.bringForward(showing: backWindow) } }) {
                 case .success?: true
@@ -530,7 +530,7 @@ extension ApplicationSession {
         case nil:
             let element = try await resolve(ref)
             let worker = try worker(for: element)
-            let records = connection.windows()
+            let records = try AutomationError.catching { try connection.windows() }
             placed = try await AutomationError.catching { try await worker.access(element) { target in target.frame.map { frame in (target.drawingWindow(using: records), frame) } } }
         }
         return switch placed {

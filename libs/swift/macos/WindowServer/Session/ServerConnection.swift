@@ -3,7 +3,7 @@ internal import CasePathsCore
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
-internal import Desktop
+public import Desktop
 internal import Encoding
 public import Foundation
 internal import Host
@@ -11,6 +11,7 @@ internal import MacOSSPI
 internal import MemberwiseInit
 internal import Processes
 internal import Synchronization
+public import Tagged
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -72,8 +73,8 @@ public enum WindowServerEvent: Hashable, Sendable {
         case shown
         case hidden
         case titleChanged
-        case addedToSpace(UInt64)
-        case removedFromSpace(UInt64)
+        case addedToSpace(SpaceRecord.ID)
+        case removedFromSpace(SpaceRecord.ID)
     }
 
     case window(CGWindowID, Change)
@@ -87,7 +88,7 @@ public enum WindowServerEvent: Hashable, Sendable {
 extension WindowServerEvent {
     fileprivate static func decoded(_ notification: WindowServerNotification, _ payload: RawSpan) -> Self? {
         let number = payload.loadUnaligned(fromByteOffset: 0, as: CGWindowID.self)
-        let space = payload.loadUnaligned(fromByteOffset: 0, as: UInt64.self)
+        let space = payload.loadUnaligned(fromByteOffset: 0, as: UInt64.self).map(SpaceRecord.ID.init(rawValue:))
         let member = payload.loadUnaligned(fromByteOffset: 8, as: CGWindowID.self)
         let pid = payload.loadUnaligned(fromByteOffset: 12, as: pid_t.self)
         let window = { (change: Change) -> Self? in number.map { number in .window(number, change) } }
@@ -287,11 +288,11 @@ package struct ServerTransport: Sendable {
     package var windows: @Sendable (Int32, [CGWindowID], WindowRecord.Fields) -> [WindowRecord]? = { _, _, _ in nil }
     package var managedDisplays: @Sendable (Int32) -> [ManagedDisplayRecord] = { _ in [] }
     package var windowAt: @Sendable (CGPoint, Int32) -> WindowHit? = { _, _ in nil }
-    package var windowSpaces: @Sendable (Int32, CGWindowID, UInt32) -> [UInt64]? = { _, _, _ in nil }
+    package var windowSpaces: @Sendable (Int32, CGWindowID, UInt32) -> [SpaceRecord.ID]? = { _, _, _ in nil }
     var spaceLayout: @MainActor @Sendable () -> SpaceLayout = { .separate }
     var spaceChanges: @Sendable () -> AsyncStream<Void> = { AsyncStream(unfolding: { nil }) }
-    package var setCurrentSpace: @Sendable (Int32, UUID, UInt64) -> Bool = { _, _, _ in true }
-    package var setSpacesVisible: @Sendable (Int32, [UInt64], Bool) -> Bool = { _, _, _ in true }
+    package var setCurrentSpace: @Sendable (Int32, UUID, SpaceRecord.ID) -> Bool = { _, _, _ in true }
+    package var setSpacesVisible: @Sendable (Int32, [SpaceRecord.ID], Bool) -> Bool = { _, _, _ in true }
 }
 
 extension ServerTransport {
@@ -316,11 +317,12 @@ extension ServerTransport {
         windows: { connection, ids, fields in SkyLightRegistry.windows(ids, reading: fields, on: connection) }, managedDisplays: SkyLightRegistry.managedDisplays(on:),
         windowAt: SkyLightRegistry.window(at:on:),
         windowSpaces: { connection, window, options in
-            (copySkyLightWindowSpaces(connection: connection, windows: [window].span, options: options, backend: .preferred) as? [NSNumber])?.map(\.uint64Value)
+            (copySkyLightWindowSpaces(connection: connection, windows: [window].span, options: options, backend: .preferred) as? [NSNumber])?.map { space in SpaceRecord.ID(rawValue: space.uint64Value)
+            }
         }, spaceLayout: { NSScreen.screensHaveSeparateSpaces ? .separate : .shared(primary: Display.ID.main.uuid) },
         spaceChanges: { NSWorkspace.shared.notificationCenter.signals(of: NSWorkspace.self, for: .activeSpaceDidChange) },
-        setCurrentSpace: { connection, display, space in setSkyLightCurrentSpace(connection: connection, display: display.uuidString as CFString, space: space) },
-        setSpacesVisible: { connection, spaces, visible in setSkyLightSpacesVisibility(connection: connection, spaces: spaces.span, visible: visible) })
+        setCurrentSpace: { connection, display, space in setSkyLightCurrentSpace(connection: connection, display: display.uuidString as CFString, space: space.rawValue) },
+        setSpacesVisible: { connection, spaces, visible in setSkyLightSpacesVisibility(connection: connection, spaces: spaces.map(\.rawValue).span, visible: visible) })
 }
 
 private struct OwnedConnection: ~Copyable {
@@ -352,7 +354,7 @@ private final class ServerTransaction: Sendable {
 
 public final class ServerConnection: Sendable {
     private struct State {
-        var observed: Set<CGWindowID> = []
+        var notified: Set<CGWindowID> = []
         var submitted: Result<Set<CGWindowID>, WindowServerError> = .success([])
         var missionControl: Bool?
         var missionControlRevision = 0
@@ -454,13 +456,11 @@ public final class ServerConnection: Sendable {
 
     // --- [NOTIFICATIONS]
 
-    public var observedWindowIDs: Set<CGWindowID> { state.withLock(\.observed) }
-
-    public func setObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { _ in Set(windowIDs) } }
-
-    @discardableResult public func addObservedWindows(_ windowIDs: some Sequence<CGWindowID>) -> Set<CGWindowID> { observe { observed in observed.union(windowIDs) } }
-
-    public func removeObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { observed in observed.subtracting(windowIDs) } }
+    public func updateNotifiedWindows<Value: Sendable>(_ change: (inout Set<CGWindowID>) -> Value) -> Value {
+        let value = state.withLock { held in change(&held.notified) }
+        eventThread.runLoop.perform { [weak self] in _ = self?.submit() }
+        return value
+    }
 
     package func flushScheduledWindowNotifications() throws(WindowServerError) { _ = try eventThread.runLoop.run { [self] () throws(WindowServerError) -> Set<CGWindowID> in try submit().get() } }
 
@@ -481,18 +481,8 @@ public final class ServerConnection: Sendable {
         }
     }
 
-    @discardableResult private func observe(_ change: (Set<CGWindowID>) -> Set<CGWindowID>) -> Set<CGWindowID> {
-        let added = state.withLock { held in
-            let prior = held.observed
-            held.observed = change(prior)
-            return held.observed.subtracting(prior)
-        }
-        eventThread.runLoop.perform { [weak self] in _ = self?.submit() }
-        return added
-    }
-
     private func submit() -> Result<Set<CGWindowID>, WindowServerError> {
-        let (prior, wanted) = state.withLock { held in (held.submitted, held.observed) }
+        let (prior, wanted) = state.withLock { held in (held.submitted, held.notified) }
         let outcome: Result<Set<CGWindowID>, WindowServerError> =
             switch prior {
             case .success(wanted): prior

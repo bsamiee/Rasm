@@ -712,11 +712,11 @@ extension DesktopState {
             (windows[.init(rawValue: number)].map { current in
                 observe(
                     current.with { window in
-                        window.spaceID = .init(rawValue: space)
+                        window.spaceID = space
                         window.nativeMembershipConfirmed = true
                     })
             } ?? []) + restoreDeferredStash()
-        case .window(let number, .removedFromSpace(let space)): loseNativeMembership(of: .init(rawValue: number), in: .init(rawValue: space))
+        case .window(let number, .removedFromSpace(let space)): loseNativeMembership(of: .init(rawValue: number), in: space)
         case .window(let number, .created): admit(.init(rawValue: number))
         case .window(_, .moved), .window(_, .resized), .window(_, .titleChanged), .window(_, .reordered): []
         case .activeSpaceChanged: cancelStripSwipe() + restoreDeferredStash() + reconcileVisibleWorkspaces()

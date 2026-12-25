@@ -234,7 +234,7 @@ internal import os
             let screen = NSScreen.screens.first { $0.cgDirectDisplayID == window.displayID.rawValue }
             let scale = screen?.backingScaleFactor ?? 1
             let tint = configuration.primaryColor ?? accent ?? PerceptualColor(cgColor: NSColor.controlAccentColor.cgColor)
-            let level = connection?.window(id: window.id.rawValue, reading: [])?.level
+            let level = (try? connection?.window(id: window.id.rawValue, reading: []))?.level
             let drawsAsLayer = configuration.fitsLayer && capabilities.contains(.layerContext)
             let previous = surfaceDisplay == window.displayID ? surface : nil
             surface = drawsAsLayer ? claimSurface(previous, covering: outline, scale: scale, on: connection) : nil

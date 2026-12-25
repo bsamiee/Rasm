@@ -39,7 +39,8 @@ struct WindowServerSession: Sendable {
 
     func showHiddenWindows() throws(WindowServerError) {
         let recorded = try WindowServerError.catching { try hidden?.read() ?? [] }
-        let standing = HiddenWindow.standing(recorded) { id in connection.window(id: id, reading: [])?.ownerPID }
+        let listed = try connection.windows(recorded.map(\.id), reading: [])
+        let standing = HiddenWindow.standing(recorded) { id in listed[id: id]?.ownerPID }
         try connection.performTransaction(standing.flatMap(\.restoration))
         _ = try WindowServerError.catching { try hidden?.remove() }
     }
@@ -65,7 +66,7 @@ struct WindowServerSession: Sendable {
             case .performSystemCommand(let windowID, let pid, .close): try await connection.perform(.close, on: window(windowID, of: pid))
             case .parkWindow(let windowID, let displayBounds, let requiringSpace):
                 _ = try await parkRegistry.park(windowID: windowID.rawValue, displayBounds: displayBounds, requiringSpace: requiringSpace)
-            case .unparkWindow(let windowID, let spaceID): _ = try await parkRegistry.unpark(windowID: windowID.rawValue, targetSpaceID: spaceID?.rawValue)
+            case .unparkWindow(let windowID, let spaceID): _ = try await parkRegistry.unpark(windowID: windowID.rawValue, targetSpaceID: spaceID)
             case .flashToast(let title, let subtitle, let displayID):
                 let clearance = settings.overlays.avoidsOccupiedMenuBar ? await menuBar.clearances() : []
                 await hud.flash(title: title, subtitle: subtitle, on: displayID, under: settings.policy, clearance: clearance.first { area in area.displayID == displayID ?? display?.id })
@@ -76,7 +77,7 @@ struct WindowServerSession: Sendable {
     }
 
     private func window(_ id: WindowSnapshot.ID, of pid: pid_t) throws(WindowServerError) -> WindowRecord {
-        switch connection.window(id: id.rawValue, reading: []) {
+        switch try connection.window(id: id.rawValue, reading: []) {
         case let record? where record.ownerPID == pid: record
         case .some, nil: throw .absent
         }
@@ -102,7 +103,7 @@ struct WindowServerSession: Sendable {
         case (.instant, _), (.frame, _), (.proxy, .instant): return await apply(motion: eased)
         case (.proxy(_, let mode, let rendering), .eased):
             let items = requests.compactMap { request -> ProxyAnimationItem? in
-                let source = request.animates ? connection.window(id: request.windowID) : nil
+                let source = request.animates ? (try? connection.window(id: request.windowID)) : nil
                 return source.map { window in
                     let proxy = WindowProxyInstanceInput(
                         bounds: window.bounds.applying(.quartzToAppKit), targetBounds: request.targetFrame.applying(.quartzToAppKit), progress: 0,
