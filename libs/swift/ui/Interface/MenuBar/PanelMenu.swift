@@ -13,6 +13,7 @@ public import SwiftUI
     public var highlightInset: CGFloat = 6
     public var sectionSpacing: CGFloat = 4
     public var edgeSpacing: CGFloat = 6
+    public var flash: Animation? = .linear(duration: 0.08)
 }
 
 @MainActor @Observable final class MenuTracking {
@@ -65,12 +66,15 @@ public struct MenuRowButtonStyle: PrimitiveButtonStyle {
     let highlight: SurfaceStyle.Tier
     let dismissesPanel: Bool
 
+    @Environment(\.theme) private var theme
+    @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.dismissPanel) private var dismissPanel
     @Environment(\.panelPin) private var pin
     @Environment(MenuTracking.self) private var menu: MenuTracking?
     @State private var own = MenuTracking()
     @State private var row = UUID()
+    @State private var isFlashing = false
     @AccessibilityFocusState private var isSpoken: Bool
 
     public func makeBody(configuration: Configuration) -> some View {
@@ -79,8 +83,8 @@ public struct MenuRowButtonStyle: PrimitiveButtonStyle {
             tracking.choose(row)
         } label: {
             configuration.label
-        }.buttonStyle(MenuRowSurface(highlight: highlight, row: row, tracking: tracking)).preference(key: MenuRowsKey.self, value: isEnabled ? [row] : []).id(row).accessibilityFocused($isSpoken)
-            .onChange(of: tracking.reached == row) { _, isReached in isSpoken = isReached }.onChange(of: tracking.chosen == row) { _, isChosen in
+        }.buttonStyle(MenuRowSurface(highlight: isFlashing ? nil : highlight, row: row, tracking: tracking)).preference(key: MenuRowsKey.self, value: isEnabled ? [row] : []).id(row)
+            .accessibilityFocused($isSpoken).onChange(of: tracking.reached == row) { _, isReached in isSpoken = isReached }.onChange(of: tracking.chosen == row) { _, isChosen in
                 switch isChosen {
                 case true: run(configuration, in: tracking)
                 case false: break
@@ -93,10 +97,15 @@ public struct MenuRowButtonStyle: PrimitiveButtonStyle {
     }
 
     private func run(_ configuration: Configuration, in tracking: MenuTracking) {
-        tracking.finish()
-        switch (dismissesPanel && pin?.wrappedValue != true, dismissPanel) {
-        case (true, let dismissPanel?): dismissPanel { configuration.trigger() }
-        case (false, _), (true, nil): configuration.trigger()
+        withAnimation(theme.motion.animation(.custom(theme.menu.flash), policy: motionPolicy, fallback: .cut)) {
+            isFlashing = true
+        } completion: {
+            isFlashing = false
+            tracking.finish()
+            switch (dismissesPanel && pin?.wrappedValue != true, dismissPanel) {
+            case (true, let dismissPanel?): dismissPanel { configuration.trigger() }
+            case (false, _), (true, nil): configuration.trigger()
+            }
         }
     }
 }
