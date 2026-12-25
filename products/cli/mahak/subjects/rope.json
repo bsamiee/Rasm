@@ -1,8 +1,4 @@
 [
-    {"name": "ambientcg-rope-001", "title": "Rope 001_ambientCG", "formed": [
-        {"stage": "winding", "base": "manila_rope", "yarn": {"color": [0.207, 0.155, 0.082], "blend": [0.29, 0.22, 0.13], "plies": 1, "ply_twist": 0.0, "twist": 9.0, "diameter": 0.017}, "pitch": 0.0165, "heading": -0.46}
-    ]},
-    {"name": "twisted", "title": "Rope_Textures", "width": 0.15, "formed": [
-        {"stage": "winding", "base": "manila_rope", "yarn": {"color": [0.275, 0.258, 0.223], "blend": [0.36, 0.34, 0.3], "diameter": 0.036, "ply_twist": 11.0, "twist": -16.0}, "pitch": 0.0375, "heading": 1.5708}
-    ]}
+    { "name": "ambientcg-rope-001", "title": "Rope 001_ambientCG", "formed": [{ "stage": "winding", "base": "manila_rope", "yarn": { "color": [0.207, 0.155, 0.082], "blend": [0.29, 0.22, 0.13], "plies": 1, "ply_twist": 0.0, "twist": 9.0, "diameter": 0.017 }, "pitch": 0.0165, "heading": -0.46 }] },
+    { "name": "twisted", "title": "Rope_Textures", "width": 0.15, "formed": [{ "stage": "winding", "base": "manila_rope", "yarn": { "color": [0.275, 0.258, 0.223], "blend": [0.36, 0.34, 0.3], "diameter": 0.036, "ply_twist": 11.0, "twist": -16.0 }, "pitch": 0.0375, "heading": 1.5708 }] }
 ]

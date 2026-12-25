@@ -1,7 +1,7 @@
 [
-    {"name": "compacted-fine", "title": "Fine Compacted Sand_12368_Poliigon", "width": 2.5, "formed": [{"stage": "granular", "base": "rained_sand"}]},
-    {"name": "beach-dry", "title": "Fine Dry Smooth Beach Sand_12950_Poliigon", "width": 2.5, "formed": [{"stage": "granular", "base": "beach_sand"}]},
-    {"name": "beach-rippled", "title": "Rippled Beach Sand_9851_Poliigon", "width": 2.5, "formed": [{"stage": "granular", "base": "rippled_sand"}]},
-    {"name": "wavy-scan", "title": "Wavy Sand_Textures", "width": 2.0, "formed": [{"stage": "granular", "base": "trodden_sand"}]},
-    {"name": "beach-wet", "title": "Wet Beach Sand_10337_Poliigon", "width": 2.5, "formed": [{"stage": "granular", "base": "beach_sand", "bed": {"moisture": 0.55}}]}
+    { "name": "compacted-fine", "title": "Fine Compacted Sand_12368_Poliigon", "width": 2.5, "formed": [{ "stage": "granular", "base": "rained_sand" }] },
+    { "name": "beach-dry", "title": "Fine Dry Smooth Beach Sand_12950_Poliigon", "width": 2.5, "formed": [{ "stage": "granular", "base": "beach_sand" }] },
+    { "name": "beach-rippled", "title": "Rippled Beach Sand_9851_Poliigon", "width": 2.5, "formed": [{ "stage": "granular", "base": "rippled_sand" }] },
+    { "name": "wavy-scan", "title": "Wavy Sand_Textures", "width": 2.0, "formed": [{ "stage": "granular", "base": "trodden_sand" }] },
+    { "name": "beach-wet", "title": "Wet Beach Sand_10337_Poliigon", "width": 2.5, "formed": [{ "stage": "granular", "base": "beach_sand", "bed": { "moisture": 0.55 } }] }
 ]

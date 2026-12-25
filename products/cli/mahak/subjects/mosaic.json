@@ -1,6 +1,11 @@
 [
-    {"name": "polyhaven-old-mosaic-floor", "title": "Old Mosaic Floor_Poly Haven", "width": 2.000000238418579, "formed": [
-        {"stage": "terrazzo", "base": "palladiana", "layout": {"size": [0.62, 0.62], "joint": [0.05, 0.05], "depth": 0.003, "cell": "stack"}, "chips": {"packing": {"volume": 0.25}}},
-        {"stage": "dust", "base": "household"}
-    ]}
+    {
+        "name": "polyhaven-old-mosaic-floor",
+        "title": "Old Mosaic Floor_Poly Haven",
+        "width": 2.000000238418579,
+        "formed": [
+            { "stage": "terrazzo", "base": "palladiana", "layout": { "size": [0.62, 0.62], "joint": [0.05, 0.05], "depth": 0.003, "cell": "stack" }, "chips": { "packing": { "volume": 0.25 } } },
+            { "stage": "dust", "base": "household" }
+        ]
+    }
 ]

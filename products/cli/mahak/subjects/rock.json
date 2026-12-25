@@ -1,37 +1,64 @@
 [
-    {"name": "sandstone-cliff", "title": "Eroded Sandstone Cliff_13497_Poliigon", "width": 24.0, "formed": [{"stage": "granular", "base": "cliff"}]},
-    {"name": "polyhaven-rock-face-03", "title": "Rock Face 03_Poly Haven", "formed": [
-        {"stage": "granular", "base": "ironstone"},
-        {"stage": "rind", "base": "spalled"},
-        {"stage": "rind", "base": "patina"},
-        {"stage": "fractures", "base": "joints"}
-    ]},
-    {"name": "polyhaven-sandstone-cracks", "title": "Sandstone Cracks_Poly Haven", "formed": [
-        {"stage": "granular", "base": "sandstone"},
-        {"stage": "rind", "base": "spalled"},
-        {"stage": "fractures", "base": "weathering"}
-    ]},
-    {"name": "volcanic-flow", "title": "Ashy Flowy Volcanic Rock_11472_Poliigon", "width": 2.5, "formed": [{"stage": "lava", "base": "ropy"}]},
-    {"name": "ironstone", "title": "Ironstone Bedrock_12161_Poliigon", "width": 2.5, "formed": [
-        {"stage": "granular", "base": "ironstone"},
-        {"stage": "rind", "base": "spalled"},
-        {"stage": "rind", "base": "patina"}
-    ]},
-    {"name": "polyhaven-lichen-rock", "title": "Lichen Rock_Poly Haven", "width": 2.0, "formed": [
-        {"stage": "granular", "base": "ironstone", "bed": {"body": {"color": [0.045, 0.024, 0.018]}, "grain": 0.02}},
-        {"stage": "rind", "base": "spalled"},
-        {"stage": "growth", "base": "lichen", "matter": {"fresh": {"color": [0.38, 0.42, 0.36]}, "aged": {"color": [0.24, 0.27, 0.23]}}, "fronts": {"sites": {"spacing": 0.025}}, "age": 13.0}
-    ]},
-    {"name": "polyhaven-mossy-rock", "title": "Mossy Rock_Poly Haven", "formed": [
-        {"stage": "granular", "base": "basalt", "bed": {"body": {"color": [0.17, 0.17, 0.16]}}},
-        {"stage": "rind", "base": "spalled"},
-        {"stage": "fractures", "base": "joints"},
-        {"stage": "growth", "base": "lichen", "matter": {"fresh": {"color": [0.26, 0.28, 0.045]}, "aged": {"color": [0.09, 0.095, 0.075]}}, "fronts": {"sites": {"spacing": 0.04}}}
-    ]},
-    {"name": "polyhaven-rock-pitted-mossy", "title": "Rock Pitted Mossy_Poly Haven", "width": 1.0, "formed": [
-        {"stage": "granular", "base": "sandstone", "bed": {"body": {"color": [0.58, 0.34, 0.2]}}},
-        {"stage": "rind", "base": "spalled"},
-        {"stage": "fractures", "base": "joints"},
-        {"stage": "growth", "base": "lichen", "matter": {"fresh": {"color": [0.42, 0.33, 0.2]}, "aged": {"color": [0.2, 0.2, 0.18]}}, "fronts": {"sites": {"spacing": 0.03}}, "age": 22.0}
-    ]}
+    { "name": "sandstone-cliff", "title": "Eroded Sandstone Cliff_13497_Poliigon", "width": 24.0, "formed": [{ "stage": "granular", "base": "cliff" }] },
+    {
+        "name": "polyhaven-rock-face-03",
+        "title": "Rock Face 03_Poly Haven",
+        "formed": [
+            { "stage": "granular", "base": "ironstone" },
+            { "stage": "rind", "base": "spalled" },
+            { "stage": "rind", "base": "patina" },
+            { "stage": "fractures", "base": "joints" }
+        ]
+    },
+    {
+        "name": "polyhaven-sandstone-cracks",
+        "title": "Sandstone Cracks_Poly Haven",
+        "formed": [
+            { "stage": "granular", "base": "sandstone" },
+            { "stage": "rind", "base": "spalled" },
+            { "stage": "fractures", "base": "weathering" }
+        ]
+    },
+    { "name": "volcanic-flow", "title": "Ashy Flowy Volcanic Rock_11472_Poliigon", "width": 2.5, "formed": [{ "stage": "lava", "base": "ropy" }] },
+    {
+        "name": "ironstone",
+        "title": "Ironstone Bedrock_12161_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "granular", "base": "ironstone" },
+            { "stage": "rind", "base": "spalled" },
+            { "stage": "rind", "base": "patina" }
+        ]
+    },
+    {
+        "name": "polyhaven-lichen-rock",
+        "title": "Lichen Rock_Poly Haven",
+        "width": 2.0,
+        "formed": [
+            { "stage": "granular", "base": "ironstone", "bed": { "body": { "color": [0.045, 0.024, 0.018] }, "grain": 0.02 } },
+            { "stage": "rind", "base": "spalled" },
+            { "stage": "growth", "base": "lichen", "matter": { "fresh": { "color": [0.38, 0.42, 0.36] }, "aged": { "color": [0.24, 0.27, 0.23] } }, "fronts": { "sites": { "spacing": 0.025 } }, "age": 13.0 }
+        ]
+    },
+    {
+        "name": "polyhaven-mossy-rock",
+        "title": "Mossy Rock_Poly Haven",
+        "formed": [
+            { "stage": "granular", "base": "basalt", "bed": { "body": { "color": [0.17, 0.17, 0.16] } } },
+            { "stage": "rind", "base": "spalled" },
+            { "stage": "fractures", "base": "joints" },
+            { "stage": "growth", "base": "lichen", "matter": { "fresh": { "color": [0.26, 0.28, 0.045] }, "aged": { "color": [0.09, 0.095, 0.075] } }, "fronts": { "sites": { "spacing": 0.04 } } }
+        ]
+    },
+    {
+        "name": "polyhaven-rock-pitted-mossy",
+        "title": "Rock Pitted Mossy_Poly Haven",
+        "width": 1.0,
+        "formed": [
+            { "stage": "granular", "base": "sandstone", "bed": { "body": { "color": [0.58, 0.34, 0.2] } } },
+            { "stage": "rind", "base": "spalled" },
+            { "stage": "fractures", "base": "joints" },
+            { "stage": "growth", "base": "lichen", "matter": { "fresh": { "color": [0.42, 0.33, 0.2] }, "aged": { "color": [0.2, 0.2, 0.18] } }, "fronts": { "sites": { "spacing": 0.03 } }, "age": 22.0 }
+        ]
+    }
 ]

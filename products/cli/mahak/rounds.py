@@ -4,10 +4,10 @@ from collections.abc import Iterator, Mapping, Sequence
 from datetime import datetime, UTC
 from fractions import Fraction
 from functools import partial
+from itertools import starmap
 import math
 from pathlib import Path
 import subprocess
-from typing import Final
 
 import anyio
 from anyio import to_thread
@@ -22,7 +22,7 @@ from rasm.mahak.drawing import designed, Drawing, drawn, mapped, measured, Shade
 from rasm.mahak.grading import CROP, Kind, Light, STILL, View
 from rasm.mahak.judges import Blind, blinded, Judge, Judged, searched
 from rasm.mahak.kits import BLIND, CACHE, Codes, digest, Kit, laid, read, written
-from rasm.mahak.patches import beside, Facts, Frame, moments, MOMENTS, Patch, READER, Relief, Side, spotted, viewed
+from rasm.mahak.patches import beside, Facts, Frame, MOMENTS, moments, Patch, READER, Relief, Side, spotted, viewed
 from rasm.mahak.record import decided, Grade
 from rasm.mahak.subjects import Design, Maps, Pictures, Source, Subject
 from rasm.mahak.tasks import both, gathered
@@ -32,7 +32,6 @@ from rasm.records.faults import completed, Fault, Faults, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-MEASURED: Final = 4
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -112,11 +111,11 @@ async def surface(studio: Studio, subject: Subject, sides: Mapping[Side, Surface
         shown = {side: tuple(beside(side, real.span, real.texel, studio.seed, lights=lights)) for side in sides} if real is not None else {}
         held = completed(await gathered(*(draw(patches, side) for side, patches in shown.items())))
         laying = held.bind(lambda frames: laid(kit_of(studio, subject, route(own), tuple(frame for side in frames for frame in side)), studio.seed))
-        return await laying.abind(lambda kit: blindly(studio, kit))
+        return await laying.abind(blindly)
 
-    async def blindly(_: Studio, kit: Kit, /) -> Outcome[tuple[Kit, tuple[Outcome[Blind], ...]]]:
+    async def blindly(kit: Kit, /) -> Outcome[tuple[Kit, tuple[Outcome[Blind], ...]]]:
         asking = {} if kit.faults or not kit.frames else studio.judges
-        return Ok((kit, tuple(await gathered(*(blinded(judge, kit, limiter) for judge, limiter in asking.items())))))
+        return Ok((kit, await gathered(*(blinded(judge, kit, limiter) for judge, limiter in asking.items()))))
 
     limit = own.span if own.relief is not None else math.inf
     views = tuple(patch for view in studio.views if view.shot.across <= limit for patch in viewed(Side.OURS, view, studio.seed, lights=studio.lights, pixels=studio.pixels))
@@ -230,12 +229,16 @@ def filmed(pictures: Pictures, /) -> Outcome[tuple[tuple[float, float, Codes, Co
             raw = called("ffmpeg", "-v", "error", "-ss", f"{time:.4f}", "-i", file, "-frames:v", "2", "-f", "rawvideo", "-pix_fmt", "rgb24", "-")
             return raw.map(lambda held: numpy.frombuffer(held, numpy.uint8).reshape(shape)).map(lambda pair: (time, after, pair[0], pair[1]))
 
-        return completed(both(*times) for times in moments(float(stream.duration) - 2.0 / rate, round(rate)))
+        return completed(starmap(both, moments(float(stream.duration) - 2.0 / rate, round(rate))))
 
     file = str(pictures.files[0])
     if len(pictures.files) > 1:
         starts = numpy.linspace(0, len(pictures.files) - 2, MOMENTS).round().astype(int).tolist()
-        return completed(completed((read(pictures.files[at]), read(pictures.files[at + 1]))).map(lambda pair, at=at: (at / 24.0, (at + 1) / 24.0, *pair)) for at in dict.fromkeys(starts))
+
+        def following(at: int, /) -> Outcome[tuple[float, float, Codes, Codes]]:
+            return completed((read(pictures.files[at]), read(pictures.files[at + 1]))).map(lambda pair: (at / 24.0, (at + 1) / 24.0, pair[0], pair[1]))
+
+        return completed(map(following, dict.fromkeys(starts)))
     probed = called("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate,duration", "-of", "json", file)
     return probed.bind(lambda raw: catch(msgspec.json.Decoder(Probe).decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.UNREADABLE, file))).bind(clip)
 
@@ -256,8 +259,8 @@ async def judged(studio: Studio, subject: Subject, kit: Kit, /) -> Outcome[Grade
                 return Judged(judge=judge, replaced="; ".join(fault.message for held in faults for fault in held))
 
     asking = {} if kit.faults else studio.judges
-    (apart, held), judges = await both(to_thread.run_sync(statistics, kit), gathered(*(one(judge, limiter) for judge, limiter in asking.items())))
-    return Ok(decided(kit, subject.token, subject.families, tuple(judges), apart, held, studio.strays, at=datetime.now(UTC)))
+    (apart, held), judges = await both(to_thread.run_sync(statistics, kit), gathered(*starmap(one, asking.items())))
+    return Ok(decided(kit, subject.token, subject.families, judges, apart, held, studio.strays, at=datetime.now(UTC)))
 
 
 def statistics(kit: Kit, /) -> tuple[Mapping[str, float], Mapping[str, float]]:
@@ -271,7 +274,7 @@ def statistics(kit: Kit, /) -> tuple[Mapping[str, float], Mapping[str, float]]:
         lit = read(path).map(lambda codes: srgb_eotf(codes / 255.0)).default_value(None) if color is None else color
         return None if lit is None else Texture.of(lit, roughness=planes.get("roughness"), height=planes.get("height"))
 
-    crops = {side: [frame for frame in kit.frames if frame.side is side and frame.view is None and frame.crop and not frame.place][:MEASURED] for side in Side}
+    crops = {side: [frame for frame in kit.frames if frame.side is side and frame.view is None and frame.crop and not frame.place][:4] for side in Side}
     made, real = (tuple(filter(None, map(texture, crops[side]))) for side in Side)
     apart = multiples(made, real) if made and real else {}
     own = {"fine detail": [held.fine for held in made], "tone range": [held.tone for held in made], "hue spread": [held.hue for held in made]}

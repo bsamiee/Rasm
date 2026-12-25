@@ -174,26 +174,14 @@ class View(StrEnum):
     """The eleven views a thing is judged in, each with its shot."""
 
     WALL = "wall", Shot(across=4.0, lights=(Light.OVERCAST, Light.SUN), values=(Value.VARIETY, Value.BEAUTY))
-    ARM = (
-        "arm",
-        Shot(across=1.0, lights=(Light.OVERCAST, Light.SUN), values=(Value.COLOR, Value.FORMATION, Value.VARIETY, Value.HISTORY, Value.BEAUTY)),
-    )
+    ARM = ("arm", Shot(across=1.0, lights=(Light.OVERCAST, Light.SUN), values=(Value.COLOR, Value.FORMATION, Value.VARIETY, Value.HISTORY, Value.BEAUTY)))
     HAND = "hand", Shot(across=0.1, lights=(Light.OVERCAST, Light.RAKING), values=(Value.COLOR, Value.RELIEF, Value.LIGHT_WITHIN, Value.FORMATION, Value.DETAIL, Value.HISTORY))
     LENS = "lens", Shot(across=0.01, lights=(Light.OVERCAST, Light.RAKING), values=(Value.FORMATION, Value.DETAIL))
     PORE = "pore", Shot(across=0.001, lights=(Light.OVERCAST, Light.RAKING), values=(Value.DETAIL,), pixels=STILL // 2)
-    GRAZING = (
-        "grazing",
-        Shot(across=1.0, elevation=math.radians(15.0), lights=(Light.STUDIO, Light.SUN), values=(Value.RELIEF, Value.SHINE, Value.LIGHT_WITHIN, Value.HISTORY), mirrored=True),
-    )
+    GRAZING = ("grazing", Shot(across=1.0, elevation=math.radians(15.0), lights=(Light.STUDIO, Light.SUN), values=(Value.RELIEF, Value.SHINE, Value.LIGHT_WITHIN, Value.HISTORY), mirrored=True))
     BODY = (
         "body",
-        Shot(
-            across=0.1,
-            elevation=math.radians(35.0),
-            lights=(Light.STUDIO, Light.SUN, Light.TRANSMITTED),
-            values=(Value.RELIEF, Value.SHINE, Value.LIGHT_WITHIN, Value.BEAUTY),
-            form=Form.BODY,
-        ),
+        Shot(across=0.1, elevation=math.radians(35.0), lights=(Light.STUDIO, Light.SUN, Light.TRANSMITTED), values=(Value.RELIEF, Value.SHINE, Value.LIGHT_WITHIN, Value.BEAUTY), form=Form.BODY),
     )
     SWEEP = "sweep", Shot(across=0.1, lights=(Light.RAKING,), values=(Value.SHINE, Value.MOTION, Value.HISTORY), seconds=6.0, turn=math.tau, pixels=CROP)
     WALK = "walk", Shot(across=4.0, lights=(Light.SUN,), values=(Value.MOTION,), seconds=6.0, closes=0.1, pixels=CROP)

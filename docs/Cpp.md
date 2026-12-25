@@ -253,7 +253,7 @@ Clang tooling:
 - `nx upgrade @rasm/darwin`, `hk check` on macOS and `clangd` compile `sdk.cpp` with `libs/typescript/macos/darwin/compile_flags.txt`
 - `.clangd` selects C++2d for fixtures and C2y with ARC for Objective-C templates. It skips background indexing of `.hpp` files
 - It reads the shared declarations in `tests/libs/cpp/graphics/shading/math.metal` as C2y
-- It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `tests/support/cpp/{msl,plates}` and `limits`
+- It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `tests/support/cpp/msl`, `products/cli/mahak` and `limits`
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
 - `.clangd` reads every `.h` of C++ trees as C2y with no forced include, so a header no database holds yet reads as its package builds it
 - `gersemi` reads vcpkg's, Catch2's, `.config/cmake`, and `tests/support/cpp` command definitions, and formats their keyword arguments

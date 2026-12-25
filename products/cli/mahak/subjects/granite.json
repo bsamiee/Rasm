@@ -1,12 +1,12 @@
 [
-    {"name": "blue-pearl", "title": "Blue Pearl Granite Polished Stone, Midnight Blue_11912_Poliigon", "width": 2.5},
-    {"name": "ambientcg-granite-002a", "title": "Granite 002A_ambientCG"},
-    {"name": "black-porphyritic", "title": "Granite Slab Stone, Black_11911_Poliigon", "width": 2.5},
-    {"name": "gneissic-charcoal", "title": "Polished Gneissic Granite Stone, Charcoal_11897_Poliigon", "width": 2.5, "formed": [{"stage": "crystalline", "base": "charcoal_gneiss"}]},
-    {"name": "brown-purple", "title": "Polished Granite Slab Stone, Brown Purple_12735_Poliigon", "width": 2.5},
-    {"name": "grey-fine", "title": "Polished Granite Slab Stone_12727_Poliigon", "width": 2.5},
-    {"name": "grey-speckled", "title": "Polished Granite Stone Slab, Grey_11898_Poliigon", "width": 2.5, "formed": [{"stage": "crystalline", "base": "quartzite"}]},
-    {"name": "pink-gray", "title": "Polished Granite Stone, Pink Gray_12734_Poliigon", "width": 2.5},
-    {"name": "blue-grey-banded", "title": "Polished Slab Granite, Blue Grey_12968_Poliigon", "width": 2.5, "formed": [{"stage": "crystalline", "base": "migmatite"}]},
-    {"name": "polyhaven-granite-tile", "title": "Granite Tile_Poly Haven"}
+    { "name": "blue-pearl", "title": "Blue Pearl Granite Polished Stone, Midnight Blue_11912_Poliigon", "width": 2.5 },
+    { "name": "ambientcg-granite-002a", "title": "Granite 002A_ambientCG" },
+    { "name": "black-porphyritic", "title": "Granite Slab Stone, Black_11911_Poliigon", "width": 2.5 },
+    { "name": "gneissic-charcoal", "title": "Polished Gneissic Granite Stone, Charcoal_11897_Poliigon", "width": 2.5, "formed": [{ "stage": "crystalline", "base": "charcoal_gneiss" }] },
+    { "name": "brown-purple", "title": "Polished Granite Slab Stone, Brown Purple_12735_Poliigon", "width": 2.5 },
+    { "name": "grey-fine", "title": "Polished Granite Slab Stone_12727_Poliigon", "width": 2.5 },
+    { "name": "grey-speckled", "title": "Polished Granite Stone Slab, Grey_11898_Poliigon", "width": 2.5, "formed": [{ "stage": "crystalline", "base": "quartzite" }] },
+    { "name": "pink-gray", "title": "Polished Granite Stone, Pink Gray_12734_Poliigon", "width": 2.5 },
+    { "name": "blue-grey-banded", "title": "Polished Slab Granite, Blue Grey_12968_Poliigon", "width": 2.5, "formed": [{ "stage": "crystalline", "base": "migmatite" }] },
+    { "name": "polyhaven-granite-tile", "title": "Granite Tile_Poly Haven" }
 ]

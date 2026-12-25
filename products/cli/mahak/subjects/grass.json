@@ -1,8 +1,21 @@
 [
-    {"name": "ambientcg-grass-004", "title": "Grass 004_ambientCG", "width": 1.4, "formed": [{"stage": "soil", "base": "loose_earth"}, {"stage": "litter", "base": "grass"}]},
-    {"name": "polyhaven-sparse-grass", "title": "Sparse Grass_Poly Haven", "width": 2.0, "formed": [
-        {"stage": "soil", "base": "loose_earth"},
-        {"stage": "litter", "base": "straw"},
-        {"stage": "litter", "base": "sparse_grass"}
-    ]}
+    {
+        "name": "ambientcg-grass-004",
+        "title": "Grass 004_ambientCG",
+        "width": 1.4,
+        "formed": [
+            { "stage": "soil", "base": "loose_earth" },
+            { "stage": "litter", "base": "grass" }
+        ]
+    },
+    {
+        "name": "polyhaven-sparse-grass",
+        "title": "Sparse Grass_Poly Haven",
+        "width": 2.0,
+        "formed": [
+            { "stage": "soil", "base": "loose_earth" },
+            { "stage": "litter", "base": "straw" },
+            { "stage": "litter", "base": "sparse_grass" }
+        ]
+    }
 ]

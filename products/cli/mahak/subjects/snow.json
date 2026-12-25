@@ -1,9 +1,9 @@
 [
-    {"name": "dirty", "title": "Dirty Snow_12001_Poliigon", "width": 2.5, "formed": [{"stage": "snow", "base": "melting"}]},
-    {"name": "footprints-cracked", "title": "Footprints On Cracked Snow_11994_Poliigon", "width": 2.5, "formed": [{"stage": "snow", "base": "trodden"}]},
-    {"name": "fresh-scan", "title": "Fresh Snow_Textures", "width": 2.5, "formed": [{"stage": "snow", "base": "drifted"}]},
-    {"name": "fresh-thick", "title": "Fresh Thick Snow_11632_Poliigon", "width": 2.5, "formed": [{"stage": "snow", "base": "fresh"}]},
-    {"name": "ambientcg-snow-006", "title": "Snow 006_ambientCG", "formed": [{"stage": "snow", "base": "drifted"}]},
-    {"name": "polyhaven-snow-02", "title": "Snow 02_Poly Haven", "formed": [{"stage": "snow", "base": "trodden", "bed": {"treads": {"share": 0.12}}}]},
-    {"name": "tire-marks", "title": "Tire Marks On Single Lane Snow_11804_Poliigon", "width": 2.5, "formed": [{"stage": "snow", "base": "driven"}]}
+    { "name": "dirty", "title": "Dirty Snow_12001_Poliigon", "width": 2.5, "formed": [{ "stage": "snow", "base": "melting" }] },
+    { "name": "footprints-cracked", "title": "Footprints On Cracked Snow_11994_Poliigon", "width": 2.5, "formed": [{ "stage": "snow", "base": "trodden" }] },
+    { "name": "fresh-scan", "title": "Fresh Snow_Textures", "width": 2.5, "formed": [{ "stage": "snow", "base": "drifted" }] },
+    { "name": "fresh-thick", "title": "Fresh Thick Snow_11632_Poliigon", "width": 2.5, "formed": [{ "stage": "snow", "base": "fresh" }] },
+    { "name": "ambientcg-snow-006", "title": "Snow 006_ambientCG", "formed": [{ "stage": "snow", "base": "drifted" }] },
+    { "name": "polyhaven-snow-02", "title": "Snow 02_Poly Haven", "formed": [{ "stage": "snow", "base": "trodden", "bed": { "treads": { "share": 0.12 } } }] },
+    { "name": "tire-marks", "title": "Tire Marks On Single Lane Snow_11804_Poliigon", "width": 2.5, "formed": [{ "stage": "snow", "base": "driven" }] }
 ]

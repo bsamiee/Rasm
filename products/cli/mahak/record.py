@@ -101,13 +101,14 @@ def decided(
     of two judges or the median of three. What strangers did decides over it: a substance most of
     them could not name, while they named the real one, leaves the grade of another substance, and a
     thing told from the real one in most pairs the grade of a thing told so soon.
+
+    Returns:
+        The round's grade with everything that holds it back.
     """
     answered = tuple(judged for judged in judges if judged.rows)
     doubted = frozenset.intersection(*(certain(kit, judged.blind) for judged in answered)) if len(answered) > 1 else frozenset[str]()
     strayed = {judge: f"graded settled sets {stray:+.1f} from their grade" for judge, stray in strays.items() if abs(stray) > STRAY}
-    judges = tuple(
-        msgspec.structs.replace(judged, replaced=judged.replaced or unreliable(kit, judged.blind, doubted) or strayed.get(judged.judge, "")) for judged in judges
-    )
+    judges = tuple(msgspec.structs.replace(judged, replaced=judged.replaced or unreliable(kit, judged.blind, doubted) or strayed.get(judged.judge, "")) for judged in judges)
     counted = tuple(judged for judged in judges if not judged.replaced)
     grades = {value: sorted(judged.grades[value] for judged in counted if value in judged.grades) for value in Value}
     values = {value: statistics.median_low(given) if len(given) > 2 else given[0] for value, given in grades.items() if given}
@@ -154,9 +155,7 @@ def decided(
         statistics={**held, **kit.motion},
         places=tuple(places(kit, counted, values)),
         keep=tuple(dict.fromkeys(thing for judged in counted for thing in judged.keep))[:3],
-        judges={
-            judged.judge: Heard(model=judged.judge.model, grades=judged.grades, substance=named(kit, judged.blind, Side.OURS) or "", replaced=judged.replaced) for judged in judges
-        },
+        judges={judged.judge: Heard(model=judged.judge.model, grades=judged.grades, substance=named(kit, judged.blind, Side.OURS) or "", replaced=judged.replaced) for judged in judges},
     )
 
 
@@ -169,13 +168,7 @@ def places(kit: Kit, judges: Iterable[Judged], values: Mapping[Value, float], /)
         for nth, (judge, place) in enumerate(own[:5], 1):
             frame = frames[place.picture]
             crop = marked(kit, place.picture, (place.x, place.y), place.across, kit.folder / "places" / f"{value}-{nth}-{judge}.png")
-            yield Found(
-                value=value,
-                judge=judge,
-                place=place,
-                millimeters=None if frame.width is None else 1000.0 * frame.width * place.across / frame.columns,
-                crop=crop.map(str).default_value(""),
-            )
+            yield Found(value=value, judge=judge, place=place, millimeters=None if frame.width is None else 1000.0 * frame.width * place.across / frame.columns, crop=crop.map(str).default_value(""))
 
 
 def appended(record: Path, grade: Grade, /) -> Outcome[Grade]:

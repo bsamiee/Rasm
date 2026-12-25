@@ -1,11 +1,29 @@
 [
-    {"name": "ambientcg-clay-001", "title": "Clay 001_ambientCG", "width": 0.5, "formed": [
-        {"stage": "matrix", "base": "clay_terracotta", "color": [0.3, 0.097, 0.045], "roughness": 0.58},
-        {"stage": "forming", "base": "waterstruck"}
-    ]},
-    {"name": "ambientcg-porcelain-001", "title": "Porcelain 001_ambientCG", "width": 0.5, "formed": [{"stage": "matrix", "base": "clay_porcelain"}, {"stage": "glaze", "base": "clear"}]},
-    {"name": "ambientcg-glazed-terracotta-001", "title": "Glazed Terracotta 001_ambientCG", "width": 0.5, "formed": [
-        {"stage": "matrix", "base": "clay_terracotta", "color": [0.36, 0.12, 0.045], "mottle": 0.3, "patch": 0.08},
-        {"stage": "glaze", "base": "clear"}
-    ]}
+    {
+        "name": "ambientcg-clay-001",
+        "title": "Clay 001_ambientCG",
+        "width": 0.5,
+        "formed": [
+            { "stage": "matrix", "base": "clay_terracotta", "color": [0.3, 0.097, 0.045], "roughness": 0.58 },
+            { "stage": "forming", "base": "waterstruck" }
+        ]
+    },
+    {
+        "name": "ambientcg-porcelain-001",
+        "title": "Porcelain 001_ambientCG",
+        "width": 0.5,
+        "formed": [
+            { "stage": "matrix", "base": "clay_porcelain" },
+            { "stage": "glaze", "base": "clear" }
+        ]
+    },
+    {
+        "name": "ambientcg-glazed-terracotta-001",
+        "title": "Glazed Terracotta 001_ambientCG",
+        "width": 0.5,
+        "formed": [
+            { "stage": "matrix", "base": "clay_terracotta", "color": [0.36, 0.12, 0.045], "mottle": 0.3, "patch": 0.08 },
+            { "stage": "glaze", "base": "clear" }
+        ]
+    }
 ]

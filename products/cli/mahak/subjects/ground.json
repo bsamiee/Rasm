@@ -1,44 +1,101 @@
 [
-    {"name": "polyhaven-mud-cracked-dry-03", "title": "Mud Cracked Dry 03_Poly Haven", "formed": [{"stage": "soil", "base": "dried_mud"}]},
-    {"name": "polyhaven-brown-mud-leaves-01", "title": "Brown Mud Leaves 01_Poly Haven", "formed": [
-        {"stage": "soil", "base": "laterite"},
-        {"stage": "litter", "base": "straw"},
-        {"stage": "litter", "base": "seedlings"}
-    ]},
-    {"name": "polyhaven-forest-leaves-02", "title": "Forest Leaves 02_Poly Haven", "width": 3.0009725093841553, "formed": [
-        {"stage": "soil", "base": "loose_earth"},
-        {"stage": "growth", "base": "moss", "matter": {"fresh": {"color": [0.2, 0.14, 0.02]}, "aged": {"color": [0.11, 0.075, 0.014]}}},
-        {"stage": "litter", "base": "dry_leaves", "share": 0.18},
-        {"stage": "litter", "base": "twigs", "share": 0.18}
-    ]},
-    {"name": "ambientcg-scattered-leaves-008", "title": "Scattered Leaves 008_ambientCG", "width": 2.3, "formed": [{"stage": "soil", "base": "loose_earth"}, {"stage": "litter", "base": "autumn_leaves"}]},
-    {"name": "polyhaven-forrest-ground-01", "title": "Forrest Ground 01_Poly Haven", "formed": [
-        {"stage": "soil", "base": "loose_earth"},
-        {"stage": "litter", "base": "sparse_grass"},
-        {"stage": "litter", "base": "dry_leaves"},
-        {"stage": "litter", "base": "twigs"}
-    ]},
-    {"name": "forest-floor", "title": "Ground Forest_Textures", "width": 2.0, "formed": [
-        {"stage": "soil", "base": "loose_earth"},
-        {"stage": "growth", "base": "moss", "matter": {"fresh": {"color": [0.1, 0.105, 0.014]}, "aged": {"color": [0.05, 0.052, 0.012]}}},
-        {"stage": "litter", "base": "needles"},
-        {"stage": "litter", "base": "dry_leaves"}
-    ]},
-    {"name": "polyhaven-leafy-grass", "title": "Leafy Grass_Poly Haven", "formed": [
-        {"stage": "soil", "base": "loose_earth"},
-        {"stage": "litter", "base": "straw"},
-        {"stage": "litter", "base": "sparse_grass"},
-        {"stage": "litter", "base": "dry_leaves"}
-    ]},
-    {"name": "polyhaven-ganges-river-pebbles", "title": "Ganges River Pebbles_Poly Haven", "formed": [{"stage": "granular", "base": "river_pebbles"}]},
-    {"name": "ambientcg-moss-001", "title": "Moss 001_ambientCG", "formed": [
-        {"stage": "soil", "base": "loose_earth"},
-        {"stage": "litter", "base": "moss_shoots"},
-        {"stage": "litter", "base": "dry_leaves"}
-    ]},
-    {"name": "polyhaven-moon-dusted-01", "title": "Moon Dusted 01_Poly Haven", "formed": [{"stage": "granular", "base": "regolith"}]},
-    {"name": "substance-moon-surface", "title": "Moon Surface_Substance", "formed": [{"stage": "granular", "base": "regolith"}, {"stage": "spots", "base": "craters"}]},
-    {"name": "polyhaven-sand-01", "title": "Sand 01_Poly Haven", "formed": [{"stage": "soil", "base": "trodden_clay"}]},
-    {"name": "ambientcg-wood-chips-002", "title": "Wood Chips 002_ambientCG", "width": 1.8, "formed": [{"stage": "soil", "base": "loose_earth"}, {"stage": "litter", "base": "wood_chips"}]},
-    {"name": "polyhaven-wood-chips", "title": "Wood Chips_Poly Haven", "width": 2.0, "formed": [{"stage": "soil", "base": "loose_earth"}, {"stage": "litter", "base": "bark_mulch"}]}
+    { "name": "polyhaven-mud-cracked-dry-03", "title": "Mud Cracked Dry 03_Poly Haven", "formed": [{ "stage": "soil", "base": "dried_mud" }] },
+    {
+        "name": "polyhaven-brown-mud-leaves-01",
+        "title": "Brown Mud Leaves 01_Poly Haven",
+        "formed": [
+            { "stage": "soil", "base": "laterite" },
+            { "stage": "litter", "base": "straw" },
+            { "stage": "litter", "base": "seedlings" }
+        ]
+    },
+    {
+        "name": "polyhaven-forest-leaves-02",
+        "title": "Forest Leaves 02_Poly Haven",
+        "width": 3.0009725093841553,
+        "formed": [
+            { "stage": "soil", "base": "loose_earth" },
+            { "stage": "growth", "base": "moss", "matter": { "fresh": { "color": [0.2, 0.14, 0.02] }, "aged": { "color": [0.11, 0.075, 0.014] } } },
+            { "stage": "litter", "base": "dry_leaves", "share": 0.18 },
+            { "stage": "litter", "base": "twigs", "share": 0.18 }
+        ]
+    },
+    {
+        "name": "ambientcg-scattered-leaves-008",
+        "title": "Scattered Leaves 008_ambientCG",
+        "width": 2.3,
+        "formed": [
+            { "stage": "soil", "base": "loose_earth" },
+            { "stage": "litter", "base": "autumn_leaves" }
+        ]
+    },
+    {
+        "name": "polyhaven-forrest-ground-01",
+        "title": "Forrest Ground 01_Poly Haven",
+        "formed": [
+            { "stage": "soil", "base": "loose_earth" },
+            { "stage": "litter", "base": "sparse_grass" },
+            { "stage": "litter", "base": "dry_leaves" },
+            { "stage": "litter", "base": "twigs" }
+        ]
+    },
+    {
+        "name": "forest-floor",
+        "title": "Ground Forest_Textures",
+        "width": 2.0,
+        "formed": [
+            { "stage": "soil", "base": "loose_earth" },
+            { "stage": "growth", "base": "moss", "matter": { "fresh": { "color": [0.1, 0.105, 0.014] }, "aged": { "color": [0.05, 0.052, 0.012] } } },
+            { "stage": "litter", "base": "needles" },
+            { "stage": "litter", "base": "dry_leaves" }
+        ]
+    },
+    {
+        "name": "polyhaven-leafy-grass",
+        "title": "Leafy Grass_Poly Haven",
+        "formed": [
+            { "stage": "soil", "base": "loose_earth" },
+            { "stage": "litter", "base": "straw" },
+            { "stage": "litter", "base": "sparse_grass" },
+            { "stage": "litter", "base": "dry_leaves" }
+        ]
+    },
+    { "name": "polyhaven-ganges-river-pebbles", "title": "Ganges River Pebbles_Poly Haven", "formed": [{ "stage": "granular", "base": "river_pebbles" }] },
+    {
+        "name": "ambientcg-moss-001",
+        "title": "Moss 001_ambientCG",
+        "formed": [
+            { "stage": "soil", "base": "loose_earth" },
+            { "stage": "litter", "base": "moss_shoots" },
+            { "stage": "litter", "base": "dry_leaves" }
+        ]
+    },
+    { "name": "polyhaven-moon-dusted-01", "title": "Moon Dusted 01_Poly Haven", "formed": [{ "stage": "granular", "base": "regolith" }] },
+    {
+        "name": "substance-moon-surface",
+        "title": "Moon Surface_Substance",
+        "formed": [
+            { "stage": "granular", "base": "regolith" },
+            { "stage": "spots", "base": "craters" }
+        ]
+    },
+    { "name": "polyhaven-sand-01", "title": "Sand 01_Poly Haven", "formed": [{ "stage": "soil", "base": "trodden_clay" }] },
+    {
+        "name": "ambientcg-wood-chips-002",
+        "title": "Wood Chips 002_ambientCG",
+        "width": 1.8,
+        "formed": [
+            { "stage": "soil", "base": "loose_earth" },
+            { "stage": "litter", "base": "wood_chips" }
+        ]
+    },
+    {
+        "name": "polyhaven-wood-chips",
+        "title": "Wood Chips_Poly Haven",
+        "width": 2.0,
+        "formed": [
+            { "stage": "soil", "base": "loose_earth" },
+            { "stage": "litter", "base": "bark_mulch" }
+        ]
+    }
 ]

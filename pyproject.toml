@@ -765,7 +765,7 @@ task-tags                 = ["---", "FIXME", "TODO", "XXX"]                     
 # --- [PRODUCTS]
 
 "products/ai/derang/inject.py"             = ["banned-api", "debugger", "implicit-namespace-package", "import-outside-top-level"] # derang runs it in a foreign interpreter through `sys.remote_exec`, holding the standard library alone until debugpy's site joins its path
-"products/cli/mahak/scene.py"              = ["banned-api"]                                                                       # Blender runs it in a sandbox with the packages it bundles, which hold no msgspec and no anyio
+"products/cli/mahak/scene.py"              = ["banned-api"]                                                                       # Blender calls it with no event loop, so a thread pool of its own forms the texels
 "products/apps/blender/*/**/*.py"          = ["relative-imports"]                                                                 # Blender loads an extension as `bl_ext.<repository>.<id>`, so its modules reach each other by relative import alone
 "products/developer/refurb/taraz/rules.py" = ["exception-class-without-error-suffix"]                                             # Rule bases subclass refurb `Error` records, which are no exceptions
 

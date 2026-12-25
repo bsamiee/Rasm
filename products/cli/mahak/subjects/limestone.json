@@ -1,21 +1,128 @@
 [
-    {"name": "cracked-rock", "title": "Cracked Limestone Rock_12408_Poliigon", "width": 2.5, "missing": "Slabs that crazed in place, their pieces still fitting along the cracks, beside the fines they crumble to: stones are strewn alone, never broken from one slab", "formed": [
-        {"stage": "granular", "base": "scree", "bed": {"body": {"color": [0.21, 0.135, 0.07]}}, "stones": {"aggregate": {"packing": {"grading": {"sieves": [{"opening": 0.26, "passing": 1}, {"opening": 0.09, "passing": 0.72}, {"opening": 0.03, "passing": 0.46}, {"opening": 0.01, "passing": 0.2}]}, "shape": "crushed", "volume": 0.6, "alignment": 0.9}, "parts": [{"kind": {"body": {"color": [0.27, 0.205, 0.13], "roughness": 0.85, "ior": 1.55}, "figure": {"color": [0.3, 0.17, 0.075], "roughness": 0.85, "ior": 1.55}, "variety": 0.14, "clouding": 0.3, "veining": 0.03, "pitch": 0.012, "stretch": 1.6}, "share": 0.8}, {"kind": {"body": {"free_path": [0.0016, 0.0014, 0.0012], "roughness": 0.03, "ior": 1.55, "color": [0.45, 0.39, 0.31]}, "figure": {"free_path": [0.0016, 0.0014, 0.0012], "roughness": 0.03, "ior": 1.55, "color": [0.56, 0.51, 0.44]}, "variety": 0.16, "clouding": 0.4, "veining": 0.05, "pitch": 0.007, "stretch": 2.0}, "share": 0.2}]}, "exposure": {"recess": 0.012}}}
-    ]},
-    {"name": "striated-rock", "title": "Striated Limestone Rock Wall_12470_Poliigon", "width": 2.5, "formed": [
-        {"stage": "banded_stone", "base": "sandstone_split", "rock": {"minerals": [{"body": {"color": [0.16, 0.13, 0.1], "free_path": [0.0003, 0.00024, 0.00021], "scattering": 1.0, "roughness": 0.72, "ior": 1.6}}, {"body": {"color": [0.085, 0.066, 0.052], "free_path": [0.0001, 8e-05, 7e-05], "scattering": 1.0, "roughness": 0.8, "ior": 1.6}, "beds": {"contrast": 0.5, "coherence": 0.3}, "laminae": {"contrast": 0.8, "coherence": 0.2}, "share": 0.24, "swing": 0.7}, {"body": {"color": [0.06, 0.05, 0.045], "free_path": [0.0001, 8e-05, 7e-05], "scattering": 1.0, "roughness": 0.75, "ior": 1.6}, "beds": {"contrast": 0.5, "coherence": 0.3}, "laminae": {"contrast": 0.9, "coherence": 0.3}, "share": 0.07, "swing": 0.5}, {"body": {"color": [0.27, 0.24, 0.21], "free_path": [0.0006, 0.00048, 0.00042], "scattering": 1.0, "roughness": 0.6, "ior": 1.6}, "beds": {"contrast": 0.4, "coherence": 0.3}, "laminae": {"contrast": 0.8, "coherence": 0.3}, "share": 0.18, "swing": -0.4}], "cleft": {"amplitude": 0.03, "reach": 0.3, "hurst": 0.7}, "riser": 0.35, "layering": {"foreset": 0, "beds": {"thickness": 0.05}, "laminae": {"thickness": 0.008}}, "grain": {"relief": 0.0006}, "recession": 0.022}, "slabs": {"turn": -0.86}}
-    ]},
-    {"name": "honed-panel", "title": "Honed Panel Limestone_12995_Poliigon", "width": 2.5, "formed": [
-        {"stage": "units", "base": "wall_tile", "size": [0.835, 3.0], "joint": [0.004, 0.004], "depth": 0.007, "cell": "stack", "cut": [1.6, 1.6, 1.6]},
-        {"stage": "banded_stone", "base": "limestone_shell", "slabs": {"turn": 1.25}, "finish": {"roughness": 0.42}}
-    ]},
-    {"name": "polished-slab", "title": "Polished Limestone Slab_13398_Poliigon", "width": 2.5, "formed": [
-        {"stage": "banded_stone", "base": "limestone_shell", "rock": {"minerals": [{"body": {"color": [0.36, 0.31, 0.252], "free_path": [0.0005, 0.0004, 0.00035], "scattering": 1.0, "roughness": 0.45, "ior": 1.6}}, {"body": {"color": [0.27, 0.23, 0.185], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.5, "ior": 1.6}, "beds": {"contrast": 0.4, "coherence": 0.3}, "laminae": {"contrast": 0.5, "coherence": 0.3}, "share": 0.22, "swing": 2.4}, {"body": {"color": [0.19, 0.165, 0.135], "free_path": [0.0001, 8e-05, 7e-05], "scattering": 1.0, "roughness": 0.5, "ior": 1.6}, "beds": {"contrast": 0.4, "coherence": 0.3}, "laminae": {"contrast": 0.5, "coherence": 0.3}, "share": 0.1, "swing": 0.5}, {"body": {"color": [0.45, 0.4, 0.335], "free_path": [0.0009, 0.00072, 0.00063], "scattering": 1.0, "roughness": 0.35, "ior": 1.6}, "beds": {"contrast": 0.3, "coherence": 0.3}, "laminae": {"contrast": 0.5, "coherence": 0.3}, "share": 0.2, "swing": -2.4}], "inclusions": {"valve": {"occupancy": 0.14}, "crinoid": {"occupancy": 0.06}, "hash": {"occupancy": 0.2}}, "mottling": {"wavelength": 0.035, "elongation": [3, 3]}}, "finish": {"roughness": 0.06}}
-    ]},
-    {"name": "slim-block-wall", "title": "Slim Weathered Limestone Stone Block Wall_12469_Poliigon", "width": 2.5, "formed": [
-        {"stage": "units", "base": "wall_tile", "size": [0.62, 0.15], "joint": [0.03, 0.028], "depth": 0.012, "cell": "running", "cut": [2, 2, 2], "scatter": [0.3, 0.04], "tolerance": {"shift": [0.004, 0.004], "size": [0.02, 0.006], "thickness": 0.005, "wander": 0.003, "reach": 0.08}, "edge": "tumbled"},
-        {"stage": "banded_stone", "base": "sandstone_pecked", "rock": {"minerals": [{"body": {"color": [0.42, 0.33, 0.23], "free_path": [0.0003, 0.00024, 0.00021], "scattering": 1.0, "roughness": 0.72, "ior": 1.6}}, {"body": {"color": [0.36, 0.17, 0.11], "free_path": [0.0001, 8e-05, 7e-05], "scattering": 1.0, "roughness": 0.8, "ior": 1.6}, "beds": {"contrast": 1.6, "coherence": 0.3}, "laminae": {"contrast": 0.8, "coherence": 0.2}, "share": 0.24, "swing": 0.7}, {"body": {"color": [0.17, 0.13, 0.09], "free_path": [0.0001, 8e-05, 7e-05], "scattering": 1.0, "roughness": 0.75, "ior": 1.6}, "beds": {"contrast": 0.5, "coherence": 0.3}, "laminae": {"contrast": 0.9, "coherence": 0.3}, "share": 0.07, "swing": 0.5}, {"body": {"color": [0.55, 0.48, 0.38], "free_path": [0.0006, 0.00048, 0.00042], "scattering": 1.0, "roughness": 0.6, "ior": 1.6}, "beds": {"contrast": 0.4, "coherence": 0.3}, "laminae": {"contrast": 0.8, "coherence": 0.3}, "share": 0.18, "swing": -0.4}], "layering": {"beds": {"thickness": 0.2}}}, "margin": {"width": 0.025, "depth": 0.006, "shoulder": 0.012, "marks": {"pitch": [0.0025, 0], "depth": -0.0004, "rounding": 0.3}}},
-        {"stage": "pointing", "base": "lime", "mortar": {"color": [0.4, 0.31, 0.21]}, "joint": {"recess": 0.002}, "smear": 0.25, "reach": 0.03},
-        {"stage": "growth", "base": "soot", "fronts": {"preference": {"facing": [0, 1.5, 0.3]}}, "age": 14}
-    ]}
+    {
+        "name": "cracked-rock",
+        "title": "Cracked Limestone Rock_12408_Poliigon",
+        "width": 2.5,
+        "missing": "Slabs that crazed in place, their pieces still fitting along the cracks, beside the fines they crumble to: stones are strewn alone, never broken from one slab",
+        "formed": [
+            {
+                "stage": "granular",
+                "base": "scree",
+                "bed": { "body": { "color": [0.21, 0.135, 0.07] } },
+                "stones": {
+                    "aggregate": {
+                        "packing": {
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.26, "passing": 1 },
+                                    { "opening": 0.09, "passing": 0.72 },
+                                    { "opening": 0.03, "passing": 0.46 },
+                                    { "opening": 0.01, "passing": 0.2 }
+                                ]
+                            },
+                            "shape": "crushed",
+                            "volume": 0.6,
+                            "alignment": 0.9
+                        },
+                        "parts": [
+                            { "kind": { "body": { "color": [0.27, 0.205, 0.13], "roughness": 0.85, "ior": 1.55 }, "figure": { "color": [0.3, 0.17, 0.075], "roughness": 0.85, "ior": 1.55 }, "variety": 0.14, "clouding": 0.3, "veining": 0.03, "pitch": 0.012, "stretch": 1.6 }, "share": 0.8 },
+                            {
+                                "kind": {
+                                    "body": { "free_path": [0.0016, 0.0014, 0.0012], "roughness": 0.03, "ior": 1.55, "color": [0.45, 0.39, 0.31] },
+                                    "figure": { "free_path": [0.0016, 0.0014, 0.0012], "roughness": 0.03, "ior": 1.55, "color": [0.56, 0.51, 0.44] },
+                                    "variety": 0.16,
+                                    "clouding": 0.4,
+                                    "veining": 0.05,
+                                    "pitch": 0.007,
+                                    "stretch": 2.0
+                                },
+                                "share": 0.2
+                            }
+                        ]
+                    },
+                    "exposure": { "recess": 0.012 }
+                }
+            }
+        ]
+    },
+    {
+        "name": "striated-rock",
+        "title": "Striated Limestone Rock Wall_12470_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "banded_stone",
+                "base": "sandstone_split",
+                "rock": {
+                    "minerals": [
+                        { "body": { "color": [0.16, 0.13, 0.1], "free_path": [0.0003, 0.00024, 0.00021], "scattering": 1.0, "roughness": 0.72, "ior": 1.6 } },
+                        { "body": { "color": [0.085, 0.066, 0.052], "free_path": [0.0001, 8e-5, 7e-5], "scattering": 1.0, "roughness": 0.8, "ior": 1.6 }, "beds": { "contrast": 0.5, "coherence": 0.3 }, "laminae": { "contrast": 0.8, "coherence": 0.2 }, "share": 0.24, "swing": 0.7 },
+                        { "body": { "color": [0.06, 0.05, 0.045], "free_path": [0.0001, 8e-5, 7e-5], "scattering": 1.0, "roughness": 0.75, "ior": 1.6 }, "beds": { "contrast": 0.5, "coherence": 0.3 }, "laminae": { "contrast": 0.9, "coherence": 0.3 }, "share": 0.07, "swing": 0.5 },
+                        { "body": { "color": [0.27, 0.24, 0.21], "free_path": [0.0006, 0.00048, 0.00042], "scattering": 1.0, "roughness": 0.6, "ior": 1.6 }, "beds": { "contrast": 0.4, "coherence": 0.3 }, "laminae": { "contrast": 0.8, "coherence": 0.3 }, "share": 0.18, "swing": -0.4 }
+                    ],
+                    "cleft": { "amplitude": 0.03, "reach": 0.3, "hurst": 0.7 },
+                    "riser": 0.35,
+                    "layering": { "foreset": 0, "beds": { "thickness": 0.05 }, "laminae": { "thickness": 0.008 } },
+                    "grain": { "relief": 0.0006 },
+                    "recession": 0.022
+                },
+                "slabs": { "turn": -0.86 }
+            }
+        ]
+    },
+    {
+        "name": "honed-panel",
+        "title": "Honed Panel Limestone_12995_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "units", "base": "wall_tile", "size": [0.835, 3.0], "joint": [0.004, 0.004], "depth": 0.007, "cell": "stack", "cut": [1.6, 1.6, 1.6] },
+            { "stage": "banded_stone", "base": "limestone_shell", "slabs": { "turn": 1.25 }, "finish": { "roughness": 0.42 } }
+        ]
+    },
+    {
+        "name": "polished-slab",
+        "title": "Polished Limestone Slab_13398_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "banded_stone",
+                "base": "limestone_shell",
+                "rock": {
+                    "minerals": [
+                        { "body": { "color": [0.36, 0.31, 0.252], "free_path": [0.0005, 0.0004, 0.00035], "scattering": 1.0, "roughness": 0.45, "ior": 1.6 } },
+                        { "body": { "color": [0.27, 0.23, 0.185], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.5, "ior": 1.6 }, "beds": { "contrast": 0.4, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "share": 0.22, "swing": 2.4 },
+                        { "body": { "color": [0.19, 0.165, 0.135], "free_path": [0.0001, 8e-5, 7e-5], "scattering": 1.0, "roughness": 0.5, "ior": 1.6 }, "beds": { "contrast": 0.4, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "share": 0.1, "swing": 0.5 },
+                        { "body": { "color": [0.45, 0.4, 0.335], "free_path": [0.0009, 0.00072, 0.00063], "scattering": 1.0, "roughness": 0.35, "ior": 1.6 }, "beds": { "contrast": 0.3, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "share": 0.2, "swing": -2.4 }
+                    ],
+                    "inclusions": { "valve": { "occupancy": 0.14 }, "crinoid": { "occupancy": 0.06 }, "hash": { "occupancy": 0.2 } },
+                    "mottling": { "wavelength": 0.035, "elongation": [3, 3] }
+                },
+                "finish": { "roughness": 0.06 }
+            }
+        ]
+    },
+    {
+        "name": "slim-block-wall",
+        "title": "Slim Weathered Limestone Stone Block Wall_12469_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "units", "base": "wall_tile", "size": [0.62, 0.15], "joint": [0.03, 0.028], "depth": 0.012, "cell": "running", "cut": [2, 2, 2], "scatter": [0.3, 0.04], "tolerance": { "shift": [0.004, 0.004], "size": [0.02, 0.006], "thickness": 0.005, "wander": 0.003, "reach": 0.08 }, "edge": "tumbled" },
+            {
+                "stage": "banded_stone",
+                "base": "sandstone_pecked",
+                "rock": {
+                    "minerals": [
+                        { "body": { "color": [0.42, 0.33, 0.23], "free_path": [0.0003, 0.00024, 0.00021], "scattering": 1.0, "roughness": 0.72, "ior": 1.6 } },
+                        { "body": { "color": [0.36, 0.17, 0.11], "free_path": [0.0001, 8e-5, 7e-5], "scattering": 1.0, "roughness": 0.8, "ior": 1.6 }, "beds": { "contrast": 1.6, "coherence": 0.3 }, "laminae": { "contrast": 0.8, "coherence": 0.2 }, "share": 0.24, "swing": 0.7 },
+                        { "body": { "color": [0.17, 0.13, 0.09], "free_path": [0.0001, 8e-5, 7e-5], "scattering": 1.0, "roughness": 0.75, "ior": 1.6 }, "beds": { "contrast": 0.5, "coherence": 0.3 }, "laminae": { "contrast": 0.9, "coherence": 0.3 }, "share": 0.07, "swing": 0.5 },
+                        { "body": { "color": [0.55, 0.48, 0.38], "free_path": [0.0006, 0.00048, 0.00042], "scattering": 1.0, "roughness": 0.6, "ior": 1.6 }, "beds": { "contrast": 0.4, "coherence": 0.3 }, "laminae": { "contrast": 0.8, "coherence": 0.3 }, "share": 0.18, "swing": -0.4 }
+                    ],
+                    "layering": { "beds": { "thickness": 0.2 } }
+                },
+                "margin": { "width": 0.025, "depth": 0.006, "shoulder": 0.012, "marks": { "pitch": [0.0025, 0], "depth": -0.0004, "rounding": 0.3 } }
+            },
+            { "stage": "pointing", "base": "lime", "mortar": { "color": [0.4, 0.31, 0.21] }, "joint": { "recess": 0.002 }, "smear": 0.25, "reach": 0.03 },
+            { "stage": "growth", "base": "soot", "fronts": { "preference": { "facing": [0, 1.5, 0.3] } }, "age": 14 }
+        ]
+    }
 ]

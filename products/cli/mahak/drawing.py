@@ -117,20 +117,18 @@ def designed(design: Design, source: Shaders, /) -> Outcome[Drawing]:
         def kept(_: bytes, /) -> Outcome[bytes]:
             lines = own.joinpath("presets.h").read_text().replace(f"{source.folder.resolve() / SHADERS}/", "").splitlines()
             own.joinpath("presets.h").write_text("\n".join(line for line in lines if "design.h" not in line and (not line.startswith("PRESET") or "_drawn" in line)))
-            return source.run(*compiler, "-E", "-P", "-MMD", "-MF", own / "headers", HERE / "plate.cpp")
+            return source.run(*compiler, "-E", "-P", "-MD", "-MF", own / "headers", HERE / "plate.cpp")
 
         def packed(whole: bytes, channels: bytes, /) -> Drawing:
             reached = (Path(word) for word in own.joinpath("headers").read_text().replace("\\\n", " ").split()[1:])
-            headers = {str(header): (source.folder / header).read_bytes() for header in reached if not header.is_absolute()}
+            headers = {os.path.normpath(header): (source.folder / header).read_bytes() for header in reached if not header.is_absolute()}
             files = {name: own.joinpath(name).read_bytes() for name in ("chain.h", "presets.h")}
             lowering = f"{SNAPSHOT[1]}/lower.sed"
-            return Drawing(name=digest(whole), shared={**headers, **files, "channels.json": channels, "plate.cpp": (HERE / "plate.cpp").read_bytes(), lowering: (source.folder / lowering).read_bytes()})
+            return Drawing(
+                name=digest(whole), shared={**headers, **files, "channels.json": channels, "plate.cpp": (HERE / "plate.cpp").read_bytes(), lowering: (source.folder / lowering).read_bytes()}
+            )
 
-        return (
-            source.run("bash", listing, own / "presets.h", SHADERS, *units, own / "design.h")
-            .bind(kept)
-            .bind(lambda whole: source.channels.map(partial(packed, whole)))
-        )
+        return source.run("bash", listing, own / "presets.h", SHADERS, *units, own / "design.h").bind(kept).bind(lambda whole: source.channels.map(partial(packed, whole)))
 
 
 def chained(stages: Sequence[Mapping[str, object]], /) -> tuple[Mapping[str, Mapping[str, object]], str]:
@@ -227,6 +225,7 @@ async def sent(root: Path, job: Job, files: Mapping[str, bytes], target: Path, l
         return held.getvalue()
 
     def unpacked(pictures: bytes, /) -> Path:
+        """Moves the pictures of a sandbox in place at once."""
         target.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=CACHE) as scratch, tarfile.open(fileobj=io.BytesIO(pictures)) as archive:
             archive.extractall(f"{scratch}/out", filter="data")

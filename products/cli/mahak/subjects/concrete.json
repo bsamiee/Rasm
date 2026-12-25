@@ -1,39 +1,226 @@
 [
-    {"name": "ambientcg-concrete-034", "title": "Concrete 034_ambientCG", "formed": [
-        {"stage": "plaster", "base": "gypsum_skim", "undercoat": {"mix": {"color": [0.4975, 0.4975, 0.4975], "sand": {"color": [0.6279, 0.6279, 0.6279], "dark": [0.2415, 0.2415, 0.2415]}, "mottle": 0.05, "patch": 0.5, "relief": 0.0006}, "tool": {"direction": 0.0, "swing": 0.25, "bow": 0.6, "bead": 0.0006, "load": 0.35}, "struck": 0.0016}}
-    ]},
-    {"name": "mottled-wall", "title": "Mottled Concrete Wall_12862_Poliigon", "width": 2.5, "formed": [
-        {"stage": "concrete", "base": "steel_formed", "paste": {"cement": {"color": [0.5406, 0.5236, 0.4961]}, "shade": [0.3672, 0.3557, 0.337], "shaded": 0.4, "cloud": 0.35, "contrast": 0.55, "flour": 0.06, "laitance": 0.35}, "lifts": {"height": 0.0}, "form": {"panels": {"size": [100, 100]}}, "dressing": {"share": 0.2, "patch": 0.4, "depth": 0.0004, "relief": 0.0003, "pitch": 0.01, "persistence": 0.55, "fray": 0.3}}
-    ]},
-    {"name": "rough-weathered", "title": "Weathered Rough Concrete Wall_12566_Poliigon", "width": 2.5, "formed": [
-        {"stage": "concrete", "base": "steel_formed", "paste": {"cement": {"color": [0.371, 0.3752, 0.3784]}, "shade": [0.2625, 0.2655, 0.2677], "shaded": 0.35, "cloud": 0.6, "contrast": 0.4}, "lifts": {"height": 0.0}, "form": {"panels": {"size": [100, 100]}}, "dressing": {"share": 0.12, "patch": 0.6, "depth": 0.002, "relief": 0.0012, "pitch": 0.03, "persistence": 0.6, "fray": 0.3}},
-        {"stage": "fractures", "base": "hairlines", "across": 0.45, "along": 0.45, "turn": 0.4, "spread": 0.6, "share": 1.0, "aperture": 0.0012, "divisions": 7, "division": 0.9, "filling": {"body": {"color": [0.2, 0.19, 0.18], "relief": -0.0004}, "margin": {"color": [0.24, 0.23, 0.21], "roughness": 0.9, "ior": 1.5}, "margin_width": 0.009, "margin_spread": 0.6}}
-    ]},
-    {"name": "exposed-aggregate", "title": "Aggregate Concrete Wall, Beige_11171_Poliigon", "width": 2.5, "formed": [
-        {"stage": "concrete", "base": "washed", "paste": {"cement": {"color": [0.27, 0.235, 0.165]}, "shade": [0.2, 0.17, 0.12], "flour": 0.3, "grain": 0.0014, "relief": 0.0004}, "dressing": {"aggregate": {"packing": {"shape": {"base": "crushed", "facets": 0.36, "breakage": 0.88}, "volume": 0.52, "grading": {"sieves": [{"opening": 0.026, "passing": 1}, {"opening": 0.018, "passing": 0.5}, {"opening": 0.011, "passing": 0.1}, {"opening": 0.005, "passing": 0.03}], "finest": 0.002}, "segregation": 0.8, "patch": 0.22}, "parts": [{"kind": {"body": {"color": [0.42, 0.37, 0.3], "roughness": 0.05, "ior": 1.55}, "figure": {"color": [0.525, 0.463, 0.375], "roughness": 0.05, "ior": 1.55}, "variety": 0.14, "clouding": 0.35, "veining": 0.02, "pitch": 0.012, "stretch": 2.0}, "share": 0.5, "fining": 0.0}, {"kind": {"body": {"color": [0.38, 0.385, 0.32], "roughness": 0.05, "ior": 1.55}, "figure": {"color": [0.475, 0.481, 0.4], "roughness": 0.05, "ior": 1.55}, "variety": 0.14, "clouding": 0.35, "veining": 0.02, "pitch": 0.012, "stretch": 2.0}, "share": 0.28, "fining": 0.0}, {"kind": {"body": {"color": [0.44, 0.35, 0.29], "roughness": 0.05, "ior": 1.55}, "figure": {"color": [0.55, 0.438, 0.362], "roughness": 0.05, "ior": 1.55}, "variety": 0.14, "clouding": 0.35, "veining": 0.02, "pitch": 0.012, "stretch": 2.0}, "share": 0.2, "fining": 0.0}, {"kind": {"body": {"color": [0.12, 0.125, 0.11], "roughness": 0.05, "ior": 1.55}, "figure": {"color": [0.15, 0.156, 0.138], "roughness": 0.05, "ior": 1.55}, "variety": 0.14, "clouding": 0.35, "veining": 0.02, "pitch": 0.012, "stretch": 2.0}, "share": 0.02, "fining": 0.0}, {"kind": {"body": {"color": [0.4, 0.36, 0.3], "roughness": 0.05, "ior": 1.55}, "figure": {"color": [0.5, 0.45, 0.375], "roughness": 0.05, "ior": 1.55}, "variety": 0.14, "clouding": 0.35, "veining": 0.02, "pitch": 0.012, "stretch": 2.0}, "share": 0.0, "fining": 0.0}]}, "exposure": {"recess": 0.009, "hold": 0.28}}}
-    ]},
-    {"name": "polyhaven-granular-concrete", "title": "Granular Concrete_Poly Haven", "formed": [
-        {"stage": "concrete", "base": "washed", "paste": {"cement": {"color": [0.1654, 0.1442, 0.1081]}, "shade": [0.1326, 0.1156, 0.0867]}, "dressing": {"aggregate": {"base": "concrete", "packing": {"volume": 0.4}}, "exposure": {"recess": 0.0009, "fillet": 0.0004, "hold": 0.12}}}
-    ]},
-    {"name": "polyhaven-gravel-embedded-concrete", "title": "Gravel Embedded Concrete_Poly Haven", "formed": [
-        {"stage": "concrete", "base": "washed", "paste": {"cement": {"color": [0.2968, 0.2703, 0.2279]}, "shade": [0.21, 0.1913, 0.1613]}, "dressing": {"aggregate": {"packing": {"shape": "crushed", "grading": {"sieves": [{"opening": 0.0125, "passing": 1}, {"opening": 0.008, "passing": 0.55}, {"opening": 0.004, "passing": 0.15}, {"opening": 0.002, "passing": 0.04}], "finest": 0.001}, "volume": 0.6}}, "exposure": {"recess": 0.004}}}
-    ]},
-    {"name": "3d-printed", "title": "3D Printed Concrete Wall, White_13860_Poliigon", "width": 2.5, "formed": [{"stage": "printed_concrete", "base": "walled"}]},
-    {"name": "polyhaven-concrete-layers-02", "title": "Concrete Layers 02_Poly Haven", "formed": [
-        {"stage": "concrete", "base": "board_marked", "paste": {"cement": {"color": [0.2194, 0.2078, 0.1876]}, "shade": [0.1552, 0.147, 0.1327], "stretch": 0.4}, "form": {"panels": {"size": [3.5975, 0.2475], "edge": {"breaks": {"share": 0.2, "size": 0.03, "slope": 0.35, "jag": 0.4, "raggedness": 0.65, "halvings": 3}}}}, "dressing": {"air": {"volume": 0.012}, "share": 0.08, "patch": 0.12, "depth": 0.004, "relief": 0.004, "pitch": 0.02, "persistence": 0.65, "aggregate": "concrete", "exposure": {"recess": 0.001}, "fray": 0.3}}
-    ]},
-    {"name": "board-form-damaged", "title": "Damaged Board Form Concrete Wall_12601_Poliigon", "width": 2.5, "formed": [
-        {"stage": "concrete", "base": "board_marked", "paste": {"cement": {"color": [0.53, 0.4335, 0.3551]}, "shade": [0.41, 0.3354, 0.2747], "shaded": 0.12, "contrast": 0.0}, "form": {"fin": {"color": [0.47, 0.385, 0.315]}, "panels": {"size": [3.5975, 0.2975], "edge": {"breaks": {"share": 0.45, "size": 0.05, "slope": 0.3, "jag": 0.4, "raggedness": 0.65, "halvings": 3}}}, "grain": 0.0004}, "dressing": {"share": 0.32, "patch": 0.5, "depth": 0.003, "relief": 0.006, "pitch": 0.09, "persistence": 0.55, "aggregate": {"base": "concrete", "packing": {"volume": 0.12}}, "exposure": {"recess": 0.0003}, "fray": 0.28, "roughness": 0.85}}
-    ]},
-    {"name": "panel-grey", "title": "Panel Concrete Wall, Grey_12852_Poliigon", "width": 2.5, "formed": [
-        {"stage": "concrete", "base": "board_marked", "paste": {"cement": {"color": [0.371, 0.3466, 0.3138]}, "shade": [0.28, 0.2616, 0.2368], "laitance": 0.3}, "form": {"panels": {"size": [3.595, 0.495], "joint": [0.005, 0.005], "depth": 0.02, "edge": {"breaks": {"share": 0.25, "size": 0.02, "slope": 0.4, "jag": 0.3, "raggedness": 0.6, "halvings": 3}}}, "joint": {"recess": 0.014}, "fin": {"color": [0.12, 0.11, 0.1]}, "grain": 0.0, "saw": 0.0}, "dressing": {"air": {"volume": 0.03}, "share": 0.3, "patch": 0.3, "depth": 0.0015, "relief": 0.0015, "pitch": 0.02, "persistence": 0.65, "aggregate": "concrete", "exposure": {"recess": 0.0004}, "fray": 0.3}},
-        {"stage": "spots", "base": "ironstone", "color": [0.44, 0.33, 0.22], "dark": [0.33, 0.24, 0.16], "opacity": 0.55, "size": 0.02, "share": 0.12, "relief": 0.0, "raggedness": 0.35, "grading": 0.6, "halvings": 3}
-    ]},
-    {"name": "polyhaven-concrete-floor-worn-001", "title": "Concrete Floor Worn 001_Poly Haven", "formed": [
-        {"stage": "concrete", "base": "trowelled", "paste": {"cement": {"color": [0.0986, 0.1007, 0.0943]}, "shade": [0.08, 0.0817, 0.0765], "contrast": 0.3, "cloud": 1.1}, "trowel": {"burnish": -0.08}, "dressing": {"air": {"volume": 0.0006, "grading": {"sieves": [{"opening": 0.002, "passing": 1}, {"opening": 0.0012, "passing": 0.75}, {"opening": 0.0007, "passing": 0.45}, {"opening": 0.0004, "passing": 0.2}], "finest": 0.0002}}}},
-        {"stage": "scratches", "base": "hairlines"}
-    ]},
-    {"name": "poured-floor", "title": "Smooth Poured Concrete Floor_12989_Poliigon", "width": 2.5, "formed": [
-        {"stage": "concrete", "base": "trowelled", "paste": {"cement": {"color": [0.3318, 0.2692, 0.2131]}, "shade": [0.2754, 0.2235, 0.1769], "flour": 0.1, "grain": 0.001}, "trowel": {"burnish": -0.03, "gloss": 0.05}, "dressing": {"air": {"volume": 0.0006, "grading": {"sieves": [{"opening": 0.002, "passing": 1}, {"opening": 0.0012, "passing": 0.75}, {"opening": 0.0007, "passing": 0.45}, {"opening": 0.0004, "passing": 0.2}], "finest": 0.0002}}}}
-    ]}
+    {
+        "name": "ambientcg-concrete-034",
+        "title": "Concrete 034_ambientCG",
+        "formed": [
+            {
+                "stage": "plaster",
+                "base": "gypsum_skim",
+                "undercoat": { "mix": { "color": [0.4975, 0.4975, 0.4975], "sand": { "color": [0.6279, 0.6279, 0.6279], "dark": [0.2415, 0.2415, 0.2415] }, "mottle": 0.05, "patch": 0.5, "relief": 0.0006 }, "tool": { "direction": 0.0, "swing": 0.25, "bow": 0.6, "bead": 0.0006, "load": 0.35 }, "struck": 0.0016 }
+            }
+        ]
+    },
+    {
+        "name": "mottled-wall",
+        "title": "Mottled Concrete Wall_12862_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "concrete",
+                "base": "steel_formed",
+                "paste": { "cement": { "color": [0.5406, 0.5236, 0.4961] }, "shade": [0.3672, 0.3557, 0.337], "shaded": 0.4, "cloud": 0.35, "contrast": 0.55, "flour": 0.06, "laitance": 0.35 },
+                "lifts": { "height": 0.0 },
+                "form": { "panels": { "size": [100, 100] } },
+                "dressing": { "share": 0.2, "patch": 0.4, "depth": 0.0004, "relief": 0.0003, "pitch": 0.01, "persistence": 0.55, "fray": 0.3 }
+            }
+        ]
+    },
+    {
+        "name": "rough-weathered",
+        "title": "Weathered Rough Concrete Wall_12566_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "concrete",
+                "base": "steel_formed",
+                "paste": { "cement": { "color": [0.371, 0.3752, 0.3784] }, "shade": [0.2625, 0.2655, 0.2677], "shaded": 0.35, "cloud": 0.6, "contrast": 0.4 },
+                "lifts": { "height": 0.0 },
+                "form": { "panels": { "size": [100, 100] } },
+                "dressing": { "share": 0.12, "patch": 0.6, "depth": 0.002, "relief": 0.0012, "pitch": 0.03, "persistence": 0.6, "fray": 0.3 }
+            },
+            {
+                "stage": "fractures",
+                "base": "hairlines",
+                "across": 0.45,
+                "along": 0.45,
+                "turn": 0.4,
+                "spread": 0.6,
+                "share": 1.0,
+                "aperture": 0.0012,
+                "divisions": 7,
+                "division": 0.9,
+                "filling": { "body": { "color": [0.2, 0.19, 0.18], "relief": -0.0004 }, "margin": { "color": [0.24, 0.23, 0.21], "roughness": 0.9, "ior": 1.5 }, "margin_width": 0.009, "margin_spread": 0.6 }
+            }
+        ]
+    },
+    {
+        "name": "exposed-aggregate",
+        "title": "Aggregate Concrete Wall, Beige_11171_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "concrete",
+                "base": "washed",
+                "paste": { "cement": { "color": [0.27, 0.235, 0.165] }, "shade": [0.2, 0.17, 0.12], "flour": 0.3, "grain": 0.0014, "relief": 0.0004 },
+                "dressing": {
+                    "aggregate": {
+                        "packing": {
+                            "shape": { "base": "crushed", "facets": 0.36, "breakage": 0.88 },
+                            "volume": 0.52,
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.026, "passing": 1 },
+                                    { "opening": 0.018, "passing": 0.5 },
+                                    { "opening": 0.011, "passing": 0.1 },
+                                    { "opening": 0.005, "passing": 0.03 }
+                                ],
+                                "finest": 0.002
+                            },
+                            "segregation": 0.8,
+                            "patch": 0.22
+                        },
+                        "parts": [
+                            { "kind": { "body": { "color": [0.42, 0.37, 0.3], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.525, 0.463, 0.375], "roughness": 0.05, "ior": 1.55 }, "variety": 0.14, "clouding": 0.35, "veining": 0.02, "pitch": 0.012, "stretch": 2.0 }, "share": 0.5, "fining": 0.0 },
+                            { "kind": { "body": { "color": [0.38, 0.385, 0.32], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.475, 0.481, 0.4], "roughness": 0.05, "ior": 1.55 }, "variety": 0.14, "clouding": 0.35, "veining": 0.02, "pitch": 0.012, "stretch": 2.0 }, "share": 0.28, "fining": 0.0 },
+                            { "kind": { "body": { "color": [0.44, 0.35, 0.29], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.55, 0.438, 0.362], "roughness": 0.05, "ior": 1.55 }, "variety": 0.14, "clouding": 0.35, "veining": 0.02, "pitch": 0.012, "stretch": 2.0 }, "share": 0.2, "fining": 0.0 },
+                            { "kind": { "body": { "color": [0.12, 0.125, 0.11], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.15, 0.156, 0.138], "roughness": 0.05, "ior": 1.55 }, "variety": 0.14, "clouding": 0.35, "veining": 0.02, "pitch": 0.012, "stretch": 2.0 }, "share": 0.02, "fining": 0.0 },
+                            { "kind": { "body": { "color": [0.4, 0.36, 0.3], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.5, 0.45, 0.375], "roughness": 0.05, "ior": 1.55 }, "variety": 0.14, "clouding": 0.35, "veining": 0.02, "pitch": 0.012, "stretch": 2.0 }, "share": 0.0, "fining": 0.0 }
+                        ]
+                    },
+                    "exposure": { "recess": 0.009, "hold": 0.28 }
+                }
+            }
+        ]
+    },
+    {
+        "name": "polyhaven-granular-concrete",
+        "title": "Granular Concrete_Poly Haven",
+        "formed": [{ "stage": "concrete", "base": "washed", "paste": { "cement": { "color": [0.1654, 0.1442, 0.1081] }, "shade": [0.1326, 0.1156, 0.0867] }, "dressing": { "aggregate": { "base": "concrete", "packing": { "volume": 0.4 } }, "exposure": { "recess": 0.0009, "fillet": 0.0004, "hold": 0.12 } } }]
+    },
+    {
+        "name": "polyhaven-gravel-embedded-concrete",
+        "title": "Gravel Embedded Concrete_Poly Haven",
+        "formed": [
+            {
+                "stage": "concrete",
+                "base": "washed",
+                "paste": { "cement": { "color": [0.2968, 0.2703, 0.2279] }, "shade": [0.21, 0.1913, 0.1613] },
+                "dressing": {
+                    "aggregate": {
+                        "packing": {
+                            "shape": "crushed",
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.0125, "passing": 1 },
+                                    { "opening": 0.008, "passing": 0.55 },
+                                    { "opening": 0.004, "passing": 0.15 },
+                                    { "opening": 0.002, "passing": 0.04 }
+                                ],
+                                "finest": 0.001
+                            },
+                            "volume": 0.6
+                        }
+                    },
+                    "exposure": { "recess": 0.004 }
+                }
+            }
+        ]
+    },
+    { "name": "3d-printed", "title": "3D Printed Concrete Wall, White_13860_Poliigon", "width": 2.5, "formed": [{ "stage": "printed_concrete", "base": "walled" }] },
+    {
+        "name": "polyhaven-concrete-layers-02",
+        "title": "Concrete Layers 02_Poly Haven",
+        "formed": [
+            {
+                "stage": "concrete",
+                "base": "board_marked",
+                "paste": { "cement": { "color": [0.2194, 0.2078, 0.1876] }, "shade": [0.1552, 0.147, 0.1327], "stretch": 0.4 },
+                "form": { "panels": { "size": [3.5975, 0.2475], "edge": { "breaks": { "share": 0.2, "size": 0.03, "slope": 0.35, "jag": 0.4, "raggedness": 0.65, "halvings": 3 } } } },
+                "dressing": { "air": { "volume": 0.012 }, "share": 0.08, "patch": 0.12, "depth": 0.004, "relief": 0.004, "pitch": 0.02, "persistence": 0.65, "aggregate": "concrete", "exposure": { "recess": 0.001 }, "fray": 0.3 }
+            }
+        ]
+    },
+    {
+        "name": "board-form-damaged",
+        "title": "Damaged Board Form Concrete Wall_12601_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "concrete",
+                "base": "board_marked",
+                "paste": { "cement": { "color": [0.53, 0.4335, 0.3551] }, "shade": [0.41, 0.3354, 0.2747], "shaded": 0.12, "contrast": 0.0 },
+                "form": { "fin": { "color": [0.47, 0.385, 0.315] }, "panels": { "size": [3.5975, 0.2975], "edge": { "breaks": { "share": 0.45, "size": 0.05, "slope": 0.3, "jag": 0.4, "raggedness": 0.65, "halvings": 3 } } }, "grain": 0.0004 },
+                "dressing": { "share": 0.32, "patch": 0.5, "depth": 0.003, "relief": 0.006, "pitch": 0.09, "persistence": 0.55, "aggregate": { "base": "concrete", "packing": { "volume": 0.12 } }, "exposure": { "recess": 0.0003 }, "fray": 0.28, "roughness": 0.85 }
+            }
+        ]
+    },
+    {
+        "name": "panel-grey",
+        "title": "Panel Concrete Wall, Grey_12852_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "concrete",
+                "base": "board_marked",
+                "paste": { "cement": { "color": [0.371, 0.3466, 0.3138] }, "shade": [0.28, 0.2616, 0.2368], "laitance": 0.3 },
+                "form": { "panels": { "size": [3.595, 0.495], "joint": [0.005, 0.005], "depth": 0.02, "edge": { "breaks": { "share": 0.25, "size": 0.02, "slope": 0.4, "jag": 0.3, "raggedness": 0.6, "halvings": 3 } } }, "joint": { "recess": 0.014 }, "fin": { "color": [0.12, 0.11, 0.1] }, "grain": 0.0, "saw": 0.0 },
+                "dressing": { "air": { "volume": 0.03 }, "share": 0.3, "patch": 0.3, "depth": 0.0015, "relief": 0.0015, "pitch": 0.02, "persistence": 0.65, "aggregate": "concrete", "exposure": { "recess": 0.0004 }, "fray": 0.3 }
+            },
+            { "stage": "spots", "base": "ironstone", "color": [0.44, 0.33, 0.22], "dark": [0.33, 0.24, 0.16], "opacity": 0.55, "size": 0.02, "share": 0.12, "relief": 0.0, "raggedness": 0.35, "grading": 0.6, "halvings": 3 }
+        ]
+    },
+    {
+        "name": "polyhaven-concrete-floor-worn-001",
+        "title": "Concrete Floor Worn 001_Poly Haven",
+        "formed": [
+            {
+                "stage": "concrete",
+                "base": "trowelled",
+                "paste": { "cement": { "color": [0.0986, 0.1007, 0.0943] }, "shade": [0.08, 0.0817, 0.0765], "contrast": 0.3, "cloud": 1.1 },
+                "trowel": { "burnish": -0.08 },
+                "dressing": {
+                    "air": {
+                        "volume": 0.0006,
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.002, "passing": 1 },
+                                { "opening": 0.0012, "passing": 0.75 },
+                                { "opening": 0.0007, "passing": 0.45 },
+                                { "opening": 0.0004, "passing": 0.2 }
+                            ],
+                            "finest": 0.0002
+                        }
+                    }
+                }
+            },
+            { "stage": "scratches", "base": "hairlines" }
+        ]
+    },
+    {
+        "name": "poured-floor",
+        "title": "Smooth Poured Concrete Floor_12989_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "concrete",
+                "base": "trowelled",
+                "paste": { "cement": { "color": [0.3318, 0.2692, 0.2131] }, "shade": [0.2754, 0.2235, 0.1769], "flour": 0.1, "grain": 0.001 },
+                "trowel": { "burnish": -0.03, "gloss": 0.05 },
+                "dressing": {
+                    "air": {
+                        "volume": 0.0006,
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.002, "passing": 1 },
+                                { "opening": 0.0012, "passing": 0.75 },
+                                { "opening": 0.0007, "passing": 0.45 },
+                                { "opening": 0.0004, "passing": 0.2 }
+                            ],
+                            "finest": 0.0002
+                        }
+                    }
+                }
+            }
+        ]
+    }
 ]

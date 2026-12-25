@@ -1,9 +1,22 @@
 [
-    {"name": "galvanized-corrugated", "title": "Galvanized Corrugated Metal, Gray_11184_Poliigon", "width": 2.5, "formed": [
-        {"stage": "profile", "base": "corrugated"},
-        {"stage": "alloy", "base": "zinc"},
-        {"stage": "finish", "base": "grit_blasted"},
-        {"stage": "corrosion", "base": "white_rust"}
-    ]},
-    {"name": "crosshatched", "title": "Crosshatched Zinc Metal_13373_Poliigon", "width": 0.3, "formed": [{"stage": "alloy", "base": "zinc"}, {"stage": "finish", "base": "crosshatched"}]}
+    {
+        "name": "galvanized-corrugated",
+        "title": "Galvanized Corrugated Metal, Gray_11184_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "profile", "base": "corrugated" },
+            { "stage": "alloy", "base": "zinc" },
+            { "stage": "finish", "base": "grit_blasted" },
+            { "stage": "corrosion", "base": "white_rust" }
+        ]
+    },
+    {
+        "name": "crosshatched",
+        "title": "Crosshatched Zinc Metal_13373_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "alloy", "base": "zinc" },
+            { "stage": "finish", "base": "crosshatched" }
+        ]
+    }
 ]

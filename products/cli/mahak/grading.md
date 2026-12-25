@@ -29,12 +29,10 @@ A place is a spot in a picture that tells the made thing from the real one. Its 
 
 The brief lists the three sizes of a place with the moment each is found.
 
-Count places for one value, then read its grade from the first row that fits:
-
-The brief lists the grades from 10 to 1 with the places that give each and how the thing reads then.
+The brief lists the grades from 10 to 1 with how the thing reads then, and the highest grade one, two or three places of a size leave a value. A grade above it is cut to it.
 
 - Half steps are allowed below 9. From 9 upward only `9`, `9.3`, `9.5` and `10` exist
-- Same place counts under one value, the one that owns its cause
+- Same place counts under one value, the one that owns its cause, once in each view it shows in
 - Places without a picture, a position and a size in millimeters do not count and lower nothing
 - Judges in doubt between two grades take the lower one and name the place
 
@@ -383,23 +381,25 @@ Known limits of what is on disk:
 
 ### [06.2]-[ROUND]
 
-1. Program checks the kit for void causes, cuts the crops and builds the pairs with neutral file names
-2. Each judge sees 8 pairs of ours with the best photograph, then the same pairs with sides exchanged in new order
-3. For each pair the judge writes which one is real, which one is wanted, and when it was seen: at once, after a look, not at all
-4. Two pairs among them hold two photographs. One pair holds a known bad picture
-5. Judge learns which side is ours, then searches every view and crop for places
-6. Judge grades the ten values from the places, by section 02 and the tables of section 03
-7. Judge compares ours with the opponent in 8 pairs and writes which one is wanted
+1. Program draws both sides at the texel size of the real one, checks them for void causes and builds the pairs with neutral file names
+2. Each judge names the substance of both wholes, before a word on what they show, and the spot it would step closer to
+3. Each judge sees 8 pairs of ours with the best photograph, then the same pairs with sides exchanged in new order
+4. For each pair the judge writes which one is real, which one is wanted, and when it was seen: at once, after a look, not at all
+5. Two pairs among them hold two photographs. One pair holds a known bad picture
+6. Judge learns which side is ours, then searches each view for places in a process of its own, the spot it asked for among them
+7. Judge grades the values each view shows, and the lowest view counts, held to what the places of all views leave
 8. Numbers are opened last. A number that contradicts a grade sends the judge back to the picture, never to the grade
 
 ### [06.3]-[DECISION]
 
 - Judges who follow the side and not the picture in 3 or more of 8 exchanged pairs are replaced
 - Judges who name a place in a photograph pair, or miss the bad picture, are replaced
+- Judges who grade the sets of the family `calibration` more than 1.0 from their settled grade are replaced
 - Both judges within 0.5 below 9, or equal from 9 upward -> the lower grade counts
 - Wider apart, or one judge passes the thing and the other does not -> a third judge, and the median counts
 - First pairs of both judges make 16. Exchanged pairs test the judge and do not count
-- Ours is told from the photograph in 12 or more of 16 -> no pass, whatever the grades. Chance gives 12 once in 26
+- Most judges call ours another substance while they name the real one -> 3 at most, whatever the grades
+- Ours is told at once in 12 or more of 16 -> 6 at most. Told at all in 12 or more -> 8 at most, and no pass. Chance gives 12 once in 26
 - Ours is wanted over the opponent in fewer than 12 of 16 -> no pass
 - New round, new judges. A pass needs both judges of one round, never the best of two rounds
 
@@ -442,12 +442,12 @@ Void things get no number. They go back and take no judge's time:
 
 | [INDEX] | [CAUSE]                                                  | [FOUND_BY]                                     |
 | :-----: | :------------------------------------------------------- | :--------------------------------------------- |
-|  [01]   | Values not finite, black sheet, sheet missing            | `plates` faults, then an eye on `maps`         |
-|  [02]   | One flat color without relief, or subject not to be seen | `plates` faults, eye                           |
+|  [01]   | Values not finite, black sheet, sheet missing            | `scene.py`, then an eye on `maps`              |
+|  [02]   | One flat color without relief, or subject not to be seen | `scene.py`, eye                                |
 |  [03]   | Width wrong by more than 5 percent                       | Known part: brick 215 or 240 mm, thread, coin  |
 |  [04]   | Different light, camera, exposure or tone curve in a pair | Gray card                                     |
 |  [05]   | Crop below 960 × 960, or enlarged or reduced             | File size against stated width                 |
-|  [06]   | Kit older than the code it grades                        | Commit in `drawn.json`                         |
+|  [06]   | Kit older than the code it grades                        | Commit in `kit.json`                           |
 |  [07]   | Judge saw maker, numbers or earlier grades               | Lead                                           |
 |  [08]   | Drawn by anything but the shipped shader and its own record: a copy of its formulas, a sketch in another language, another build | Program that draws writes source, route and digest into the kit |
 |  [09]   | Rows of one round drawn by different routes (Metal GPU, the shader's source on a processor) | Route in the kit, one route a round |
@@ -474,19 +474,11 @@ Eleven measures of `appearance` together agree with a blind eye ranking in 72 pe
 |  [07]   | Crops, pairs, side answers, overall grade        | Places, causes, story, beauty                     |
 
 What each tool gives today:
-- `tests/support/cpp/plates/plates.py`: values not finite, outside limits, black or flat, relief in micrometers
-- `tests/support/cpp/plates/distance.py`: mean color at 0.25, 1 and 4 mm per texel, limit 0.03
-- `tests/support/cpp/plates/scene.py`: one scene for ours and a set, whole, grazing, close and three maps, 480 pixels each
-- `tests/support/cpp/metal/appearance.cpp`: `color`, `gloss`, `contrast`, `sheen`, `edges`, `direction`, `relief`, `form`, `agreement`, `repetition`, `independence`
+- `scene.py`: values not finite, outside limits, black or flat, mean color at 0.25, 1 and 4 mm a texel (limit 0.03) and flicker (limit 0.01)
+- `analysis/texture.py` of `rasm-rasters`: twelve measures, each over what tells two crops of the reference apart
 - `close/measure.py`: sharpness, tone, hue spread and roughness spread of the sets, in `close/measured.json`
 
-What is missing, in order of need:
-1. Stills of 3840 pixels for `arm`, `hand`, `lens`, `pore` and `grazing`, evaluated at their own scale
-2. Overcast, sun, raking and transmitted light with a gray card, and a plain sRGB curve
-3. Crops at 1:1, blind pairs with exchanged sides, a file of answers
-4. `sweep`, `walk`, `kin` and the flicker measure
-5. `body` with outline, broken edge and light behind
-6. Macro photographs with known width for `lens` and `pore`
+What is missing: macro photographs with a known width for `lens` and `pore`.
 
 ## [09]-[CLASSES]
 

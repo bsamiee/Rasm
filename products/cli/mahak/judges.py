@@ -19,7 +19,7 @@ import msgspec
 from rasm.mahak.grading import DOCUMENT, Kind, scaled, Seen, Size, tables, Value, View
 from rasm.mahak.kits import CACHE, digest, Half, Kit, Role
 from rasm.mahak.patches import Frame, Side
-from rasm.mahak.subjects import Family
+from rasm.mahak.subjects import Substance
 from rasm.mahak.tasks import gathered
 from rasm.records.faults import completed, Fault, Outcome, Reason
 
@@ -65,7 +65,7 @@ class Look(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """What one still shows: its file, the substance it is made of, and the middle of the spot to see closer, in pixels from the top left."""
 
     picture: str
-    substance: Family
+    substance: Substance
     x: int
     y: int
 
@@ -152,14 +152,12 @@ async def asked[T: msgspec.Struct](judge: Judge, kit: Kit, prompt: str, form: ty
     stored = kit.folder / "answers" / f"{judge}-{digest(judge.model, prompt, schema, pictures)}.json"
     decode = catch(msgspec.json.Decoder(form).decode, exception=msgspec.DecodeError)
     refused = partial(Fault.of, Reason.INVALID, f"answer of {judge} on {kit.subject}")
-    if stored.exists():
-        return decode(stored.read_bytes()).map_error(refused)
 
     def answered(printed: bytes, answer: Path, /) -> Outcome[tuple[T, str]]:
         envelope = (
-            Ok(_Envelope(structured_output=msgspec.Raw(answer.read_bytes())))
-            if answer.exists()
-            else catch(msgspec.json.Decoder(_Envelope).decode, exception=msgspec.DecodeError)(printed)
+            catch(Path.read_bytes, exception=OSError)(answer)
+            .map(lambda raw: _Envelope(structured_output=msgspec.Raw(raw)))
+            .or_else_with(lambda _: catch(msgspec.json.Decoder(_Envelope).decode, exception=msgspec.DecodeError)(printed))
         )
         return envelope.bind(lambda held: decode(bytes(held.structured_output)).map(lambda found: (found, held.conversation_id))).map_error(refused)
 
@@ -181,10 +179,14 @@ async def asked[T: msgspec.Struct](judge: Judge, kit: Kit, prompt: str, form: ty
             case Error() as failed:
                 return failed
 
-    async with limiter:
-        with tempfile.TemporaryDirectory(dir=CACHE) as room, anyio.move_on_after(PATIENCE):
-            return await ran(Path(room))
-    return Error(Fault.of(Reason.FAILED, f"{judge} on {kit.subject}", f"no answer in {PATIENCE:.0f} s"))
+    match catch(Path.read_bytes, exception=OSError)(stored):
+        case Ok(raw):
+            return decode(raw).map_error(refused)
+        case _:
+            async with limiter:
+                with tempfile.TemporaryDirectory(dir=CACHE) as room, anyio.move_on_after(PATIENCE):
+                    return await ran(Path(room))
+            return Error(Fault.of(Reason.FAILED, f"{judge} on {kit.subject}", f"no answer in {PATIENCE:.0f} s"))
 
 
 async def blinded(judge: Judge, kit: Kit, limiter: anyio.CapacityLimiter, /) -> Outcome[Blind]:
@@ -223,8 +225,14 @@ async def searched(judge: Judge, kit: Kit, limiter: anyio.CapacityLimiter, /) ->
             "at most five places, the worst first, and up to three things no judge could fault."
         )
 
-    asking = (asked(judge, kit, question(view, frames), Search, {DOCUMENT.name: Path(str(DOCUMENT)), **{frame.file: kit.path(frame.file) for frame in (*frames, *real)}}, limiter) for view, frames in shown.items() if frames and (view is not None or kit.kind is not Kind.MATERIAL))
-    return completed(await gathered(*asking)).map(lambda held: Search(rows=tuple(row for search in held for row in search.rows), keep=tuple(dict.fromkeys(thing for search in held for thing in search.keep))))
+    asking = (
+        asked(judge, kit, question(view, frames), Search, {DOCUMENT.name: Path(str(DOCUMENT)), **{frame.file: kit.path(frame.file) for frame in (*frames, *real)}}, limiter)
+        for view, frames in shown.items()
+        if frames and (view is not None or kit.kind is not Kind.MATERIAL)
+    )
+    return completed(await gathered(*asking)).map(
+        lambda held: Search(rows=tuple(row for search in held for row in search.rows), keep=tuple(dict.fromkeys(thing for search in held for thing in search.keep)))
+    )
 
 
 def index(frames: tuple[Frame, ...], /) -> str:
@@ -274,7 +282,7 @@ def told(kit: Kit, judges: tuple[Judged, ...], /) -> tuple[Counter[Seen], int]:
     return Counter(answer.seen if answer.real is not made[answer.pair] else Seen.NOT_AT_ALL for answer in answers), sum(answer.wanted is made[answer.pair] for answer in answers)
 
 
-def named(kit: Kit, blind: Blind, side: Side, /) -> Family | None:
+def named(kit: Kit, blind: Blind, side: Side, /) -> str | None:
     """Substance a judge called a side by, `None` where it saw no still of it."""
     stills = {f"still-{at}.png": frame.side for at, frame in enumerate(stilled(kit), 1)}
     return next((look.substance for look in blind.looks if stills.get(look.picture) is side), None)

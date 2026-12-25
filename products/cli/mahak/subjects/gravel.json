@@ -1,7 +1,7 @@
 [
-    {"name": "fine-compact", "title": "Compact Fine Ground Gravel_12838_Poliigon", "width": 2.5, "formed": [{"stage": "granular", "base": "compacted_gravel"}]},
-    {"name": "coarse-large", "title": "Large Coarse Gravel_12328_Poliigon", "width": 2.5, "formed": [{"stage": "granular", "base": "chippings"}]},
-    {"name": "crushed-basalt", "title": "Loose Crushed Basalt Gravel, Charcoal Grey_11558_Poliigon", "width": 2.5, "formed": [{"stage": "granular", "base": "crushed_stone"}]},
-    {"name": "loose", "title": "Loose Gravel Ground_12422_Poliigon", "width": 2.5, "formed": [{"stage": "granular", "base": "scree"}]},
-    {"name": "river-pebbles", "title": "Pebbles_Textures", "width": 2.0, "formed": [{"stage": "granular", "base": "shingle"}]}
+    { "name": "fine-compact", "title": "Compact Fine Ground Gravel_12838_Poliigon", "width": 2.5, "formed": [{ "stage": "granular", "base": "compacted_gravel" }] },
+    { "name": "coarse-large", "title": "Large Coarse Gravel_12328_Poliigon", "width": 2.5, "formed": [{ "stage": "granular", "base": "chippings" }] },
+    { "name": "crushed-basalt", "title": "Loose Crushed Basalt Gravel, Charcoal Grey_11558_Poliigon", "width": 2.5, "formed": [{ "stage": "granular", "base": "crushed_stone" }] },
+    { "name": "loose", "title": "Loose Gravel Ground_12422_Poliigon", "width": 2.5, "formed": [{ "stage": "granular", "base": "scree" }] },
+    { "name": "river-pebbles", "title": "Pebbles_Textures", "width": 2.0, "formed": [{ "stage": "granular", "base": "shingle" }] }
 ]

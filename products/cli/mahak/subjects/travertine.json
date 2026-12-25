@@ -1,29 +1,155 @@
 [
-    {"name": "honed-cladding", "title": "Honed Travertine Large Format Wall Cladding, Cream_12119_Poliigon", "width": 2.5, "formed": [
-        {"stage": "units", "base": "wall_tile", "size": [0.5, 0.833], "joint": [0.001, 0.001], "depth": 0.002, "cell": "running", "cut": [1.6, 1.6, 1.6]},
-        {"stage": "banded_stone", "base": "travertine_classico", "rock": {"minerals": [{"body": {"color": [0.52, 0.405, 0.29], "free_path": [0.0006, 0.00048, 0.00042], "scattering": 1.0, "roughness": 0.45, "ior": 1.6}}, {"body": {"color": [0.28, 0.195, 0.125], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.5, "ior": 1.6}, "laminae": {"contrast": 1.3, "coherence": 0.32}, "share": 0.34, "swing": 2.4}, {"body": {"color": [0.32, 0.265, 0.2], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.5, "ior": 1.6}, "laminae": {"contrast": 1.8, "coherence": 0.4}, "share": 0.22, "swing": -2.0}, {"body": {"color": [0.63, 0.53, 0.41], "free_path": [0.0008, 0.00064, 0.00056], "scattering": 1.0, "roughness": 0.4, "ior": 1.6}, "laminae": {"contrast": 1.4, "coherence": 0.35}, "share": 0.1, "swing": 1.2}], "inclusions": [{"spacing": 0.0095, "elongation": 2.6, "size": 0.42, "occupancy": 1.5, "gathering": 1.8, "cluster": 8.0, "raggedness": 0.35, "tilt": 0.6, "alignment": 0.85, "rim": 0.0004, "openness": 1.0, "roughness": 0.8, "concentration": 0.3, "scales": 4, "mineral": 3}, {"spacing": 0.09, "elongation": 1.8, "size": 0.6, "occupancy": 0.1, "gathering": 2.0, "cluster": 8.0, "raggedness": 0.5, "tilt": 0.4, "draping": 0.9, "rim": 0.001, "concentration": 0.6, "scales": 1, "mineral": 3}]}, "slabs": {"turn": 1.5708}, "finish": {"roughness": 0.4}},
-        {"stage": "unit_variety", "base": "slight"}
-    ]},
-    {"name": "brown-polished", "title": "Polished Travertine Stone Slab, Brown_13448_Poliigon", "width": 2.5, "formed": [
-        {"stage": "banded_stone", "base": "travertine_noce", "finish": {"roughness": 0.06}, "rock": {"inclusions": [{"spacing": 0.014, "elongation": 2.6, "size": 0.42, "occupancy": 0.5, "gathering": 1.0, "cluster": 8.0, "raggedness": 0.35, "tilt": 0.6, "alignment": 0.85, "rim": 0.0004, "openness": 1.0, "roughness": 0.8, "concentration": 0.3, "scales": 4, "mineral": 3}, {"spacing": 0.12, "elongation": 1.8, "size": 0.6, "occupancy": 0.45, "gathering": 2.0, "cluster": 8.0, "raggedness": 0.5, "tilt": 0.4, "draping": 0.9, "rim": 0.001, "concentration": 0.6, "scales": 1, "mineral": 3}]}}
-    ]},
-    {"name": "yellow-polished", "title": "Polished Travertine Stone Slab_13452_Poliigon", "width": 2.5, "formed": [
-        {"stage": "banded_stone", "base": "travertine_giallo", "finish": {"roughness": 0.06}, "rock": {"inclusions": [{"spacing": 0.014, "elongation": 2.6, "size": 0.42, "occupancy": 0.4, "gathering": 1.0, "cluster": 8.0, "raggedness": 0.35, "tilt": 0.6, "alignment": 0.85, "rim": 0.0004, "openness": 1.0, "roughness": 0.8, "concentration": 0.3, "scales": 4, "mineral": 3}, {"spacing": 0.09, "elongation": 1.8, "size": 0.6, "occupancy": 0, "gathering": 2.0, "cluster": 8.0, "raggedness": 0.5, "tilt": 0.4, "draping": 0.9, "rim": 0.001, "concentration": 0.6, "scales": 1, "mineral": 3}]}}
-    ]},
-    {"name": "ambientcg-travertine-009", "title": "Travertine 009_ambientCG", "formed": [
-        {"stage": "banded_stone", "base": "travertine_navona", "rock": {"minerals": [{"body": {"color": [0.83, 0.68, 0.48], "free_path": [0.0008, 0.00064, 0.00056], "scattering": 1.0, "roughness": 0.12, "ior": 1.6}}, {"body": {"color": [0.62, 0.48, 0.31], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.16, "ior": 1.6}, "laminae": {"contrast": 1.3, "coherence": 0.32}, "share": 0.34, "swing": 2.4}, {"body": {"color": [0.66, 0.56, 0.41], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.15, "ior": 1.6}, "laminae": {"contrast": 1.8, "coherence": 0.4}, "share": 0.22, "swing": -2.0}, {"body": {"color": [0.92, 0.82, 0.63], "free_path": [0.0012, 0.00096, 0.00084], "scattering": 1.0, "roughness": 0.1, "ior": 1.6}, "laminae": {"contrast": 1.4, "coherence": 0.35}, "share": 0.1, "swing": 1.2}], "inclusions": [{"spacing": 0.011, "elongation": 2.6, "size": 0.42, "occupancy": 0, "gathering": 1.0, "cluster": 8.0, "raggedness": 0.7, "tilt": 0.6, "alignment": 0.85, "rim": 0.0004, "openness": 1.0, "roughness": 0.8, "concentration": 0.3, "scales": 4, "mineral": 3}, {"spacing": 0.09, "elongation": 1.8, "size": 0.6, "occupancy": 0, "gathering": 2.0, "cluster": 8.0, "raggedness": 0.5, "tilt": 0.4, "draping": 0.9, "rim": 0.001, "concentration": 0.6, "scales": 1, "mineral": 3}], "mottling": {"elongation": [6, 6]}}, "slabs": {"dip": 0}}
-    ]},
-    {"name": "slab-vein-cut", "title": "Travertine Slab 3_Textures", "width": 1.5, "formed": [
-        {"stage": "banded_stone", "base": "travertine_classico", "rock": {"inclusions": [{"spacing": 0.0095, "elongation": 4.5, "size": 0.42, "occupancy": 1.5, "gathering": 1.8, "cluster": 8.0, "raggedness": 0.35, "tilt": 0.6, "alignment": 0.85, "rim": 0.0004, "openness": 1.0, "roughness": 0.8, "concentration": 0.3, "scales": 4, "mineral": 3}, {"spacing": 0.09, "elongation": 1.8, "size": 0.6, "occupancy": 0, "gathering": 2.0, "cluster": 8.0, "raggedness": 0.5, "tilt": 0.4, "draping": 0.9, "rim": 0.001, "concentration": 0.6, "scales": 1, "mineral": 3}]}, "finish": {"roughness": 0.45}}
-    ]},
-    {"name": "vein-cut-facade", "title": "Vein Cut Travertine Stone Facade_13028_Poliigon", "width": 2.5, "formed": [
-        {"stage": "units", "base": "wall_tile", "size": [1.25, 1.12], "joint": [0.002, 0.002], "depth": 0.003, "cell": "running", "cut": [1.6, 1.6, 1.6], "tolerance": {"thickness": 0.0008}},
-        {"stage": "banded_stone", "base": "travertine_classico", "rock": {"inclusions": [{"spacing": 0.012, "elongation": 4, "size": 0.42, "occupancy": 1.5, "gathering": 1.8, "cluster": 8.0, "raggedness": 0.35, "tilt": 0.6, "alignment": 0.85, "rim": 0.0004, "openness": 1.0, "roughness": 0.8, "concentration": 0.3, "scales": 4, "mineral": 3}, {"spacing": 0.09, "elongation": 1.8, "size": 0.6, "occupancy": 0.1, "gathering": 2.0, "cluster": 8.0, "raggedness": 0.5, "tilt": 0.4, "draping": 0.9, "rim": 0.001, "concentration": 0.6, "scales": 1, "mineral": 3}]}, "finish": {"roughness": 0.6}}
-    ]},
-    {"name": "worn-tile", "title": "Large Travertine Stone Tile Sidewalk_12395_Poliigon", "width": 2.5, "formed": [
-        {"stage": "units", "base": "wall_tile", "size": [0.62, 0.41], "joint": [0.005, 0.005], "depth": 0.006, "cell": "running", "cut": [1.6, 1.6, 1.6], "turns": 2, "edge": {"base": "eased", "breaks": {"share": 0.3, "size": 0.012, "slope": 0.3, "halvings": 2}}},
-        {"stage": "banded_stone", "base": "travertine_classico", "rock": {"minerals": [{"body": {"color": [0.42, 0.32, 0.22], "free_path": [0.0006, 0.00048, 0.00042], "scattering": 1.0, "roughness": 0.45, "ior": 1.6}}, {"body": {"color": [0.25, 0.15, 0.085], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.5, "ior": 1.6}, "laminae": {"contrast": 1.3, "coherence": 0.32}, "share": 0.34, "swing": 2.4}, {"body": {"color": [0.2, 0.17, 0.14], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.5, "ior": 1.6}, "laminae": {"contrast": 1.8, "coherence": 0.4}, "share": 0.22, "swing": -2.0}, {"body": {"color": [0.56, 0.46, 0.34], "free_path": [0.0008, 0.00064, 0.00056], "scattering": 1.0, "roughness": 0.4, "ior": 1.6}, "laminae": {"contrast": 1.4, "coherence": 0.35}, "share": 0.1, "swing": 1.2}], "inclusions": [{"spacing": 0.02, "elongation": 2.6, "size": 0.42, "occupancy": 1.5, "gathering": 1.8, "cluster": 8.0, "raggedness": 0.35, "tilt": 0.6, "alignment": 0.85, "rim": 0.0004, "openness": 1.0, "roughness": 0.8, "concentration": 0.3, "scales": 4, "mineral": 3}, {"spacing": 0.09, "elongation": 1.8, "size": 0.6, "occupancy": 0.1, "gathering": 2.0, "cluster": 8.0, "raggedness": 0.5, "tilt": 0.4, "draping": 0.9, "rim": 0.001, "concentration": 0.6, "scales": 1, "mineral": 3}], "mottling": {"wavelength": 0.12}}, "slabs": {"dip": 1.3}, "finish": {"roughness": 0.7, "relief": 1}},
-        {"stage": "pointing", "base": "cement", "mortar": {"color": [0.13, 0.12, 0.11]}, "joint": {"recess": 0.002}},
-        {"stage": "unit_variety", "base": "slight", "density": [0.18, 0.2, 0.24]}
-    ]}
+    {
+        "name": "honed-cladding",
+        "title": "Honed Travertine Large Format Wall Cladding, Cream_12119_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "units", "base": "wall_tile", "size": [0.5, 0.833], "joint": [0.001, 0.001], "depth": 0.002, "cell": "running", "cut": [1.6, 1.6, 1.6] },
+            {
+                "stage": "banded_stone",
+                "base": "travertine_classico",
+                "rock": {
+                    "minerals": [
+                        { "body": { "color": [0.52, 0.405, 0.29], "free_path": [0.0006, 0.00048, 0.00042], "scattering": 1.0, "roughness": 0.45, "ior": 1.6 } },
+                        { "body": { "color": [0.28, 0.195, 0.125], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.5, "ior": 1.6 }, "laminae": { "contrast": 1.3, "coherence": 0.32 }, "share": 0.34, "swing": 2.4 },
+                        { "body": { "color": [0.32, 0.265, 0.2], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.5, "ior": 1.6 }, "laminae": { "contrast": 1.8, "coherence": 0.4 }, "share": 0.22, "swing": -2.0 },
+                        { "body": { "color": [0.63, 0.53, 0.41], "free_path": [0.0008, 0.00064, 0.00056], "scattering": 1.0, "roughness": 0.4, "ior": 1.6 }, "laminae": { "contrast": 1.4, "coherence": 0.35 }, "share": 0.1, "swing": 1.2 }
+                    ],
+                    "inclusions": [
+                        { "spacing": 0.0095, "elongation": 2.6, "size": 0.42, "occupancy": 1.5, "gathering": 1.8, "cluster": 8.0, "raggedness": 0.35, "tilt": 0.6, "alignment": 0.85, "rim": 0.0004, "openness": 1.0, "roughness": 0.8, "concentration": 0.3, "scales": 4, "mineral": 3 },
+                        { "spacing": 0.09, "elongation": 1.8, "size": 0.6, "occupancy": 0.1, "gathering": 2.0, "cluster": 8.0, "raggedness": 0.5, "tilt": 0.4, "draping": 0.9, "rim": 0.001, "concentration": 0.6, "scales": 1, "mineral": 3 }
+                    ]
+                },
+                "slabs": { "turn": 1.5708 },
+                "finish": { "roughness": 0.4 }
+            },
+            { "stage": "unit_variety", "base": "slight" }
+        ]
+    },
+    {
+        "name": "brown-polished",
+        "title": "Polished Travertine Stone Slab, Brown_13448_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "banded_stone",
+                "base": "travertine_noce",
+                "finish": { "roughness": 0.06 },
+                "rock": {
+                    "inclusions": [
+                        { "spacing": 0.014, "elongation": 2.6, "size": 0.42, "occupancy": 0.5, "gathering": 1.0, "cluster": 8.0, "raggedness": 0.35, "tilt": 0.6, "alignment": 0.85, "rim": 0.0004, "openness": 1.0, "roughness": 0.8, "concentration": 0.3, "scales": 4, "mineral": 3 },
+                        { "spacing": 0.12, "elongation": 1.8, "size": 0.6, "occupancy": 0.45, "gathering": 2.0, "cluster": 8.0, "raggedness": 0.5, "tilt": 0.4, "draping": 0.9, "rim": 0.001, "concentration": 0.6, "scales": 1, "mineral": 3 }
+                    ]
+                }
+            }
+        ]
+    },
+    {
+        "name": "yellow-polished",
+        "title": "Polished Travertine Stone Slab_13452_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "banded_stone",
+                "base": "travertine_giallo",
+                "finish": { "roughness": 0.06 },
+                "rock": {
+                    "inclusions": [
+                        { "spacing": 0.014, "elongation": 2.6, "size": 0.42, "occupancy": 0.4, "gathering": 1.0, "cluster": 8.0, "raggedness": 0.35, "tilt": 0.6, "alignment": 0.85, "rim": 0.0004, "openness": 1.0, "roughness": 0.8, "concentration": 0.3, "scales": 4, "mineral": 3 },
+                        { "spacing": 0.09, "elongation": 1.8, "size": 0.6, "occupancy": 0, "gathering": 2.0, "cluster": 8.0, "raggedness": 0.5, "tilt": 0.4, "draping": 0.9, "rim": 0.001, "concentration": 0.6, "scales": 1, "mineral": 3 }
+                    ]
+                }
+            }
+        ]
+    },
+    {
+        "name": "ambientcg-travertine-009",
+        "title": "Travertine 009_ambientCG",
+        "formed": [
+            {
+                "stage": "banded_stone",
+                "base": "travertine_navona",
+                "rock": {
+                    "minerals": [
+                        { "body": { "color": [0.83, 0.68, 0.48], "free_path": [0.0008, 0.00064, 0.00056], "scattering": 1.0, "roughness": 0.12, "ior": 1.6 } },
+                        { "body": { "color": [0.62, 0.48, 0.31], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.16, "ior": 1.6 }, "laminae": { "contrast": 1.3, "coherence": 0.32 }, "share": 0.34, "swing": 2.4 },
+                        { "body": { "color": [0.66, 0.56, 0.41], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.15, "ior": 1.6 }, "laminae": { "contrast": 1.8, "coherence": 0.4 }, "share": 0.22, "swing": -2.0 },
+                        { "body": { "color": [0.92, 0.82, 0.63], "free_path": [0.0012, 0.00096, 0.00084], "scattering": 1.0, "roughness": 0.1, "ior": 1.6 }, "laminae": { "contrast": 1.4, "coherence": 0.35 }, "share": 0.1, "swing": 1.2 }
+                    ],
+                    "inclusions": [
+                        { "spacing": 0.011, "elongation": 2.6, "size": 0.42, "occupancy": 0, "gathering": 1.0, "cluster": 8.0, "raggedness": 0.7, "tilt": 0.6, "alignment": 0.85, "rim": 0.0004, "openness": 1.0, "roughness": 0.8, "concentration": 0.3, "scales": 4, "mineral": 3 },
+                        { "spacing": 0.09, "elongation": 1.8, "size": 0.6, "occupancy": 0, "gathering": 2.0, "cluster": 8.0, "raggedness": 0.5, "tilt": 0.4, "draping": 0.9, "rim": 0.001, "concentration": 0.6, "scales": 1, "mineral": 3 }
+                    ],
+                    "mottling": { "elongation": [6, 6] }
+                },
+                "slabs": { "dip": 0 }
+            }
+        ]
+    },
+    {
+        "name": "slab-vein-cut",
+        "title": "Travertine Slab 3_Textures",
+        "width": 1.5,
+        "formed": [
+            {
+                "stage": "banded_stone",
+                "base": "travertine_classico",
+                "rock": {
+                    "inclusions": [
+                        { "spacing": 0.0095, "elongation": 4.5, "size": 0.42, "occupancy": 1.5, "gathering": 1.8, "cluster": 8.0, "raggedness": 0.35, "tilt": 0.6, "alignment": 0.85, "rim": 0.0004, "openness": 1.0, "roughness": 0.8, "concentration": 0.3, "scales": 4, "mineral": 3 },
+                        { "spacing": 0.09, "elongation": 1.8, "size": 0.6, "occupancy": 0, "gathering": 2.0, "cluster": 8.0, "raggedness": 0.5, "tilt": 0.4, "draping": 0.9, "rim": 0.001, "concentration": 0.6, "scales": 1, "mineral": 3 }
+                    ]
+                },
+                "finish": { "roughness": 0.45 }
+            }
+        ]
+    },
+    {
+        "name": "vein-cut-facade",
+        "title": "Vein Cut Travertine Stone Facade_13028_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "units", "base": "wall_tile", "size": [1.25, 1.12], "joint": [0.002, 0.002], "depth": 0.003, "cell": "running", "cut": [1.6, 1.6, 1.6], "tolerance": { "thickness": 0.0008 } },
+            {
+                "stage": "banded_stone",
+                "base": "travertine_classico",
+                "rock": {
+                    "inclusions": [
+                        { "spacing": 0.012, "elongation": 4, "size": 0.42, "occupancy": 1.5, "gathering": 1.8, "cluster": 8.0, "raggedness": 0.35, "tilt": 0.6, "alignment": 0.85, "rim": 0.0004, "openness": 1.0, "roughness": 0.8, "concentration": 0.3, "scales": 4, "mineral": 3 },
+                        { "spacing": 0.09, "elongation": 1.8, "size": 0.6, "occupancy": 0.1, "gathering": 2.0, "cluster": 8.0, "raggedness": 0.5, "tilt": 0.4, "draping": 0.9, "rim": 0.001, "concentration": 0.6, "scales": 1, "mineral": 3 }
+                    ]
+                },
+                "finish": { "roughness": 0.6 }
+            }
+        ]
+    },
+    {
+        "name": "worn-tile",
+        "title": "Large Travertine Stone Tile Sidewalk_12395_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "units", "base": "wall_tile", "size": [0.62, 0.41], "joint": [0.005, 0.005], "depth": 0.006, "cell": "running", "cut": [1.6, 1.6, 1.6], "turns": 2, "edge": { "base": "eased", "breaks": { "share": 0.3, "size": 0.012, "slope": 0.3, "halvings": 2 } } },
+            {
+                "stage": "banded_stone",
+                "base": "travertine_classico",
+                "rock": {
+                    "minerals": [
+                        { "body": { "color": [0.42, 0.32, 0.22], "free_path": [0.0006, 0.00048, 0.00042], "scattering": 1.0, "roughness": 0.45, "ior": 1.6 } },
+                        { "body": { "color": [0.25, 0.15, 0.085], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.5, "ior": 1.6 }, "laminae": { "contrast": 1.3, "coherence": 0.32 }, "share": 0.34, "swing": 2.4 },
+                        { "body": { "color": [0.2, 0.17, 0.14], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.5, "ior": 1.6 }, "laminae": { "contrast": 1.8, "coherence": 0.4 }, "share": 0.22, "swing": -2.0 },
+                        { "body": { "color": [0.56, 0.46, 0.34], "free_path": [0.0008, 0.00064, 0.00056], "scattering": 1.0, "roughness": 0.4, "ior": 1.6 }, "laminae": { "contrast": 1.4, "coherence": 0.35 }, "share": 0.1, "swing": 1.2 }
+                    ],
+                    "inclusions": [
+                        { "spacing": 0.02, "elongation": 2.6, "size": 0.42, "occupancy": 1.5, "gathering": 1.8, "cluster": 8.0, "raggedness": 0.35, "tilt": 0.6, "alignment": 0.85, "rim": 0.0004, "openness": 1.0, "roughness": 0.8, "concentration": 0.3, "scales": 4, "mineral": 3 },
+                        { "spacing": 0.09, "elongation": 1.8, "size": 0.6, "occupancy": 0.1, "gathering": 2.0, "cluster": 8.0, "raggedness": 0.5, "tilt": 0.4, "draping": 0.9, "rim": 0.001, "concentration": 0.6, "scales": 1, "mineral": 3 }
+                    ],
+                    "mottling": { "wavelength": 0.12 }
+                },
+                "slabs": { "dip": 1.3 },
+                "finish": { "roughness": 0.7, "relief": 1 }
+            },
+            { "stage": "pointing", "base": "cement", "mortar": { "color": [0.13, 0.12, 0.11] }, "joint": { "recess": 0.002 } },
+            { "stage": "unit_variety", "base": "slight", "density": [0.18, 0.2, 0.24] }
+        ]
+    }
 ]

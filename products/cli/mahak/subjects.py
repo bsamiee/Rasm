@@ -1,12 +1,12 @@
 """Subjects: what a word of the command line names, with what draws it and the real thing it stands beside."""
 
 from collections.abc import Mapping
-from enum import StrEnum
 from functools import cache, partial
 from importlib import resources
+from itertools import starmap
 from pathlib import Path
 import re
-from typing import Final, Self
+from typing import Annotated, Final
 
 from expression import Error, Ok
 from expression.extra.result import catch
@@ -52,13 +52,16 @@ class Maps(msgspec.Struct, frozen=True, kw_only=True):
     relief: float | None = None
 
     @classmethod
-    def of(cls, folder: Path, width: float | None = None, /) -> Outcome[Self]:
+    def of(cls, folder: Path, width: float | None = None, /) -> "Outcome[Maps]":
         """Reads a folder with what the `source.json` beside its maps states, `width` standing for one it leaves out."""
         stated = folder / "source.json"
         read = catch(Path.read_bytes, exception=OSError)(stated).bind(catch(msgspec.json.Decoder(_Stated).decode, exception=msgspec.DecodeError)) if stated.exists() else Ok(_Stated())
-        return read.map(lambda held: cls(folder=folder, width=width or held.width_m or (min(held.size_m) if held.size_m else None), relief=held.height_scale_m)).map_error(
-            partial(Fault.of, Reason.UNREADABLE, stated)
-        )
+
+        def spanned(held: _Stated, /) -> "Maps":
+            spans = (width, held.width_m, min(held.size_m) if held.size_m is not None else None)
+            return cls(folder=folder, width=next((span for span in spans if span is not None), None), relief=held.height_scale_m)
+
+        return read.map(spanned).map_error(partial(Fault.of, Reason.UNREADABLE, stated))
 
     @property
     def files(self) -> tuple[Path, ...]:
@@ -110,7 +113,7 @@ class Row(msgspec.Struct, frozen=True, kw_only=True):
     name: str = ""
     title: str = ""
     width: float | None = None
-    formed: tuple[Mapping[str, object], ...] | None = None
+    formed: tuple[Mapping[str, object], ...] = ()
     weathered: tuple[Mapping[str, object], ...] = ()
     known: float | None = None
     missing: str = ""
@@ -128,16 +131,14 @@ def families() -> Mapping[str, tuple[Row, ...]]:
     return {file.name.partition(".")[0]: decode(file.read_bytes()) for file in sorted(FAMILIES.iterdir(), key=str)}
 
 
-Family = StrEnum("Family", [(name.upper().replace("-", "_"), name) for name, rows in families().items() if any(row.formed for row in rows)] + [("OTHER", "none of these")])
+type Substance = Annotated[str, msgspec.Meta(extra_json_schema={"enum": [*(name for name, rows in families().items() if any(row.formed for row in rows)), "none of these"]})]
 
 
 def related(stages: tuple[Mapping[str, object], ...], title: str = "", /) -> frozenset[str]:
     """Names the families that hold a design of the same first stage or beside the same set, any of which a stranger names a surface by."""
     first = stages[0]["stage"] if stages else None
     formed = {family: tuple(row for row in rows if row.formed) for family, rows in families().items()}
-    return frozenset(
-        family for family, rows in formed.items() if any(row.title == title for row in rows) or 2 * sum(row.formed is not None and row.formed[0]["stage"] == first for row in rows) > len(rows) > 0
-    )
+    return frozenset(family for family, rows in formed.items() if any(row.title == title for row in rows) or 2 * sum(row.formed[0]["stage"] == first for row in rows) > len(rows) > 0)
 
 
 def subjects(token: str, library: Path, /) -> Outcome[tuple[Subject, ...]]:
@@ -154,13 +155,18 @@ def subjects(token: str, library: Path, /) -> Outcome[tuple[Subject, ...]]:
     place, _, chosen = token.partition("#")
     path = Path(place)
 
+    def numbered(file: Path, /) -> tuple[tuple[bool, int, str], ...]:
+        return tuple((part.isdigit(), int(part) if part.isdigit() else 0, part) for part in re.split(r"(\d+)", file.name))
+
     def pictured(files: tuple[Path, ...], /) -> Subject:
-        return Subject(name=f"{files[0].parent.name}/{files[0].stem}", token=str(files[0]), source=Pictures(files=files), families=frozenset({files[0].parent.name}) & families().keys())
+        return Subject(name=f"{files[0].parent.name}/{files[0].stem}", token=str(files[0]), source=Pictures(files=files), families=frozenset(families().keys() & {files[0].parent.name}))
 
     def rowed(family: str, row: Row, /) -> Outcome[Subject]:
-        stages = (*(row.formed or ()), *row.weathered)
+        stages = (*row.formed, *row.weathered)
         folder = titles(library).get(row.title)
-        source = Ok(Design(formed=row.formed, weathered=row.weathered)) if row.formed else Error(Fault.of(Reason.ABSENT, row.name, member="design or set")) if folder is None else Maps.of(folder, row.width)
+        source = (
+            Ok(Design(formed=row.formed, weathered=row.weathered)) if row.formed else Error(Fault.of(Reason.ABSENT, row.name, member="design or set")) if folder is None else Maps.of(folder, row.width)
+        )
         return source.map(
             lambda held: Subject(
                 name=f"{family}/{row.name}",
@@ -184,18 +190,21 @@ def subjects(token: str, library: Path, /) -> Outcome[tuple[Subject, ...]]:
         case _ if place.startswith(("{", "[")):
             return decoded(token.encode())
         case _ if path.is_dir():
-            files = tuple(sorted((file for file in path.iterdir() if file.suffix.lower() in PICTURES | FILMS), key=lambda file: [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", file.name)]))
-            numbered = len({re.sub(r"\d+", "", file.name) for file in files}) == 1 < len(files)
-            maps = Maps.of(path)
-            surface = maps.map(lambda held: held.named("height", "displacement", "normal") is not None).default_value(False)
-            return maps.map(lambda held: (Subject(name=f"{path.parent.name}/{path.name}", token=token, source=held, families=frozenset()),)) if surface else Ok((pictured(files),) if numbered else tuple(pictured((file,)) for file in files))
+            files = tuple(sorted((file for file in path.iterdir() if file.suffix.lower() in PICTURES | FILMS), key=numbered))
+            sequence = len({re.sub(r"\d+", "", file.name) for file in files}) == 1 < len(files)
+
+            def held(maps: Maps, /) -> tuple[Subject, ...]:
+                whole = (Subject(name=f"{path.parent.name}/{path.name}", token=token, source=maps),)
+                return whole if maps.named("height", "displacement", "normal") is not None else (pictured(files),) if sequence else tuple(pictured((file,)) for file in files)
+
+            return Maps.of(path).map(held)
         case _ if path.is_file() and path.suffix.lower() in PICTURES | FILMS:
             return Ok((pictured((path,)),))
         case _ if path.is_file():
             return catch(Path.read_bytes, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNREADABLE, path)).bind(decoded)
         case _:
-            rows = tuple((family, row) for family, held in families().items() for row in held if token in {family, row.name, f"{family}/{row.name}"} and (row.formed or row.known))
-            return accumulated(rowed(family, row) for family, row in rows) if rows else chained(token)
+            rows = tuple((family, row) for family, held in families().items() for row in held if token in {family, row.name, f"{family}/{row.name}"} and (row.formed or row.known is not None))
+            return accumulated(starmap(rowed, rows)) if rows else chained(token)
 
 
 def chained(token: str, /) -> Outcome[tuple[Subject, ...]]:
@@ -203,7 +212,11 @@ def chained(token: str, /) -> Outcome[tuple[Subject, ...]]:
     parts = tuple(part.strip().partition("/") for part in token.split("+"))
     formed = tuple({"stage": stage, **({"base": base} if base else {})} for stage, _, base in parts)
     named = related(formed)
-    return Ok((Subject(name=token, token=token, source=Design(formed=formed), families=named),)) if all(re.fullmatch(r"\w+", stage) for stage, _, _ in parts) else Error(Fault.of(Reason.ABSENT, "mahak", member=token))
+    return (
+        Ok((Subject(name=token, token=token, source=Design(formed=formed), families=named),))
+        if all(re.fullmatch(r"\w+", stage) for stage, _, _ in parts)
+        else Error(Fault.of(Reason.ABSENT, "mahak", member=token))
+    )
 
 
 @cache
@@ -214,4 +227,4 @@ def titles(library: Path, /) -> Mapping[str, Path]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Design", "Family", "Maps", "Pictures", "Row", "Source", "Subject", "families", "related", "subjects", "titles"]
+__all__ = ["Design", "Maps", "Pictures", "Row", "Source", "Subject", "Substance", "families", "related", "subjects", "titles"]

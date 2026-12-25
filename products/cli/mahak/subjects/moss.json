@@ -1,17 +1,82 @@
 [
-    {"name": "reindeer-lichen", "title": "Grey Reindeer Lichen_Textures", "width": 1.0, "formed": [{"stage": "soil", "base": "loose_earth"}, {"stage": "litter", "base": "reindeer_lichen"}]},
-    {"name": "forest-carpet", "title": "Moss Forest Ground_Textures", "width": 1.0, "formed": [{"stage": "soil", "base": "trodden_clay"}, {"stage": "litter", "base": "moss_shoots"}]},
-    {"name": "cobblestone", "title": "Mossy Cobblestone Ground_11445_Poliigon", "width": 2.5, "formed": [
-        {"stage": "granular", "base": "river_pebbles", "bed": {"body": {"color": [0.075, 0.085, 0.016]}, "grain": 0.012, "relief": 0.0022, "speckle": 0.3}, "stones": {"exposure": {"recess": 0.016}, "aggregate": {"packing": {"volume": 0.55, "grading": {"sieves": [{"opening": 0.15, "passing": 1.0}, {"opening": 0.1, "passing": 0.78}, {"opening": 0.07, "passing": 0.42}, {"opening": 0.05, "passing": 0.16}], "finest": 0.03}, "film": 0.008}, "parts": {"limestone": {"share": 0.05}, "sandstone": {"share": 0.55}, "verona": {"share": 0.1}}}, "dusting": 0.35}}
-    ]},
-    {"name": "concrete-wall", "title": "Mossy Concrete Wall_12393_Poliigon", "width": 2.5, "formed": [
-        {"stage": "concrete", "base": "steel_formed"},
-        {"stage": "growth", "base": "algae", "matter": {"fresh": {"color": [0.13, 0.12, 0.03]}, "aged": {"color": [0.07, 0.062, 0.025]}}},
-        {"stage": "growth", "base": "moss", "matter": {"fresh": {"color": [0.13, 0.12, 0.03]}, "aged": {"color": [0.07, 0.062, 0.025]}}}
-    ]},
-    {"name": "grassy-field", "title": "Mossy Grassy Field Ground_12588_Poliigon", "width": 24.0, "formed": [
-        {"stage": "soil", "base": "trodden_clay"},
-        {"stage": "litter", "base": "straw", "kinds": [{"body": {"color": [0.2, 0.17, 0.07], "roughness": 0.6, "ior": 1.45}, "share": 0.65}, {"body": {"color": [0.1, 0.1, 0.035], "roughness": 0.7, "ior": 1.45}, "share": 0.35}, {"body": {"color": [0.3, 0.25, 0.14]}}], "share": 2.5, "clump": 0.6},
-        {"stage": "litter", "base": "sparse_grass", "kinds": [{"body": {"color": [0.2, 0.17, 0.07], "roughness": 0.45, "ior": 1.45}, "share": 0.55}, {"body": {"color": [0.1, 0.1, 0.035], "roughness": 0.45, "ior": 1.45}, "share": 0.3}, {"body": {"color": [0.3, 0.25, 0.14], "roughness": 0.55, "ior": 1.45}, "share": 0.15}], "share": 2.5, "clump": 0.6}
-    ]}
+    {
+        "name": "reindeer-lichen",
+        "title": "Grey Reindeer Lichen_Textures",
+        "width": 1.0,
+        "formed": [
+            { "stage": "soil", "base": "loose_earth" },
+            { "stage": "litter", "base": "reindeer_lichen" }
+        ]
+    },
+    {
+        "name": "forest-carpet",
+        "title": "Moss Forest Ground_Textures",
+        "width": 1.0,
+        "formed": [
+            { "stage": "soil", "base": "trodden_clay" },
+            { "stage": "litter", "base": "moss_shoots" }
+        ]
+    },
+    {
+        "name": "cobblestone",
+        "title": "Mossy Cobblestone Ground_11445_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "granular",
+                "base": "river_pebbles",
+                "bed": { "body": { "color": [0.075, 0.085, 0.016] }, "grain": 0.012, "relief": 0.0022, "speckle": 0.3 },
+                "stones": {
+                    "exposure": { "recess": 0.016 },
+                    "aggregate": {
+                        "packing": {
+                            "volume": 0.55,
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.15, "passing": 1.0 },
+                                    { "opening": 0.1, "passing": 0.78 },
+                                    { "opening": 0.07, "passing": 0.42 },
+                                    { "opening": 0.05, "passing": 0.16 }
+                                ],
+                                "finest": 0.03
+                            },
+                            "film": 0.008
+                        },
+                        "parts": { "limestone": { "share": 0.05 }, "sandstone": { "share": 0.55 }, "verona": { "share": 0.1 } }
+                    },
+                    "dusting": 0.35
+                }
+            }
+        ]
+    },
+    {
+        "name": "concrete-wall",
+        "title": "Mossy Concrete Wall_12393_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "concrete", "base": "steel_formed" },
+            { "stage": "growth", "base": "algae", "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } } },
+            { "stage": "growth", "base": "moss", "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } } }
+        ]
+    },
+    {
+        "name": "grassy-field",
+        "title": "Mossy Grassy Field Ground_12588_Poliigon",
+        "width": 24.0,
+        "formed": [
+            { "stage": "soil", "base": "trodden_clay" },
+            { "stage": "litter", "base": "straw", "kinds": [{ "body": { "color": [0.2, 0.17, 0.07], "roughness": 0.6, "ior": 1.45 }, "share": 0.65 }, { "body": { "color": [0.1, 0.1, 0.035], "roughness": 0.7, "ior": 1.45 }, "share": 0.35 }, { "body": { "color": [0.3, 0.25, 0.14] } }], "share": 2.5, "clump": 0.6 },
+            {
+                "stage": "litter",
+                "base": "sparse_grass",
+                "kinds": [
+                    { "body": { "color": [0.2, 0.17, 0.07], "roughness": 0.45, "ior": 1.45 }, "share": 0.55 },
+                    { "body": { "color": [0.1, 0.1, 0.035], "roughness": 0.45, "ior": 1.45 }, "share": 0.3 },
+                    { "body": { "color": [0.3, 0.25, 0.14], "roughness": 0.55, "ior": 1.45 }, "share": 0.15 }
+                ],
+                "share": 2.5,
+                "clump": 0.6
+            }
+        ]
+    }
 ]

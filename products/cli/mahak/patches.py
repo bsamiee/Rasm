@@ -168,7 +168,9 @@ def beside(side: Side, span: float, texel: float, seed: int, /, *, lights: tuple
     """Yields what stands beside a reference of `span` meters at its own `texel` meters a pixel: the whole, then a crop for each of the `lights` at places drawn by seed."""
     size, wide = min(span, CROP * texel), min(STILL // 2, max(CROP, round(span / texel)))
     yield spotted(side, span, (0.5, 0.5), span, wide, 0, lights[0])
-    yield from (spotted(side, span, at, size, CROP, nth, light) for nth, (light, at) in enumerate(zip(lights, numpy.random.default_rng([seed, len(View)]).random((len(lights), 2)).tolist(), strict=True), 1))
+    yield from (
+        spotted(side, span, at, size, CROP, nth, light) for nth, (light, at) in enumerate(zip(lights, numpy.random.default_rng([seed, len(View)]).random((len(lights), 2)).tolist(), strict=True), 1)
+    )
 
 
 def spotted(side: Side, span: float, at: tuple[float, float], size: float, pixels: int, crop: int, light: Light, view: View | None = None, /) -> Patch:

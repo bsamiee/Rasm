@@ -1,9 +1,18 @@
 [
-    {"name": "polyhaven-decrepit-wallpaper", "title": "Decrepit Wallpaper_Poly Haven", "width": 2.5, "missing": "Paint has to run and tear along the wall: a stretch of the loss fronts along gravity (owner paint)", "formed": [
-        {"stage": "plaster", "base": "sand_float"},
-        {"stage": "paint", "base": "peeling_plaster", "color": {}}
-    ]},
-    {"name": "ambientcg-wallpaper-002a", "title": "Wallpaper 002A_ambientCG", "missing": "Seam between strips of 0.53 m: a layout whose joint is a butted edge of 0.1 mm, before the paper (owner layouts)", "formed": [
-        {"stage": "paper", "base": "watercolor", "color": [0.742, 0.748, 0.717, 1.0], "tooth": 0.00028, "felt": 0.0022, "formation": 0.03, "translucency": 0.0}
-    ]}
+    {
+        "name": "polyhaven-decrepit-wallpaper",
+        "title": "Decrepit Wallpaper_Poly Haven",
+        "width": 2.5,
+        "missing": "Paint has to run and tear along the wall: a stretch of the loss fronts along gravity (owner paint)",
+        "formed": [
+            { "stage": "plaster", "base": "sand_float" },
+            { "stage": "paint", "base": "peeling_plaster", "color": {} }
+        ]
+    },
+    {
+        "name": "ambientcg-wallpaper-002a",
+        "title": "Wallpaper 002A_ambientCG",
+        "missing": "Seam between strips of 0.53 m: a layout whose joint is a butted edge of 0.1 mm, before the paper (owner layouts)",
+        "formed": [{ "stage": "paper", "base": "watercolor", "color": [0.742, 0.748, 0.717, 1.0], "tooth": 0.00028, "felt": 0.0022, "formation": 0.03, "translucency": 0.0 }]
+    }
 ]

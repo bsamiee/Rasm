@@ -1,20 +1,81 @@
 [
-    {"name": "lichen-rock", "title": "Lichen Covered Slate Rock_12410_Poliigon", "width": 2.5, "missing": "A second lichen, brown and cracked, in patches of 20 to 40 cm on the same face as the white rosettes: `growth` lays one kind a stage, so it takes a second stage of the same preset", "formed": [
-        {"stage": "banded_stone", "base": "slate", "rock": {"minerals": [{"body": {"color": [0.045, 0.044, 0.046], "free_path": [5e-05, 4e-05, 3.5e-05], "scattering": 1.0, "roughness": 0.46, "ior": 1.6}}, {"body": {"color": [0.026, 0.028, 0.034], "free_path": [5e-05, 4e-05, 3.5e-05], "scattering": 1.0, "roughness": 0.42, "ior": 1.6}, "laminae": {"contrast": 0.9, "coherence": 0.2}, "share": 0.45, "swing": -1.2}, {"body": {"color": [0.17, 0.09, 0.035], "free_path": [5e-05, 4e-05, 3.5e-05], "scattering": 1.0, "roughness": 0.7, "ior": 1.6}, "laminae": {"contrast": 1.8, "coherence": 0.2}, "share": 0.02, "swing": 2.6}, {"body": {"color": [0.085, 0.08, 0.075], "free_path": [5e-05, 4e-05, 3.5e-05], "scattering": 1.0, "roughness": 0.36, "ior": 1.6}, "laminae": {"contrast": 1.2, "coherence": 0.2}, "share": 0.12, "swing": 1.6}], "cleft": {"amplitude": 0.012, "reach": 0.5}, "riser": 0.03, "layering": {"laminae": {"thickness": 0.004}}}, "cracks": {"across": 0.45, "aperture": 0.006}},
-        {"stage": "growth", "base": "lichen", "matter": {"fresh": {"color": [0.5, 0.5, 0.46]}, "aged": {"color": [0.27, 0.19, 0.1]}}, "fronts": {"sites": {"spacing": 0.16}}},
-        {"stage": "growth", "base": "lichen", "matter": {"fresh": {"color": [0.5, 0.5, 0.46]}, "aged": {"color": [0.27, 0.19, 0.1]}}, "fronts": {"sites": {"spacing": 0.16}}}
-    ]},
-    {"name": "cleft-wall", "title": "Cleft Slate Stone Wall_12649_Poliigon", "width": 2.5, "formed": [
-        {"stage": "banded_stone", "base": "slate", "slabs": {"turn": -0.95}, "rock": {"cleft": {"amplitude": 0.007, "reach": 0.5}, "layering": {"laminae": {"thickness": 0.0025}}, "mottling": {"elongation": [9, 1], "wavelength": 0.09}}, "cracks": {"across": 0.9, "aperture": 0.004}}
-    ]},
-    {"name": "cleft-tile-ochre", "title": "Cleft Slate Square Tile, Grey And Ochre_11335_Poliigon", "width": 2.5, "formed": [
-        {"stage": "units", "base": "wall_tile", "size": [0.605, 0.6], "joint": [0.02, 0.02], "depth": 0.008, "cell": "stack", "cut": [3, 3, 3]},
-        {"stage": "banded_stone", "base": "slate", "rock": {"minerals": [{"body": {"color": [0.27, 0.265, 0.24], "free_path": [5e-05, 4e-05, 3.5e-05], "scattering": 1.0, "roughness": 0.46, "ior": 1.6}}, {"body": {"color": [0.19, 0.245, 0.265], "free_path": [5e-05, 4e-05, 3.5e-05], "scattering": 1.0, "roughness": 0.42, "ior": 1.6}, "laminae": {"contrast": 0.9, "coherence": 0.2}, "share": 0.3, "swing": -1.2, "beds": {"contrast": 1.4, "coherence": 0}}, {"body": {"color": [0.42, 0.215, 0.075], "free_path": [5e-05, 4e-05, 3.5e-05], "scattering": 1.0, "roughness": 0.7, "ior": 1.6}, "laminae": {"contrast": 1.8, "coherence": 0.2}, "share": 0.16, "swing": 2.6, "beds": {"contrast": 2.6, "coherence": 0}}, {"body": {"color": [0.46, 0.39, 0.31], "free_path": [5e-05, 4e-05, 3.5e-05], "scattering": 1.0, "roughness": 0.36, "ior": 1.6}, "laminae": {"contrast": 1.2, "coherence": 0.2}, "share": 0.12, "swing": 1.6}], "layering": {"beds": {"thickness": 0.03}}, "mottling": {"wavelength": 0.16, "elongation": [2, 1]}, "cleft": {"amplitude": 0.0015}}, "cracks": {"aperture": 0}},
-        {"stage": "pointing", "base": "cement", "mortar": {"color": [0.13, 0.09, 0.06]}, "joint": {"recess": 0.006}}
-    ]},
-    {"name": "square-tile-blue", "title": "Square Slate Cleft Stone Tile, Blue Grey_11918_Poliigon", "width": 2.5, "formed": [
-        {"stage": "units", "base": "wall_tile", "size": [0.413, 0.413], "joint": [0.006, 0.006], "depth": 0.004, "cell": "stack", "cut": [1.6, 1.6, 1.6]},
-        {"stage": "banded_stone", "base": "slate_green", "rock": {"minerals": [{"body": {"color": [0.138, 0.148, 0.143], "free_path": [5e-05, 4e-05, 3.5e-05], "scattering": 1.0, "roughness": 0.46, "ior": 1.6}}, {"body": {"color": [0.086, 0.098, 0.098], "free_path": [5e-05, 4e-05, 3.5e-05], "scattering": 1.0, "roughness": 0.42, "ior": 1.6}, "laminae": {"contrast": 0.9, "coherence": 0.2}, "share": 0.45, "swing": -1.2}, {"body": {"color": [0.19, 0.15, 0.1], "free_path": [5e-05, 4e-05, 3.5e-05], "scattering": 1.0, "roughness": 0.7, "ior": 1.6}, "laminae": {"contrast": 1.8, "coherence": 0.2}, "share": 0.02, "swing": 2.6}, {"body": {"color": [0.235, 0.25, 0.235], "free_path": [5e-05, 4e-05, 3.5e-05], "scattering": 1.0, "roughness": 0.36, "ior": 1.6}, "laminae": {"contrast": 1.2, "coherence": 0.2}, "share": 0.12, "swing": 1.6}], "cleft": {"amplitude": 0.003}}},
-        {"stage": "pointing", "base": "cement", "mortar": {"color": [0.36, 0.33, 0.28]}, "joint": {"recess": 0.001}}
-    ]}
+    {
+        "name": "lichen-rock",
+        "title": "Lichen Covered Slate Rock_12410_Poliigon",
+        "width": 2.5,
+        "missing": "A second lichen, brown and cracked, in patches of 20 to 40 cm on the same face as the white rosettes: `growth` lays one kind a stage, so it takes a second stage of the same preset",
+        "formed": [
+            {
+                "stage": "banded_stone",
+                "base": "slate",
+                "rock": {
+                    "minerals": [
+                        { "body": { "color": [0.045, 0.044, 0.046], "free_path": [5e-5, 4e-5, 3.5e-5], "scattering": 1.0, "roughness": 0.46, "ior": 1.6 } },
+                        { "body": { "color": [0.026, 0.028, 0.034], "free_path": [5e-5, 4e-5, 3.5e-5], "scattering": 1.0, "roughness": 0.42, "ior": 1.6 }, "laminae": { "contrast": 0.9, "coherence": 0.2 }, "share": 0.45, "swing": -1.2 },
+                        { "body": { "color": [0.17, 0.09, 0.035], "free_path": [5e-5, 4e-5, 3.5e-5], "scattering": 1.0, "roughness": 0.7, "ior": 1.6 }, "laminae": { "contrast": 1.8, "coherence": 0.2 }, "share": 0.02, "swing": 2.6 },
+                        { "body": { "color": [0.085, 0.08, 0.075], "free_path": [5e-5, 4e-5, 3.5e-5], "scattering": 1.0, "roughness": 0.36, "ior": 1.6 }, "laminae": { "contrast": 1.2, "coherence": 0.2 }, "share": 0.12, "swing": 1.6 }
+                    ],
+                    "cleft": { "amplitude": 0.012, "reach": 0.5 },
+                    "riser": 0.03,
+                    "layering": { "laminae": { "thickness": 0.004 } }
+                },
+                "cracks": { "across": 0.45, "aperture": 0.006 }
+            },
+            { "stage": "growth", "base": "lichen", "matter": { "fresh": { "color": [0.5, 0.5, 0.46] }, "aged": { "color": [0.27, 0.19, 0.1] } }, "fronts": { "sites": { "spacing": 0.16 } } },
+            { "stage": "growth", "base": "lichen", "matter": { "fresh": { "color": [0.5, 0.5, 0.46] }, "aged": { "color": [0.27, 0.19, 0.1] } }, "fronts": { "sites": { "spacing": 0.16 } } }
+        ]
+    },
+    {
+        "name": "cleft-wall",
+        "title": "Cleft Slate Stone Wall_12649_Poliigon",
+        "width": 2.5,
+        "formed": [{ "stage": "banded_stone", "base": "slate", "slabs": { "turn": -0.95 }, "rock": { "cleft": { "amplitude": 0.007, "reach": 0.5 }, "layering": { "laminae": { "thickness": 0.0025 } }, "mottling": { "elongation": [9, 1], "wavelength": 0.09 } }, "cracks": { "across": 0.9, "aperture": 0.004 } }]
+    },
+    {
+        "name": "cleft-tile-ochre",
+        "title": "Cleft Slate Square Tile, Grey And Ochre_11335_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "units", "base": "wall_tile", "size": [0.605, 0.6], "joint": [0.02, 0.02], "depth": 0.008, "cell": "stack", "cut": [3, 3, 3] },
+            {
+                "stage": "banded_stone",
+                "base": "slate",
+                "rock": {
+                    "minerals": [
+                        { "body": { "color": [0.27, 0.265, 0.24], "free_path": [5e-5, 4e-5, 3.5e-5], "scattering": 1.0, "roughness": 0.46, "ior": 1.6 } },
+                        { "body": { "color": [0.19, 0.245, 0.265], "free_path": [5e-5, 4e-5, 3.5e-5], "scattering": 1.0, "roughness": 0.42, "ior": 1.6 }, "laminae": { "contrast": 0.9, "coherence": 0.2 }, "share": 0.3, "swing": -1.2, "beds": { "contrast": 1.4, "coherence": 0 } },
+                        { "body": { "color": [0.42, 0.215, 0.075], "free_path": [5e-5, 4e-5, 3.5e-5], "scattering": 1.0, "roughness": 0.7, "ior": 1.6 }, "laminae": { "contrast": 1.8, "coherence": 0.2 }, "share": 0.16, "swing": 2.6, "beds": { "contrast": 2.6, "coherence": 0 } },
+                        { "body": { "color": [0.46, 0.39, 0.31], "free_path": [5e-5, 4e-5, 3.5e-5], "scattering": 1.0, "roughness": 0.36, "ior": 1.6 }, "laminae": { "contrast": 1.2, "coherence": 0.2 }, "share": 0.12, "swing": 1.6 }
+                    ],
+                    "layering": { "beds": { "thickness": 0.03 } },
+                    "mottling": { "wavelength": 0.16, "elongation": [2, 1] },
+                    "cleft": { "amplitude": 0.0015 }
+                },
+                "cracks": { "aperture": 0 }
+            },
+            { "stage": "pointing", "base": "cement", "mortar": { "color": [0.13, 0.09, 0.06] }, "joint": { "recess": 0.006 } }
+        ]
+    },
+    {
+        "name": "square-tile-blue",
+        "title": "Square Slate Cleft Stone Tile, Blue Grey_11918_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "units", "base": "wall_tile", "size": [0.413, 0.413], "joint": [0.006, 0.006], "depth": 0.004, "cell": "stack", "cut": [1.6, 1.6, 1.6] },
+            {
+                "stage": "banded_stone",
+                "base": "slate_green",
+                "rock": {
+                    "minerals": [
+                        { "body": { "color": [0.138, 0.148, 0.143], "free_path": [5e-5, 4e-5, 3.5e-5], "scattering": 1.0, "roughness": 0.46, "ior": 1.6 } },
+                        { "body": { "color": [0.086, 0.098, 0.098], "free_path": [5e-5, 4e-5, 3.5e-5], "scattering": 1.0, "roughness": 0.42, "ior": 1.6 }, "laminae": { "contrast": 0.9, "coherence": 0.2 }, "share": 0.45, "swing": -1.2 },
+                        { "body": { "color": [0.19, 0.15, 0.1], "free_path": [5e-5, 4e-5, 3.5e-5], "scattering": 1.0, "roughness": 0.7, "ior": 1.6 }, "laminae": { "contrast": 1.8, "coherence": 0.2 }, "share": 0.02, "swing": 2.6 },
+                        { "body": { "color": [0.235, 0.25, 0.235], "free_path": [5e-5, 4e-5, 3.5e-5], "scattering": 1.0, "roughness": 0.36, "ior": 1.6 }, "laminae": { "contrast": 1.2, "coherence": 0.2 }, "share": 0.12, "swing": 1.6 }
+                    ],
+                    "cleft": { "amplitude": 0.003 }
+                }
+            },
+            { "stage": "pointing", "base": "cement", "mortar": { "color": [0.36, 0.33, 0.28] }, "joint": { "recess": 0.001 } }
+        ]
+    }
 ]

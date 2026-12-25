@@ -26,7 +26,6 @@ from rasm.records.faults import completed, Fault, Outcome, Reason
 CACHE: Final = platformdirs.user_cache_path("mahak", ensure_exists=True)
 BLIND: Final = 8
 DARK: Final = 0.1
-EMPTY: Final = 4.0 / 255.0
 MARK: Final = 480
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -113,7 +112,11 @@ def swept(kept: Iterable[str], /) -> None:
     held = {CACHE / "kits", CACHE / "views", *(CACHE / "kits" / name for name in kits), *(CACHE / "views" / name for name in views)}
     stale = (entry for level in ("*", "kits/*", "views/*") for entry in CACHE.glob(level) if entry not in held and time.time() - entry.stat().st_mtime > 24 * 3600)
     for entry in tuple(stale):
-        shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
+        match entry.is_dir():
+            case True:
+                shutil.rmtree(entry)
+            case False:
+                entry.unlink()
 
 
 def written(path: Path, codes: Codes, /) -> Outcome[Path]:
@@ -187,9 +190,9 @@ def spoiled(codes: Codes, /) -> Codes:
 
 def void(frame: Frame, codes: Codes, /) -> Iterator[str]:
     """Yields why a frame shows nothing to grade: too dark, one flat tone, or smaller than a crop. Light from behind alone leaves an opaque body dark by right."""
-    low, high = numpy.percentile(codes.max(-1), (1.0, 99.0)) / 255.0
+    low, high = (numpy.percentile(codes.max(-1), (1.0, 99.0)) / 255.0).tolist()
     yield from (f"{frame.file} is dark" for _ in range(high < DARK and frame.light is not Light.TRANSMITTED))
-    yield from (f"{frame.file} is empty" for _ in range(DARK <= high and high - low < EMPTY and not frame.crop))
+    yield from (f"{frame.file} is empty" for _ in range(high >= DARK and 255.0 * (high - low) < 4.0 and not frame.crop))
     yield from (f"{frame.file} holds fewer than {CROP} pixels a side" for _ in range(min(codes.shape[:2]) < CROP))
 
 

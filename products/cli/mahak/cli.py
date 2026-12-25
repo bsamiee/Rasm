@@ -25,7 +25,7 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 # --- [VALUES] ---------------------------------------------------------------------------
 
 RECORD: Final = Path("tests/libs/cpp/graphics/materials/grades.jsonl")
-LIBRARY: Final = next(Path.home().glob("Library/CloudStorage/GoogleDrive-*/My Drive/03.Digital Asset Database/03.Design Assets/02.Texture Assets/02.PBR Textures"), Path())
+LIBRARY: Final = min(Path.home().glob("Library/CloudStorage/GoogleDrive-*/My Drive/03.Digital Asset Database/03.Design Assets/02.Texture Assets/02.PBR Textures"), default=Path())
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
@@ -74,7 +74,8 @@ async def graded(
     Returns:
         0 once every subject has a line, 1 where one was refused.
     """
-    os.setpriority(os.PRIO_PROCESS, 0, 19)
+    if sys.platform != "win32":
+        os.setpriority(os.PRIO_PROCESS, 0, 19)
     if sys.platform == "darwin":
         ctypes.CDLL(None).setiopolicy_np(3, 0, 2)
     root = Path((await run_process(("git", "rev-parse", "--show-toplevel"))).stdout.decode().strip())
