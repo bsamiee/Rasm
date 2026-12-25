@@ -14,16 +14,12 @@ package struct TemporaryDirectory: TestTrait, SuiteTrait, TestScoping {
 
     package func provideScope(for test: Test, testCase _: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
         try Task.checkCancellation()
-        try await root.withTemporaryDirectory(
-            failing: { (error: FileError) -> any Error in error },
-            combine: { primary, cleanup in
-                Issue.record(cleanup, "Could not remove the test directory", sourceLocation: test.sourceLocation)
-                return primary
-            },
-            { folder in
-                try Task.checkCancellation()
-                try await Self.$current.withValue(folder) { try await body() }
-            })
+        let (outcome, removed) = try await root.withTemporaryDirectory { folder in
+            try Task.checkCancellation()
+            try await Self.$current.withValue(folder) { try await body() }
+        }
+        _ = removed.map { failure in Issue.record(failure, "Could not remove the test directory", sourceLocation: test.sourceLocation) }
+        try outcome.get()
     }
 }
 

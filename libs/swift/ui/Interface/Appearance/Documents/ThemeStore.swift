@@ -485,15 +485,12 @@ public actor ThemeStore {
         switch FilePath(file) {
         case nil: throw .init(.invalidFileURL(file))
         case let path?:
-            let descriptor = try InterfaceError.filing(file) { try FileDescriptor.open(path, .readOnly, options: [.noFollow, .nonBlocking, .closeOnExec]) }
-            return try descriptor.closing(
-                after: { () throws(InterfaceError) in
-                    let info = normalized(try InterfaceError.catching(as: { code in .system(code, at: file) }, { () throws(Errno) in try descriptor.stat() }))
-                    return switch info.type {
-                    case .regular: try read(descriptor, info)
-                    default: throw InterfaceError(.notRegularFile(file))
-                    }
-                }, mapClose: { code in InterfaceError(.system(code, at: file)) }, combine: { primary, secondary in InterfaceError(.aggregate(AggregateError(first: primary, remaining: [secondary]))) })
+            let opened = try InterfaceError.filing(file) { OwnedFileDescriptor(try FileDescriptor.open(path, .readOnly, options: [.noFollow, .nonBlocking, .closeOnExec])) }
+            let info = normalized(try InterfaceError.filing(file) { try opened.descriptor.stat() })
+            return switch info.type {
+            case .regular: try read(opened.descriptor, info)
+            default: throw InterfaceError(.notRegularFile(file))
+            }
         }
     }
 

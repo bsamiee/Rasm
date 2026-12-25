@@ -127,7 +127,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     func writeAccount(_ account: JSONDocument<ClaudeOAuthAccount>) async throws(AccountError) {
         let file = existingConfigFile
         try file.deletingLastPathComponent().createDirectory()
-        try await Self.runLocked([Lockfile(file.appendingPathExtension("lock"))]) { () async throws(AccountError) in
+        try await Self.runLocked([Lockfile(file.appendingPathExtension("lock").filePath)]) { () async throws(AccountError) in
             let fields = try Self.decode(JSONDocument<ClaudeAccountFile>.self, from: file)?.fields ?? [:]
             let mode = try AccountError.catching(
                 as: { (code: Errno) in .file(FileError(.system(code, at: file.filePath))) }, { () throws(Errno) in try file.ifPresent { () throws(Errno) in try file.filePath.stat().permissions } })
@@ -204,8 +204,9 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         let lockfiles = try Set(directories).sorted { first, second in first.path(percentEncoded: false) < second.path(percentEncoded: false) }.map { directory throws(AccountError) in
             try directory.createDirectory()
             let canonical = try AccountError.catching(as: { (code: Errno) in .file(FileError(.system(code, at: directory.filePath))) }, { () throws(Errno) in try directory.canonical() })
-            return [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in Lockfile(url, policy: .init(stale: .seconds(60), update: .seconds(5))) }
-                + [Lockfile(storageWriteLockfile(in: directory), policy: .init(stale: .seconds(15)))]
+            return [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in
+                Lockfile(url.filePath, policy: .init(stale: .seconds(60), update: .seconds(5)))
+            } + [Lockfile(storageWriteLockfile(in: directory).filePath, policy: .init(stale: .seconds(15)))]
         }
         return try await runLocked(lockfiles.flatMap(\.self), body)
     }

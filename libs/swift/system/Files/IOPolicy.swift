@@ -12,13 +12,6 @@ public enum IOPolicy: Hashable, Sendable {
     public enum Scope: Hashable, Sendable {
         case process
         case thread
-
-        var value: Int32 {
-            switch self {
-            case .process: IOPOL_SCOPE_PROCESS
-            case .thread: IOPOL_SCOPE_THREAD
-            }
-        }
     }
 
     public enum Priority: Hashable, Sendable {
@@ -29,7 +22,7 @@ public enum IOPolicy: Hashable, Sendable {
         case utility
         case standard
 
-        var value: Int32 {
+        fileprivate var value: Int32 {
             switch self {
             case .default: IOPOL_DEFAULT
             case .important: IOPOL_IMPORTANT
@@ -48,7 +41,7 @@ public enum IOPolicy: Hashable, Sendable {
     case forcesNoDataVolume(Bool)
     case ignoresContentProtection(Bool)
 
-    var codes: (type: Int32, scope: Scope, value: Int32) {
+    private var codes: (type: Int32, scope: Scope, value: Int32) {
         switch self {
         case .disk(let priority): (IOPOL_TYPE_DISK, .thread, priority.value)
         case .updatesAccessTimes(let updates): (IOPOL_TYPE_VFS_ATIME_UPDATES, .thread, updates ? IOPOL_ATIME_UPDATES_DEFAULT : IOPOL_ATIME_UPDATES_OFF)
@@ -61,43 +54,40 @@ public enum IOPolicy: Hashable, Sendable {
         }
     }
 
-    public func apply(scope: Scope = .process) throws(Errno) {
-        let (type, _, value) = codes
-        try scope.withReservation { () throws(Errno) in _ = try fileCall { setiopolicy_np(type, scope.value, value) } }
+    public func apply(scope: Scope? = nil) throws(Errno) {
+        let (type, inherent, value) = codes
+        try (scope ?? inherent).reserving { scope throws(Errno) in _ = try fileCall { setiopolicy_np(type, scope, value) } }
     }
 
-    public func withApplied<Value, Failure: Error>(scope requested: Scope? = nil, _ body: () throws(Failure) -> Value) throws(Errno) -> (value: Result<Value, Failure>, restored: Errno?) {
-        let (type, inherentScope, value) = codes
-        let scope = requested ?? inherentScope
-        return try scope.withReservation { () throws(Errno) in
-            let previous = try fileCall { getiopolicy_np(type, scope.value) }
-            _ = try fileCall { setiopolicy_np(type, scope.value, value) }
+    public func withApplied<Value, Failure: Error>(scope: Scope? = nil, _ body: () throws(Failure) -> Value) throws(Errno) -> (value: Result<Value, Failure>, restored: Errno?) {
+        let (type, inherent, value) = codes
+        return try (scope ?? inherent).reserving { scope throws(Errno) in
+            let previous = try fileCall { getiopolicy_np(type, scope) }
+            _ = try fileCall { setiopolicy_np(type, scope, value) }
             let outcome = Result(catching: body)
-            return (outcome, setiopolicy_np(type, scope.value, previous) == 0 ? nil : Errno(rawValue: errno))
+            do throws(Errno) {
+                _ = try fileCall { setiopolicy_np(type, scope, previous) }
+                return (outcome, nil)
+            } catch { return (outcome, error) }
         }
     }
 }
 
 extension IOPolicy.Scope {
-    fileprivate func withReservation<Value>(_ operation: () throws(Errno) -> Value) throws(Errno) -> Value {
+    fileprivate func reserving<Value>(_ operation: (Int32) throws(Errno) -> Value) throws(Errno) -> Value {
         switch self {
-        case .thread: return try operation()
+        case .thread: return try operation(IOPOL_SCOPE_THREAD)
         case .process:
             var thread: UInt64 = 0
-            let status = unsafe pthread_threadid_np(nil, &thread)
-            let identity: Result<Void, Errno> = status == 0 ? .success(()) : .failure(Errno(rawValue: status))
-            try identity.get()
-            let reservation: (() -> Void)? = try processPolicyOwner.withLock { owner throws(Errno) in
+            _ = unsafe pthread_threadid_np(nil, &thread)
+            let previous = try processPolicyOwner.withLock { owner throws(Errno) in
                 switch owner {
-                case nil:
-                    owner = thread
-                    return { processPolicyOwner.withLock { owner in owner = nil } }
-                case thread: return nil
-                default: throw .resourceBusy
+                case nil, thread: exchange(&owner, with: thread)
+                case .some: throw .resourceBusy
                 }
             }
-            defer { reservation?() }
-            return try operation()
+            defer { processPolicyOwner.withLock { owner in owner = previous } }
+            return try operation(IOPOL_SCOPE_PROCESS)
         }
     }
 }

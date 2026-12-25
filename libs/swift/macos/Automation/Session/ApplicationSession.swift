@@ -317,10 +317,7 @@ extension ApplicationSession {
         deinit {
             switch tableFile.handle {
             case .success(let descriptor):
-                switch Result(catching: descriptor.closeTyped) {
-                case .success: ()
-                case .failure(let error): Logger(label: String(reflecting: ApplicationSession.self)).error("Failed to close locator table descriptor", error: error)
-                }
+                do { try descriptor.close() } catch { Logger(label: String(reflecting: ApplicationSession.self)).error("Failed to close locator table descriptor", error: error) }
             case .failure: ()
             }
         }

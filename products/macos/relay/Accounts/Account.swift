@@ -262,7 +262,7 @@ nonisolated extension AccountError {
         self.init(reason)
     }
 
-    init(lockErrors causes: AggregateError<FileError>) { self.init(.file(causes.remaining.isEmpty ? causes.first : FileError(.aggregate(causes)))) }
+    init(lockErrors causes: AggregateError<FileError>) { self = causes.remaining.reduce(Self(.file(causes.first))) { held, next in held.releasing(.failure(Self(.file(next)))) } }
 
     var cause: Self { reason[case: \.cleanup]?.operation.cause ?? self }
 

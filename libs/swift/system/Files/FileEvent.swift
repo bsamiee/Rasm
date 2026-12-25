@@ -134,12 +134,11 @@ public struct FileEvent: Equatable, Sendable {
     }
 
     private struct FileStamp: Equatable {
-        let inode: Inode
-        let device: DeviceID
+        let identity: FileIdentity
         let size: Int64
         let modified: Duration
 
-        init(_ stat: Stat) { (inode, device, size, modified) = (stat.inode, stat.deviceID, stat.size, Duration(stat.st_mtim)) }
+        init(_ stat: Stat) { (identity, size, modified) = (stat.identity, stat.size, Duration(stat.st_mtim)) }
     }
 
     @safe fileprivate actor Stream {
@@ -181,24 +180,20 @@ public struct FileEvent: Equatable, Sendable {
                     }
                     scope = bindings.contains { $0.1 == nil } ? nil : .host(Dictionary(uniqueKeysWithValues: bindings.compactMap { path, database in database.map { (path, $0) } }))
                 case .volume(let path, mountedAt: let mountURL, excluding: let excluded):
-                    let mount = try FileError.catching(as: FileError.system(mountURL.filePath)) { () throws(Errno) in try mountURL.canonical().filePath }
+                    let mount = try FileError.catching(at: mountURL.filePath) { try mountURL.canonical().filePath }
                     paths = [try Self.relativePath(path)]
                     exclusions = try excluded.map(Self.relativePath)
-                    let root = try FileError.catching { try mount.url.resourceValues(forKeys: [.isVolumeKey, .volumeUUIDStringKey]) }
-                    let metadata = try FileError.catching(as: FileError.system(mount)) { () throws(Errno) in
-                        switch root.isVolume {
-                        case true?: try mount.stat(followTargetSymlink: false)
-                        case false?, nil: throw .invalidArgument
-                        }
+                    let (root, metadata) = try FileError.catching(at: mount) {
+                        (try mount.url.resourceValues(forKeys: [.isVolumeKey, .volumeUUIDStringKey]), try mount.stat(followTargetSymlink: false))
                     }
                     let identifier = root.volumeUUIDString.flatMap(UUID.init(uuidString:))
                     let device = metadata.deviceID.rawValue
-                    switch device {
-                    case 0: throw .init(.watchFailed([mount]))
-                    default:
+                    switch (root.isVolume, device) {
+                    case (true?, 1...), (true?, ..<0):
                         let database = FSEventsCopyUUIDForDevice(device).map(UUID.init(_:))
                         volume = (mount, device, metadata.inode, database, identifier)
                         scope = database.map { .volume(root: path, database: $0, identifier: identifier) }
+                    case (_, _): throw .init(.watchFailed([mount]))
                     }
                 }
             }
@@ -239,13 +234,8 @@ public struct FileEvent: Equatable, Sendable {
             }
         }
 
-        private enum Flushes {
-            case active(Int)
-            case stopping(Int)
-        }
-
-        @safe struct Handle: ~Copyable {
-            let stream: FSEventStreamRef
+        @safe final class Handle: Sendable {
+            private let stream: Mutex<FSEventStreamRef>
 
             init(watching watch: Watch, since: FSEventStreamEventId?, selfEvents: SelfEvents, latency: Duration, for owner: Stream) throws(FileError) {
                 let extended: Int = kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagUseExtendedData | kFSEventStreamCreateWithDocID
@@ -286,7 +276,7 @@ public struct FileEvent: Equatable, Sendable {
                     let excluded = watch.exclusions.isEmpty || (unsafe FSEventStreamSetExclusionPaths(created, watch.exclusions.map(\.string) as CFArray))
                     let failure: FileError? = excluded ? ((unsafe FSEventStreamStart(created)) ? nil : watchFailure) : .init(.exclusionFailed(watch.exclusions))
                     switch failure {
-                    case nil: unsafe stream = created
+                    case nil: unsafe stream = Mutex(created)
                     case let failure?:
                         unsafe FSEventStreamInvalidate(created)
                         unsafe FSEventStreamRelease(created)
@@ -296,9 +286,20 @@ public struct FileEvent: Equatable, Sendable {
             }
 
             deinit {
-                unsafe FSEventStreamStop(stream)
-                unsafe FSEventStreamInvalidate(stream)
-                unsafe FSEventStreamRelease(stream)
+                unsafe stream.withLock { stream in
+                    unsafe FSEventStreamStop(stream)
+                    unsafe FSEventStreamInvalidate(stream)
+                    unsafe FSEventStreamRelease(stream)
+                }
+            }
+
+            func flush() async {
+                await withCheckedContinuation { flushed in
+                    DispatchQueue.global(qos: .utility).async { [unowned self] in
+                        unsafe stream.withLock { stream in unsafe FSEventStreamFlushSync(stream) }
+                        flushed.resume()
+                    }
+                }
             }
         }
 
@@ -309,7 +310,6 @@ public struct FileEvent: Equatable, Sendable {
         private var history: History?
         private var handle: Handle?
         private var ordinal: UInt64 = 0
-        private var flushes = Flushes.active(0)
 
         init(continuation: ResultStream<Batch, FileError>.Continuation) { self.continuation = continuation }
 
@@ -386,40 +386,11 @@ public struct FileEvent: Equatable, Sendable {
             ordinal &+= 1
         }
 
-        func flush() async {
-            let address: UInt? =
-                switch handle {
-                case .some(let handle): unsafe UInt(bitPattern: handle.stream)
-                case .none: nil
-                }
-            switch (address, flushes) {
-            case (let address?, .active(let count)):
-                flushes = .active(count + 1)
-                await withCheckedContinuation { done in
-                    DispatchQueue.global(qos: .utility).async {
-                        switch unsafe OpaquePointer(bitPattern: address) {
-                        case let stream?: unsafe FSEventStreamFlushSync(stream)
-                        case nil: ()
-                        }
-                        done.resume()
-                    }
-                }
-                switch flushes {
-                case .active(let count): flushes = .active(count - 1)
-                case .stopping(1): handle = nil
-                case .stopping(let count): flushes = .stopping(count - 1)
-                }
-            case (nil, _), (.some, .stopping): ()
-            }
-        }
+        func flush() async { await handle?.flush() }
 
         func stop(throwing failure: FileError? = nil) {
             continuation.finish(throwing: failure)
-            switch flushes {
-            case .active(0): handle = nil
-            case .active(let count): flushes = .stopping(count)
-            case .stopping: ()
-            }
+            handle = nil
         }
     }
 
@@ -460,11 +431,11 @@ public struct FileEvent: Equatable, Sendable {
         return Watcher(deliveries: deliveries, stream: stream)
     }
 
-    public static func events(of descriptor: FileDescriptor, eventMask: DispatchSource.FileSystemEvent) throws(Errno) -> AsyncStream<UInt?> {
+    public static func events(of descriptor: FileDescriptor, eventMask: DispatchSource.FileSystemEvent) throws(Errno) -> AsyncStream<DispatchSource.FileSystemEvent.RawValue> {
         let duplicated = try fileCall(retryingInterrupts: true) { fcntl(descriptor.rawValue, F_DUPFD_CLOEXEC, 0) }
-        let (events, continuation) = AsyncStream<UInt?>.makeStream()
+        let (events, continuation) = AsyncStream<DispatchSource.FileSystemEvent.RawValue>.makeStream()
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: duplicated, eventMask: eventMask)
-        source.setRegistrationHandler { continuation.yield(nil) }
+        source.setRegistrationHandler { continuation.yield(0) }
         source.setEventHandler { continuation.yield(source.data.rawValue) }
         source.setCancelHandler { _ = Darwin.close(duplicated) }
         continuation.onTermination = { _ in source.cancel() }
@@ -488,27 +459,11 @@ public struct FileEvent: Equatable, Sendable {
     private static func modifications(of document: URL) throws(FileError) -> [FilePath: FileStamp] {
         var document = document
         document.removeAllCachedResourceValues()
-        return try FileError.ifPresent(document) { () throws(any Error) -> [FilePath: FileStamp] in
-            let root = try document.resourceValues(forKeys: [.isPackageKey])
-            var failure: (any Error)?
-            let enumerator =
-                root.isPackage == true
-                ? FileManager.default.enumerator(
-                    at: document, includingPropertiesForKeys: [], options: .producesRelativePathURLs,
-                    errorHandler: { (_: URL, error: any Error) -> Bool in
-                        failure = error
-                        return false
-                    }) : nil
-            let entries: [URL] = enumerator?.compactMap { (entry: Any) -> URL? in entry as? URL } ?? []
-            return switch failure {
-            case let error?: throw error
-            case nil:
-                try Dictionary(
-                    ([document] + entries).map { entry in
-                        let path = entry.filePath
-                        return (path, FileStamp(try path.stat(followTargetSymlink: false)))
-                    }, uniquingKeysWith: { _, last in last })
-            }
+        let path = document.filePath
+        return try FileError.ifPresent(document) { () throws(any Error) in
+            let isPackage = try document.resourceValues(forKeys: [.isPackageKey]).isPackage == true
+            let entries = try isPackage ? FileManager.default.subpathsOfDirectory(atPath: path.string).map { entry in path.appending(entry) } : []
+            return try Dictionary(uniqueKeysWithValues: ([path] + entries).map { entry in (entry, FileStamp(try entry.stat(followTargetSymlink: false))) })
         } ?? [:]
     }
 
@@ -521,13 +476,4 @@ public struct FileEvent: Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension UUID {
-    fileprivate init(_ identifier: CFUUID) {
-        let bytes = CFUUIDGetUUIDBytes(identifier)
-        self.init(
-            uuid: (
-                bytes.byte0, bytes.byte1, bytes.byte2, bytes.byte3, bytes.byte4, bytes.byte5, bytes.byte6, bytes.byte7, bytes.byte8, bytes.byte9, bytes.byte10, bytes.byte11, bytes.byte12,
-                bytes.byte13, bytes.byte14, bytes.byte15
-            ))
-    }
-}
+extension UUID { fileprivate init(_ identifier: CFUUID) { unsafe self.init(uuid: unsafeBitCast(CFUUIDGetUUIDBytes(identifier), to: uuid_t.self)) } }

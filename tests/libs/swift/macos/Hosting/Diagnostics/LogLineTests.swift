@@ -145,16 +145,4 @@ private func collectLines(
         expectNoDifference(newest.lines.map(\.text), Array(["1-newer", "1-older", "0-newer", "0-older", "2-newer", "2-older"].prefix(limit)))
         #expect(newest.failures.isEmpty)
     }
-
-    @Test func closingPropagatesCloseErrorsAndCombinesOperationAndCloseErrors() {
-        let invalid = FileDescriptor(rawValue: -1)
-        let mapClose = { (code: Errno) in FileError(.system(code, at: nil)) }
-        let closeFailure = #expect(throws: FileError.self) { try invalid.closing(after: { () throws(FileError) in 42 }, mapClose: mapClose, combine: FileError.combined) }
-        expectNoDifference(closeFailure?.reason[case: \.system]?.0, .badFileDescriptor)
-
-        let combined = #expect(throws: FileError.self) {
-            try invalid.closing(after: { () throws(FileError) in throw FileError(.system(.ioError, at: nil)) }, mapClose: mapClose, combine: FileError.combined)
-        }
-        expectNoDifference(combined?.reason[case: \.aggregate]?.errors.compactMap { error in error.reason[case: \.system]?.0 }, [.ioError, .badFileDescriptor])
-    }
 }

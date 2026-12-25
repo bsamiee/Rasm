@@ -40,35 +40,32 @@ import Testing
         expectNoDifference(changed, [second, third])
     }
 
-    @Test(.temporaryDirectory) func writesOnAHeldDescriptorArriveBeforeItCloses() async throws {
-        let folder = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder) func writesOnAHeldDescriptorArriveBeforeItCloses() async throws {
+        let folder = try TemporaryFolder.current.url
         let file = folder.appending(component: "server.log")
         try Data().write(to: file)
-        let reader = try FileDescriptor.open(file.filePath, .readOnly, options: .closeOnExec)
-        let stream = try reader.closeAfter { try FileEvent.events(of: reader, eventMask: [.write, .extend, .delete, .rename]) }
-        let writer = try FileDescriptor.open(file.filePath, .writeOnly, options: [.append, .closeOnExec])
-        defer { do { try writer.close() } catch { Issue.record(error) } }
-        var events = stream.makeAsyncIterator()
-        let registered = await events.next(isolation: #isolation)
-        expectNoDifference(registered, .some(nil))
-        _ = try writer.writeAll(Data("written while held\n".utf8))
-        let writtenMask = try #require(await events.next(isolation: #isolation).flatMap(\.self))
-        let written = DispatchSource.FileSystemEvent(rawValue: writtenMask)
-        let touched: DispatchSource.FileSystemEvent = [.write, .extend]
-        let reported: Bool = !written.isDisjoint(with: touched)
-        #expect(reported)
+        let writer = OwnedFileDescriptor(try FileDescriptor.open(file.filePath, .writeOnly, options: [.append, .closeOnExec]))
+        let watched = { (mask: DispatchSource.FileSystemEvent) in
+            let reader = OwnedFileDescriptor(try FileDescriptor.open(file.filePath, .readOnly, options: .closeOnExec))
+            return try FileEvent.events(of: reader.descriptor, eventMask: mask)
+        }
+        var events = try watched([.write, .extend, .delete, .rename]).makeAsyncIterator()
+        #expect(await events.next(isolation: #isolation) == 0)
+        try writer.descriptor.writeAll(Data("written while held\n".utf8))
+        let written = try #require(await events.next(isolation: #isolation))
+        #expect(DispatchSource.FileSystemEvent(rawValue: written).intersection([.write, .extend]) != [])
     }
 
-    @Test(.temporaryDirectory) func aDanglingSymlinkIsPresent() async throws {
-        let folder = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder) func aDanglingSymlinkIsPresent() async throws {
+        let folder = try TemporaryFolder.current.url
         let lock = folder.appending(component: "file.lock")
         try FileManager.default.createSymbolicLink(at: lock, withDestinationURL: folder.appending(component: "holder"))
         var presence = FileEvent.presence(of: lock).makeAsyncIterator()
         #expect(try #require(try await presence.next(isolation: #isolation)).get())
     }
 
-    @Test(.temporaryDirectory) func aPackageHoldingADanglingSymlinkReportsItsWrite() async throws {
-        let folder = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder) func aPackageHoldingADanglingSymlinkReportsItsWrite() async throws {
+        let folder = try TemporaryFolder.current.url
         let package = folder.appending(component: "document.rtfd")
         try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
         try Data("before".utf8).write(to: package.appending(component: "TXT.rtf"))

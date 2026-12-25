@@ -61,7 +61,7 @@ extension ProcessExit {
                         }
                     finish(.success(observed), to: exit)
                 case .living:
-                    let queue = owner.intoRaw()
+                    let queue = owner.relinquish()
                     let source = DispatchSource.makeReadSource(fileDescriptor: queue.rawValue, queue: .global())
                     source.setCancelHandler { _ = Darwin.close(queue.rawValue) }
                     source.setEventHandler {

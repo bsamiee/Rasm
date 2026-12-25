@@ -87,11 +87,9 @@ actor CodexClient: ProviderClient {
             try await [activeHome.appending(path: "auth.lock"), CodexLogin.file(in: activeHome).resolvingSymlinksInPath().appendingPathExtension("lock")].reversed().reduce(work) { held, lock in
                 { @Sendable () async throws(AccountError) -> Value in
                     try await AccountError.catching {
-                        try await OwnedFileDescriptor(FileDescriptor.open(lock.filePath, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite)).closing(
-                            { descriptor async throws(AccountError) in
-                                try await AccountError.catching { try await descriptor.lock(.exclusive) }
-                                return try await held()
-                            }, mapClose: { code in AccountError(.file(FileError(.system(code, at: lock.filePath)))) }, combine: { operation, release in operation.releasing(.failure(release)) })
+                        let file = OwnedFileDescriptor(try FileDescriptor.open(lock.filePath, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite))
+                        try await file.descriptor.lock(.exclusive)
+                        return try await held()
                     }
                 }
             }()

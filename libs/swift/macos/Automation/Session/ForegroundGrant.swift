@@ -58,7 +58,7 @@ actor ForegroundGrant {
             try ForegroundGrant.outcome([frontmost.map { _ in () }.mapError(AutomationError.init), removed.outcome, rewritten]).get()
         }
 
-        consuming func close() -> Result<Void, AutomationError> { Result(catching: owner.intoRaw().closeTyped).mapError { error in AutomationError(.system(error)) } }
+        consuming func close() -> Result<Void, AutomationError> { do throws(Errno) { return .success(try owner.close()) } catch { return .failure(AutomationError(.system(error))) } }
     }
 
     private struct Held: ~Copyable {

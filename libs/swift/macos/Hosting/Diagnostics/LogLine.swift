@@ -104,72 +104,69 @@ extension LogLine {
         let modified = values.flatMap { values in values.isRegularFile == true && (values.contentModificationDate ?? .distantPast) >= floor ? values.contentModificationDate : nil }
         return try HostingError.catching(at: file) {
             try modified.map { modified in
-                try file.ifPresent { try FileDescriptor.open(file.filePath, .readOnly, options: .closeOnExec) }.map { descriptor in
-                    try OwnedFileDescriptor(descriptor).closing(file) { descriptor throws(FileError) in
-                        let stat = try FileError.catching(as: FileError.system(file.filePath)) { () throws(Errno) in try descriptor.stat() }
-                        let bufferSize = max(Int(stat.preferredIOBlockSize), minimumBufferSize)
-                        let newline = UInt8(ascii: "\n")
-                        let chunks = sequence(state: (end: stat.size, carried: [Data]())) { state -> Result<Data, Errno>? in
-                            switch state.end {
-                            case ...0: return nil
-                            case let end:
-                                let start = max(end - Int64(bufferSize), 0)
-                                do throws(Errno) {
-                                    let bytes = try descriptor.readData(fromAbsoluteOffset: start, length: Int(end - start))
-                                    state.end = start
-                                    let split = start > 0 ? bytes.firstIndex(of: newline) : nil
-                                    switch (start, split) {
-                                    case (1..., nil):
-                                        state.carried.append(bytes)
-                                        return .success(Data())
-                                    case (_, let split):
-                                        let head = split.map { bytes.index(after: $0) } ?? bytes.startIndex
-                                        let complete = state.carried.reversed().reduce(into: Data(bytes[head...])) { record, fragment in record.append(fragment) }
-                                        state.carried = split.map { [Data(bytes[..<$0])] } ?? []
-                                        return .success(complete)
-                                    }
-                                } catch {
-                                    state.end = 0
-                                    return .failure(error)
+                try file.ifPresent { try FileDescriptor.open(file.filePath, .readOnly, options: .closeOnExec) }.map { descriptor -> [(line: Self, at: Date)] in
+                    let opened = OwnedFileDescriptor(descriptor)
+                    let stat = try opened.descriptor.stat()
+                    let bufferSize = max(Int(stat.preferredIOBlockSize), minimumBufferSize)
+                    let newline = UInt8(ascii: "\n")
+                    let chunks = sequence(state: (end: stat.size, carried: [Data]())) { state -> Result<Data, Errno>? in
+                        switch state.end {
+                        case ...0: return nil
+                        case let end:
+                            let start = max(end - Int64(bufferSize), 0)
+                            do throws(Errno) {
+                                let bytes = try descriptor.readData(fromAbsoluteOffset: start, length: Int(end - start))
+                                state.end = start
+                                let split = start > 0 ? bytes.firstIndex(of: newline) : nil
+                                switch (start, split) {
+                                case (1..., nil):
+                                    state.carried.append(bytes)
+                                    return .success(Data())
+                                case (_, let split):
+                                    let head = split.map { bytes.index(after: $0) } ?? bytes.startIndex
+                                    let complete = state.carried.reversed().reduce(into: Data(bytes[head...])) { record, fragment in record.append(fragment) }
+                                    state.carried = split.map { [Data(bytes[..<$0])] } ?? []
+                                    return .success(complete)
                                 }
+                            } catch {
+                                state.end = 0
+                                return .failure(error)
                             }
                         }
-                        let records = chunks.lazy.flatMap { read -> [Result<(line: Self, at: Date), Errno>] in
+                    }
+                    let records = chunks.lazy.flatMap { read -> [Result<(line: Self, at: Date), Errno>] in
+                        switch read {
+                        case .failure(let failure): return [.failure(failure)]
+                        case .success(let chunk):
+                            let ranges = sequence(state: chunk.endIndex) { cursor -> Range<Int>? in
+                                switch cursor {
+                                case ...chunk.startIndex: return nil
+                                case let end:
+                                    let previous = chunk[..<end].lastIndex(of: newline)
+                                    let start = previous.map { chunk.index(after: $0) } ?? chunk.startIndex
+                                    cursor = previous ?? chunk.startIndex
+                                    return start..<end
+                                }
+                            }
+                            return ranges.filter { !$0.isEmpty }.map { range in
+                                let line = Self(file: file, bytes: chunk[range])
+                                return .success((line, line.timestamp ?? modified))
+                            }
+                        }
+                    }
+                    return try withoutActuallyEscaping(matching) { matches in
+                        let recent = records.prefix { read in
                             switch read {
-                            case .failure(let failure): return [.failure(failure)]
-                            case .success(let chunk):
-                                let ranges = sequence(state: chunk.endIndex) { cursor -> Range<Int>? in
-                                    switch cursor {
-                                    case ...chunk.startIndex: return nil
-                                    case let end:
-                                        let previous = chunk[..<end].lastIndex(of: newline)
-                                        let start = previous.map { chunk.index(after: $0) } ?? chunk.startIndex
-                                        cursor = previous ?? chunk.startIndex
-                                        return start..<end
-                                    }
-                                }
-                                return ranges.filter { !$0.isEmpty }.map { range in
-                                    let line = Self(file: file, bytes: chunk[range])
-                                    return .success((line, line.timestamp ?? modified))
-                                }
+                            case .success(let entry): entry.at >= floor
+                            case .failure: true
                             }
                         }
-                        return try FileError.catching {
-                            try withoutActuallyEscaping(matching) { matches in
-                                let recent = records.prefix { read in
-                                    switch read {
-                                    case .success(let entry): entry.at >= floor
-                                    case .failure: true
-                                    }
-                                }
-                                return try recent.lazy.filter { read in
-                                    switch read {
-                                    case .success(let entry): matches(entry.line)
-                                    case .failure: true
-                                    }
-                                }.prefix(limit).map { read in try read.get() }
+                        return try recent.lazy.filter { read in
+                            switch read {
+                            case .success(let entry): matches(entry.line)
+                            case .failure: true
                             }
-                        }
+                        }.prefix(limit).map { read in try read.get() }
                     }
                 } ?? []
             } ?? []
@@ -267,13 +264,13 @@ extension LogLine {
     private static func follow(_ file: URL, through box: SharedDescriptor, from offset: Int64, into delivery: AsyncStream<(lines: [Self], failures: [HostingError])>.Continuation) async {
         do throws(Errno) {
             let stream = try box.withDescriptor { descriptor throws(Errno) in try FileEvent.events(of: descriptor, eventMask: [.write, .extend, .rename, .delete]) }
-            let events = stream.map { flags in flags.map(DispatchSource.FileSystemEvent.init(rawValue:)) }.prefix { event in event?.contains(.delete) != true }
-            let deleted: [DispatchSource.FileSystemEvent?] = [.delete]
+            let events = stream.map(DispatchSource.FileSystemEvent.init(rawValue:)).prefix { event in !event.contains(.delete) }
+            let deleted: [DispatchSource.FileSystemEvent] = [.delete]
             let initial: (file: URL, offset: Int64, lines: [Self], failures: [HostingError]) = (file, offset, [], [])
             let reads = chain(events, deleted.async).reductions(into: initial) { held, event in
                 do throws(Errno) {
                     let step: (file: URL, offset: Int64, lines: [Self]) = try box.withDescriptor { descriptor throws(Errno) in
-                        let current = event?.contains(.rename) == true ? URL(filePath: try descriptor.path().string) : held.file
+                        let current = event.contains(.rename) ? URL(filePath: try descriptor.path().string) : held.file
                         let stat = try descriptor.stat()
                         let start = held.offset <= stat.size ? held.offset : 0
                         let fresh = try descriptor.readData(fromAbsoluteOffset: start, length: Int(max(stat.size - start, 0)))
