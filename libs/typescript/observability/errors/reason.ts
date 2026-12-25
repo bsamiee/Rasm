@@ -1,4 +1,4 @@
-import { Array, ByteSize, Duration, ErrorReporter, Filter, Formatter, Function, flow, type LogLevel, Match, Option, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, ByteSize, Duration, ErrorReporter, Formatter, Function, type LogLevel, Match, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,19 +15,19 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
         return <const Tag extends string, const Cases extends Record.ReadonlyRecord<string, Schema.Struct.Fields>, const Fields extends Schema.Struct.Fields = Record.ReadonlyRecord<never, never>>(
             tag: Tag,
             cases: Cases,
-            { severity = {}, describe = ReasonError.describe, fields }: { readonly severity?: { readonly [K in keyof Cases]?: LogLevel.Severity }; readonly describe?: typeof ReasonError.describe; readonly fields?: Fields } = {},
-        ) => {
-            const own = { _tag: Schema.tag(tag), reason: Schema.TaggedUnion(cases) };
-            const Tagged = ReasonError.extend<
-                Self,
-                Pick<typeof ReasonError, 'format'> & { readonly of: (reason: Reason<Cases>, subject: string, ...rest: Shared<Fields, readonly [cause: unknown]>) => Self; readonly from: (reason: Reason<Cases>, subject: string, ...rest: Shared<Fields, readonly []>) => (cause?: unknown) => Self }
-            >(tag)(Object.assign(own, fields));
-            return Object.assign(Tagged, { severity, describe });
-        };
+            { fields, ...rules }: { readonly severity?: { readonly [K in keyof Cases]?: LogLevel.Severity }; readonly describe?: typeof ReasonError.describe; readonly fields?: Fields } = {},
+        ) =>
+            Object.assign(
+                ReasonError.extend<
+                    Self,
+                    Pick<typeof ReasonError, 'format'> & { readonly of: (reason: Reason<Cases>, subject: string, ...rest: Shared<Fields, readonly [cause: unknown]>) => Self; readonly from: (reason: Reason<Cases>, subject: string, ...rest: Shared<Fields, readonly []>) => (cause?: unknown) => Self }
+                >(tag)(Object.assign(Schema.TaggedStruct(tag, { reason: Schema.TaggedUnion(cases) }).fields, fields)),
+                rules,
+            );
     }
 
     static of(reason: ReasonError['reason'], subject: string, cause?: unknown, fields: object = {}): ReasonError {
-        return this.make({ ...fields, reason, subject, ...(cause !== undefined && { cause }), message: this.format(reason, subject, this.describe, fields) });
+        return this.make({ ...fields, reason, subject, ...(cause !== undefined && { cause }), message: this.format(reason, subject, fields) });
     }
 
     static from(reason: ReasonError['reason'], subject: string, fields: object = {}) {
@@ -36,25 +36,26 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
 
     // --- [FORMATTING]
 
-    static format(reason: ReasonError['reason'], subject: string, describe = ReasonError.describe, fields: object = {}): string {
-        const summary = `${subject}: ${String.noCase(reason._tag)}`;
-        const entries = Record.toEntries<string, unknown>({ ...Struct.omit(reason, ['_tag']), ...fields })
-            .map(([field, value]) => [field, render(value, describe)] as const)
+    static format({ _tag, ...held }: ReasonError['reason'], subject: string, fields: object = {}): string {
+        const texts = Record.toEntries(plainFields({ ...held, ...fields }, this.describe))
+            .map(
+                ([field, value]) =>
+                    [
+                        String.noCase(field),
+                        Array.ensure(value)
+                            .filter((part) => part !== '')
+                            .join(', '),
+                    ] as const,
+            )
             .filter(([, text]) => String.isNonEmpty(text));
-        return Array.matchLeft(entries, { onEmpty: () => summary, onNonEmpty: ([, first], rest) => (Array.isReadonlyArrayEmpty(rest) ? `${summary} (${first})` : `${summary} (${entries.map(([field, text]) => `${String.noCase(field)} ${text}`).join(', ')})`) });
+        const details = texts.map((entry) => (texts.length > 1 ? entry.join(' ') : entry[1])).join(', ');
+        return `${subject}: ${String.noCase(_tag)}${String.isNonEmpty(details) ? ` (${details})` : ''}`;
     }
 
     // --- [REPORTING]
 
-    static attributes({ reason, ...shared }: Pick<ReasonError, 'reason'> & Partial<Pick<ReasonError, 'subject' | 'cause' | 'message'>>): Record.ReadonlyRecord<string, Attribute | readonly Attribute[]> {
-        const described = (value: unknown) => scalar(value, this.describe);
-        return {
-            ...Record.filterMap(
-                Struct.omit<Record.ReadonlyRecord<string, unknown>, readonly string[]>({ ...reason, ...shared }, ['_tag', 'cause', 'message']),
-                Filter.fromPredicateOption((value: unknown): Option.Option<Attribute | readonly Attribute[]> => (isArray(value) ? Option.all(value.map(described)) : described(value))),
-            ),
-            reason: reason._tag,
-        };
+    static attributes({ reason, ...shared }: Pick<ReasonError, 'reason'>): Record.ReadonlyRecord<string, Attribute | readonly Attribute[]> {
+        return { ...plainFields(Struct.omit<Record.ReadonlyRecord<string, unknown>, readonly string[]>({ ...reason, ...shared }, ['_tag', 'cause']), this.describe), reason: reason._tag };
     }
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
@@ -72,31 +73,24 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isArray = (value: unknown): value is readonly unknown[] => Array.isArray(value);
-const scalar = (value: unknown, describe: typeof ReasonError.describe): Option.Option<Attribute> =>
-    Option.orElse(Option.fromUndefinedOr<Attribute | undefined>(describe(value)), () =>
-        Match.value(value).pipe(
-            Match.when(Option.isOption, (held) => Option.flatMap(held, (inner) => scalar(inner, describe))),
-            Match.when(Duration.isDuration, flow(Duration.format, Option.some<Attribute>)),
-            Match.when(ByteSize.isByteSize, (size) => Option.some<Attribute>(ByteSize.format(size))),
-            Match.when(Predicate.isBigInt, (count) => Option.some<Attribute>(`${count}`)),
-            Match.whenOr(Predicate.isString, Predicate.isNumber, Predicate.isBoolean, (primitive) => Option.some<Attribute>(primitive)),
-            Match.orElse(Option.none<Attribute>),
+const plain = (value: unknown, describe: typeof ReasonError.describe): Option.Option<Attribute | readonly Attribute[]> =>
+    Match.value(describe(value) ?? value).pipe(
+        Match.when(Predicate.isNullish, Option.none<Attribute>),
+        Match.when(
+            Option.isOption,
+            Option.flatMap((held) => plain(held, describe)),
         ),
-    );
-const render = (value: unknown, describe: typeof ReasonError.describe): string =>
-    describe(value) ??
-    Match.value(value).pipe(
-        Match.when(Predicate.isNullish, () => ''),
-        Match.when(Option.isOption, (held) => Option.match(held, { onNone: () => '', onSome: (inner) => render(inner, describe) })),
-        Match.when(isArray, (items) =>
-            items
-                .map((item) => render(item, describe))
-                .filter(String.isNonEmpty)
-                .join(', '),
+        Match.when(
+            (held: unknown) => Array.isArray(held),
+            (items) => Option.some(items.flatMap((item) => Option.toArray(plain(item, describe)).flat())),
         ),
-        Match.orElse((other) => `${Option.getOrElse(scalar(other, describe), () => Formatter.format(other))}`),
+        Match.when(Duration.isDuration, (span) => Option.some(Duration.format(span))),
+        Match.when(ByteSize.isByteSize, (size) => Option.some(ByteSize.format(size))),
+        Match.when(Predicate.isBigInt, (count) => Option.some(`${count}`)),
+        Match.whenOr(Predicate.isString, Predicate.isNumber, Predicate.isBoolean, (scalar) => Option.some(scalar)),
+        Match.orElse((other) => Option.some(Formatter.format(other))),
     );
+const plainFields = (fields: object, describe: typeof ReasonError.describe) => Record.getSomes(Record.map<string, unknown, ReturnType<typeof plain>>({ ...fields }, (value) => plain(value, describe)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

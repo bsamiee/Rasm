@@ -20,7 +20,7 @@ class UploadError extends ReasonError.tagged<UploadError>()(
 
 class CommandError extends ReasonError.tagged<CommandError>()('CommandError', { Exited: { code: Schema.Int } }, { fields: { output: Schema.String, folder: Schema.optional(Schema.String) } }) {}
 class StoreError extends ReasonError.tagged<StoreError>()('StoreError', { NotFound: {} }, { severity: { NotFound: 'Warn' }, fields: { key: Schema.optional(Schema.String) } }) {
-    static override readonly format = (_: StoreError['reason'], subject: string, _describe: unknown, { key }: Partial<Pick<StoreError, 'key'>> = {}) => (key === undefined ? `nothing to ${subject}` : `nothing to ${subject} at ${key}`);
+    static override readonly format = (_: StoreError['reason'], subject: string, { key = 'its root' }: Partial<Pick<StoreError, 'key'>> = {}) => `nothing to ${subject} at ${key}`;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -67,16 +67,13 @@ it('describes values nested in options and arrays by the rule of the error class
 });
 
 it('holds the fields its class shares, words them after those of the reason and reports them', () => {
-    const error = CommandError.from({ _tag: 'Exited', code: 2 }, 'git push', { output: 'rejected' })();
+    const error = CommandError.from({ _tag: 'Exited', code: 2 }, 'git push', { output: 'rejected' })('');
     assert.deepInclude(error, { output: 'rejected', message: 'git push: exited (code 2, output rejected)' });
     assert.deepStrictEqual(error[ErrorReporter.attributes], { code: 2, output: 'rejected', subject: 'git push', reason: 'Exited' });
 });
 
-it.each([
-    { fields: undefined, message: 'nothing to read' },
-    { fields: { key: 'report.pdf' }, message: 'nothing to read at report.pdf' },
-])('words an error by the format its class states as $message', ({ fields, message }) => {
-    assert.strictEqual(StoreError.of({ _tag: 'NotFound' }, 'read', undefined, fields).message, message);
+it('words an error by the format its class states', () => {
+    assert.strictEqual(StoreError.of({ _tag: 'NotFound' }, 'read', undefined, { key: 'report.pdf' }).message, 'nothing to read at report.pdf');
 });
 
 it.each([new Error('disk full'), null])('keeps the supplied cause %s', (cause) => {
@@ -90,11 +87,11 @@ it('has no cause property when none was supplied', () => {
 it.effect.each([
     { detail: 0, hint: '', attributes: { detail: 0, hint: '' } },
     { detail: Duration.millis(250), hint: Option.some(ByteSize.fromStringUnsafe('1 KiB')), attributes: { detail: '250ms', hint: '1 KiB' } },
-    { detail: Option.none(), hint: { status: 1 }, attributes: {} },
-    { detail: [Option.some('first'), 'second'], hint: ['first', Option.none()], attributes: { detail: ['first', 'second'] } },
+    { detail: Option.none(), hint: { status: 1 }, attributes: { hint: '{"status":1}' } },
+    { detail: [Option.some('first'), 'second'], hint: ['first', Option.none()], attributes: { detail: ['first', 'second'], hint: ['first'] } },
     { detail: [Option.some(new URL('https://example.com/a'))], hint: 'password', attributes: { detail: ['example.com'], hint: '' } },
 ])(
-    'reports fields that are primitives, or described as one, or arrays of nothing else, as $attributes',
+    'reports what the message words, each field a primitive or a list of them, as $attributes',
     Effect.fnUntraced(function* ({ detail, hint, attributes }) {
         const reports = yield* reported(UploadError.of({ _tag: 'Rejected', detail, hint }, 'photo'));
         assert.deepStrictEqual(reports, [{ severity: 'Warn', attributes: { ...attributes, subject: 'photo', reason: 'Rejected' } }]);

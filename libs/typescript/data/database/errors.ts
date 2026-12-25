@@ -20,7 +20,7 @@ class DatabaseError extends ReasonError.tagged<DatabaseError>()(
         );
 
     override get [ErrorReporter.attributes]() {
-        return { ...ReasonError.attributes(this), tables: Array.dedupe(this.reason.findings.map(Struct.get('table'))) };
+        return { ...super[ErrorReporter.attributes], tables: Array.dedupe(this.reason.findings.map(Struct.get('table'))) };
     }
 }
 

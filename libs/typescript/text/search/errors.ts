@@ -19,7 +19,7 @@ class SearchError extends ReasonError.tagged<SearchError>()(
         fields: { query: Schema.optional(Schema.String), candidates: Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeed([]))), limits: Schema.optional(Schema.Struct({ nearest: Schema.optional(Schema.Natural), candidates: Schema.optional(Schema.Natural) })) },
     },
 ) {
-    static override readonly format = ({ _tag }: SearchError['reason'], subject: string, _describe: unknown, { query = '', candidates = [], limits }: Partial<Pick<SearchError, 'query' | 'candidates' | 'limits'>> = {}) => {
+    static override readonly format = ({ _tag }: SearchError['reason'], subject: string, { query = '', candidates = [], limits }: Partial<Pick<SearchError, 'query' | 'candidates' | 'limits'>> = {}) => {
         const wanted = query.trim();
         const refused = `${{ Missing: 'No', Ambiguous: 'Multiple' }[_tag]} ${subject}${wanted && ` matching ${wanted}`}`;
         const near = wanted === '' ? [] : nearestTo(candidates, wanted).map(Struct.get('item'));
