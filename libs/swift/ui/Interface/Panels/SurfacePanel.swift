@@ -75,6 +75,7 @@ private struct SurfacePanelRootView<Content: View>: View {
 
     let onChromeChange: @MainActor (PanelChromeConfiguration?) -> Void
     let onDirectionChange: @MainActor () -> Void
+    let onEditingRegionChange: @MainActor (CGRect?) -> Void
 
     var body: some View {
         let scope = box.windowScope
@@ -108,13 +109,15 @@ private struct SurfacePanelRootView<Content: View>: View {
             default: EmptyView()
             }
         }
-        return rooted.clipShape(clip).opacity(hidesStrip ? 0 : 1).contentShape(containerShape).gesture(WindowDragGesture(), isEnabled: isPinnable).allowsWindowActivationEvents(isPinnable ? true : nil)
-            .containerShape(containerShape).environment(\.containerCornerRadii, resolvedRadii).motionPolicy(box.profile.motionPolicy).environment(\.theme, theme).transformEnvironment(\.appearsActive)
-        { isActive in isActive = isActive || !takesKey }.onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(
-            \.windowObserver, windowObserver
-        ).modifier(WindowActivity(observer: windowObserver)).environment(\.panelAvailableSize, availableSize).environment(\.panelPin, isPinnable ? pin : nil).onChange(of: direction) { _, _ in
-            onDirectionChange()
-        }.inheritedWindowScope(scope)
+        return rooted.modifier(EditingRegionReader(report: onEditingRegionChange)).clipShape(clip).opacity(hidesStrip ? 0 : 1).contentShape(containerShape).gesture(
+            WindowDragGesture(), isEnabled: isPinnable
+        ).allowsWindowActivationEvents(isPinnable ? true : nil).containerShape(containerShape).environment(\.containerCornerRadii, resolvedRadii).motionPolicy(box.profile.motionPolicy).environment(
+            \.theme, theme
+        ).transformEnvironment(\.appearsActive) { isActive in isActive = isActive || !takesKey }.onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(
+            \.renderActivity, sleepGate.activity
+        ).environment(\.windowObserver, windowObserver).modifier(WindowActivity(observer: windowObserver)).environment(\.panelAvailableSize, availableSize).environment(
+            \.panelPin, isPinnable ? pin : nil
+        ).onChange(of: direction) { _, _ in onDirectionChange() }.inheritedWindowScope(scope)
     }
 
     private var panelContent: some View {
@@ -123,6 +126,15 @@ private struct SurfacePanelRootView<Content: View>: View {
         }
         let layout = notch.map { AnyLayout($0) } ?? AnyLayout(VStackLayout())
         return layout { box.content }.environment(box.notchBehavior).accessibilityHidden(notch != nil && !box.notchKeepsContentVisible)
+    }
+}
+
+private struct EditingRegionReader: ViewModifier {
+    let report: @MainActor (CGRect?) -> Void
+
+    func body(content: Content) -> some View {
+        content.backgroundPreferenceValue(EditingRegionKey.self) { region in GeometryReader { proxy in Color.clear.onChange(of: region.map { proxy[$0] }, initial: true) { _, frame in report(frame) } }
+        }
     }
 }
 
@@ -481,6 +493,7 @@ private struct SurfacePanelRootView<Content: View>: View {
         var presentationProfile = activeProfile
         presentationProfile.takesKeyOnPresentation = profile.takesKeyOnPresentation || explicitKeyboardRequest
         presenter.present(panel, presentationProfile)
+        panel?.refreshShadow()
         switch phase {
         case .presented(id):
             hostingView.map { host in
@@ -657,7 +670,8 @@ private struct SurfacePanelRootView<Content: View>: View {
                             self?.isPinned == true
                         } set: { [weak self] pinned in
                             self?.isPinned = pinned
-                        }, availableSize: availableSize, onChromeChange: { [weak self] chrome in self?.applyChrome(chrome) }, onDirectionChange: { [weak self] in self?.refit() })
+                        }, availableSize: availableSize, onChromeChange: { [weak self] chrome in self?.applyChrome(chrome) }, onDirectionChange: { [weak self] in self?.refit() },
+                        onEditingRegionChange: { [weak self] region in self?.panelWindow?.editingRegion = region })
                     let host = RegionHostingView(rootView: rootView)
                     host.acceptsFirstMouseClick = profile.usesFirstMouse
                     host.hitRegion = { [weak self] point, bounds in self?.allowsPointer(at: point, in: bounds) ?? false }

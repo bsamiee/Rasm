@@ -14,12 +14,32 @@ open class SurfacePanelWindow: NSPanel {
     var inheritActivation: (@MainActor (NSRunningApplication) -> Void)?
     var onLayout: (@MainActor () -> Void)?
     var acceptsPress: (@MainActor (NSEvent) -> Bool)?
+    var editingRegion: CGRect?
+    private var shadowRefresh: Task<Void, Never>?
 
     public override var canBecomeKey: Bool { allowsKeyFocus }
 
     public override var canBecomeMain: Bool { allowsMainFocus }
 
     public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { constrainsToVisibleFrame ? super.constrainFrameRect(frameRect, to: screen) : frameRect }
+
+    public override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        let isResized = hasShadow && frameRect.size != frame.size
+        super.setFrame(frameRect, display: flag)
+        switch isResized {
+        case true: refreshShadow()
+        case false: break
+        }
+    }
+
+    func refreshShadow() {
+        shadowRefresh =
+            shadowRefresh
+            ?? Task { [weak self] in
+                self?.shadowRefresh = nil
+                self?.invalidateShadow()
+            }
+    }
 
     public override func layoutIfNeeded() {
         onLayout?()
@@ -55,7 +75,8 @@ open class SurfacePanelWindow: NSPanel {
 
     private func deliver(_ event: NSEvent) {
         switch (event.type, firstResponder, contentView) {
-        case (.leftMouseDown, let editor as NSTextView, let content?) where editor.isEditable && (unsafe editor.window) === self:
+        case (.leftMouseDown, let editor as NSTextView, let content?)
+        where editor.isEditable && (unsafe editor.window) === self && editingRegion?.contains(content.topLeftPoint(content.convert(event.locationInWindow, from: nil))) != true:
             let location = (unsafe content.superview)?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
             let textInput = content.hitTest(location).flatMap { hit in
                 sequence(first: hit) { view in unsafe view.superview }.first { view in view is any NSTextInputClient || (view as? NSTextField)?.isEditable == true }

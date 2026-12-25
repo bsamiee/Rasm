@@ -13,7 +13,6 @@ final class SurfaceGlassView: NSGlassEffectView {
 
     private let outlineMask = CAShapeLayer()
     private var resolvedCapsuleSize: CGSize?
-    private var shadowInvalidationTask: Task<Void, Never>?
 
     init(chrome: PanelChromeConfiguration, hosting content: NSView) {
         self.chrome = chrome
@@ -25,8 +24,6 @@ final class SurfaceGlassView: NSGlassEffectView {
     }
 
     required init?(coder _: NSCoder) { nil }
-
-    isolated deinit { shadowInvalidationTask?.cancel() }
 
     override var cornerConfiguration: NSViewCornerConfiguration? { resolvedCornerConfiguration() }
 
@@ -93,7 +90,7 @@ final class SurfaceGlassView: NSGlassEffectView {
         super.viewDidChangeEffectiveCornerRadii()
         updateOutlineMask()
         onEffectiveCornerRadiiChange?(logicalCornerRadii())
-        invalidateShadowOnNextTurn()
+        refreshShadow()
     }
 
     private func updateOutlineMask() {
@@ -111,7 +108,7 @@ final class SurfaceGlassView: NSGlassEffectView {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             outlineMask.frame = bounds
-            outlineMask.path = UnevenRoundedRectangle(cornerRadii: corners).path(in: bounds).cgPath
+            outlineMask.path = UnevenRoundedRectangle(cornerRadii: corners, style: corners.style(in: bounds.size)).path(in: bounds).cgPath
             layer?.mask = outlineMask
             CATransaction.commit()
         case nil where layer?.mask === outlineMask: layer?.mask = nil
@@ -122,17 +119,10 @@ final class SurfaceGlassView: NSGlassEffectView {
     private func refreshCornerGeometry() {
         invalidateCornerConfiguration()
         needsLayout = true
-        invalidateShadowOnNextTurn()
+        refreshShadow()
     }
 
-    private func invalidateShadowOnNextTurn() {
-        shadowInvalidationTask =
-            shadowInvalidationTask
-            ?? Task { @MainActor [weak self] in
-                self?.shadowInvalidationTask = nil
-                (unsafe self?.window)?.invalidateShadow()
-            }
-    }
+    private func refreshShadow() { (unsafe window as? SurfacePanelWindow)?.refreshShadow() }
 
     func detachContent() {
         onEffectiveCornerRadiiChange = nil
@@ -234,6 +224,12 @@ public final class DragInterceptingView: NSView {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension RectangleCornerRadii {
+    func style(in size: CGSize, continuousShare: CGFloat = 0.85) -> RoundedCornerStyle {
+        max(topLeading, topTrailing, bottomLeading, bottomTrailing) < continuousShare * min(size.width, size.height) * 0.5 ? .continuous : .circular
+    }
+}
 
 extension NSView {
     func topLeftPoint(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x - bounds.minX, y: isFlipped ? point.y - bounds.minY : bounds.maxY - point.y) }
