@@ -2,7 +2,7 @@ import 'virtual:@rasm/web-ui/theme.css';
 import { assert, it } from '@effect/vitest';
 import { Array, Effect, Match, Number, Schema } from 'effect';
 import { userEvent } from 'vitest/browser';
-import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { drawChart } from '#/fixtures/draw-chart.browser';
 import { ScatterCases } from '#/scatter.cases';
 import { StackedBarCases } from '#/stacked-bar.cases';
 
@@ -54,10 +54,14 @@ it.effect.prop(
             return chart.marks().filter(({ series, left, right }) => series === 'Desktop' && left >= 0 && right <= width);
         };
         const play = gesture(chart);
-        const seen = yield* Effect.forEach(gestures, (gestured) => Effect.map(play(gestured), () => ({ told: chart.told() ?? '', drawn: inPlot().length })));
-        const [, stated] = Array.mapAccum(seen, weeks.length, (last, { told }) => {
-            const [from = 0, to = weeks.length - 1] = told.replace(/^Zoom(?:ed|s) ?/v, '').split(' to ').filter((week) => weeks.includes(week)).map((week) => weeks.indexOf(week));
-            const count = told.startsWith('Zoom') ? to - from + 1 : last;
+        const seen = yield* Effect.forEach(gestures, (gestured) => Effect.map(play(gestured), () => ({ reported: chart.reported() ?? '', drawn: inPlot().length })));
+        const [, stated] = Array.mapAccum(seen, weeks.length, (last, { reported }) => {
+            const [from = 0, to = weeks.length - 1] = reported
+                .replace(/^Zoom(?:ed|s) ?/v, '')
+                .split(' to ')
+                .filter((week) => weeks.includes(week))
+                .map((week) => weeks.indexOf(week));
+            const count = reported.startsWith('Zoom') ? to - from + 1 : last;
             return [count, count];
         });
         assert.deepStrictEqual(
@@ -76,27 +80,27 @@ it.effect(
     'moves its values with the mouse that drags them, and puts them back on Escape',
     Effect.fnUntraced(function* () {
         const chart = yield* drawChart(ScatterCases.symbols);
-        const { act, keys, surface, told, valueAt } = chart;
+        const { act, keys, surface, reported, valueAt } = chart;
         surface.focus();
         yield* keys('{Home}+++');
         const start = valueAt('x', 300);
         yield* chart.drag(300, 240, 80);
         assert.approximately(valueAt('x', 240), start, 0.5);
-        const settled = told();
+        const settled = reported();
         const before = chart.ticks('x');
         yield* act(() => userEvent.pointer([{ target: surface, coords: { x: surface.getBoundingClientRect().left + 300, y: surface.getBoundingClientRect().top + 80 } }, { keys: '[MouseLeft>]' }, { coords: { x: surface.getBoundingClientRect().left + 360, y: surface.getBoundingClientRect().top + 80 } }]));
         assert.notDeepEqual(chart.ticks('x'), before);
         yield* keys('{Escape}');
         yield* act(() => userEvent.pointer([{ keys: '[/MouseLeft]' }]));
 
-        assert.deepStrictEqual([chart.ticks('x'), told()], [before, settled]);
+        assert.deepStrictEqual([chart.ticks('x'), reported()], [before, settled]);
     }),
 );
 
 it.effect(
     'reads, keeps, drags and enlarges the datum under the pointer in a plane that is scaled and turned',
     Effect.fnUntraced(function* () {
-        const { act, container, keys, surface, told, tooltips } = yield* drawChart(ScatterCases.symbols);
+        const { act, container, keys, surface, reported, tooltips } = yield* drawChart(ScatterCases.symbols);
         const centers = () =>
             [...container.querySelectorAll('[part~=Chart-marks] [data-series]')].map((mark) => {
                 const { left, top, width, height } = mark.getBoundingClientRect();
@@ -116,12 +120,12 @@ it.effect(
         assert.deepStrictEqual(yield* readEach, flat);
         const held = centers()[25] ?? { x: 0, y: 0 };
         yield* act(() => userEvent.click(surface, { position: position(held) }));
-        assert.match(told() ?? '', /^Picked /v);
+        assert.match(reported() ?? '', /^Picked /v);
         yield* keys('{Escape}');
 
         const off = (at: typeof held) => Number.ReducerMin.combineAll(centers().map(({ x, y }) => Math.hypot(x - at.x, y - at.y)));
         yield* act(() => Promise.resolve(surface.dispatchEvent(new WheelEvent('wheel', { deltaY: -240, ctrlKey: true, bubbles: true, cancelable: true, clientX: held.x, clientY: held.y }))));
-        assert.match(told() ?? '', /^Zoom/v);
+        assert.match(reported() ?? '', /^Zoom/v);
         assert.isBelow(off(held), 1);
         assert.strictEqual(yield* read(held), flat[1]);
         const target = { x: held.x + 40 * Math.cos(Math.PI / 9), y: held.y + 40 * Math.sin(Math.PI / 9) };
@@ -155,12 +159,12 @@ it.effect(
 it.effect(
     'keeps the category it reads in view, however far keys zoom in on it',
     Effect.fnUntraced(function* () {
-        const { keys, surface, told, tooltips } = yield* drawChart(StackedBarCases.zoomed);
+        const { keys, surface, reported, tooltips } = yield* drawChart(StackedBarCases.zoomed);
         surface.focus();
         const zoomedInOn = Effect.fnUntraced(function* (index: number) {
             yield* keys(`0{Home}${'{ArrowRight}'.repeat(index)}`);
             const read = yield* Effect.forEach(Array.range(1, 12), () => Effect.map(keys('+'), () => tooltips()[0]?.split(' | ')[0]));
-            return [...Array.dedupe(read), told()];
+            return [...Array.dedupe(read), reported()];
         });
         const seen = yield* Effect.forEach([2, 13, 23], zoomedInOn);
 

@@ -26,7 +26,7 @@ type Span = ReturnType<typeof spanOf>;
 
 const digits = (values: Record.ReadonlyRecord<string, number | undefined>, places = 2) => Record.map(values, (value) => (value === undefined ? undefined : `${Number.round(value, places)}`));
 
-const outline = (points: readonly (readonly [number, number])[], end = '') => `M${points.map((point) => point.map((value) => Number.round(value, 2)).join(',')).join('L')}${end}`;
+const formatPath = (points: readonly (readonly [number, number])[], end = '') => `M${points.map((point) => point.map((value) => Number.round(value, 2)).join(',')).join('L')}${end}`;
 
 const scoped = (paint: string | undefined, scope: string) => paint?.replace('url(#', `url(#${scope}`);
 
@@ -122,8 +122,8 @@ const drawNode = <M>(h: Html.H<M>, node: SceneNode, shape: string | undefined, s
                     .attrs({ ...paint, transform: translateX === 0 && translateY === 0 ? undefined : `translate(${translateX} ${translateY})`, 'clip-path': clipOf(clip) })
                     .children(...drawNodes(h, children, scope, series, background)),
             rule: ({ key, x1, y1, x2, y2 }) => h.line.key(key).attrs({ ...paint, ...digits({ x1, y1, x2, y2 }) }),
-            polyline: ({ points, path: d }) => line(d ?? outline(points)),
-            area: ({ points, polygons, path: d }) => line(polygons === undefined ? (d ?? outline(points, 'Z')) : polygons.flatMap((rings) => rings.map((ring) => outline(ring, 'Z'))).join('')).attr('fill-rule', 'evenodd'),
+            polyline: ({ points, path: d }) => line(d ?? formatPath(points)),
+            area: ({ points, polygons, path: d }) => line(polygons === undefined ? (d ?? formatPath(points, 'Z')) : polygons.flatMap((rings) => rings.map((ring) => formatPath(ring, 'Z'))).join('')).attr('fill-rule', 'evenodd'),
             dot: ({ key, x, y, radius }) => h.circle.key(key).attrs({ ...paint, ...digits({ cx: x, cy: y, r: radius }) }),
             rect: ({ key, x, y, width, height, radius }) => (shape === undefined ? h.rect.key(key).attrs({ ...paint, ...digits({ x, y, width, height, rx: radius }) }) : path(shape)),
             label: ({ key, x, y, text, anchor, baseline, rotate, fontSize, fontWeight }) =>
@@ -241,7 +241,7 @@ const Drawing = {
             return Match.value(unit).pipe(
                 Match.whenOr({ kind: 'polyline' }, { kind: 'rule' }, () => h.line.attrs({ ...paint, ...digits({ x1: 0, x2: KEY.width, y1: middle.y, y2: middle.y }) })),
                 Match.when({ kind: 'dot' }, ({ radius }) => h.circle.attrs({ ...paint, ...digits({ cx: middle.x, cy: middle.y, r: Math.min(radius, middle.y) }) })),
-                Match.when({ kind: 'group' }, ({ children }) => h.g.attrs({ transform: `translate(${middle.x} ${middle.y})` }).children(...children.flatMap((leaf) => (leaf.kind === 'area' ? [h.path.attrs({ ...ink(scope, leaf.style), d: leaf.path ?? outline(leaf.points, 'Z') })] : [])))),
+                Match.when({ kind: 'group' }, ({ children }) => h.g.attrs({ transform: `translate(${middle.x} ${middle.y})` }).children(...children.flatMap((leaf) => (leaf.kind === 'area' ? [h.path.attrs({ ...ink(scope, leaf.style), d: leaf.path ?? formatPath(leaf.points, 'Z') })] : [])))),
                 Match.orElse(() => box.attrs(paint)),
             );
         });

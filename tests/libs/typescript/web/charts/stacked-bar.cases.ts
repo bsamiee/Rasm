@@ -38,7 +38,7 @@ const StackedBarCases = Case.make(examplePage('StackedBar', Sales, StackedBarCha
     patterned: { props: { data: sales, label: 'Revenue by channel', theme: ChartTheme.make({ patterns: Array.map([45, 0, 135], (rotation) => Pattern.make({ cell: { width: 8, height: 8 }, mark: { _tag: 'Path', data: 'M-4 0H4' }, stroke: { width: 2 }, rotation })) }) } },
     persian: { props: { data: rowsOf(['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور']), label: 'درآمد هر کانال', locale: new Intl.Locale('fa') } },
     brushed: { props: { data: sales, label: 'Revenue by channel', brush: 'x' as const } },
-    shared: { props: { data: sales, label: 'Revenue', twin: true } },
+    shared: { props: { data: sales, label: 'Revenue', isPaired: true } },
     elsewhere: { props: { data: sales, label: 'Revenue by channel', inspected: { value: 'Jul' } } },
     empty: { props: { data: [], label: 'Revenue by channel' } },
     pending: { props: { data: [], label: 'Revenue by channel', pending: true } },

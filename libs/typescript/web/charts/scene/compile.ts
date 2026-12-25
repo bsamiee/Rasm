@@ -7,8 +7,8 @@ import { ChartInspection } from '#/inspection';
 import type { ChartProvider } from '#/provider';
 import { fitText } from '#/scene/fit-text';
 import { measureLabel } from '#/scene/measure-label';
+import { presentScale } from '#/scene/present-scale';
 import { remember } from '#/scene/remember';
-import { presentScale } from '#/scene/scale';
 import { SceneSeries } from '#/scene/series';
 
 // --- [VALUES] --------------------------------------------------------------------------

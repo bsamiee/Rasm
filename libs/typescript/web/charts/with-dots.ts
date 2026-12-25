@@ -9,12 +9,12 @@ const SHADE = 1 / 256;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const crowd = (dots: readonly SceneDot[], alone: number): readonly SceneDot[] => {
+const fadeCrowded = (dots: readonly SceneDot[], sparseOpacity: number): readonly SceneDot[] => {
     const side = (2 * Number.sumAll(dots.map(({ radius }) => radius))) / dots.length;
     const cells = Object.values(Array.groupBy(dots, ({ x, y }) => `${Math.floor(x / side)} ${Math.floor(y / side)}`));
-    const most = Number.ReducerMax.combineAll(cells.map(({ length }) => length));
+    const largestCell = Number.ReducerMax.combineAll(cells.map(({ length }) => length));
     const faded = cells.flatMap((cell) => {
-        const ink = 1 - (1 - alone) * (1 - Math.log1p(cell.length) / Math.log1p(most));
+        const ink = 1 - (1 - sparseOpacity) * (1 - Math.log1p(cell.length) / Math.log1p(largestCell));
         const strength = Math.max(SHADE, 1 - (1 - ink * (1 - SHADE)) ** (1 / cell.length));
         return cell.map((dot) => ({ ...dot, style: { ...dot.style, fillOpacity: strength * (dot.style?.fillOpacity ?? 1), strokeOpacity: strength * (dot.style?.strokeOpacity ?? 1) } }));
     });
@@ -33,12 +33,12 @@ const drawSymbol = ({ x, y, radius, key, ...dot }: SceneDot, type: SymbolType): 
 
 const withDots = <D, X extends ChartValue, Y extends ChartValue, SX extends ChartValue, SY extends ChartValue, XId extends string, YId extends string>(
     mark: ChartMark<D, X, Y, SX, SY, XId, YId>,
-    options: { readonly symbol?: (point: ChartPoint<D, X, Y> | undefined) => SymbolType | undefined; readonly crowding?: number },
+    options: { readonly symbol?: (point: ChartPoint<D, X, Y> | undefined) => SymbolType | undefined; readonly sparseOpacity?: number },
 ): ChartMark<D, X, Y, SX, SY, XId, YId> =>
     redraw(mark, ({ mapSiblings, pointsOf, render, surface }) =>
         mapSiblings(render(surface), (siblings) => {
             const [dots, others] = Array.partition(siblings, (node) => (node.kind === 'dot' ? Result.succeed(node) : Result.fail(node)));
-            const drawn = options.crowding === undefined ? dots : crowd(dots, options.crowding);
+            const drawn = options.sparseOpacity === undefined ? dots : fadeCrowded(dots, options.sparseOpacity);
             return [...others, ...drawn.map((dot) => UndefinedOr.match(options.symbol?.(pointsOf(dot)[0]), { onUndefined: () => dot, onDefined: (type) => drawSymbol(dot, type) }))];
         }),
     );

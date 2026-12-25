@@ -4,7 +4,7 @@ import { Array, Effect, Number, Schema } from 'effect';
 import { AxisCases } from '#/axis.cases';
 import { BarCases } from '#/bar.cases';
 import { channels } from '#/fixtures/channels.browser';
-import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { drawChart } from '#/fixtures/draw-chart.browser';
 import { LineCases } from '#/line.cases';
 
 // --- [TYPES] ---------------------------------------------------------------------------

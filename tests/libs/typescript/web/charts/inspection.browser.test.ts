@@ -149,10 +149,10 @@ it.effect(
 it.effect(
     'keeps a pressed datum open until the next press',
     Effect.fnUntraced(function* () {
-        const { middle, point, press, told, tooltips } = yield* drawChart(StackedBarCases.sales);
+        const { middle, point, press, reported, tooltips } = yield* drawChart(StackedBarCases.sales);
         yield* press(middle('Mar'), 60);
         yield* point(middle('Jun'), 60);
-        assert.deepStrictEqual([tooltips(), told()], [[march], 'Picked 4000, 4900, 5800']);
+        assert.deepStrictEqual([tooltips(), reported()], [[march], 'Picked 4000, 4900, 5800']);
         yield* press(middle('Jun'), 60);
 
         assert.deepStrictEqual(tooltips(), ['Jun | Desktop €7,000 | Mobile €6,100 | Partner €3,900']);
@@ -162,11 +162,11 @@ it.effect(
 it.effect(
     'puts the part of a bar under the pointer first, though the end of the next part is nearer',
     Effect.fnUntraced(function* () {
-        const { marks, press, told } = yield* drawChart(StackedBarCases.sales);
+        const { marks, press, reported } = yield* drawChart(StackedBarCases.sales);
         const { x, bottom } = yield* Effect.fromNullishOr(marks().filter(({ series }) => series === 'Mobile')[2]);
         yield* press(x, bottom - 6);
 
-        assert.strictEqual(told(), 'Picked 4900, 4000, 5800');
+        assert.strictEqual(reported(), 'Picked 4900, 4000, 5800');
     }),
 );
 
@@ -316,15 +316,15 @@ it.effect(
 it.effect(
     'selects the months a drag crosses, moves that selection from inside it, and selects by keys',
     Effect.fnUntraced(function* () {
-        const { drag, keys, middle, surface, told } = yield* drawChart(StackedBarCases.brushed);
+        const { drag, keys, middle, surface, reported } = yield* drawChart(StackedBarCases.brushed);
         yield* drag(middle('Feb'), middle('Apr'), 60);
-        assert.strictEqual(told(), 'Brushed Feb to Apr');
+        assert.strictEqual(reported(), 'Brushed Feb to Apr');
         yield* drag(middle('Mar'), middle('Apr'), 60);
-        assert.strictEqual(told(), 'Brushed Mar to May');
+        assert.strictEqual(reported(), 'Brushed Mar to May');
         surface.focus();
         yield* keys('{Escape}{Home}{Shift>}{ArrowRight}{ArrowRight}{/Shift}{Enter}');
 
-        assert.strictEqual(told(), 'Brushed Jan to Mar');
+        assert.strictEqual(reported(), 'Brushed Jan to Mar');
     }),
 );
 
@@ -349,11 +349,11 @@ it.effect(
 it.effect(
     'zooms by keys in the steps the page sets, and pans by what one of them leaves out',
     Effect.fnUntraced(function* () {
-        const { keys, surface, told } = yield* drawChart(ScatterCases.stepped);
+        const { keys, surface, reported } = yield* drawChart(ScatterCases.stepped);
         const press = (names: string) =>
             Effect.map(keys(`{Escape}${names}`), () => {
                 const [low = 0, high = 0] =
-                    told()
+                    reported()
                         ?.match(/-?[\d.]+/gv)
                         ?.map(globalThis.Number) ?? [];
                 return { middle: (low + high) / 2, length: high - low };
@@ -366,7 +366,7 @@ it.effect(
         assert.approximately(moved.length, closer.length, 0.01);
         assert.approximately(moved.middle - closer.middle, closer.length / 2, 0.01);
         yield* press('-');
-        assert.strictEqual(told(), 'Zoomed');
+        assert.strictEqual(reported(), 'Zoomed');
     }),
 );
 
@@ -375,13 +375,13 @@ it.effect(
 it.effect(
     'dims every other series while a legend entry is hovered, and reports a pressed one',
     Effect.fnUntraced(function* () {
-        const { act, container, marks, told } = yield* drawChart(ScatterCases.few);
+        const { act, container, marks, reported } = yield* drawChart(ScatterCases.few);
         const west = yield* Effect.fromNullishOr([...container.querySelectorAll('button')].find(({ textContent }) => textContent === 'West'));
         yield* act(() => userEvent.hover(west));
         assert.deepStrictEqual([...new Set(marks().map(({ series, opacity }) => `${series} ${opacity}`))], ['East 0.25', 'West null']);
         yield* act(() => userEvent.click(west));
 
-        assert.strictEqual(told(), 'Toggled West');
+        assert.strictEqual(reported(), 'Toggled West');
     }),
 );
 

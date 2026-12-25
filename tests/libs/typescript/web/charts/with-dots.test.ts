@@ -18,7 +18,7 @@ it.prop(
     { counts: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 400 }))).check(Schema.isMinLength(2), Schema.isMaxLength(6)), alone: Schema.Finite.check(Schema.isBetween({ minimum: 0.2, maximum: 0.9 })) },
     ({ counts, alone }) => {
         const rows = counts.flatMap((count, place) => Array.makeBy(count, (id) => ({ id: `${place} ${id}`, place })));
-        const crowded = withDots(dot(rows, { x: 'place', y: () => 0, key: 'id', r: 4 }), { crowding: alone, symbol: () => symbolDiamond });
+        const crowded = withDots(dot(rows, { x: 'place', y: () => 0, key: 'id', r: 4 }), { sparseOpacity: alone, symbol: () => symbolDiamond });
         const { nodes } = createChartScene(defineChart({ marks: [crowded], scales: { x: { scale: scaleLinear }, y: { scale: scaleLinear } } }), { width: 600, height: 200 });
         const marks = leavesOf(nodes).flatMap((leaf) => ('interaction' in leaf && leaf.interaction.point !== undefined ? [{ place: leaf.interaction.point.xValue, strength: leaf.style?.fillOpacity ?? 1 }] : []));
         const places = Array.sortWith(

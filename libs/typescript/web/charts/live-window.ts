@@ -137,9 +137,9 @@ class LiveWindow<Row> {
         const { readings = 10, deviations = 2.58 } = trend ?? {};
         const recent = line.slice(-readings).map((row) => this.#value(row));
         const { length } = recent;
-        const rises = trend === undefined ? 0 : Number.sumAll(recent.flatMap((later, index) => recent.slice(0, index).map((earlier) => Math.sign(later - earlier))));
-        const leans = Number.sign(rises);
-        return leans === held || Math.abs(rises) > deviations * Math.sqrt((length * (length - 1) * (2 * length + 5)) / 18) ? leans : 0;
+        const riseCount = trend === undefined ? 0 : Number.sumAll(recent.flatMap((later, index) => recent.slice(0, index).map((earlier) => Math.sign(later - earlier))));
+        const direction = Number.sign(riseCount);
+        return direction === held || Math.abs(riseCount) > deviations * Math.sqrt((length * (length - 1) * (2 * length + 5)) / 18) ? direction : 0;
     }
 
     #time(row: Row): number {

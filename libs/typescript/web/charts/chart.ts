@@ -10,7 +10,7 @@ import { ChartInspection } from '#/inspection';
 import { LiveWindow } from '#/live-window';
 import { ChartProvider } from '#/provider';
 import { compileScene } from '#/scene/compile';
-import { Drawing } from '#/scene/draw';
+import { Drawing } from '#/scene/drawing';
 import { SceneRaster } from '#/scene/raster';
 import { SceneSeries } from '#/scene/series';
 import { ChartWindow } from '#/scene/window';
@@ -22,7 +22,7 @@ const KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'] 
 
 const PANS: Record.ReadonlyRecord<string, { readonly x: number; readonly y: number }> = { ArrowLeft: { x: 1, y: 0 }, ArrowRight: { x: -1, y: 0 }, ArrowUp: { x: 0, y: 1 }, ArrowDown: { x: 0, y: -1 } };
 
-const STILL: ReturnType<LiveWindow<never>['frame']> = { x: [DateTime.toDateUtc(DateTime.makeUnsafe(0)), DateTime.toDateUtc(DateTime.makeUnsafe(0))], y: [0, 0], rows: [], latest: {}, extensions: new Set() };
+const EMPTY_FRAME: ReturnType<LiveWindow<never>['frame']> = { x: [DateTime.toDateUtc(DateTime.makeUnsafe(0)), DateTime.toDateUtc(DateTime.makeUnsafe(0))], y: [0, 0], rows: [], latest: {}, extensions: new Set() };
 
 const MOVING = 4;
 
@@ -80,7 +80,7 @@ const State = Schema.Struct({
     live: Schema.Option(LiveWindow.State),
     paused: Schema.Boolean,
     vector: Schema.Boolean,
-    sounding: Schema.Boolean,
+    isSounding: Schema.Boolean,
     isOnScreen: Schema.Boolean,
     isTableOpen: Schema.Boolean,
 });
@@ -141,8 +141,8 @@ const linesOf = <D, X extends ChartValue, Y extends ChartValue>({ scene: { chart
     const across = axis === 'x' ? 'y' : 'x';
     return Array.dedupe(points.map((point) => series.nameOf(point))).map((name) =>
         stops.map((stop) => {
-            const held = stop.points.find((point) => series.nameOf(point) === name);
-            return { across: sides[axis](stop[axis]), up: held === undefined ? null : sides[across](held[across]) };
+            const matched = stop.points.find((point) => series.nameOf(point) === name);
+            return { position: sides[axis](stop[axis]), height: matched === undefined ? null : sides[across](matched[across]) };
         }),
     );
 };
@@ -177,7 +177,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
     });
     const Props = Schema.Struct({ data: data.pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'rows come from the page'), encode: SchemaGetter.succeed(null) })), ...Options });
     const Drawn = Schema.Struct({ rows: data, hidden: Schema.optionalKey(Schema.Array(Schema.String)) });
-    const Model = Schema.Struct({ ...State.fields, leaving: Schema.Option(Drawn), held: Schema.Option(data) });
+    const Model = Schema.Struct({ ...State.fields, leaving: Schema.Option(Drawn), pausedData: Schema.Option(data) });
     const Message = UiSchema.TaggedEnum({ ...messages, Changed: { previous: Drawn }, FadedOut: { change: Schema.Int } });
 
     const liveOf = Function.memoize((rows: Data) => Option.map(Option.fromUndefinedOr(feed), (rowsOf) => new LiveWindow(rowsOf(rows))));
@@ -188,7 +188,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                 Function.memoize((live: Option.Option<typeof LiveWindow.State.Type>) => {
                     const frame = Option.getOrElse(
                         Option.zipWith(liveOf(rows), live, (window, state) => window.frame(state)),
-                        () => STILL,
+                        () => EMPTY_FRAME,
                     );
                     const draw = (hidden: readonly string[], window: typeof WHOLE, over?: (scales: Parameters<ChartWindow['over']>[0]) => ReturnType<ChartWindow['over']>) => {
                         const compiled = compileScene(definition(rows, environment, { ...frame, window }), layout, environment, { hidden, live: Option.isSome(live), ...(over !== undefined && { over }) });
@@ -209,7 +209,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
     const compiledFor = ({ props, model, reads }: { readonly props: typeof Props.Type; readonly model: typeof Model.Type; readonly reads: { readonly environment: Environment } }) => {
         const { window = model.window } = props;
         const compileOf = compile(model.vector ? unbounded(reads.environment) : reads.environment);
-        const { whole, range, at: through } = compileOf(Option.getOrElse(model.held, () => props.data))(model.layout)(model.live)(props.hidden);
+        const { whole, range, at: through } = compileOf(Option.getOrElse(model.pausedData, () => props.data))(model.layout)(model.live)(props.hidden);
         const compiled = through(window);
         const leaving = Option.map(model.leaving, ({ rows, hidden }) => compileOf(rows)(model.layout)(model.live)(hidden).at(window));
         const target = props.inspected === undefined ? model.inspected : props.inspected;
@@ -224,7 +224,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                 changes: 0,
                 opened: 0,
                 leaving: Option.none(),
-                held: Option.none(),
+                pausedData: Option.none(),
                 pointer: null,
                 inspected: null,
                 source: 'pointer',
@@ -236,7 +236,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                 live: Option.map(liveOf(props.data), (window) => window.start()),
                 paused: false,
                 vector: false,
-                sounding: false,
+                isSounding: false,
                 isOnScreen: true,
                 isTableOpen: false,
             }) as const,
@@ -252,11 +252,11 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
             const { step = STEP } = zoom ?? {};
             const { chart: plot } = scene;
             const show = (next: typeof reading, { source = 'pointer', pinned = false }: Partial<Pick<typeof Model.Type, 'source' | 'pinned'>> = {}) => {
-            const points = Option.match(next, { onNone: () => [], onSome: (found) => found.points });
-            const target = Option.match(next, { onNone: () => null, onSome: (found) => ({ value: found.value, ...Record.getSomes({ key: Option.map(Array.head(points), ({ key }) => key) }) }) });
-            const moved = Equal.equals(target, inspected) ? $.evolve({ pinned, source }) : $.evolve({ inspected: target, pinned, source }).emit(Events.Inspected({ value: target?.value ?? null, points }));
-            return pinned ? moved.emit(Events.Picked({ points })) : moved;
-        };
+                const points = Option.match(next, { onNone: () => [], onSome: (found) => found.points });
+                const target = Option.match(next, { onNone: () => null, onSome: (found) => ({ value: found.value, ...Record.getSomes({ key: Option.map(Array.head(points), ({ key }) => key) }) }) });
+                const moved = Equal.equals(target, inspected) ? $.evolve({ pinned, source }) : $.evolve({ inspected: target, pinned, source }).emit(Events.Inspected({ value: target?.value ?? null, points }));
+                return pinned ? moved.emit(Events.Picked({ points })) : moved;
+            };
             const point = (at: typeof ChartInspection.Position.Type) => ($.model.pinned ? $.model : show(inspection.probe(at)).evolve({ pointer: at }));
             const leave = () => ($.model.pinned ? $.evolve({ drag: null }) : show(Option.none()).evolve({ pointer: null, drag: null }));
             const brushed = (drag: { readonly from: typeof ChartInspection.Position.Type; readonly to: typeof ChartInspection.Position.Type }, settled: boolean) => {
@@ -337,12 +337,12 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                 Toggled: ({ series }) => $.emit(Events.Toggled({ series })),
                 Emphasized: ({ series }) => $.evolve({ emphasis: series }),
                 ToggledTable: ({ open }) => $.evolve({ isTableOpen: open }),
-                Silenced: () => $.evolve({ sounding: false }),
-                Listened: () => ($.model.sounding ? $.evolve({ sounding: false }).run(Command.interrupt(ChartSound)) : $.evolve({ sounding: true }).run(Command.map(ChartSound.make({ lines: linesOf(compiledFor($)) }), () => Message.Silenced()))),
+                Silenced: () => $.evolve({ isSounding: false }),
+                Listened: () => ($.model.isSounding ? $.evolve({ isSounding: false }).run(Command.interrupt(ChartSound)) : $.evolve({ isSounding: true }).run(Command.map(ChartSound.make({ lines: linesOf(compiledFor($)) }), () => Message.Silenced()))),
                 Ticked: ({ time }) => {
                     const paused = $.props.paused ?? $.model.paused;
                     const live = Option.zipWith(liveOf($.props.data), $.model.live, (moving, state) => (paused ? LiveWindow.pause(state, time) : moving.advance(state, time, $.reads.environment)));
-                    return ($.model.pointer === null || $.model.pinned ? $ : show(inspection.probe($.model.pointer))).evolve({ live, held: paused ? Option.some($.props.data) : Option.none() });
+                    return ($.model.pointer === null || $.model.pinned ? $ : show(inspection.probe($.model.pointer))).evolve({ live, pausedData: paused ? Option.some($.props.data) : Option.none() });
                 },
             });
         },
@@ -480,7 +480,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
             const opening = openingOf(scene, across);
             const plotted = p.part('div', (b) => b.ref(Marks).attrs({ ...asPart('marks'), 'aria-hidden': 'true', ...opening }));
             const canvas = raster === null ? undefined : p.part('div', (b) => b.attrs({ ...asPart('raster'), 'aria-hidden': 'true', ...opening }).onMount(SceneRaster({ scene: raster, focus, emphasis: model.emphasis, dimmedOpacity: theme.dimmedOpacity })));
-            const listen = p.part('button', (b) => b.attrs({ type: 'button', 'aria-pressed': `${model.sounding}`, ...asPart('listen', 'button') }).on('click', Message.Listened()));
+            const listen = p.part('button', (b) => b.attrs({ type: 'button', 'aria-pressed': `${model.isSounding}`, ...asPart('listen', 'button') }).on('click', Message.Listened()));
             const pause = p.part('button', (b) => b.attrs({ type: 'button', ...asPart('pause', 'button') }).on('click', Message.Paused({ paused: !paused })));
             const disclosure = p.part('details', (b) => b.attrs(asPart('disclosure')).on('toggle', ({ open }) => Message.ToggledTable({ open })));
             const latest = Record.collect(heads, (heading, last) => ({ ...last, key: heading, series: captionOf(heading), text: text(last.value), color: scene.colors.map(heading), x: (scene.chart.x + scene.chart.width) / scene.width, y: (scene.scales['y']?.map(last.value) ?? 0) / scene.height }));

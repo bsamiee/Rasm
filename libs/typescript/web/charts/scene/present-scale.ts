@@ -217,15 +217,15 @@ const present = (source: unknown, axis: Axis, { values: stated, format }: Pick<C
             Match.orElse(() => 'numeric' as const),
         );
         const dates = (count: number) => calendars({ domain: domain(), count });
-        const within = (value: ChartValue) => {
+        const ticksFor = (value: ChartValue) => {
             const [first = 0, last = first] = domain().map(globalThis.Number).toSorted(Number.Order);
             return Number.between(globalThis.Number(value), { minimum: first, maximum: last });
         };
         const read = {
             discrete: () => ({ values: stated?.filter((value) => scale(value) !== undefined) ?? domain(), text: axis.text }),
-            dated: (count: number) => ({ ...dates(count), ...(stated !== undefined && { values: stated.filter(within) }) }),
+            dated: (count: number) => ({ ...dates(count), ...(stated !== undefined && { values: stated.filter(ticksFor) }) }),
             numeric: (count: number) => {
-                const values = stated?.filter(within) ?? amounts(domain(), ticks, limited.step, count);
+                const values = stated?.filter(ticksFor) ?? amounts(domain(), ticks, limited.step, count);
                 const native = copy().tickFormat?.(count);
                 const text = spell(values, axis.format);
                 return { values, text: (value: ChartValue) => (native?.(value) === '' ? '' : text(value)) };

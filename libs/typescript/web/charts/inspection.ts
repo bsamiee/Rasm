@@ -161,9 +161,9 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
             const scale = scales[axis];
             const half = (scale?.bandwidth ?? 0) / 2;
             const [first, last] = committed[axis]?.map((value) => clamp(scale?.map(value) ?? 0)).toSorted(Number.Order) ?? [];
-            const held = first === undefined || last === undefined ? undefined : ([first - half, last + half] as const);
-            const [start = whole[0], end = whole[1]] = drag === null ? [] : stretched(held, drag.from[axis], drag.to[axis], grip).map(clamp).toSorted(Number.Order);
-            return drag === null || !axes.includes(axis) ? (held ?? whole) : [start, end];
+            const selected = first === undefined || last === undefined ? undefined : ([first - half, last + half] as const);
+            const [start = whole[0], end = whole[1]] = drag === null ? [] : resizeInterval(selected, drag.from[axis], drag.to[axis], grip).map(clamp).toSorted(Number.Order);
+            return drag === null || !axes.includes(axis) ? (selected ?? whole) : [start, end];
         };
         return { x: along('x', chart.width), y: along('y', chart.height) };
     }
@@ -197,12 +197,12 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const least = <A>(items: readonly A[], order: Order.Order<A>): Option.Option<A> => Array.match(items, { onEmpty: Option.none, onNonEmpty: (some) => Option.some(Array.min(some, order)) });
+const least = <A>(items: readonly A[], order: Order.Order<A>): Option.Option<A> => Array.match(items, { onEmpty: Option.none, onNonEmpty: (candidates) => Option.some(Array.min(candidates, order)) });
 
 const keyOf = (value: ChartValue) => (Predicate.isDate(value) ? value.getTime() : value);
 
-const stretched = (held: readonly [number, number] | undefined, from: number, to: number, grip: number): readonly number[] =>
-    Match.value(held).pipe(
+const resizeInterval = (selected: readonly [number, number] | undefined, from: number, to: number, grip: number): readonly number[] =>
+    Match.value(selected).pipe(
         Match.when(Match.undefined, () => [from, to]),
         Match.when(
             ([low]) => Math.abs(from - low) <= grip,

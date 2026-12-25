@@ -88,7 +88,7 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
                                 Paused: ({ paused: stopped }) => Message.Told({ reported: stopped ? 'Paused' : 'Resumed' }),
                                 Toggled: ({ series }) => (switches ? Message.Switched({ series }) : Message.Told({ reported: `Toggled ${series}` })),
                                 Brushed: ({ interval }) => Message.Selected({ interval, reported: `Brushed ${(interval.x ?? []).map(String).join(' to ')}` }),
-                                Zoomed: ({ interval, settled }) => Message.Told({ told: `${settled ? 'Zoomed' : 'Zooms'} ${(interval.x ?? []).map(String).join(' to ')}`.trim() }),
+                                Zoomed: ({ interval, settled }) => Message.Told({ reported: `${settled ? 'Zoomed' : 'Zooms'} ${(interval.x ?? []).map(String).join(' to ')}`.trim() }),
                             }),
                         ),
                     view: (parts) => parts.figure(h),
