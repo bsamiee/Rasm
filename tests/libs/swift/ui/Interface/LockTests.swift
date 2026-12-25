@@ -8,6 +8,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01, elapsed: 0.01, targetHz: 100)
+
 @MainActor private final class RecordedCursor {
     enum Operation: Equatable {
         case associate(Bool)
@@ -34,88 +36,119 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct LockTests {
-    @Test func lockDiscardsPreexistingMotionDeliversEachFrameOnceAndBalancesCursorOwnership() {
+
+    // --- [MOTION]
+
+    @Test func aFrameHearsTheMotionSinceTheOneBeforeItAndNoneFromBeforeTheLock() {
         let cursor = RecordedCursor()
         cursor.delta = (90, -30)
-        var reasons: [PointerLockReleaseReason] = []
-        var motion: [CGVector] = []
-        do {
-            let lock = PointerLock(driver: cursor.driver())
-            let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01, elapsed: 0.01, targetHz: 100)
-            let acquired = lock.lock(onDelta: { delta, _ in motion.append(delta) }, onRelease: { reasons.append($0) })
-            #expect(acquired)
-            lock.stepFrame(tick)
-            cursor.delta = (3, -2)
-            lock.stepFrame(tick)
-            lock.stepFrame(tick)
-            expectNoDifference(motion, [CGVector(dx: 3, dy: -2)])
-            lock.unlock()
-            lock.unlock()
-            expectNoDifference(reasons, [.userAction])
-            let reacquired = lock.lock(onDelta: { _, _ in })
-            #expect(reacquired)
-        }
-        let balanced: [RecordedCursor.Operation] = [.associate(false), .hide, .associate(true), .unhide]
-        expectNoDifference(cursor.operations, balanced + balanced)
-    }
-
-    @Test func escapeAndRightClickAreConsumedWhileCommandIsForwarded() throws {
-        let lock = PointerLock(driver: RecordedCursor().driver())
-        func check(_ event: NSEvent?, consumed: Bool, reason: PointerLockReleaseReason) throws {
-            let input = try #require(event)
-            let acquired = lock.lock(onDelta: { _, _ in })
-            #expect(acquired)
-            expectNoDifference(lock.handleEvent(input), consumed)
-            #expect(!lock.isLocked)
-            expectNoDifference(lock.lastReleaseReason, reason)
-        }
-        try check(
-            NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
-                keyCode: UInt16(Key.Special.escape.codes.key)), consumed: true, reason: .escapeKey)
-        try check(
-            NSEvent.keyEvent(
-                with: .flagsChanged, location: .zero, modifierFlags: .command, timestamp: 1, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
-                keyCode: 0), consumed: false, reason: .commandModifier)
-        try check(
-            NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1), consumed: true,
-            reason: .rightClick)
-    }
-
-    @Test func rejectedLocksNeverHideTheCursorAndPausingReleasesAnActiveLock() {
-        let cursor = RecordedCursor()
+        var heard: [CGVector] = []
         let lock = PointerLock(driver: cursor.driver())
-        var reasons: [PointerLockReleaseReason] = []
-        func acquire(_ activity: RenderActivity = .active) -> Bool { lock.lock(activity: activity, onDelta: { _, _ in }, onRelease: { reasons.append($0) }) }
-
-        cursor.available = false
-        expectNoDifference(acquire(), false)
-        cursor.available = true
-        cursor.association = .failure
-        expectNoDifference(acquire(), false)
-        cursor.association = .success
-        expectNoDifference(acquire(.paused), false)
-        expectNoDifference(cursor.operations, [.associate(false)])
-
-        expectNoDifference(acquire(), true)
-        lock.updateActivity(.paused)
-        #expect(!lock.isLocked)
-        expectNoDifference(reasons, [.sessionUnavailable, .associationFailed(.failure), .activityPaused, .activityPaused])
-        expectNoDifference(cursor.operations, [.associate(false), .associate(false), .hide, .associate(true), .unhide])
+        lock.lock(onDelta: { delta, _ in heard.append(delta) })
+        lock.stepFrame(tick)
+        ([(3, -2), (0, 0), (1, 4)] as [(Int32, Int32)]).forEach { x, y in
+            cursor.delta = (x, y)
+            lock.stepFrame(tick)
+        }
+        expectNoDifference(heard, [CGVector(dx: 3, dy: -2), CGVector(dx: 1, dy: 4)])
     }
 
-    @Test func sessionLossReassociatesAndUnhidesTheCursorBeforeRelease() async {
-        let cursor = RecordedCursor()
-        let (stream, continuation) = AsyncStream<Bool>.makeStream()
-        let lock = PointerLock(driver: cursor.driver(changes: stream))
-        let reason = await withCheckedContinuation { release in
-            let acquired = lock.lock(onDelta: { _, _ in }, onRelease: { release.resume(returning: $0) })
-            #expect(acquired)
-            continuation.yield(false)
-            continuation.finish()
+    @Test func movesBetweenTwoFramesArriveAsOne() throws {
+        var heard: [CGVector] = []
+        let lock = PointerLock(driver: PointerLockDriver(events: .owner, associateCursor: { _ in .success }, hideCursor: {}, unhideCursor: {}))
+        lock.lock(onDelta: { delta, _ in heard.append(delta) })
+        try ([(3, -2), (1, 4)] as [(Int64, Int64)]).forEach { x, y in
+            let move = try #require(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: .zero, mouseButton: .left))
+            move.setIntegerValueField(.mouseEventDeltaX, value: x)
+            move.setIntegerValueField(.mouseEventDeltaY, value: y)
+            try lock.handleEvent(#require(NSEvent(cgEvent: move)))
         }
-        #expect(!lock.isLocked)
+        lock.stepFrame(tick)
+        lock.stepFrame(tick)
+        expectNoDifference(heard, [CGVector(dx: 4, dy: 2)])
+    }
+
+    // --- [ENDS]
+
+    @Test(
+        arguments: [(.userAction, { lock in lock?.unlock() }), (.activityPaused, { lock in lock?.updateActivity(.paused) }), (nil, { lock in lock = nil })]
+            as [(PointerLockReleaseReason?, @MainActor @Sendable (inout PointerLock?) -> Void)]) func theCursorReturnsOnceHoweverALockEnds(
+            reason: PointerLockReleaseReason?, end: @MainActor @Sendable (inout PointerLock?) -> Void
+        )
+    {
+        let cursor = RecordedCursor()
+        var reasons: [PointerLockReleaseReason] = []
+        var lock: PointerLock? = PointerLock(driver: cursor.driver())
+        lock?.lock(onDelta: { _, _ in }, onRelease: { reasons.append($0) })
+        end(&lock)
+        lock?.unlock()
         expectNoDifference(cursor.operations, [.associate(false), .hide, .associate(true), .unhide])
+        expectNoDifference(reasons, [reason].compactMap(\.self))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aLoginSessionThatLeavesTheScreenEndsTheLock() async {
+        let (availability, feed) = AsyncStream<Bool>.makeStream()
+        let (reasons, report) = AsyncStream<PointerLockReleaseReason>.makeStream()
+        let lock = PointerLock(driver: RecordedCursor().driver(changes: availability))
+        lock.lock(onDelta: { _, _ in }, onRelease: { reason in report.yield(reason) })
+        [true, false].forEach { isAvailable in feed.yield(isAvailable) }
+        let reason = await reasons.first { @Sendable _ in true }
         expectNoDifference(reason, .sessionUnavailable)
+        #expect(!lock.isLocked)
+    }
+
+    @Test(
+        arguments: [
+            (.keyDown, Key.Special.escape.codes.key, [], true, .escapeKey), (.keyDown, 0, [], false, nil), (.flagsChanged, 0, .command, false, .commandModifier), (.flagsChanged, 0, .shift, false, nil)
+        ] as [(NSEvent.EventType, CGKeyCode, NSEvent.ModifierFlags, Bool, PointerLockReleaseReason?)]) func onlyEscapeAndCommandEndALockByKeyAndCommandGoesOnToTheApp(
+            type: NSEvent.EventType, key: CGKeyCode, modifiers: NSEvent.ModifierFlags, isConsumed: Bool, reason: PointerLockReleaseReason?
+        ) throws
+    {
+        let press = NSEvent.keyEvent(
+            with: type, location: .zero, modifierFlags: modifiers, timestamp: 1, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: key)
+        try expect(#require(press), isConsumed: isConsumed, endsFor: reason)
+    }
+
+    @Test(arguments: [(.rightMouseDown, true, .rightClick), (.leftMouseDown, false, nil)] as [(NSEvent.EventType, Bool, PointerLockReleaseReason?)]) func aRightClickEndsALockAndReachesNothingElse(
+        type: NSEvent.EventType, isConsumed: Bool, reason: PointerLockReleaseReason?
+    ) throws {
+        let click = NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+        try expect(#require(click), isConsumed: isConsumed, endsFor: reason)
+    }
+
+    private func expect(_ event: NSEvent, isConsumed: Bool, endsFor reason: PointerLockReleaseReason?, sourceLocation: SourceLocation = #Testing::sourceLocation) {
+        let lock = PointerLock(driver: RecordedCursor().driver())
+        lock.lock(onDelta: { _, _ in })
+        #expect(lock.handleEvent(event) == isConsumed, sourceLocation: sourceLocation)
+        #expect(lock.lastReleaseReason == reason, sourceLocation: sourceLocation)
+        #expect(lock.isLocked == (reason == nil), sourceLocation: sourceLocation)
+    }
+
+    // --- [REFUSALS]
+
+    @Test(
+        arguments: [(false, .success, .active, .sessionUnavailable), (true, .failure, .active, .associationFailed(.failure)), (true, .success, .paused, .activityPaused)]
+            as [(Bool, CGError, RenderActivity, PointerLockReleaseReason)]) func aRefusedLockLeavesTheCursorInViewAndSaysWhy(
+            isAvailable: Bool, association: CGError, activity: RenderActivity, reason: PointerLockReleaseReason
+        )
+    {
+        let cursor = RecordedCursor()
+        (cursor.available, cursor.association) = (isAvailable, association)
+        var reasons: [PointerLockReleaseReason] = []
+        let isLocked = PointerLock(driver: cursor.driver()).lock(activity: activity, onDelta: { _, _ in }, onRelease: { reasons.append($0) })
+        #expect(!isLocked)
+        expectNoDifference(reasons, [reason])
+        #expect(!cursor.operations.contains(.hide))
+    }
+
+    @Test func onlyTheLockThatHoldsTheCursorCanGiveItToAnother() {
+        let coordinator = PointerCaptureCoordinator()
+        let locks = (0..<2).map { _ in PointerLock(driver: RecordedCursor().driver()) }
+        let claimed = locks.map { lock in coordinator.claim(lock) }
+        let claimedAfterRelease = [1, 0].map { index in
+            coordinator.release(locks[index])
+            return coordinator.claim(locks[1])
+        }
+        expectNoDifference(claimed + claimedAfterRelease, [true, false, false, true])
     }
 }
