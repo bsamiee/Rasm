@@ -63,31 +63,33 @@ struct AmountField: View {
 
 ## [03]-[SCROLLING]
 
-Views following their end stop once a person scrolls and follow again once that person returns to the end:
+Views following their end stop once the visible end moves up, and follow again once it reaches the last line:
 
 ```swift
 struct Transcript: View {
     let lines: [Line]
+    @State private var follows = true
     @State private var position = ScrollPosition(edge: .bottom)
 
     var body: some View {
         ScrollView { LazyVStack(alignment: .leading) { ForEach(lines) { Text($0.text) } } }
             .scrollPosition($position)
-            .onChange(of: lines.last?.id) { position.isPositionedByUser ? () : position.scrollTo(edge: .bottom) }
-            .onScrollPhaseChange { _, phase, context in
-                let isAtEnd = context.geometry.visibleRect.maxY >= context.geometry.contentSize.height - 1
-                phase == .idle && position.isPositionedByUser && isAtEnd ? position.scrollTo(edge: .bottom) : ()
+            .onChange(of: lines.last?.id) { follows ? position.scrollTo(edge: .bottom) : () }
+            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
+                let isAtEnd = new.visibleRect.maxY >= new.contentSize.height - 1
+                follows = isAtEnd || follows && new.visibleRect.maxY >= old.visibleRect.maxY
             }
     }
 }
 ```
 
-- `isPositionedByUser` stays `true` after a person scrolls back to the end, so the phase handler takes the position back
-- Scroll from code in phase `.idle`, as `scrollTo` during `.interacting` or `.decelerating` takes the content from under the hand
+- New lines grow the content and leave the visible end in place, so geometry tells them from a scroll up
+- `ScrollPosition.isPositionedByUser` has no documented reset at the end, and a position by ID can leave it `false` through a scroll by hand
+- `scrollTo` during phase `.interacting` or `.decelerating` takes the content from under the hand, so other jumps wait for `.idle`
 
 ## [04]-[MOTION_AND_ALERTS]
 
 - Under `accessibilityReduceMotion` a fade replaces a stated transition alone (`stated.map { reducesMotion ? .opacity : $0 } ?? .identity`)
 - Endless motion stands still under the setting, so `keyframeAnimator(initialValue:repeating:content:keyframes:)` takes `repeating: !reducesMotion`
-- Plain setters leave an AppKit animation running, which writes its next step over them, so stop it through `animator()` at `duration` 0
+- Setting a property through `animator()` at `duration` 0 stops its AppKit animation, as any other duration gives that animation a new target
 - `NSAlert.runModal()` blocks every window and ignores cancellation, so background work awaits a window for `beginSheetModal(for:)`
