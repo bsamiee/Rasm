@@ -1,12 +1,14 @@
 {
     "name": "@rasm/test-vector",
     "private": true,
-    "description": "@rasm/vector suites over paths, transforms, region booleans, stroke outlines, measures, triangulation, medial axis, and spatial indexing",
+    "description": "@rasm/vector suites over paths, morphing, transforms, region booleans, stroke outlines, measures, hit testing, triangulation, medial axis, and spatial indexing",
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@rasm/vector": "workspace:*",
+        "@types/d3-shape": "catalog:",
         "@types/node": "catalog:",
+        "d3-shape": "catalog:",
         "effect": "catalog:",
         "transformation-matrix": "catalog:",
         "vitest": "catalog:"

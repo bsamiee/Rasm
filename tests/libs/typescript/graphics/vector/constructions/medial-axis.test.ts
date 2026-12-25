@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { MedialAxis } from '@rasm/vector/decomposition/medial-axis';
+import { MedialAxis } from '@rasm/vector/constructions/medial-axis';
 import { Path } from '@rasm/vector/path';
 import { Point } from '@rasm/vector/primitives/point';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
@@ -32,6 +32,13 @@ describe(MedialAxis, () => {
         const { disks } = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ disks: Schema.Array(Schema.Struct({ center: Point, radius: Schema.Finite })) })))(wire);
         assert.closeTo(Number.ReducerMax.combineAll(disks.map(({ radius }) => radius)), 5, 0.05);
         assert.deepStrictEqual(Schema.decodeSync(json)(wire), axis);
+    });
+
+    it('finds the widest place of a shape off its middle', () => {
+        const bulb = Region.unionAll([Region.of(Path.fromShape({ _tag: 'Circle', cx: 0, cy: 0, r: 10 })), Region.of(Path.fromShape({ _tag: 'Rect', x: 0, y: -2, width: 40, height: 4 }))]);
+        const { center, radius } = Option.getOrThrow(Result.getOrThrow(MedialAxis.of(bulb)).widest);
+        assert.closeTo(Point.distance(center, Point.zero), 0, 0.1);
+        assert.closeTo(radius, 10, 0.1);
     });
 
     it('finds no disks in an empty region', () => {

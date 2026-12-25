@@ -1,5 +1,5 @@
 import { Array, Number, Option, Predicate, pipe, Record, Schema, Struct } from 'effect';
-import { bezierBezierIntersection, fromTo, isReallyPoint } from 'flo-bezier3';
+import { fromTo, isReallyPoint } from 'flo-bezier3';
 import { ccw } from 'flo-vector2d';
 import { Path } from '#/path';
 import { Point } from '#/primitives/point';
@@ -48,22 +48,12 @@ class Homography extends Schema.Class<Homography, { readonly brand: unique symbo
     applyPath(path: Path, tolerance: typeof Path.Tolerance.Type): Option.Option<Path> {
         return pipe(
             Array.zipWith(path.contours, path.toBeziers(), ({ start, segments, closed }, curves) =>
-                pipe(
-                    Option.liftPredicate(
-                        curves,
-                        Array.every(
-                            (curve) =>
-                                bezierBezierIntersection(
-                                    curve.map((control, index) => [index / (curve.length - 1), lift(this, { ...Point.fromTuple(control), w: 1 }).w]),
-                                    [
-                                        [0, 0],
-                                        [1, 0],
-                                    ],
-                                ).length === 0,
-                        ),
-                    ),
+                Option.liftPredicate(
+                    curves,
+                    Array.every((curve) => clears(curve.map((control) => [lift(this, { ...Point.fromTuple(control), w: 1 }).w, 0]))),
+                ).pipe(
                     Option.flatMap((within) => Option.all({ start: this.apply(start), pieces: Option.all(within.slice(0, segments.length).map((curve) => split(this, curve, tolerance))) })),
-                    Option.map(({ start: image, pieces }) => ({ start: image, segments: Path.fromBeziers([pieces.flat()]).contours.flatMap(Struct.get('segments')), closed })),
+                    Option.map((image) => ({ start: image.start, segments: Path.fromBeziers([image.pieces.flat()]).contours.flatMap(Struct.get('segments')), closed })),
                 ),
             ),
             Option.all,
@@ -89,6 +79,11 @@ const decodeHomography = Schema.decodeOption(Homography);
 const project = ({ x, y, w }: Homogeneous): Option.Option<Point> => decodePoint({ x: x / w, y: y / w });
 
 const oneSide = (values: readonly number[]): boolean => Math.abs(Number.sumAll(values.map(Math.sign))) === values.length;
+
+const clears = (weights: number[][]): boolean => {
+    const values = weights.map(([weight = 0]) => weight);
+    return oneSide(values) || (oneSide([...values.slice(0, 1), ...values.slice(-1)]) && !isReallyPoint(weights) && clears(fromTo(weights, 0, 0.5)) && clears(fromTo(weights, 0.5, 1)));
+};
 
 const split = (homography: Homography, piece: number[][], tolerance: number): Option.Option<number[][][]> =>
     pipe(

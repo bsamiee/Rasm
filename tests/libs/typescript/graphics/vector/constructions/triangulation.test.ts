@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { Triangulation, TriangulationQuality } from '@rasm/vector/decomposition/triangulation';
+import { Triangulation } from '@rasm/vector/constructions/triangulation';
 import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
@@ -35,7 +35,7 @@ describe(Triangulation, () => {
         const hole = Box.make({ x: 10, y: 10, width: 20, height: 20 });
         const island = Box.make({ x: 16, y: 16, width: 8, height: 8 });
         const region = Region.of(Path.concat(Path.fromShape({ _tag: 'Rect', ...outer }), Path.fromShape({ _tag: 'Rect', ...hole }).reverse(), Path.fromShape({ _tag: 'Rect', ...island })));
-        const mesh = Triangulation.of(region, Path.Tolerance.make(1)).refine(TriangulationQuality.make({ maxArea: 25 }));
+        const mesh = Triangulation.of(region, Path.Tolerance.make(1)).refine({ maxArea: 25 });
         assert.strictEqual(mesh.indices.length % 3, 0);
         const triangles = trianglesOf(mesh);
         assert.closeTo(Number.sumAll(triangles.map(({ area }) => area)), 40 ** 2 - 20 ** 2 + 8 ** 2, 1e-6);
@@ -56,7 +56,7 @@ describe(Triangulation, () => {
 
     it('raises every angle in an elongated rectangle to the smallest allowed', () => {
         const rectangle = Region.of(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 40, height: 6 }));
-        const triangles = trianglesOf(Triangulation.of(rectangle, Path.Tolerance.make(0.5)).refine(TriangulationQuality.make({ minAngle: 0.3 })));
+        const triangles = trianglesOf(Triangulation.of(rectangle, Path.Tolerance.make(0.5)).refine({ minAngle: 0.3 }));
         assert.closeTo(Number.sumAll(triangles.map(({ area }) => area)), 40 * 6, 1e-6);
         assert.deepStrictEqual(
             triangles.filter(({ angles }) => angles.some((angle) => angle < 0.3 - 1e-9)),

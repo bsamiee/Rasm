@@ -1,4 +1,4 @@
-import { Array, Effect, Match, Number, Option, pipe, Record, Schema, SchemaIssue, SchemaTransformation, String } from 'effect';
+import { Array, Effect, Number, Option, pipe, Record, Schema, SchemaIssue, SchemaTransformation, String } from 'effect';
 import { Numerical } from 'paper/core';
 import { Path } from '#/path';
 import { Point } from '#/primitives/point';
@@ -119,20 +119,14 @@ class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatc
                             onEmpty: () => chords,
                             onNonEmpty: (pattern) => {
                                 const [period, entries] = Array.mapAccum(pattern, 0, (lead, dash) => [lead + Math.abs(dash), { lead, dash }]);
-                                const spans = chords.contours.flatMap(({ start, segments }) => Option.toArray(Array.last(segments)).map(({ to }) => ({ start, from: position(start), until: position(to) })));
-                                const draws = spans.flatMap((span) => Array.cartesianWith(Array.range(Math.ceil(span.from / period - 1), Math.floor(span.until / period)), entries, (repeat, { lead, dash }) => ({ ...span, begin: repeat * period + lead, dash })));
+                                const runs = chords.contours.flatMap(({ start, segments }) => Option.toArray(Array.last(segments)).map(({ to }) => ({ start, from: position(start), until: position(to) })));
+                                const marks = runs.flatMap((run) => Array.cartesianWith(Array.range(Math.ceil(run.from / period - 1), Math.floor(run.until / period)), entries, (repeat, { lead, dash }) => ({ ...run, begin: repeat * period + lead, dash })));
                                 return Path.fromPolygons(
-                                    draws.flatMap(({ start, from, until, begin, dash }) => {
+                                    marks.flatMap(({ start, from, until, begin, dash }) => {
                                         const at = (distance: number) => Point.add(start, Point.scale(along, distance - from));
-                                        return Match.value(dash).pipe(
-                                            Match.when(0, () => (Number.between(begin, { minimum: from - Numerical.GEOMETRIC_EPSILON, maximum: until + Numerical.GEOMETRIC_EPSILON }) ? [[at(begin), at(begin)]] : [])),
-                                            Match.when(Number.isGreaterThan(0), () => {
-                                                const low = Math.max(begin, from);
-                                                const high = Math.min(begin + dash, until);
-                                                return high - low > Numerical.GEOMETRIC_EPSILON ? [[at(low), at(high)]] : [];
-                                            }),
-                                            Match.orElse(() => []),
-                                        );
+                                        const low = Math.max(begin, from);
+                                        const drawn = Math.min(begin + dash, until) - low;
+                                        return dash >= 0 && drawn > Numerical.GEOMETRIC_EPSILON * (dash === 0 ? -1 : 1) ? [[at(low), at(low + Math.max(0, drawn))]] : [];
                                     }),
                                     false,
                                 );

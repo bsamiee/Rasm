@@ -130,7 +130,7 @@ Names derive from path and export, each fact sitting in one place, with identifi
 |  [07]   | Subpath        | Module path without extension (`./child/run`, `./server.node`), no suffix under conditions     |
 |  [08]   | Error          | `<Package>Error` exported from `errors.ts`                                                     |
 
-Export and file follow one derivation: `icc/profile.ts` exports `IccProfile`, `kernels/curve.ts` exports `CurveKernel`, and `viewer/vite.node.ts` exports `viewerVite`, as consumers import these names side by side with no alias.
+Export and file follow one derivation: `icc/profile.ts` exports `IccProfile`, `queries/hit-test.ts` exports `HitTest`, and `viewer/vite.node.ts` exports `viewerVite`, as consumers import these names side by side with no alias.
 
 | [INDEX] | [SMELL]                                                        | [REBUILD]                               |
 | :-----: | :------------------------------------------------------------- | :-------------------------------------- |

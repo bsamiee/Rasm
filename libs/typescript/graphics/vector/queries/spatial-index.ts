@@ -1,4 +1,4 @@
-import { Array, Function, Option, Result, Schema, UndefinedOr } from 'effect';
+import { Array, Function, Number, Option, Order, Result, Schema, UndefinedOr } from 'effect';
 import Flatbush from 'flatbush';
 import { VectorError } from '#/errors';
 import { Box } from '#/primitives/box';
@@ -50,6 +50,16 @@ class SpatialIndex {
     nearest(point: Point, options?: { readonly maxResults?: number; readonly maxDistance?: number; readonly filter?: Parameters<Flatbush['neighbors']>[4] }): readonly number[] {
         return this.#tree?.neighbors(point.x, point.y, options?.maxResults, options?.maxDistance, options?.filter) ?? [];
     }
+    closest<A extends { readonly distance: number }>(point: Point, measure: (item: number) => A, maxDistance = Infinity): Option.Option<A> {
+        return Array.head(this.nearest(point, { maxResults: 1, maxDistance })).pipe(
+            Option.map((first) => {
+                const seed = measure(first);
+                const rivals = this.nearest(point, { maxDistance: Math.min(seed.distance, maxDistance), filter: (item) => item !== first });
+                return Array.min([seed, ...rivals.map((item) => measure(item))], BY_DISTANCE);
+            }),
+            Option.filter(({ distance }) => distance <= maxDistance),
+        );
+    }
 
     toBuffer(): ArrayBuffer {
         return UndefinedOr.match(this.#tree, { onUndefined: () => new ArrayBuffer(0), onDefined: ({ data, byteOffset, _indices }) => new Uint8Array(data, byteOffset, _indices.byteOffset + _indices.byteLength - byteOffset).slice().buffer });
@@ -57,6 +67,8 @@ class SpatialIndex {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const BY_DISTANCE = Order.mapInput(Number.Order, (measured: { readonly distance: number }) => measured.distance);
 
 const isNatural = Schema.is(Schema.Natural);
 

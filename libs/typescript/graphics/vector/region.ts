@@ -1,11 +1,8 @@
-import { areaPaths, Clipper, minkowskiDiff, minkowskiSum, reversePaths, translatePaths, union } from 'clipper2-ts';
 import { Array, Filter, Function, Number, Option, pipe, Schema, Struct, Tuple } from 'effect';
 import { evalDeCasteljau } from 'flo-bezier3';
 import { get2ndMomentOfInertia, getProdMomentOfInertia, getShapeArea, getShapeCentroid, translateShape } from 'flo-boolean';
 import { contains, exclude, intersect, type RegionValues, split, subtract, unite } from 'paper/boolean';
 import { offset } from 'paper/offset';
-import { CurveKernel } from '#/kernels/curve';
-import { PolygonKernel } from '#/kernels/polygon';
 import { Path } from '#/path';
 import type { Box } from '#/primitives/box';
 import { Point } from '#/primitives/point';
@@ -13,8 +10,6 @@ import { Point } from '#/primitives/point';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const COMBINE = { union: (region, others) => unite([region, ...others]), intersection: intersect, difference: subtract, xor: exclude } as const satisfies Record<string, (region: RegionValues, others: RegionValues[]) => RegionValues>;
-
-const MINKOWSKI = { sum: { sweep: minkowskiSum, sign: 1 }, difference: { sweep: minkowskiDiff, sign: -1 } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,7 +29,7 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
         return resolved(this);
     }
     components(): readonly Region[] {
-        return pieces(this.resolve().path.contours);
+        return pieces(this.resolve().path);
     }
 
     // --- [MEASUREMENTS]
@@ -75,71 +70,35 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
     // --- [TRANSFORMS]
 
     combine(others: Region | Array.NonEmptyReadonlyArray<Region>, operation: typeof Region.Operation.Type): Region {
-        return Region.of(Path.make({ contours: CurveKernel.contours(COMBINE[operation](values(this), Array.ensure(others).map(values)).paths) }));
+        return Region.of(Path.fromHandles(COMBINE[operation](values(this), Array.ensure(others).map(values)).paths));
     }
     split(other: Region): readonly Region[] {
-        return [COMBINE.difference, COMBINE.intersection].flatMap((cut) => pieces(CurveKernel.contours(cut(values(this), [values(other)]).paths)));
+        return [COMBINE.difference, COMBINE.intersection].flatMap((cut) => pieces(Path.fromHandles(cut(values(this), [values(other)]).paths)));
     }
     offset(delta: number, join?: typeof Path.Join.Type): Region {
-        return Region.of(Path.make({ contours: CurveKernel.contours(offset(values(this.resolve()), delta, CurveKernel.corner(join)).paths) }));
+        return Region.of(Path.fromHandles(offset(values(this.resolve()), delta, join && Path.Join.options(join)).paths));
     }
-    clip(path: Path): Path {
-        return Path.make({ contours: CurveKernel.contours(split(CurveKernel.values(path.contours), values(this.resolve())).inside) });
-    }
-    minkowski(pattern: Region, { tolerance, operation = 'sum' }: { readonly tolerance: typeof Path.Tolerance.Type; readonly operation?: keyof typeof MINKOWSKI }): Region {
-        const { sweep, sign } = MINKOWSKI[operation];
-        const grid = PolygonKernel.grid([pattern.path, this.path]);
-        const solids = (region: Region) =>
-            region.components().flatMap((component) => {
-                const traced = grid.rings(component.path, tolerance).closed;
-                const rings = areaPaths(traced) < 0 ? reversePaths(traced) : traced;
-                return Array.head(rings).pipe(
-                    Option.flatMap(Array.head),
-                    Option.map((anchor) => ({ rings, anchor })),
-                    Option.toArray,
-                );
-            });
-        return Region.of(
-            grid.path(
-                union(
-                    Array.cartesian(solids(pattern), solids(this)).flatMap(([shape, target]) => [
-                        ...Array.cartesian(shape.rings, target.rings).flatMap(([ring, boundary]) => sweep(ring, boundary, true)),
-                        ...translatePaths(target.rings, sign * shape.anchor.x, sign * shape.anchor.y),
-                        ...translatePaths(Clipper.scalePaths(shape.rings, sign), target.anchor.x, target.anchor.y),
-                    ]),
-                    PolygonKernel.fillRule.nonzero,
-                ),
-            ),
-        );
+    clip(path: Path, side: 'inside' | 'outside' = 'inside'): Path {
+        return Path.fromHandles(split(path.toHandles(), values(this.resolve()))[side]);
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const values = Function.memoize((region: Region): RegionValues => ({ paths: CurveKernel.values(region.path.contours), fillRule: region.fillRule }));
+const values = Function.memoize((region: Region): RegionValues => ({ paths: region.path.toHandles(), fillRule: region.fillRule }));
 
-const resolved = Function.memoizeIdempotent((region: Region) => Region.make({ path: Path.make({ contours: CurveKernel.contours(unite([values(region)]).paths) }), fillRule: region.fillRule }));
+const resolved = Function.memoizeIdempotent((region: Region) => Region.make({ path: Path.fromHandles(unite([values(region)]).paths), fillRule: region.fillRule }));
 
-const pieces = (contours: Path['contours']): readonly Region[] => {
-    const signed = contours.map((contour) => ({ contour, area: Path.make({ contours: [contour] }).signedArea() }));
+const pieces = (path: Path): readonly Region[] => {
+    const signed = path.contours.map((contour) => Path.make({ contours: [contour] })).map((contour) => ({ contour, area: contour.signedArea() }));
     const orientation = Math.sign(Number.sumAll(signed.map(Struct.get('area'))));
     const [outers, inners] = Array.partition(
         signed,
         Filter.fromPredicate(({ area }) => Math.sign(area) === orientation),
     );
-    const shells = Array.sortWith(outers, ({ area }) => Math.abs(area), Number.Order).map(({ contour }): { readonly contour: typeof contour; readonly region: RegionValues } => ({ contour, region: { paths: CurveKernel.values([contour]), fillRule: 'nonzero' } }));
-    const holes = inners.map(({ contour }) => ({
-        contour,
-        owner: pipe(
-            Array.head(
-                Path.make({ contours: [contour] })
-                    .toBeziers()
-                    .flat(),
-            ),
-            Option.flatMap((curve) => Array.findFirstIndex(shells, ({ region }) => contains(region, evalDeCasteljau(curve, 0.5)))),
-        ),
-    }));
-    return shells.map(({ contour }, index) => Region.of(Path.make({ contours: [contour, ...holes.filter(({ owner }) => Option.contains(owner, index)).map(Struct.get('contour'))] })));
+    const shells = Array.sortWith(outers, ({ area }) => Math.abs(area), Number.Order).map(({ contour }): { readonly contour: Path; readonly region: RegionValues } => ({ contour, region: { paths: contour.toHandles(), fillRule: 'nonzero' } }));
+    const holes = Map.groupBy(inners.map(Struct.get('contour')), (hole) => shells.findIndex(({ region }) => hole.toBeziers().some(([curve = []]) => contains(region, evalDeCasteljau(curve, 0.5)))));
+    return shells.map(({ contour }, index) => Region.of(Path.concat(contour, ...(holes.get(index) ?? []))));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

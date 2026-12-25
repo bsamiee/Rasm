@@ -1,7 +1,7 @@
 {
     "name": "@rasm/vector",
     "version": "0.1.0",
-    "description": "Isomorphic 2D vector geometry: Bezier paths and SVG path data, affine and SVG viewport transforms, curve-preserving region booleans and offsets, stroke outlines, arc-length measures, intersections, Minkowski sums, tessellation, medial axes, and spatial indexing",
+    "description": "Isomorphic 2D vector geometry: Bezier paths and SVG path data, curves and bands through points, sectors, rounded corners, morphing, affine and projective transforms, curve-preserving booleans and offsets, stroke outlines, hatches, arc-length measures, hit testing, intersections, Minkowski sums, tessellation, medial axes, and spatial indexing",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -12,8 +12,10 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./decomposition/medial-axis": "./decomposition/medial-axis.ts",
-        "./decomposition/triangulation": "./decomposition/triangulation.ts",
+        "./constructions/medial-axis": "./constructions/medial-axis.ts",
+        "./constructions/minkowski": "./constructions/minkowski.ts",
+        "./constructions/parallel": "./constructions/parallel.ts",
+        "./constructions/triangulation": "./constructions/triangulation.ts",
         "./errors": "./errors.ts",
         "./painting/hatch": "./painting/hatch.ts",
         "./painting/stroke": "./painting/stroke.ts",
@@ -24,6 +26,7 @@
         "./primitives/point": "./primitives/point.ts",
         "./primitives/quad": "./primitives/quad.ts",
         "./primitives/transform": "./primitives/transform.ts",
+        "./queries/hit-test": "./queries/hit-test.ts",
         "./queries/intersection": "./queries/intersection.ts",
         "./queries/path-measure": "./queries/path-measure.ts",
         "./queries/spatial-index": "./queries/spatial-index.ts",
@@ -32,7 +35,11 @@
     },
     "dependencies": {
         "@rasm/errors": "workspace:*",
+        "@types/d3-shape": "catalog:",
         "clipper2-ts": "catalog:",
+        "d3-array": "catalog:",
+        "d3-path": "catalog:",
+        "d3-shape": "catalog:",
         "earcut": "catalog:",
         "flatbush": "catalog:",
         "flo-bezier3": "catalog:",
@@ -45,6 +52,8 @@
         "transformation-matrix": "catalog:"
     },
     "devDependencies": {
+        "@types/d3-array": "catalog:",
+        "@types/d3-path": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {

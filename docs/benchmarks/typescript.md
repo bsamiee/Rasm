@@ -60,7 +60,7 @@ Layout rules:
 Series identities come from names, and renaming any level starts a new series:
 - Decoded names join the module path relative to the project, the test's full name, the group, and the bench name
 - `describe` takes the package specifier (`'@rasm/vector'`)
-- `it` names one operation family (`'SVG parse and analytic path measure'`)
+- `it` names one operation family (`'drawing opened from SVG path data'`)
 - Workload names take `<receiver>.<member> <unit>` with the Rasm member, never the dependency it calls (`'Region.unionAll disks'`)
 - `Workload.measure` appends each input's size to the name (`Region.unionAll disks 1000`)
 
@@ -187,20 +187,20 @@ One `Workload.measure` call registers every workload at every size, runs them, a
 ```ts
 import { Workload } from '@rasm/bench/workload';
 import { Path } from '@rasm/vector/path';
-import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 describe('@rasm/vector', () => {
-    it('SVG parse and analytic path measure', async ({ bench }) => {
-        const unit = PathMeasure.of(Schema.decodeSync(Path.Svg)(plan(1))).length;
+    it('drawing opened from SVG path data', async ({ bench }) => {
+        const unit = Schema.decodeSync(Path.Svg)(plan(1)).signedArea();
         await Workload.measure(
             bench,
             [50, 500].map((rooms) => [rooms, { rooms, source: plan(rooms) }] as const),
             (workload) => [
-                workload('path.svg-parse+measure rooms', {
-                    work: ({ source }) => PathMeasure.of(Schema.decodeSync(Path.Svg)(source)).length,
-                    verify: (length, { rooms }) => assert.closeTo(length, unit * rooms, 1e-5),
+                workload('Path.Svg rooms', {
+                    work: ({ source }) => Schema.decodeSync(Path.Svg)(source),
+                    verify: (path, { rooms }) => assert.closeTo(path.signedArea(), unit * rooms, 1e-5),
+                    digest: (path) => path.contours,
                 }),
             ],
         );
@@ -249,9 +249,10 @@ Each suite or case group names the production change that turns it red and the m
 - `bench-graphics` `@rasm/color` gamut, palettes, ICC, and pigments: extra samples, solver steps, or tag decoding per call (`wall_ns`, `alloc_bytes`)
 - `bench-graphics` `@rasm/color` schemes, glass, and ASE: contrast solving or swatch encoding repeated per color (`wall_ns`, `alloc_bytes`)
 - `bench-graphics` `@rasm/iconography`: symbol optimization, sprite packing, or rasterizing repeated per symbol or size (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/vector` paths and measure: curve walks splitting or allocating per segment (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/vector` booleans and offsets: sweep testing extra segment pairs, or offsets flattening kept curves (`wall_ns`)
-- `bench-graphics` `@rasm/vector` triangulation, medial axis, spatial index: extra work per vertex, or search visiting excluded nodes (`wall_ns`)
+- `bench-graphics` `@rasm/vector` path data, flattening, morph frames: command parsed twice, or work per segment beyond its points (`wall_ns`, `alloc_bytes`)
+- `bench-graphics` `@rasm/vector` hit testing and spatial index: pointer move measuring marks farther than the nearest (`wall_ns`)
+- `bench-graphics` `@rasm/vector` booleans, offsets, Minkowski sums: sweep testing extra segment pairs, or offsets flattening kept curves (`wall_ns`)
+- `bench-graphics` `@rasm/vector` triangulation and medial axis: extra work per vertex (`wall_ns`)
 - `bench-macos` `@rasm/macos-automation` interface map: `interfaceMap.observe` matching each control against every other (`wall_ns`, `instructions`)
 - `bench-messaging` `@rasm/cloudevents`: batch codecs coding an event twice, or the stream decoder buffering all input (`wall_ns`, `alloc_bytes`)
 - `bench-messaging` `@rasm/schema-registry`: schema looked up or compiled per record in the Avro or Protobuf codec (`wall_ns`, `alloc_bytes`)

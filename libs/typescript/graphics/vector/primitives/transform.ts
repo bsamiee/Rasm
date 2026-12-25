@@ -41,6 +41,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
         ),
     );
 
+    static readonly between = <const Points extends readonly [Point, Point] | readonly [Point, Point, Point]>(from: Points, to: Points): Option.Option<Transform> => decodeTransform(compose(frame(to), inverse(frame(from))));
     static readonly viewport = (viewBox: Box, viewport: Box | Box['size'], alignment: typeof Alignment.Type = Alignment.cases.Uniform.make({ x: 'Mid', y: 'Mid', fit: 'meet' })): Option.Option<Transform> =>
         Option.liftPredicate(viewBox, (box) => !box.isEmpty).pipe(
             Option.map((box) => {
@@ -63,6 +64,12 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const frame = ([origin, along, across]: readonly [Point, Point, Point?]) => {
+    const u = Point.subtract(along, origin);
+    const v = across === undefined ? Point.perpendicular(u) : Point.subtract(across, origin);
+    return { a: u.x, b: u.y, c: v.x, d: v.y, e: origin.x, f: origin.y };
+};
 
 const decodeAlignment = SchemaParser.decodeUnknownEffect(Alignment);
 const decodeTransform = Schema.decodeOption(Transform);

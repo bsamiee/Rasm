@@ -1,8 +1,6 @@
-import { Array, Function, Match, Number, Option, Predicate, Result, Schema, Struct } from 'effect';
+import { Array, Function, Number, Option, Predicate, Result, Schema, Struct } from 'effect';
 import { bezierBezierIntersection, bezierSelfIntersection, evalDeCasteljau, type X } from 'flo-bezier3';
-import { CurveKernel } from '#/kernels/curve';
 import type { Path } from '#/path';
-import { Box } from '#/primitives/box';
 import { Point } from '#/primitives/point';
 import { SpatialIndex } from '#/queries/spatial-index';
 
@@ -14,7 +12,7 @@ const SELF_ACCURACY = 4 * globalThis.Number.EPSILON;
 
 type Curve = ReturnType<typeof curves>[number];
 type Interval = Pick<X['ri1'], 'tS' | 'tE'>;
-type Raw = { readonly tag: typeof Kind.Type; readonly hit: typeof Hit.Type; readonly ri1: Interval; readonly ri2: Interval };
+type Meeting = { readonly kind: typeof Kind.Type; readonly hit: typeof Hit.Type; readonly ri1: Interval; readonly ri2: Interval };
 
 const Location = Schema.Struct({ contour: Schema.Int, segment: Schema.Int, t: Schema.Finite });
 
@@ -31,67 +29,49 @@ const Intersection = Object.assign(IntersectionUnion, {
     Hit,
     between: (a: Path, b: Path): readonly Intersection[] => {
         const candidates = nearby(curves(b));
-        return curves(a).flatMap((left) => candidates(left).flatMap((right) => fold(raws(left, right), Function.constFalse)));
+        return curves(a).flatMap((left) => candidates(left).flatMap((right) => joined(across(left, right), Function.constFalse)));
     },
     within: (path: Path): readonly Intersection[] => {
         const all = curves(path);
         const candidates = nearby(all);
-        return all.flatMap((a, i) => candidates(a, (j) => j >= i).flatMap((b) => fold(raws(a, b), ({ ri1, ri2 }) => (follows(a, b) && touches(ri1, 1) && touches(ri2, 0)) || (follows(b, a) && touches(ri1, 0) && touches(ri2, 1)))));
+        return all.flatMap((a, i) => candidates(a, (j) => j >= i).flatMap((b) => joined(a === b ? itself(a) : across(a, b), ({ ri1, ri2 }) => (follows(a, b) && touches(ri1, 1) && touches(ri2, 0)) || (follows(b, a) && touches(ri1, 0) && touches(ri2, 1)))));
     },
 } as const);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const curves = (path: Path) =>
-    Array.zip(path.contours, path.toBeziers()).flatMap(([{ start, segments, closed }, beziers], contour) => {
-        const drawn = CurveKernel.drawn(beziers);
-        const dot = closed || Array.isReadonlyArrayNonEmpty(segments) ? [{ points: [Point.toTuple(start), Point.toTuple(start)], segment: 0 }] : [];
-        return (Array.isArrayNonEmpty(drawn) ? drawn : dot).map(({ points, segment }, order, placed) => ({ points, segment, box: Box.fromBounds(CurveKernel.bounds(points)), contour, order, count: placed.length, closed }));
-    });
-
-const at = ({ contour, segment }: Curve, t: number): typeof Location.Type => ({ contour, segment, t });
+const curves = (path: Path) => Array.zip(path.contours, path.curves()).flatMap(([{ segments, closed }, drawn], contour) => (closed || Array.isReadonlyArrayNonEmpty(segments) ? drawn.map((curve, order, { length }) => ({ ...curve, contour, order, count: length, closed })) : []));
 
 const nearby = (geometry: readonly Curve[]) => {
     const index = SpatialIndex.of(geometry.map(Struct.get('box')));
     return (curve: Curve, filter?: Parameters<SpatialIndex['search']>[1]) => index.search(curve.box, filter).map((candidate) => Array.getUnsafe(geometry, candidate));
 };
 
+const at = ({ contour, segment }: Curve, t: number): typeof Location.Type => ({ contour, segment, t });
+
 const touches = ({ tS, tE }: Interval, end: number): boolean => Number.between(end, { minimum: tS, maximum: tE });
 
 const follows = (a: Curve, b: Curve): boolean => a.contour === b.contour && b.order === (a.closed ? (a.order + 1) % a.count : a.order + 1);
 
-const raws = (a: Curve, b: Curve): readonly Raw[] =>
-    a === b
-        ? Option.liftPredicate(bezierSelfIntersection(a.points), Predicate.isTupleOf(2)).pipe(
-              Option.map(([t1, t2]) => ({ t1, t2, ri1: { tS: t1 - SELF_ACCURACY, tE: t1 + SELF_ACCURACY }, ri2: { tS: t2 - SELF_ACCURACY, tE: t2 + SELF_ACCURACY } })),
-              Option.map(({ t1, t2, ri1, ri2 }) => ({
-                  tag: Match.value({ cusp: t1 === t2, ends: touches(ri1, 0) && touches(ri2, 1) }).pipe(
-                      Match.withReturnType<typeof Kind.Type>(),
-                      Match.when({ cusp: true }, () => 'Degenerate'),
-                      Match.when({ ends: true }, () => 'Endpoint'),
-                      Match.orElse(() => 'Crossing'),
-                  ),
-                  hit: { point: Point.fromTuple(evalDeCasteljau(a.points, t1)), first: at(a, t1), second: at(a, t2) },
-                  ri1,
-                  ri2,
-              })),
-              Option.toArray,
-          )
-        : Array.filterMap(bezierBezierIntersection(a.points, b.points), ({ p, kind, t1, t2, ri1, ri2 }) => Result.map(decodeKind(kind), (tag) => ({ tag, hit: { point: Point.fromTuple(p), first: at(a, t1), second: at(b, t2) }, ri1, ri2 })));
+const itself = (curve: Curve): readonly Meeting[] =>
+    Option.liftPredicate(bezierSelfIntersection(curve.points), Predicate.isTupleOf(2)).pipe(
+        Option.map(([t1, t2]) => {
+            const ri1 = { tS: t1 - SELF_ACCURACY, tE: t1 + SELF_ACCURACY };
+            const ri2 = { tS: t2 - SELF_ACCURACY, tE: t2 + SELF_ACCURACY };
+            const apart = touches(ri1, 0) && touches(ri2, 1) ? 'Endpoint' : 'Crossing';
+            return { kind: t1 === t2 ? 'Degenerate' : apart, hit: { point: Point.fromTuple(evalDeCasteljau(curve.points, t1)), first: at(curve, t1), second: at(curve, t2) }, ri1, ri2 } as const;
+        }),
+        Option.toArray,
+    );
+
+const across = (a: Curve, b: Curve): readonly Meeting[] => Array.filterMap(bezierBezierIntersection(a.points, b.points), ({ p, kind, t1, t2, ri1, ri2 }) => Result.map(decodeKind(kind), (decoded) => ({ kind: decoded, hit: { point: Point.fromTuple(p), first: at(a, t1), second: at(b, t2) }, ri1, ri2 })));
 
 const decodeKind = Schema.decodeResult(Kind);
 
-const fold = (found: readonly Raw[], joined: Predicate.Predicate<Raw>): readonly Intersection[] => {
-    const overlapping = found.some(({ tag }) => tag === 'Overlap');
-    const [points, bounds] = Array.partition(overlapping ? found : found.filter(Predicate.not(joined)), ({ tag, hit }) =>
-        Match.value(tag).pipe(
-            Match.withReturnType<Result.Result<Intersection, typeof Hit.Type>>(),
-            Match.when('Overlap', () => Result.fail(hit)),
-            Match.when('Crossing', (crossing) => Result.succeed({ _tag: crossing, ...hit })),
-            Match.orElse((touch) => (overlapping ? Result.fail(hit) : Result.succeed({ _tag: touch, ...hit }))),
-        ),
-    );
-    return [...points, ...Array.chunksOf(bounds, 2).map((ends): Intersection => ({ _tag: 'Overlap', start: Array.headNonEmpty(ends), end: Array.lastNonEmpty(ends) }))];
+const joined = (found: readonly Meeting[], isJoint: Predicate.Predicate<Meeting>): readonly Intersection[] => {
+    const overlapping = found.some(({ kind }) => kind === 'Overlap');
+    const [points, bounds] = Array.partition(overlapping ? found : found.filter(Predicate.not(isJoint)), ({ kind, hit }) => (kind === 'Overlap' || (overlapping && kind !== 'Crossing') ? Result.fail(hit) : Result.succeed({ _tag: kind, ...hit })));
+    return [...points, ...Array.chunksOf(bounds, 2).map((ends) => IntersectionUnion.cases.Overlap.make({ start: Array.headNonEmpty(ends), end: Array.lastNonEmpty(ends) }))];
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

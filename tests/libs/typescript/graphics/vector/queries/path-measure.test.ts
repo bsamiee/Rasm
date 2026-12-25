@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { Path } from '@rasm/vector/path';
 import { Point } from '@rasm/vector/primitives/point';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
-import { Option, Schema } from 'effect';
+import { Array, Option, Schema } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -44,5 +44,15 @@ describe(PathMeasure, () => {
             [Point.of(5, 0), Point.of(10, 0)],
             [Point.of(0, 10), Point.of(0, 15)],
         ]);
+    });
+
+    it('turns at the corners of a rectangle and runs smoothly through one that is rounded', () => {
+        const [corners] = PathMeasure.of(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 40, height: 30 }).round([0, 10, 0, 0])).contours.map((contour) => contour.corners);
+        const arc = 5 * Math.PI;
+        assert.isDefined(corners);
+        assert.deepStrictEqual(
+            Array.zipWith(corners, [30 + arc + 20, 90 + arc, 120 + arc], (corner, expected) => Math.abs(corner - expected) < 1e-5),
+            [true, true, true],
+        );
     });
 });

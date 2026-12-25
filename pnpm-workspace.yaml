@@ -149,16 +149,22 @@ catalog:
 
     # --- [GEOMETRY]
 
+    '@types/d3-array': 3.2.2
+    '@types/d3-path': 3.1.1
+    '@types/d3-shape': 3.2.0
     clipper2-ts: 3.0.1 # Integer-grid Minkowski sums and fill-rule resolution into nested polygons with holes
+    d3-array: 3.2.5 # Bisection of sorted runs by a key
+    d3-path: 3.1.1 # Canvas path context the curves of `d3-shape` draw into
+    d3-shape: 3.2.1 # Curves through points and between edges, and sectors with corner radii and padding
     earcut: 3.3.0 # Polygon triangulation with holes and Lawson Delaunay refinement
     flatbush: 4.10.0 # Static Hilbert R-tree spatial index for 2D bounding boxes
-    flo-bezier3: 10.0.1 # Exact Bezier intersection, area, curvature, bounds, and flattening
+    flo-bezier3: 10.0.1 # Exact Bezier intersection, area, curvature, arc length, nearest points, and Hausdorff bounds
     flo-boolean: 6.0.5 # Exact Bezier shape area, centroid, and second moments of inertia
     flo-graham-scan: 4.0.2 # Exact adaptive-precision 2D convex hull
     flo-mat: 5.0.7 # Medial and scale axis transform for skeleton and stroke thickness
     flo-vector2d: 4.0.6 # Exact adaptive-precision 2D orientation and segment predicates
     paper: 1.0.0-rc.8 # Curve-preserving Bezier booleans, offsets, stroke outlines with joins, caps, and dashes, and fill-rule containment
-    svg-path-commander: 2.4.4 # SVG path grammar parsing, normalization, optimization, resampling, and morphing
+    svg-path-commander: 2.4.4 # SVG path grammar parsing, normalization, bounds, resampling, and matching of paths for morphing
     transformation-matrix: 3.1.0 # 2D affine matrix algebra and SVG transform attribute parsing
 
     # --- [GRAPHICS]

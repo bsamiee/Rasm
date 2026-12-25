@@ -4,7 +4,7 @@ import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
-import { Function, Match, Number, Option, Result, Schema, Struct } from 'effect';
+import { Function, Match, Option, Result, Schema, Struct } from 'effect';
 import type { Xml } from 'effect/encoding';
 import { Theme } from '#/rendition/theme';
 
@@ -26,19 +26,7 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ 
     }
     extent(): Option.Option<typeof Ink.Extent.Type> {
         const outline = this.outline();
-        return Option.all({ bounds: outline.bounds(), moments: outline.moments() }).pipe(
-            Option.map(({ bounds, moments: { centroid } }) => ({
-                bounds,
-                centroid,
-                radius: Number.ReducerMax.combineAll(
-                    outline.path
-                        .flatten(Path.Tolerance.binary32(bounds.reach))
-                        .toPolygons()
-                        .flat()
-                        .map((point) => Point.distance(centroid, point)),
-                ),
-            })),
-        );
+        return Option.all({ bounds: outline.bounds(), moments: outline.moments() }).pipe(Option.flatMap(({ bounds, moments: { centroid } }) => Option.map(outline.path.farthest(centroid), ({ distance }) => ({ bounds, centroid, radius: distance }))));
     }
     density(): number {
         return this.outline().area() / this.canvas.area;
