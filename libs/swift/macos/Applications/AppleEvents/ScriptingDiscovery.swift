@@ -61,7 +61,7 @@ private struct DefinitionSources: Equatable, Sendable {
         cache = discovery.cacheDirectory.flatMap { directory in
             installation.build.map { build in
                 let fingerprint = Data((installation.url.absoluteString + "\n" + build).utf8)
-                return directory.appending(component: Hex.encode(SHA256.hash(data: fingerprint))).appendingPathExtension("sdef")
+                return directory.appending(component: SHA256.hash(data: fingerprint).hexEncodedString()).appendingPathExtension("sdef")
             }
         }
         fallback = discovery.fallbackDefinition(installation)

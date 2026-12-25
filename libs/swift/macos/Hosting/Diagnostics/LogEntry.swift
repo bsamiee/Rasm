@@ -107,15 +107,13 @@ extension LogEntry: Decodable {
 
     private static let timestamp = Date.ISO8601FormatStyle(dateTimeSeparator: .space, includingFractionalSeconds: true)
 
-    package init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let event = try decoder.container(keyedBy: Event.self)
-            return try Self(
-                date: Date(event.decode(String.self, forKey: .timestamp), strategy: Self.timestamp), level: event.decodeIfPresent(String.self, forKey: .messageType).flatMap(Level.init(messageType:)),
-                processIdentifier: event.decode(pid_t.self, forKey: .processID), process: FilePath(event.decode(String.self, forKey: .processImagePath)).lastComponent?.string ?? "",
-                sender: FilePath(event.decode(String.self, forKey: .senderImagePath)).lastComponent?.string ?? "", subsystem: event.decode(String.self, forKey: .subsystem),
-                category: event.decode(String.self, forKey: .category), composedMessage: event.decode(String.self, forKey: .eventMessage))
-        }
+    package init(from decoder: any Decoder) throws(any Error) {
+        let event = try decoder.container(keyedBy: Event.self)
+        self = try Self(
+            date: Date(event.decode(String.self, forKey: .timestamp), strategy: Self.timestamp), level: event.decodeIfPresent(String.self, forKey: .messageType).flatMap(Level.init(messageType:)),
+            processIdentifier: event.decode(pid_t.self, forKey: .processID), process: FilePath(event.decode(String.self, forKey: .processImagePath)).lastComponent?.string ?? "",
+            sender: FilePath(event.decode(String.self, forKey: .senderImagePath)).lastComponent?.string ?? "", subsystem: event.decode(String.self, forKey: .subsystem),
+            category: event.decode(String.self, forKey: .category), composedMessage: event.decode(String.self, forKey: .eventMessage))
     }
 }
 

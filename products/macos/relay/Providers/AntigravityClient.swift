@@ -72,7 +72,7 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
             }
         }
 
-        let window: Lenient<Window>?
+        let window: OpenEnum<Window>?
         let remainingFraction: Double?
         let resetTime: Date?
         let disabled: Bool?

@@ -82,7 +82,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         directory = secure.map { value in URL(filePath: value, directoryHint: .isDirectory) } ?? defaultDirectory
         configFile = (configured ?? home).appending(path: ".claude.json")
         directoryConfigFile = (configured ?? defaultDirectory).appending(path: ".config.json")
-        service = secure.map { value in "Claude Code-credentials-" + Hex.encode(SHA256.hash(data: Data(value.utf8)).prefix(4)) } ?? "Claude Code-credentials"
+        service = secure.map { value in "Claude Code-credentials-" + SHA256.hash(data: Data(value.utf8)).prefix(4).hexEncodedString() } ?? "Claude Code-credentials"
         self.username = username
         variables = environment.filter { key, _ in ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"].contains(key) }
     }
@@ -109,7 +109,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     }
 
     func write(_ credential: ClaudeCredential, over item: JSONDocument<ClaudeCredentialItem>?) async throws(AccountError) -> JSONDocument<ClaudeCredentialItem> {
-        let written = JSONDocument(fields: item?.fields ?? [:], known: ClaudeCredentialItem(claudeAiOauth: credential.token.document, keychainOverflow: nil))
+        let written = JSONDocument(ClaudeCredentialItem(claudeAiOauth: credential.token.document, keychainOverflow: nil), keeping: item)
         let encoded = try AccountError.catching { try JSONEncoder().encode(written) }
         async let account = Result { () async throws(AccountError) in try await writeAccount(credential.account) }
         try await self.item(service).write(encoded)
@@ -128,9 +128,9 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         let file = existingConfigFile
         try file.deletingLastPathComponent().createDirectory()
         try await Self.runLocked([Lockfile(file.appendingPathExtension("lock").filePath)]) { () async throws(AccountError) in
-            let fields = try Self.decode(JSONDocument<ClaudeAccountFile>.self, from: file)?.fields ?? [:]
+            let written = JSONDocument(ClaudeAccountFile(oauthAccount: account, hasCompletedOnboarding: true), keeping: try Self.decode(JSONDocument.self, from: file))
             let mode = try AccountError.catching(file.ifPresent { () throws(Errno) in try file.filePath.stat().permissions }) { code in .file(.system(code, at: file.filePath)) }
-            let document = try AccountError.catching { try JSONEncoder().encode(JSONDocument(fields: fields, known: ClaudeAccountFile(oauthAccount: account, hasCompletedOnboarding: true))) }
+            let document = try AccountError.catching { try JSONEncoder().encode(written) }
             try await document.write(to: file, permissions: mode ?? .ownerReadWrite)
         }
     }

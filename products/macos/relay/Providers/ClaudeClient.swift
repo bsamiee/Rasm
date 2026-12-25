@@ -26,7 +26,7 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
             let model: Model?
         }
 
-        let kind: Lenient<Meter>
+        let kind: OpenEnum<Meter>
         let percent: Double
         let resetsAt: Date?
         let scope: Scope?

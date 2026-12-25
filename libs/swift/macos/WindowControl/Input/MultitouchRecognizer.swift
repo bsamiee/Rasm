@@ -44,13 +44,13 @@ public struct HapticActuation: Hashable, Codable, Sendable {
         self.fallback = fallback
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        let container = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
-        actuationID = try container.decodeField(forKey: .actuationID, as: Int32.self)
-        flags = try container.decodeField(forKey: .flags, as: UInt32.self)
-        intensity = try container.decodeField(forKey: .intensity, as: Float.self)
-        duration = try container.decodeField(forKey: .duration, as: Float.self)
-        let rawFallback = try container.decodeField(forKey: .fallback, as: Int.self)
+    public init(from decoder: any Decoder) throws(any Error) {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        actuationID = try container.decode(Int32.self, forKey: .actuationID)
+        flags = try container.decode(UInt32.self, forKey: .flags)
+        intensity = try container.decode(Float.self, forKey: .intensity)
+        duration = try container.decode(Float.self, forKey: .duration)
+        let rawFallback = try container.decode(Int.self, forKey: .fallback)
         fallback =
             switch NSHapticFeedbackManager.FeedbackPattern(rawValue: rawFallback) {
             case let pattern?: pattern
@@ -58,15 +58,13 @@ public struct HapticActuation: Hashable, Codable, Sendable {
             }
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var container = encoder.container(keyedBy: CodingKeys.self)
-            try container.encode(actuationID, forKey: .actuationID)
-            try container.encode(flags, forKey: .flags)
-            try container.encode(intensity, forKey: .intensity)
-            try container.encode(duration, forKey: .duration)
-            try container.encode(fallback.rawValue, forKey: .fallback)
-        }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(actuationID, forKey: .actuationID)
+        try container.encode(flags, forKey: .flags)
+        try container.encode(intensity, forKey: .intensity)
+        try container.encode(duration, forKey: .duration)
+        try container.encode(fallback.rawValue, forKey: .fallback)
     }
 }
 

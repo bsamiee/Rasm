@@ -31,9 +31,9 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
         self.cellChildMap = cells.map { row in row.map { ranks[$0] ?? -1 } }
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
-        try self.init(rowsPercents: fields.decodeField(forKey: .rowsPercents), columnsPercents: fields.decodeField(forKey: .columnsPercents), cellChildMap: fields.decodeField(forKey: .cellChildMap))
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(rowsPercents: fields.decode(forKey: .rowsPercents), columnsPercents: fields.decode(forKey: .columnsPercents), cellChildMap: fields.decode(forKey: .cellChildMap))
     }
 
     private static func valid(_ weights: [Double]) -> [Double] {
@@ -266,12 +266,12 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
         (self.quickHotkey, self.overlappingAlgorithm) = (quickHotkey.map { key in min(max(key, 0), 9) }, overlappingAlgorithm)
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(
-            name: fields.decodeField(forKey: .name), kind: fields.decodeField(forKey: .kind), id: fields.decodeField(forKey: .id), sensitivityRadius: fields.decodeField(forKey: .sensitivityRadius),
-            showSpacing: fields.decodeField(forKey: .showSpacing, as: Bool.self), spacing: fields.decodeField(forKey: .spacing, as: Double.self), quickHotkey: fields.decodeField(forKey: .quickHotkey),
-            overlappingAlgorithm: fields.decodeField(forKey: .overlappingAlgorithm))
+            name: fields.decode(forKey: .name), kind: fields.decode(forKey: .kind), id: fields.decode(forKey: .id), sensitivityRadius: fields.decode(forKey: .sensitivityRadius),
+            showSpacing: fields.decode(Bool.self, forKey: .showSpacing), spacing: fields.decode(Double.self, forKey: .spacing), quickHotkey: fields.decode(forKey: .quickHotkey),
+            overlappingAlgorithm: fields.decode(forKey: .overlappingAlgorithm))
     }
 
     public func resolvedZoneRects(in bounds: CGRect) -> [CGRect] { bounds.size.isPositiveFinite ? kind.resolved(in: bounds, gap: showSpacing ? spacing : 0) : [] }

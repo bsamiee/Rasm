@@ -1,0 +1,151 @@
+internal import CustomDump
+internal import Encoding
+internal import Foundation
+internal import Testing
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private struct Numbered: Codable, Equatable { let number: Int }
+
+private enum Direction: String, Codable { case left }
+
+private struct WideOptional: Codable, Equatable {
+    let signed: Int128?
+    let unsigned: UInt128?
+}
+
+@TaggedCodable private enum Event: Equatable {
+    case opened(Numbered)
+    case moved(window: Int, title: String?, extra: Int?)
+    case colliding(encoder: String, fields: [Int], tag: Bool)
+    case prompting(default: Int?, `switch`: Bool)
+    case measured(WideOptional)
+    case turned(Direction)
+    case listed([Int])
+    case labeled(Numbered, note: String)
+    case mapped([String: String])
+    case paired(Int, Int)
+    case closed
+    case `default`
+    #if os(macOS)
+        case platform(id: Int)
+    #else
+        case platform(name: String)
+    #endif
+}
+
+@TaggedCodable(tag: "type", cases: .capitalized) private enum Shape: Equatable {
+    case circle(radius: Double)
+    case empty
+}
+
+@TaggedCodable private enum Entry<Value: Equatable, Phantom>: Equatable { case entry(value: Value) }
+
+private enum NotCodable {}
+
+@TaggedEncodable private enum Written { case value(id: Int) }
+
+@TaggedDecodable private enum Read: Equatable { case value(id: Int) }
+
+@TaggedEncodable private enum Nothing {}
+
+private struct RequiredTag: Decodable {
+    enum CodingKeys: String, CodingKey { case tag = "_tag" }
+
+    let tag: String
+}
+
+@TaggedDecodable private enum Tagless { case held(RequiredTag) }
+
+private let events: [(Event, String)] = [
+    (.opened(Numbered(number: 3)), #"{"_tag":"opened","number":3}"#), (.moved(window: 7, title: "Untitled", extra: 9), #"{"_tag":"moved","extra":9,"title":"Untitled","window":7}"#),
+    (.moved(window: 7, title: nil, extra: nil), #"{"_tag":"moved","window":7}"#), (.colliding(encoder: "a", fields: [1], tag: true), #"{"_tag":"colliding","encoder":"a","fields":[1],"tag":true}"#),
+    (.prompting(default: nil, switch: true), #"{"_tag":"prompting","switch":true}"#),
+    (.measured(WideOptional(signed: .min, unsigned: .max)), #"{"_tag":"measured","signed":-170141183460469231731687303715884105728,"unsigned":340282366920938463463374607431768211455}"#),
+    (.turned(.left), #"{"_0":"left","_tag":"turned"}"#), (.listed([1, 2]), #"{"_0":[1,2],"_tag":"listed"}"#), (.labeled(Numbered(number: 3), note: "a"), #"{"_tag":"labeled","note":"a","number":3}"#),
+    (.mapped(["a": "b"]), #"{"_tag":"mapped","a":"b"}"#), (.paired(1, 2), #"{"_0":1,"_1":2,"_tag":"paired"}"#), (.closed, #"{"_tag":"closed"}"#), (.default, #"{"_tag":"default"}"#)
+]
+
+private func json(_ value: some Encodable) throws -> String { String(decoding: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), as: UTF8.self) }
+
+private func decoded<Value: Decodable>(_ type: Value.Type, _ text: String) throws -> Value { try JSONDecoder().decode(type, from: Data(text.utf8)) }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+struct TaggedCodingTests {
+    @Test(arguments: events) private func writesACaseBesideItsFieldsAndReadsItBack(event: Event, text: String) throws {
+        expectNoDifference(try json(event), text)
+        expectNoDifference(try decoded(Event.self, text), event)
+    }
+
+    @Test func takesTheKeyAndCasingOfTheTagFromItsArguments() throws {
+        expectNoDifference(try json([Shape.circle(radius: 2), .empty]), #"[{"radius":2,"type":"Circle"},{"type":"Empty"}]"#)
+        expectNoDifference(try decoded([Shape].self, #"[{"radius":2,"type":"Circle"},{"type":"Empty"}]"#), [.circle(radius: 2), .empty])
+    }
+
+    @Test func boundsOnlyTheParametersAPayloadHolds() throws {
+        expectNoDifference(try json(Entry<String, NotCodable>.entry(value: "a")), #"{"_tag":"entry","value":"a"}"#)
+        expectNoDifference(try decoded(Entry<String, NotCodable>.self, #"{"_tag":"entry","value":"a"}"#), .entry(value: "a"))
+        expectNoDifference(try json(Written.value(id: 1)), #"{"_tag":"value","id":1}"#)
+        expectNoDifference(try decoded(Read.self, #"{"_tag":"value","id":1}"#), .value(id: 1))
+    }
+
+    @Test(arguments: [[:], ["a": "b"], ["_tag": "mapped"]] as [[String: String]]) func refusesAPayloadKeyItsCaseWrites(payload: [String: String]) throws {
+        switch payload["_tag"] {
+        case nil: expectNoDifference(try decoded(Event.self, json(Event.mapped(payload))), .mapped(payload))
+        case .some:
+            let failure = #expect(throws: EncodingError.self) { try json(Event.mapped(payload)) }
+            switch failure {
+            case .invalidValue(_, let context): expectNoDifference(context.codingPath.map(\.stringValue), ["_tag"])
+            default: Issue.record("Expected a refused value, found \(String(describing: failure))")
+            }
+        }
+    }
+
+    @Test func hidesTheTagFromAPayload() {
+        let failure = #expect(throws: DecodingError.self) { try decoded(Tagless.self, #"{"_tag":"held"}"#) }
+        switch failure {
+        case .keyNotFound(let key, _): expectNoDifference(key.stringValue, "_tag")
+        default: Issue.record("Expected a missing key, found \(String(describing: failure))")
+        }
+    }
+
+    @Test func refusesAnUnknownTag() {
+        let failure = #expect(throws: DecodingError.self) { try decoded([Event].self, #"[{"_tag":"closed"},{"_tag":"unknown"}]"#) }
+        switch failure {
+        case .dataCorrupted(let context): expectNoDifference(context.codingPath.last?.stringValue, "_tag")
+        default: Issue.record("Expected corrupted data, found \(String(describing: failure))")
+        }
+    }
+}
+
+struct DecodingTests {
+    @Test func infersAFieldAndReadsAMissingOptionalAsNone() throws {
+        struct Window: Decodable, Equatable {
+            enum CodingKeys: CodingKey { case id, title }
+
+            let id: Int
+            let title: String?
+
+            init(id: Int, title: String?) { (self.id, self.title) = (id, title) }
+
+            init(from decoder: any Decoder) throws {
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                try self.init(id: fields.decode(forKey: .id), title: fields.decode(forKey: .title))
+            }
+        }
+        expectNoDifference(try decoded([Window].self, #"[{"id":1,"title":"a"},{"id":2},{"id":3,"title":null}]"#), [Window(id: 1, title: "a"), Window(id: 2, title: nil), Window(id: 3, title: nil)])
+        #expect(throws: DecodingError.self) { try decoded(Window.self, #"{"title":"a"}"#) }
+    }
+
+    @Test func keepsAnUnknownRawValue() throws {
+        let read = try decoded([OpenEnum<Direction>].self, #"["left","up"]"#)
+        expectNoDifference(read, [.known(.left), .unknown("up")])
+        expectNoDifference(try json(read), #"["left","up"]"#)
+    }
+
+    @Test func readsOneElementOrAList() throws {
+        expectNoDifference(try decoded([OneOrMany<String>].self, #"["a",["b","c"],[]]"#).map(\.elements), [["a"], ["b", "c"], []])
+        expectNoDifference(try decoded([OneOrMany<Int?>].self, "[null,[null,1]]").map(\.elements), [[nil], [nil, 1]])
+    }
+}

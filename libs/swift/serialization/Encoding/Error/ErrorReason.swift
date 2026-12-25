@@ -1,14 +1,13 @@
 internal import Foundation
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @attached(extension, conformances: CustomStringConvertible, names: named(description)) public macro CaseDescription() = #externalMacro(module: "EncodingMacros", type: "CaseDescriptionMacro")
 
-public struct ErrorReason: CustomStringConvertible, Equatable, Sendable {
-    public let name: String
-    private let payload: [(any Sendable)?]
-
-    public init(_ name: String, _ payload: (any Sendable)?...) { (self.name, self.payload) = (name, payload) }
+@MemberwiseInit(.public) public struct ErrorReason: CustomStringConvertible, Equatable, Sendable {
+    @Init(label: "_") public let name: String
+    @Init(.public, default: [], label: "_") private let payload: [(any Sendable)?]
 
     public var values: [String] { payload.compactMap { $0.flatMap(text) } }
 

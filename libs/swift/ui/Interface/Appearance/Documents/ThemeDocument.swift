@@ -138,60 +138,54 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
 
     // --- [CODING]
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let version = try fields.decode(Int.self, forKey: .schemaVersion)
-            switch version {
-            case Self.currentVersion: break
-            default:
-                throw DecodingError.dataCorrupted(
-                    .init(
-                        codingPath: fields.codingPath + [CodingKeys.schemaVersion], debugDescription: "Unsupported theme schema version \(version)",
-                        underlyingError: InterfaceError.unsupportedVersion(version)))
-            }
-            try decoder.rejectUnknownKeys(CodingKeys.self)
-            let id = try fields.decode(UUID.self, forKey: .id)
-            let name = try fields.decode(String.self, forKey: .name)
-            let linearColors = try fields.decodeIfPresent([Appearance: [Palette.Role: SIMD4<Float>]].self, forKey: .colors) ?? [:]
-            switch Self.invalidField(name: name, colors: linearColors) {
-            case let invalid?: throw DecodingError.dataCorruptedError(forKey: invalid.key, in: fields, debugDescription: invalid.description)
-            case nil: break
-            }
-            let decodedColors = linearColors.mapValues { layer in
-                layer.mapValues { channels in PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(channels.x), Double(channels.y), Double(channels.z)), alpha: Double(channels.w)) }
-            }
-            return Self(
-                name: name, id: id, parent: try fields.decodeIfPresent(UUID.self, forKey: .parent), colors: decodedColors, seeds: try fields.decodeIfPresent(SchemeSeeds.self, forKey: .seeds),
-                variant: try fields.decodeIfPresent(SchemeVariant.self, forKey: .variant), metrics: try fields.decodeIfPresent(MetricsOverride.self, forKey: .metrics),
-                typography: try fields.decodeIfPresent(Typography.self, forKey: .typography))
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let version = try fields.decode(Int.self, forKey: .schemaVersion)
+        switch version {
+        case Self.currentVersion: break
+        default:
+            throw DecodingError.dataCorrupted(
+                .init(
+                    codingPath: fields.codingPath + [CodingKeys.schemaVersion], debugDescription: "Unsupported theme schema version \(version)",
+                    underlyingError: InterfaceError.unsupportedVersion(version)))
         }
+        try decoder.rejectUnknownKeys(CodingKeys.self)
+        let id = try fields.decode(UUID.self, forKey: .id)
+        let name = try fields.decode(String.self, forKey: .name)
+        let linearColors = try fields.decodeIfPresent([Appearance: [Palette.Role: SIMD4<Float>]].self, forKey: .colors) ?? [:]
+        switch Self.invalidField(name: name, colors: linearColors) {
+        case let invalid?: throw DecodingError.dataCorruptedError(forKey: invalid.key, in: fields, debugDescription: invalid.description)
+        case nil: break
+        }
+        let decodedColors = linearColors.mapValues { layer in
+            layer.mapValues { channels in PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(channels.x), Double(channels.y), Double(channels.z)), alpha: Double(channels.w)) }
+        }
+        self = Self(
+            name: name, id: id, parent: try fields.decodeIfPresent(UUID.self, forKey: .parent), colors: decodedColors, seeds: try fields.decodeIfPresent(SchemeSeeds.self, forKey: .seeds),
+            variant: try fields.decodeIfPresent(SchemeVariant.self, forKey: .variant), metrics: try fields.decodeIfPresent(MetricsOverride.self, forKey: .metrics),
+            typography: try fields.decodeIfPresent(Typography.self, forKey: .typography))
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            let linearColors: [Appearance: [Palette.Role: SIMD4<Float>]] = colors.mapValues { layer in layer.mapValues(Self.channels) }
-            switch Self.invalidField(name: name, colors: linearColors) {
-            case let invalid?: throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath + [invalid.key], debugDescription: invalid.description))
-            case nil: break
-            }
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(Self.currentVersion, forKey: .schemaVersion)
-            try fields.encode(id, forKey: .id)
-            try fields.encode(name, forKey: .name)
-            try fields.encodeIfPresent(parent, forKey: .parent)
-            try fields.encode(linearColors, forKey: .colors)
-            try fields.encodeIfPresent(seeds, forKey: .seeds)
-            try fields.encodeIfPresent(variant, forKey: .variant)
-            try fields.encodeIfPresent(metrics, forKey: .metrics)
-            try fields.encodeIfPresent(typography, forKey: .typography)
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let linearColors: [Appearance: [Palette.Role: SIMD4<Float>]] = colors.mapValues { layer in layer.mapValues(Self.channels) }
+        switch Self.invalidField(name: name, colors: linearColors) {
+        case let invalid?: throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath + [invalid.key], debugDescription: invalid.description))
+        case nil: break
         }
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(Self.currentVersion, forKey: .schemaVersion)
+        try fields.encode(id, forKey: .id)
+        try fields.encode(name, forKey: .name)
+        try fields.encodeIfPresent(parent, forKey: .parent)
+        try fields.encode(linearColors, forKey: .colors)
+        try fields.encodeIfPresent(seeds, forKey: .seeds)
+        try fields.encodeIfPresent(variant, forKey: .variant)
+        try fields.encodeIfPresent(metrics, forKey: .metrics)
+        try fields.encodeIfPresent(typography, forKey: .typography)
     }
 
     public func encoded() throws(InterfaceError) -> Data {
-        let data = try InterfaceError.catching(EncodingError.converting(self, at: []) { try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(self) }) {
-            failure in .encoding(id, failure)
-        }
+        let data = try InterfaceError.catching(JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(self)) { failure in .encoding(id, failure) }
         return switch data.count {
         case ...Self.maximumDocumentBytes: data
         default: throw InterfaceError.oversizedDocument(id, bytes: data.count)

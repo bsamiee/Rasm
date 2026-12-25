@@ -1,5 +1,4 @@
 public import Darwin
-internal import Encoding
 internal import Files
 internal import Foundation
 internal import MemberwiseInit
@@ -38,14 +37,12 @@ public import System
 
         package func measure(_ counter: KeyPath<ResourceUsage, UInt64>) -> Duration { Duration(machTicks: count(counter)) }
 
-        public func encode(to encoder: any Encoder) throws(EncodingError) {
-            try EncodingError.converting(self, at: encoder.codingPath) {
-                var fields = encoder.container(keyedBy: CodingKeys.self)
-                try fields.encode(cause, forKey: .cause)
-                try fields.encode(duration / .milliseconds(1), forKey: .duration)
-                try ResourceUsage.encode(counters: self, into: &fields)
-                try fields.encode(end, forKey: .end)
-            }
+        public func encode(to encoder: any Encoder) throws(any Error) {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(cause, forKey: .cause)
+            try fields.encode(duration / .milliseconds(1), forKey: .duration)
+            try ResourceUsage.encode(counters: self, into: &fields)
+            try fields.encode(end, forKey: .end)
         }
     }
 
@@ -147,53 +144,48 @@ public import System
             && withUnsafeBytes(of: (left.usage, left.task)) { left in withUnsafeBytes(of: (right.usage, right.task)) { right in unsafe left.elementsEqual(right) } }
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            let sizes: KeyValuePairs<CodingKeys, KeyPath<Self, UInt64>> = [
-                .footprint: \.usage.ri_phys_footprint, .peakFootprint: \.usage.ri_lifetime_max_phys_footprint, .intervalPeakFootprint: \.usage.ri_interval_max_phys_footprint,
-                .resident: \.usage.ri_resident_size, .wired: \.usage.ri_wired_size, .virtual: \.task.pti_virtual_size, .neuralFootprint: \.usage.ri_neural_footprint,
-                .peakNeuralFootprint: \.usage.ri_lifetime_max_neural_footprint, .intervalPeakNeuralFootprint: \.usage.ri_interval_max_neural_footprint,
-                .conclaveFootprint: \.usage.ri_conclave_footprint
-            ]
-            try Self.encode(counters: lifetime, into: &fields)
-            try sizes.forEach { key, size in try fields.encode(self[keyPath: size], forKey: key) }
-            try fields.encode(lifetime.duration / .milliseconds(1), forKey: .uptime)
-            try fields.encode(UUID(uuid: usage.ri_uuid), forKey: .executableUUID)
-            try fields.encode(usage.ri_flags & UInt64(RU_PROC_RUNS_RESLIDE) != 0, forKey: .runsReslide)
-            try fields.encode(task.pti_threadnum, forKey: .threads)
-            try fields.encode(task.pti_numrunning, forKey: .runningThreads)
-            try fields.encode(task.pti_priority, forKey: .priority)
-            try fields.encode(descriptors, forKey: .descriptors)
-        }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        let sizes: KeyValuePairs<CodingKeys, KeyPath<Self, UInt64>> = [
+            .footprint: \.usage.ri_phys_footprint, .peakFootprint: \.usage.ri_lifetime_max_phys_footprint, .intervalPeakFootprint: \.usage.ri_interval_max_phys_footprint,
+            .resident: \.usage.ri_resident_size, .wired: \.usage.ri_wired_size, .virtual: \.task.pti_virtual_size, .neuralFootprint: \.usage.ri_neural_footprint,
+            .peakNeuralFootprint: \.usage.ri_lifetime_max_neural_footprint, .intervalPeakNeuralFootprint: \.usage.ri_interval_max_neural_footprint, .conclaveFootprint: \.usage.ri_conclave_footprint
+        ]
+        try Self.encode(counters: lifetime, into: &fields)
+        try sizes.forEach { key, size in try fields.encode(self[keyPath: size], forKey: key) }
+        try fields.encode(lifetime.duration / .milliseconds(1), forKey: .uptime)
+        try fields.encode(UUID(uuid: usage.ri_uuid), forKey: .executableUUID)
+        try fields.encode(usage.ri_flags & UInt64(RU_PROC_RUNS_RESLIDE) != 0, forKey: .runsReslide)
+        try fields.encode(task.pti_threadnum, forKey: .threads)
+        try fields.encode(task.pti_numrunning, forKey: .runningThreads)
+        try fields.encode(task.pti_priority, forKey: .priority)
+        try fields.encode(descriptors, forKey: .descriptors)
     }
 
-    private static func encode(counters spent: Interval, into fields: inout KeyedEncodingContainer<CodingKeys>) throws(EncodingError) {
-        try EncodingError.converting(spent, at: fields.codingPath) {
-            let times: KeyValuePairs<CodingKeys, KeyPath<Self, UInt64>> = [
-                .user: \.usage.ri_user_time, .system: \.usage.ri_system_time, .pageWait: \.usage.ri_page_wait_time_mach, .performanceUser: \.usage.ri_user_ptime,
-                .performanceSystem: \.usage.ri_system_ptime, .secureSystem: \.usage.ri_secure_time_in_system, .performanceSecureSystem: \.usage.ri_secure_ptime_in_system,
-                .billedSystem: \.usage.ri_billed_system_time, .servicedSystem: \.usage.ri_serviced_system_time, .childUser: \.usage.ri_child_user_time, .childSystem: \.usage.ri_child_system_time,
-                .childElapsed: \.usage.ri_child_elapsed_abstime
-            ]
-            let counts: KeyValuePairs<CodingKeys, KeyPath<Self, UInt64>> = [
-                .diskBytesRead: \.usage.ri_diskio_bytesread, .diskBytesWritten: \.usage.ri_diskio_byteswritten, .logicalBytesWritten: \.usage.ri_logical_writes, .pageins: \.usage.ri_pageins,
-                .pageCacheHits: \.usage.ri_page_cache_hits, .idleWakeups: \.usage.ri_pkg_idle_wkups, .interruptWakeups: \.usage.ri_interrupt_wkups, .instructions: \.usage.ri_instructions,
-                .cycles: \.usage.ri_cycles, .performanceInstructions: \.usage.ri_pinstructions, .performanceCycles: \.usage.ri_pcycles, .energy: \.usage.ri_energy_nj,
-                .performanceEnergy: \.usage.ri_penergy_nj, .billedEnergy: \.usage.ri_billed_energy, .servicedEnergy: \.usage.ri_serviced_energy, .childPageins: \.usage.ri_child_pageins,
-                .childIdleWakeups: \.usage.ri_child_pkg_idle_wkups, .childInterruptWakeups: \.usage.ri_child_interrupt_wkups
-            ]
-            let events: KeyValuePairs<CodingKeys, KeyPath<Self, Int32>> = [
-                .faults: \.task.pti_faults, .copyOnWriteFaults: \.task.pti_cow_faults, .contextSwitches: \.task.pti_csw, .machSystemCalls: \.task.pti_syscalls_mach,
-                .unixSystemCalls: \.task.pti_syscalls_unix, .messagesSent: \.task.pti_messages_sent, .messagesReceived: \.task.pti_messages_received
-            ]
-            try fields.encode(spent.runnable / .milliseconds(1), forKey: .runnable)
-            try times.forEach { key, counter in try fields.encode(spent.measure(counter) / .milliseconds(1), forKey: key) }
-            try counts.forEach { key, counter in try fields.encode(spent.count(counter), forKey: key) }
-            try events.forEach { key, counter in try fields.encode(spent.count(counter), forKey: key) }
-            var cpuByQoS = fields.nestedContainer(keyedBy: QoSClass.self, forKey: .cpuByQoS)
-            try QoSClass.allCases.forEach { qos in try cpuByQoS.encode(spent.measure(qos.counter) / .milliseconds(1), forKey: qos) }
-        }
+    private static func encode(counters spent: Interval, into fields: inout KeyedEncodingContainer<CodingKeys>) throws(any Error) {
+        let times: KeyValuePairs<CodingKeys, KeyPath<Self, UInt64>> = [
+            .user: \.usage.ri_user_time, .system: \.usage.ri_system_time, .pageWait: \.usage.ri_page_wait_time_mach, .performanceUser: \.usage.ri_user_ptime,
+            .performanceSystem: \.usage.ri_system_ptime, .secureSystem: \.usage.ri_secure_time_in_system, .performanceSecureSystem: \.usage.ri_secure_ptime_in_system,
+            .billedSystem: \.usage.ri_billed_system_time, .servicedSystem: \.usage.ri_serviced_system_time, .childUser: \.usage.ri_child_user_time, .childSystem: \.usage.ri_child_system_time,
+            .childElapsed: \.usage.ri_child_elapsed_abstime
+        ]
+        let counts: KeyValuePairs<CodingKeys, KeyPath<Self, UInt64>> = [
+            .diskBytesRead: \.usage.ri_diskio_bytesread, .diskBytesWritten: \.usage.ri_diskio_byteswritten, .logicalBytesWritten: \.usage.ri_logical_writes, .pageins: \.usage.ri_pageins,
+            .pageCacheHits: \.usage.ri_page_cache_hits, .idleWakeups: \.usage.ri_pkg_idle_wkups, .interruptWakeups: \.usage.ri_interrupt_wkups, .instructions: \.usage.ri_instructions,
+            .cycles: \.usage.ri_cycles, .performanceInstructions: \.usage.ri_pinstructions, .performanceCycles: \.usage.ri_pcycles, .energy: \.usage.ri_energy_nj,
+            .performanceEnergy: \.usage.ri_penergy_nj, .billedEnergy: \.usage.ri_billed_energy, .servicedEnergy: \.usage.ri_serviced_energy, .childPageins: \.usage.ri_child_pageins,
+            .childIdleWakeups: \.usage.ri_child_pkg_idle_wkups, .childInterruptWakeups: \.usage.ri_child_interrupt_wkups
+        ]
+        let events: KeyValuePairs<CodingKeys, KeyPath<Self, Int32>> = [
+            .faults: \.task.pti_faults, .copyOnWriteFaults: \.task.pti_cow_faults, .contextSwitches: \.task.pti_csw, .machSystemCalls: \.task.pti_syscalls_mach,
+            .unixSystemCalls: \.task.pti_syscalls_unix, .messagesSent: \.task.pti_messages_sent, .messagesReceived: \.task.pti_messages_received
+        ]
+        try fields.encode(spent.runnable / .milliseconds(1), forKey: .runnable)
+        try times.forEach { key, counter in try fields.encode(spent.measure(counter) / .milliseconds(1), forKey: key) }
+        try counts.forEach { key, counter in try fields.encode(spent.count(counter), forKey: key) }
+        try events.forEach { key, counter in try fields.encode(spent.count(counter), forKey: key) }
+        var cpuByQoS = fields.nestedContainer(keyedBy: QoSClass.self, forKey: .cpuByQoS)
+        try QoSClass.allCases.forEach { qos in try cpuByQoS.encode(spent.measure(qos.counter) / .milliseconds(1), forKey: qos) }
     }
 }
 

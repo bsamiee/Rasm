@@ -159,9 +159,9 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
 }
 
 extension TilingWorkspace: Codable where WindowID: Codable {
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
-        try self.init(root: fields.decodeField(forKey: .root), states: fields.decodeField(forKey: .states), stackLimit: fields.decodeField(forKey: .stackLimit))
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(root: fields.decode(forKey: .root), states: fields.decode(forKey: .states), stackLimit: fields.decode(forKey: .stackLimit))
     }
 }
 

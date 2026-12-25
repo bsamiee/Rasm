@@ -91,11 +91,9 @@ package struct CrashReport: Encodable, Hashable, Sendable {
 
             let frames: [Frame]?
 
-            init(from decoder: any Decoder) throws(DecodingError) {
-                frames = try DecodingError.converting(at: decoder.codingPath) {
-                    let fields = try decoder.container(keyedBy: CodingKeys.self)
-                    return try fields.decodeIfPresent(Bool.self, forKey: .triggered) == true ? fields.decode([Frame].self, forKey: .frames) : nil
-                }
+            init(from decoder: any Decoder) throws(any Error) {
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                frames = try fields.decodeIfPresent(Bool.self, forKey: .triggered) == true ? fields.decode([Frame].self, forKey: .frames) : nil
             }
         }
 
@@ -157,13 +155,13 @@ extension CrashReport {
         }
     }
 
-    private static func decode(_ data: Data, from file: URL, headerScanLimit: Int) throws(DecodingError) -> Self? {
+    private static func decode(_ data: Data, from file: URL, headerScanLimit: Int) throws(any Error) -> Self? {
         let extensionName = file.pathExtension
         switch (UTType(filenameExtension: extensionName), Kind(rawValue: extensionName)) {
         case (let type?, _) where type == Self.analyticsReport:
             let end = data.firstIndex(of: UInt8(ascii: "\n")) ?? data.endIndex
-            let header = try DecodingError.converting(at: []) { try decoder.decode(Header.self, from: data[..<end]) }
-            let payload = try DecodingError.converting(at: []) { try header.bugType == "309" ? decoder.decode(Body.self, from: data[end...].dropFirst()) : nil }
+            let header = try decoder.decode(Header.self, from: data[..<end])
+            let payload = try header.bugType == "309" ? decoder.decode(Body.self, from: data[end...].dropFirst()) : nil
             return try payload.flatMap { body throws(DecodingError) -> Self? in
                 let bundleIdentifier = body.bundleInfo?[kCFBundleIdentifierKey as String]
                 let images = body.usedImages ?? []

@@ -40,7 +40,7 @@ public struct Capture: Encodable, Sendable {
     struct Milliseconds: Decodable, Sendable {
         let duration: Duration
 
-        init(from decoder: any Decoder) throws(DecodingError) { duration = .milliseconds(try decoder.decode(within: Double.leastNonzeroMagnitude...(Duration.seconds(Int64.max) / .milliseconds(1)))) }
+        init(from decoder: any Decoder) throws(any Error) { duration = .milliseconds(try decoder.decode(within: Double.leastNonzeroMagnitude...(Duration.seconds(Int64.max) / .milliseconds(1)))) }
     }
 
     @TaggedDecodable enum Mode: Sendable {
@@ -70,21 +70,19 @@ public struct Capture: Encodable, Sendable {
     public internal(set) var activation: ApplicationSession.ActivationState?
     public internal(set) var recognized: Recognition?
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(Self.png(of: image), forKey: .png)
-            try fields.encode(image.width, forKey: .width)
-            try fields.encode(image.height, forKey: .height)
-            try fields.encode(frame, forKey: .frame)
-            try fields.encode(windows, forKey: .windows)
-            try fields.encode(backingStore, forKey: .backingStore)
-            try fields.encodeIfPresent(document, forKey: .document)
-            try fields.encodeIfPresent(activation, forKey: .activation)
-            try fields.encodeIfPresent(recognized?.text.nonEmpty, forKey: .text)
-            try fields.encodeIfPresent(recognized?.barcodes.nonEmpty, forKey: .barcodes)
-            try fields.encodeIfPresent(recognized?.tables.nonEmpty, forKey: .tables)
-        }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(Self.png(of: image), forKey: .png)
+        try fields.encode(image.width, forKey: .width)
+        try fields.encode(image.height, forKey: .height)
+        try fields.encode(frame, forKey: .frame)
+        try fields.encode(windows, forKey: .windows)
+        try fields.encode(backingStore, forKey: .backingStore)
+        try fields.encodeIfPresent(document, forKey: .document)
+        try fields.encodeIfPresent(activation, forKey: .activation)
+        try fields.encodeIfPresent(recognized?.text.nonEmpty, forKey: .text)
+        try fields.encodeIfPresent(recognized?.barcodes.nonEmpty, forKey: .barcodes)
+        try fields.encodeIfPresent(recognized?.tables.nonEmpty, forKey: .tables)
     }
 
     public static func scale(_ data: Data, longestSide: LongestSide) async throws(AutomationError) -> CGImage {
@@ -207,10 +205,6 @@ extension ClosedRange {
     }
 }
 
-extension Decoder {
-    func decode<Value: Decodable & Comparable>(within bounds: ClosedRange<Value>) throws(DecodingError) -> Value {
-        try bounds.admitting(DecodingError.converting(at: codingPath) { try Value(from: self) }, at: codingPath)
-    }
-}
+extension Decoder { func decode<Value: Decodable & Comparable>(within bounds: ClosedRange<Value>) throws(any Error) -> Value { try bounds.admitting(Value(from: self), at: codingPath) } }
 
 extension Collection { fileprivate var nonEmpty: Self? { isEmpty ? nil : self } }

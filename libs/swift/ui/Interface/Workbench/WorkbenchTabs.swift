@@ -99,23 +99,19 @@ extension WorkbenchTabGroup: Codable where Document: Codable {
         case forward
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let tabs = try fields.decode([WorkbenchTab<Document>].self, forKey: .tabs)
-            let path = try fields.decode([UUID].self, forKey: .path)
-            let forward = try fields.decode([UUID].self, forKey: .forward)
-            return Self(entries: Self(tabs).entries, history: NavigationHistory(path: path, forward: forward))
-        }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let tabs = try fields.decode([WorkbenchTab<Document>].self, forKey: .tabs)
+        let path = try fields.decode([UUID].self, forKey: .path)
+        let forward = try fields.decode([UUID].self, forKey: .forward)
+        self = Self(entries: Self(tabs).entries, history: NavigationHistory(path: path, forward: forward))
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(tabs, forKey: .tabs)
-            try fields.encode(history.path, forKey: .path)
-            try fields.encode(history.forward, forKey: .forward)
-        }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(tabs, forKey: .tabs)
+        try fields.encode(history.path, forKey: .path)
+        try fields.encode(history.forward, forKey: .forward)
     }
 }
 
@@ -214,15 +210,14 @@ extension WorkbenchTabLayout: Codable where Pane: Codable, Document: Codable {
         case groups
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let window = try fields.decode(WorkbenchWindowState<Pane>.self, forKey: .window)
-            let groups = try fields.decode([Pane: WorkbenchTabGroup<Document>].self, forKey: .groups)
-            return switch Self(window: window, groups: groups) {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let window = try fields.decode(WorkbenchWindowState<Pane>.self, forKey: .window)
+        let groups = try fields.decode([Pane: WorkbenchTabGroup<Document>].self, forKey: .groups)
+        self =
+            switch Self(window: window, groups: groups) {
             case let restored?: restored
             case nil: throw DecodingError.dataCorruptedError(forKey: .groups, in: fields, debugDescription: "A tab presentation belongs to more than one group.")
             }
-        }
     }
 }

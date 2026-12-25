@@ -13,7 +13,6 @@ public import CasePaths
     case blankLine
     case prettyPrinted
     case lineOverflow(limit: Int)
-    case keyConflict(StringCodingKey)
 
     public init(classifying error: any Error) {
         self =

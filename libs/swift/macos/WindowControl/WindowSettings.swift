@@ -176,7 +176,7 @@ struct WindowSettingsFile: Sendable {
                         }
                     return changed.map { value in (key, value) }
                 })
-            try path.url.writeAtomically(JSONLines.encode(delta, using: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])))
+            try path.url.writeAtomically(JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(delta))
         }.mapError(classify).get()
     }
 

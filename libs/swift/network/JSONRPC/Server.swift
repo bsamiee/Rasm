@@ -15,9 +15,7 @@ internal import W3CTraceContext
 private struct ChunkValues: Encodable, Sendable {
     let values: [any Encodable & Sendable]
 
-    func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(values, at: encoder.codingPath) { _ = try values.reduce(into: encoder.unkeyedContainer()) { listed, value in try listed.encode(value) } }
-    }
+    func encode(to encoder: any Encoder) throws(any Error) { _ = try values.reduce(into: encoder.unkeyedContainer()) { listed, value in try listed.encode(value) } }
 }
 
 public struct Server: Service {
@@ -180,7 +178,7 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
     // --- [CALLS]
 
     func receive(_ line: Data, addingTo calls: inout DiscardingTaskGroup) async {
-        switch Result(catching: { () throws(JSONRPCError) in try JSONRPCError.catching { try JSONLines.decode(Incoming<Request>.self, from: line, using: decoder) } }) {
+        switch Result(catching: { () throws(JSONRPCError) in try JSONRPCError.catching { try decoder.decodeLine(Incoming<Request>.self, from: line) } }) {
         case .success(let incoming): await receive(incoming, addingTo: &calls)
         case .failure(let failure): onDrop(failure)
         }
@@ -364,10 +362,10 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
     }
 
     private func encodeResult(_ id: JSONValue, _ value: some Encodable & Sendable, delivery: ResultDelivery = .final) throws(JSONRPCError) -> Data {
-        try JSONRPCError.catching { try JSONLines.encode(Message<_, Never>(.result(id: id, value: value, delivery: delivery)), using: encoder) }
+        try JSONRPCError.catching { try encoder.encodeLine(Message<_, Never>(.result(id: id, value: value, delivery: delivery))) }
     }
 
     private func encodeExit(_ id: JSONValue, _ error: any Error) throws(JSONRPCError) -> Data {
-        try JSONRPCError.catching { try JSONLines.encode(Message<Never, Cause>(.failure(id: id, error: Cause(error: error))), using: encoder) }
+        try JSONRPCError.catching { try encoder.encodeLine(Message<Never, Cause>(.failure(id: id, error: Cause(error: error)))) }
     }
 }

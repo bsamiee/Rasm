@@ -3,7 +3,6 @@ public import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
 public import CoreGraphics
-internal import Encoding
 public import Foundation
 public import Keyboard
 internal import OrderedCollections
@@ -248,16 +247,14 @@ public import WindowServer
         set { text[keyPath: keyPath] = newValue }
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(ref, forKey: .ref)
-            try fields.encode(locator, forKey: .locator)
-            try fields.encode(kind, forKey: .kind)
-            try fields.encodeIfPresent(group, forKey: .group)
-            try fields.encodeIfPresent(positional ? true : nil, forKey: .positional)
-            try ([presentation, interaction, menu, collection, text] as [any Encodable]).forEach { part in try part.encode(to: encoder) }
-        }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(ref, forKey: .ref)
+        try fields.encode(locator, forKey: .locator)
+        try fields.encode(kind, forKey: .kind)
+        try fields.encodeIfPresent(group, forKey: .group)
+        try fields.encodeIfPresent(positional ? true : nil, forKey: .positional)
+        try ([presentation, interaction, menu, collection, text] as [any Encodable]).forEach { part in try part.encode(to: encoder) }
     }
 }
 

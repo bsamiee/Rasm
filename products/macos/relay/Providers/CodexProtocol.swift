@@ -69,7 +69,7 @@ nonisolated enum CodexProtocol {
                 case forcedChatgptWorkspaceId = "forced_chatgpt_workspace_id"
             }
 
-            let cliAuthCredentialsStore: Lenient<AuthCredentialsStore>?
+            let cliAuthCredentialsStore: OpenEnum<AuthCredentialsStore>?
             let forcedChatgptWorkspaceId: JSONValue?
         }
 
@@ -80,7 +80,7 @@ nonisolated enum CodexProtocol {
         struct ProviderAccount: Decodable, Sendable {
             enum Kind: String, Sendable { case apiKey, chatgpt, amazonBedrock, gcp }
 
-            let type: Lenient<Kind>
+            let type: OpenEnum<Kind>
             let email: String?
             let planType: String?
             let workspaceName: String?
@@ -112,21 +112,19 @@ nonisolated enum CodexProtocol {
         let windowDurationMins: Int?
         let resetsAt: Int?
 
-        init(from decoder: any Decoder) throws(DecodingError) {
-            (usedPercent, windowDurationMins, resetsAt) = try DecodingError.converting(at: decoder.codingPath) {
-                let fields = try decoder.container(keyedBy: CodingKeys.self)
-                let duration: Int? =
-                    switch Result(catching: { try fields.decodeIfPresent(Int.self, forKey: .windowDurationMins) }) {
-                    case .success(let minutes?) where minutes > 0: minutes
-                    default: nil
-                    }
-                let reset: Int? =
-                    switch Result(catching: { try fields.decodeIfPresent(Int.self, forKey: .resetsAt) }) {
-                    case .success(let timestamp): timestamp
-                    case .failure: nil
-                    }
-                return (try fields.decode(Int32.self, forKey: .usedPercent), duration, reset)
-            }
+        init(from decoder: any Decoder) throws(any Error) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            let duration: Int? =
+                switch Result(catching: { try fields.decodeIfPresent(Int.self, forKey: .windowDurationMins) }) {
+                case .success(let minutes?) where minutes > 0: minutes
+                default: nil
+                }
+            let reset: Int? =
+                switch Result(catching: { try fields.decodeIfPresent(Int.self, forKey: .resetsAt) }) {
+                case .success(let timestamp): timestamp
+                case .failure: nil
+                }
+            (usedPercent, windowDurationMins, resetsAt) = (try fields.decode(Int32.self, forKey: .usedPercent), duration, reset)
         }
     }
 
@@ -150,7 +148,7 @@ nonisolated enum CodexProtocol {
         struct SpendControl: Decodable, Sendable {
             let limit: String
             let used: String
-            let unit: Lenient<AccountUsage.SpendUnit>?
+            let unit: OpenEnum<AccountUsage.SpendUnit>?
             let remainingPercent: Int
             let resetsAt: Int
 
@@ -184,7 +182,7 @@ nonisolated enum CodexProtocol {
         let secondary: AccountUsage.Reported<RateLimitWindow>?
         let individualLimit: AccountUsage.Reported<SpendControl>?
         let spendControlReached: Bool?
-        let rateLimitReachedType: Lenient<Reached>?
+        let rateLimitReachedType: OpenEnum<Reached>?
 
         func windows(in bucketID: String?) -> [(kind: RateLimitKind, window: RateLimitWindow)] {
             [(primary?.value, false), (secondary?.value, true)].compactMap { reported, isSecondary in

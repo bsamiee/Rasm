@@ -151,14 +151,13 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
             }
         }
 
-        public init(from decoder: any Decoder) throws(DecodingError) {
-            self = try DecodingError.converting(at: decoder.codingPath) {
-                let value = try decoder.singleValueContainer()
-                return switch try value.decodeIfMatching(Int.self).flatMap(MouseButton.init(rawValue:)).map(Self.mouse) ?? value.decodeIfMatching(String.self).flatMap(Self.init(rawValue:)) {
+        public init(from decoder: any Decoder) throws(any Error) {
+            let value = try decoder.singleValueContainer()
+            self =
+                switch try value.decodeIfMatching(Int.self).flatMap(MouseButton.init(rawValue:)).map(Self.mouse) ?? value.decodeIfMatching(String.self).flatMap(Self.init(rawValue:)) {
                 case let button?: button
                 case nil: throw DecodingError.dataCorruptedError(in: value, debugDescription: "Expected left, right, middle, none, or a native button index")
                 }
-            }
         }
 
         public var rawValue: String {
@@ -190,10 +189,10 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         case scoped(ElementReference)
         case point(Sample)
 
-        public init(from decoder: any Decoder) throws(DecodingError) {
-            self = try DecodingError.converting(at: decoder.codingPath) {
-                let value = try decoder.singleValueContainer()
-                return switch try value.decodeIfMatching(Int.self) {
+        public init(from decoder: any Decoder) throws(any Error) {
+            let value = try decoder.singleValueContainer()
+            self =
+                switch try value.decodeIfMatching(Int.self) {
                 case let ref?: .element(ref: ref)
                 case nil:
                     switch try value.decodeIfMatching(ElementReference.self) {
@@ -206,7 +205,6 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                         }
                     }
                 }
-            }
         }
 
         var binding: Int? {
@@ -222,10 +220,10 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         case characters(Range<Int>)
         case text(String)
 
-        public init(from decoder: any Decoder) throws(DecodingError) {
-            self = try DecodingError.converting(at: decoder.codingPath) {
-                let value = try decoder.singleValueContainer()
-                return switch try value.decodeIfMatching(String.self) {
+        public init(from decoder: any Decoder) throws(any Error) {
+            let value = try decoder.singleValueContainer()
+            self =
+                switch try value.decodeIfMatching(String.self) {
                 case let text?: .text(text)
                 case nil:
                     switch try value.decode(Control.TextRange.self) {
@@ -233,7 +231,6 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                     case let span: throw DecodingError.dataCorruptedError(in: value, debugDescription: "\(span) is not text or {location, length} within \(Int.max)")
                     }
                 }
-            }
         }
 
         public var description: String {
@@ -452,15 +449,13 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         let binding: Int
         let reference: ElementReference?
 
-        init(from decoder: any Decoder) throws(DecodingError) {
-            (binding, reference) = try DecodingError.converting(at: decoder.codingPath) {
-                let value = try decoder.singleValueContainer()
-                switch try value.decodeIfMatching(Int.self) {
-                case let binding?: return (binding, nil)
-                case nil:
-                    let reference = try value.decode(ElementReference.self)
-                    return (reference.binding, reference)
-                }
+        init(from decoder: any Decoder) throws(any Error) {
+            let value = try decoder.singleValueContainer()
+            switch try value.decodeIfMatching(Int.self) {
+            case let binding?: (self.binding, reference) = (binding, nil)
+            case nil:
+                let reference = try value.decode(ElementReference.self)
+                (binding, self.reference) = (reference.binding, reference)
             }
         }
 
@@ -493,7 +488,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
     fileprivate struct Milliseconds: Decodable {
         let duration: Duration
 
-        init(from decoder: any Decoder) throws(DecodingError) { duration = .milliseconds(try decoder.decode(within: 0...Input.replyLimit / .milliseconds(1))) }
+        init(from decoder: any Decoder) throws(any Error) { duration = .milliseconds(try decoder.decode(within: 0...Input.replyLimit / .milliseconds(1))) }
     }
 
     public enum Field: String, CodingKey, Hashable, Sendable {
@@ -747,7 +742,7 @@ extension ActionStep {
 
     // --- [DECODING]
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
+    public init(from decoder: any Decoder) throws(any Error) {
         let at = decoder.codingPath
         let paced = { (hold: Milliseconds?, count: Int?, every: Milliseconds?, jitter: Milliseconds?, edge: Edge?) in
             Pacing(hold: hold?.duration ?? .zero, count: count ?? 1, every: every?.duration, jitter: jitter?.duration ?? .zero, edge: edge)

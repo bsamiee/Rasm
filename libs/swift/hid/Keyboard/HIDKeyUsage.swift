@@ -33,25 +33,22 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
         }
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let value = try decoder.singleValueContainer()
-            return switch Self(rawValue: try value.decode(UInt64.self)) {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let value = try decoder.singleValueContainer()
+        self =
+            switch Self(rawValue: try value.decode(UInt64.self)) {
             case let usage?: usage
             case nil: throw DecodingError.dataCorruptedError(in: value, debugDescription: "Expected a HID usage page and usage")
             }
-        }
     }
 
     public var hidUsage: HIDUsage { HIDUsage(page: page, usage: usage) }
 
     public var rawValue: UInt64 { UInt64(page) << 32 | UInt64(usage) }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(rawValue, at: encoder.codingPath) {
-            var value = encoder.singleValueContainer()
-            try value.encode(rawValue)
-        }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var value = encoder.singleValueContainer()
+        try value.encode(rawValue)
     }
 }
 

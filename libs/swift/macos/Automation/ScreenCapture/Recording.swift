@@ -69,14 +69,12 @@ public enum Recording: Sendable {
         public let screenshot: Capture
         let markers: [Marker]
 
-        public func encode(to encoder: any Encoder) throws(EncodingError) {
+        public func encode(to encoder: any Encoder) throws(any Error) {
             try screenshot.encode(to: encoder)
-            try EncodingError.converting(self, at: encoder.codingPath) {
-                var fields = encoder.container(keyedBy: CodingKeys.self)
-                try fields.encode(at, forKey: .at)
-                try fields.encodeIfPresent(changed, forKey: .changed)
-                try fields.encode(markers, forKey: .markers)
-            }
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(at, forKey: .at)
+            try fields.encodeIfPresent(changed, forKey: .changed)
+            try fields.encode(markers, forKey: .markers)
         }
     }
 }

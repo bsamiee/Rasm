@@ -55,18 +55,16 @@ extension ApplicationSession {
         public let frames: Result<[Recording.KeyFrame], AutomationError>?
         public let released: [AutomationError]
 
-        public func encode(to encoder: any Encoder) throws(EncodingError) {
-            try EncodingError.converting(self, at: encoder.codingPath) {
-                var fields = encoder.container(keyedBy: CodingKeys.self)
-                try fields.encode(outcomes.map(EncodedResult.init), forKey: .outcomes)
-                try fields.encode(state, forKey: .state)
-                try fields.encodeIfPresent(diagnosis, forKey: .diagnosis)
-                try fields.encodeIfPresent(written.map(EncodedResult.init), forKey: .written)
-                try fields.encodeIfPresent(pasteboard.map(EncodedResult.init), forKey: .pasteboard)
-                try fields.encodeIfPresent(pasteboardChange, forKey: .pasteboardChange)
-                try fields.encodeIfPresent(frames.map(EncodedResult.init), forKey: .frames)
-                try fields.encode(released, forKey: .released)
-            }
+        public func encode(to encoder: any Encoder) throws(any Error) {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(outcomes.map(EncodedResult.init), forKey: .outcomes)
+            try fields.encode(state, forKey: .state)
+            try fields.encodeIfPresent(diagnosis, forKey: .diagnosis)
+            try fields.encodeIfPresent(written.map(EncodedResult.init), forKey: .written)
+            try fields.encodeIfPresent(pasteboard.map(EncodedResult.init), forKey: .pasteboard)
+            try fields.encodeIfPresent(pasteboardChange, forKey: .pasteboardChange)
+            try fields.encodeIfPresent(frames.map(EncodedResult.init), forKey: .frames)
+            try fields.encode(released, forKey: .released)
         }
     }
 

@@ -116,13 +116,11 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         self.init(white: white, adapting: luminance * relative, background: relative, surround: surround / max(luminance, 1e-12), glare: glare, adaptation: adaptation)
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            return try Self(
-                white: values.decode(PerceptualColor.self, forKey: .white), adapting: values.decode(Double.self, forKey: .adapting), background: values.decode(Double.self, forKey: .background),
-                surround: values.decode(Double.self, forKey: .surround), glare: values.decode(Double.self, forKey: .glare), adaptation: values.decode(AdaptationMode.self, forKey: .adaptation))
-        }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self = try Self(
+            white: values.decode(PerceptualColor.self, forKey: .white), adapting: values.decode(Double.self, forKey: .adapting), background: values.decode(Double.self, forKey: .background),
+            surround: values.decode(Double.self, forKey: .surround), glare: values.decode(Double.self, forKey: .glare), adaptation: values.decode(AdaptationMode.self, forKey: .adaptation))
     }
 
     public var sight: SightModel { SightModel(conditions: self) }

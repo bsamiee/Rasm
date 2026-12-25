@@ -168,15 +168,13 @@ extension InstanceState.Activity: Encodable {
         case statusItems
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(status, forKey: .status)
-            try fields.encode(active, forKey: .active)
-            try fields.encode(windows, forKey: .windows)
-            try fields.encodeIfPresent(usage.map(EncodedResult.init), forKey: .usage)
-            try fields.encodeIfPresent(statusItems.map(EncodedResult.init), forKey: .statusItems)
-        }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(status, forKey: .status)
+        try fields.encode(active, forKey: .active)
+        try fields.encode(windows, forKey: .windows)
+        try fields.encodeIfPresent(usage.map(EncodedResult.init), forKey: .usage)
+        try fields.encodeIfPresent(statusItems.map(EncodedResult.init), forKey: .statusItems)
     }
 }
 
@@ -287,26 +285,24 @@ extension InstanceState.Termination: Encodable {
         case reportPending
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            let (status, detail): (Status, [ProcessExit.Detail]) =
-                switch exit {
-                case .exited(.exited(let code), let detail): (.status(status: code), detail)
-                case .exited(.signaled(let signal), let detail): (.signal(signal: signal), detail)
-                case .statusWithheld(let detail): (.unread(failure: AutomationError.refused), detail)
-                case .unobserved(.exited(let code)?): (.status(status: code), [])
-                case .unobserved(.signaled(let signal)?): (.signal(signal: signal), [])
-                case .unobserved(nil): (.unread(failure: AutomationError.absent), [])
-                }
-            try status.encode(to: encoder)
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encodeIfPresent(detail.isEmpty ? nil : detail, forKey: .detail)
-            switch report {
-            case .pending: ()
-            case .completed(let read): try fields.encodeIfPresent(read.map(EncodedResult.init), forKey: .report)
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let (status, detail): (Status, [ProcessExit.Detail]) =
+            switch exit {
+            case .exited(.exited(let code), let detail): (.status(status: code), detail)
+            case .exited(.signaled(let signal), let detail): (.signal(signal: signal), detail)
+            case .statusWithheld(let detail): (.unread(failure: AutomationError.refused), detail)
+            case .unobserved(.exited(let code)?): (.status(status: code), [])
+            case .unobserved(.signaled(let signal)?): (.signal(signal: signal), [])
+            case .unobserved(nil): (.unread(failure: AutomationError.absent), [])
             }
-            try fields.encodeIfPresent(reportPending ? true : nil, forKey: .reportPending)
+        try status.encode(to: encoder)
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encodeIfPresent(detail.isEmpty ? nil : detail, forKey: .detail)
+        switch report {
+        case .pending: ()
+        case .completed(let read): try fields.encodeIfPresent(read.map(EncodedResult.init), forKey: .report)
         }
+        try fields.encodeIfPresent(reportPending ? true : nil, forKey: .reportPending)
     }
 }
 

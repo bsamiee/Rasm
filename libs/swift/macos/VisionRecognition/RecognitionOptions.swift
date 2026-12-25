@@ -57,25 +57,25 @@ extension RecognitionOptions: Decodable where Parameters: Decodable {
         case orientation
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
-        languages = try fields.decodeField(forKey: .languages, as: [String].self).map(Locale.Language.init(identifier:))
-        words = try fields.decodeField(forKey: .words)
-        automaticallyDetectsLanguage = try fields.decodeField(forKey: .automaticallyDetectsLanguage)
-        usesLanguageCorrection = try fields.decodeField(forKey: .usesLanguageCorrection)
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        languages = try fields.decode([String].self, forKey: .languages).map(Locale.Language.init(identifier:))
+        words = try fields.decode(forKey: .words)
+        automaticallyDetectsLanguage = try fields.decode(forKey: .automaticallyDetectsLanguage)
+        usesLanguageCorrection = try fields.decode(forKey: .usesLanguageCorrection)
         regionOfInterest =
-            switch try fields.decodeField(forKey: .regionOfInterest, as: RecognitionRegion?.self).map(\.normalizedRect) {
+            switch try fields.decodeIfPresent(RecognitionRegion.self, forKey: .regionOfInterest).map(\.normalizedRect) {
             case nil: nil
             case let region??: region
-            case .some(nil): throw .dataCorruptedError(forKey: .regionOfInterest, in: fields, debugDescription: "Region lies outside the unit square")
+            case .some(nil): throw DecodingError.dataCorruptedError(forKey: .regionOfInterest, in: fields, debugDescription: "Region lies outside the unit square")
             }
         orientation =
-            switch try fields.decodeField(forKey: .orientation, as: UInt32?.self).map(CGImagePropertyOrientation.init(rawValue:)) {
+            switch try fields.decodeIfPresent(UInt32.self, forKey: .orientation).map(CGImagePropertyOrientation.init(rawValue:)) {
             case nil: nil
             case let orientation??: orientation
-            case .some(nil): throw .dataCorruptedError(forKey: .orientation, in: fields, debugDescription: "Unsupported EXIF orientation")
+            case .some(nil): throw DecodingError.dataCorruptedError(forKey: .orientation, in: fields, debugDescription: "Unsupported EXIF orientation")
             }
-        parameters = try DecodingError.converting(at: decoder.codingPath) { try Parameters(from: decoder) }
+        parameters = try Parameters(from: decoder)
     }
 }
 
@@ -96,22 +96,22 @@ public struct DocumentRecognitionParameters: Decodable, Equatable, Sendable {
         (self.minimumTextHeight, self.maximumCandidateCount, self.detectsBarcodes) = (minimumTextHeight, maximumCandidateCount, detectsBarcodes)
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
         minimumTextHeight =
-            switch (fields.contains(.minimumTextHeightFraction), try fields.decodeField(forKey: .minimumTextHeightFraction, as: Float?.self)) {
+            switch (fields.contains(.minimumTextHeightFraction), try fields.decodeIfPresent(Float.self, forKey: .minimumTextHeightFraction)) {
             case (false, _): .any
             case (true, nil): .visionDefault
             case (true, let value?) where (0...1).contains(value): .fraction(value)
-            case (true, _?): throw .dataCorruptedError(forKey: .minimumTextHeightFraction, in: fields, debugDescription: "Fraction lies outside 0...1")
+            case (true, _?): throw DecodingError.dataCorruptedError(forKey: .minimumTextHeightFraction, in: fields, debugDescription: "Fraction lies outside 0...1")
             }
         maximumCandidateCount =
-            switch try fields.decodeField(forKey: .maximumCandidateCount, as: Int?.self) {
+            switch try fields.decodeIfPresent(Int.self, forKey: .maximumCandidateCount) {
             case nil: nil
             case let count? where Self.candidateCountRange.contains(count): count
-            case _?: throw .dataCorruptedError(forKey: .maximumCandidateCount, in: fields, debugDescription: "Count lies outside 1...10")
+            case _?: throw DecodingError.dataCorruptedError(forKey: .maximumCandidateCount, in: fields, debugDescription: "Count lies outside 1...10")
             }
-        detectsBarcodes = try fields.decodeField(forKey: .detectsBarcodes)
+        detectsBarcodes = try fields.decode(forKey: .detectsBarcodes)
     }
 }
 
@@ -126,19 +126,19 @@ public struct TextRecognitionParameters: Decodable, Equatable, Sendable {
 
     public init(level: RecognizeTextRequest.RecognitionLevel = .accurate, minimumTextHeightFraction: Float? = nil) { (self.level, self.minimumTextHeightFraction) = (level, minimumTextHeightFraction) }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
         level =
-            switch try fields.decodeField(forKey: .level, as: String.self) {
+            switch try fields.decode(String.self, forKey: .level) {
             case "Accurate": .accurate
             case "Fast": .fast
-            default: throw .dataCorruptedError(forKey: .level, in: fields, debugDescription: "Unsupported recognition level")
+            default: throw DecodingError.dataCorruptedError(forKey: .level, in: fields, debugDescription: "Unsupported recognition level")
             }
         minimumTextHeightFraction =
-            switch try fields.decodeField(forKey: .minimumTextHeightFraction, as: Float?.self) {
+            switch try fields.decodeIfPresent(Float.self, forKey: .minimumTextHeightFraction) {
             case nil: nil
             case let value? where (0...1).contains(value): value
-            case _?: throw .dataCorruptedError(forKey: .minimumTextHeightFraction, in: fields, debugDescription: "Fraction lies outside 0...1")
+            case _?: throw DecodingError.dataCorruptedError(forKey: .minimumTextHeightFraction, in: fields, debugDescription: "Fraction lies outside 0...1")
             }
     }
 }
@@ -147,18 +147,8 @@ public struct TextRecognitionParameters: Decodable, Equatable, Sendable {
 
 extension CGRect { var isRecognitionRegion: Bool { origin.x >= 0 && origin.y >= 0 && size.width > 0 && size.height > 0 && maxX <= 1 && maxY <= 1 } }
 
-extension DecodingError {
-    fileprivate static func converting<Value: ~Copyable>(at path: [any CodingKey], _ body: () throws(any Error) -> Value) throws(Self) -> Value {
-        do { return try body() } catch { throw error as? Self ?? .dataCorrupted(.init(codingPath: path, debugDescription: "", underlyingError: error)) }
-    }
-}
-
 extension KeyedDecodingContainer {
-    fileprivate func decodeField<T: Decodable>(forKey key: Key, as _: T.Type = T.self) throws(DecodingError) -> T {
-        try DecodingError.converting(at: codingPath + [key]) { try decode(T.self, forKey: key) }
-    }
+    fileprivate func decode<Value: Decodable>(forKey key: Key, as _: Value.Type = Value.self) throws(any Error) -> Value { try decode(Value.self, forKey: key) }
 
-    fileprivate func decodeField<T: Decodable>(forKey key: Key, as _: T?.Type = T?.self) throws(DecodingError) -> T? {
-        try DecodingError.converting(at: codingPath + [key]) { try decodeIfPresent(T.self, forKey: key) }
-    }
+    fileprivate func decode<Value: Decodable>(forKey key: Key, as _: Value?.Type = Value?.self) throws(any Error) -> Value? { try decodeIfPresent(Value.self, forKey: key) }
 }

@@ -185,7 +185,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         let source = LayoutSource.managed(
             layout, persistence: storage.map { _ in (Self.decodeLayout, Self.encodeLayout) },
             visibilityID: { pane in
-                let encoded = Result { () throws(EncodingError) in try EncodingError.converting(pane, at: []) { try JSONEncoder(outputFormatting: .sortedKeys).encode([pane]) } }
+                let encoded = Result { try JSONEncoder(outputFormatting: .sortedKeys).encode([pane]) }
                 switch encoded {
                 case .success(let identity): return CommandID(rawValue: "interface.workbench.visibility.\(identity.base64EncodedString())")
                 case .failure(let error):
@@ -212,7 +212,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     }
 
     private static func decodeLayout(_ data: Data) -> WorkbenchWindowState<Pane>? where Pane: Codable {
-        let decoded = Result { () throws(DecodingError) in try DecodingError.converting(at: []) { try JSONDecoder().decode(WorkbenchWindowState<Pane>.self, from: data) } }
+        let decoded = Result { try JSONDecoder().decode(WorkbenchWindowState<Pane>.self, from: data) }
         switch decoded {
         case .success(let state): return state
         case .failure(let error):
@@ -222,7 +222,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     }
 
     private static func encodeLayout(_ state: WorkbenchWindowState<Pane>) -> Data? where Pane: Codable {
-        let encoded = Result { () throws(EncodingError) in try EncodingError.converting(state, at: []) { try JSONEncoder().encode(state) } }
+        let encoded = Result { try JSONEncoder().encode(state) }
         switch encoded {
         case .success(let data): return data
         case .failure(let error):

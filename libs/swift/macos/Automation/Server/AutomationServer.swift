@@ -39,12 +39,10 @@ private struct ClaimedInstallation: Encodable, Sendable {
 
     init(_ installation: Installation) throws(ApplicationError) { (self.installation, claim) = try (installation, ServerClaim.declared(by: installation)) }
 
-    func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            try installation.encode(to: encoder)
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encodeIfPresent(claim, forKey: .claim)
-        }
+    func encode(to encoder: any Encoder) throws(any Error) {
+        try installation.encode(to: encoder)
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encodeIfPresent(claim, forKey: .claim)
     }
 }
 

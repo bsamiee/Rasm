@@ -295,7 +295,7 @@ extension ApplicationSession {
                 let decoder = JSONDecoder()
                 let lines: [Data] = try AutomationError.catching { try url.ifPresent { try Data(contentsOf: url) } }?.split(separator: UInt8(ascii: "\n")) ?? []
                 let seed = OrderedSet(
-                    try lines.map { line throws(AutomationError) -> Locator in Locator(steps: try AutomationError.catching { try JSONLines.decode([Locator.Step].self, from: line, using: decoder) }) })
+                    try lines.map { line throws(AutomationError) -> Locator in Locator(steps: try AutomationError.catching { try decoder.decodeLine([Locator.Step].self, from: line) }) })
                 try AutomationError.catching { try FileManager.default.createDirectory(at: tables, withIntermediateDirectories: true) }
                 return (
                     seed,
@@ -334,7 +334,7 @@ extension ApplicationSession {
                 inserted
                     ? Result { () throws(AutomationError) -> Int in
                         let handle = try tableFile.handle.get()
-                        let line = try AutomationError.catching { try JSONLines.encode(locator.steps) }
+                        let line = try AutomationError.catching { try JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601).encodeLine(locator.steps) }
                         return try AutomationError.catching { try handle.writeAll(line) }
                     }[case: \.failure] : nil
             )

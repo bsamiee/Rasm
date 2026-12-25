@@ -289,22 +289,20 @@ public struct MetricsOverride: Codable, Hashable, Sendable {
         self.cornerRadius = cornerRadius.flatMap { value in isValidMetric(value) ? value : nil }
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            try decoder.rejectUnknownKeys(CodingKeys.self)
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
+    public init(from decoder: any Decoder) throws(any Error) {
+        try decoder.rejectUnknownKeys(CodingKeys.self)
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
 
-            let decodeMetric = { (key: CodingKeys) throws(DecodingError) -> CGFloat? in
-                switch try DecodingError.converting(at: fields.codingPath + [key], { try fields.decodeIfPresent(CGFloat.self, forKey: key) }) {
-                case nil: nil
-                case let value? where isValidMetric(value): value
-                default: throw DecodingError.dataCorruptedError(forKey: key, in: fields, debugDescription: "Metric must be finite and nonnegative.")
-                }
+        let decodeMetric = { (key: CodingKeys) throws(any Error) -> CGFloat? in
+            switch try fields.decodeIfPresent(CGFloat.self, forKey: key) {
+            case nil: nil
+            case let value? where isValidMetric(value): value
+            default: throw DecodingError.dataCorruptedError(forKey: key, in: fields, debugDescription: "Metric must be finite and nonnegative.")
             }
-            return Self(
-                density: try fields.decodeIfPresent(Density.self, forKey: .density), itemSpacing: try decodeMetric(.itemSpacing), contentPadding: try decodeMetric(.contentPadding),
-                cornerRadius: try decodeMetric(.cornerRadius))
         }
+        self = Self(
+            density: try fields.decodeIfPresent(Density.self, forKey: .density), itemSpacing: try decodeMetric(.itemSpacing), contentPadding: try decodeMetric(.contentPadding),
+            cornerRadius: try decodeMetric(.cornerRadius))
     }
 
     public func merging(over inherited: Self?) -> Self {

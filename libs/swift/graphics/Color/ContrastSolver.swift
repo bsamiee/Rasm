@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import Encoding
 public import OrderedCollections
 internal import simd
 
@@ -238,30 +237,27 @@ public struct SolvedSchemeRoles: Codable, Equatable, Hashable, Sendable {
         self.diverging = diverging
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let chart = try fields.decode([PerceptualColor].self, forKey: .chart)
-            let indices = try fields.decodeIfPresent([Int].self, forKey: .chartIndices) ?? Array(chart.indices)
-            return switch indices.count {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let chart = try fields.decode([PerceptualColor].self, forKey: .chart)
+        let indices = try fields.decodeIfPresent([Int].self, forKey: .chartIndices) ?? Array(chart.indices)
+        self =
+            switch indices.count {
             case chart.count where Set(indices).count == chart.count && indices.allSatisfy({ (0..<Int.max).contains($0) }):
                 try Self(
                     values: fields.decode([SchemeRoleKey: PerceptualColor].self, forKey: .values), categorical: OrderedDictionary(uniqueKeysWithValues: zip(indices, chart)),
                     sequential: fields.decode([PerceptualColor].self, forKey: .sequential), diverging: fields.decode([PerceptualColor].self, forKey: .diverging))
             default: throw DecodingError.dataCorruptedError(forKey: .chartIndices, in: fields, debugDescription: "Chart colors require distinct nonnegative indices.")
             }
-        }
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(values, forKey: .values)
-            try fields.encode(Array(chart.values), forKey: .chart)
-            try fields.encode(Array(chart.keys), forKey: .chartIndices)
-            try fields.encode(sequential, forKey: .sequential)
-            try fields.encode(diverging, forKey: .diverging)
-        }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(values, forKey: .values)
+        try fields.encode(Array(chart.values), forKey: .chart)
+        try fields.encode(Array(chart.keys), forKey: .chartIndices)
+        try fields.encode(sequential, forKey: .sequential)
+        try fields.encode(diverging, forKey: .diverging)
     }
 
     fileprivate var series: [(SchemeColorKey, PerceptualColor)] {

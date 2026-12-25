@@ -343,13 +343,11 @@ public struct OKLCHColor: Codable, Hashable, Sendable {
         self.alpha = alpha.isFinite ? min(max(alpha, 0), 1) : 1
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            return try Self(
-                lightness: fields.decode(Double.self, forKey: .lightness), chroma: fields.decode(Double.self, forKey: .chroma), hue: fields.decodeIfPresent(Double.self, forKey: .hue),
-                alpha: fields.decode(Double.self, forKey: .alpha))
-        }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self = try Self(
+            lightness: fields.decode(Double.self, forKey: .lightness), chroma: fields.decode(Double.self, forKey: .chroma), hue: fields.decodeIfPresent(Double.self, forKey: .hue),
+            alpha: fields.decode(Double.self, forKey: .alpha))
     }
 }
 
@@ -371,11 +369,9 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         self.headroom = headroom.flatMap { value in (1...Double(Float.greatestFiniteMagnitude)).contains(value) ? value : nil }
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            return try Self(xyz: fields.decode(SIMD3<Double>.self, forKey: .xyz), alpha: fields.decode(Double.self, forKey: .alpha), headroom: fields.decodeIfPresent(Double.self, forKey: .headroom))
-        }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self = try Self(xyz: fields.decode(SIMD3<Double>.self, forKey: .xyz), alpha: fields.decode(Double.self, forKey: .alpha), headroom: fields.decodeIfPresent(Double.self, forKey: .headroom))
     }
 
     public init(oklab: SIMD3<Double>, alpha: Double = 1.0, headroom: Double? = nil) {

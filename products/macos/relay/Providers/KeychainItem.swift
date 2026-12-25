@@ -23,7 +23,7 @@ nonisolated struct KeychainItem: Equatable, Sendable {
     func read() async throws(AccountError) -> Data? {
         try await Self.security(["find-generic-password", "-a", account, "-s", service, "-w"]).map { printed in
             let text = printed.hasSuffix("\n") ? printed.dropLast() : printed[...]
-            return switch Result(catching: { try Hex.decode(text, as: Data.self) }) {
+            return switch Result(catching: { try Data(hexEncoded: text) }) {
             case .success(let decoded): decoded
             case .failure: Data(text.utf8)
             }
@@ -31,7 +31,7 @@ nonisolated struct KeychainItem: Equatable, Sendable {
     }
 
     func write(_ password: Data, updating: Bool = true) async throws(AccountError) {
-        let arguments = ["add-generic-password"] + (updating ? ["-U"] : []) + ["-a", account, "-s", service, "-X", Hex.encode(password)]
+        let arguments = ["add-generic-password"] + (updating ? ["-U"] : []) + ["-a", account, "-s", service, "-X", password.hexEncodedString()]
         let line = arguments.map { argument in "\"" + argument.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\"" }.joined(separator: " ") + "\n"
         let result =
             switch line.utf8.count {

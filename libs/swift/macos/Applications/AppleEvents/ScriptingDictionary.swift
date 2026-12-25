@@ -119,11 +119,11 @@ public struct ScriptingDictionary: Encodable, Sendable {
         fileprivate var isDirect: Bool { code == AEKeyword(keyDirectObject) }
         fileprivate var acceptsText: Bool { types.contains(.primitive(.text)) || types.contains(.primitive(.any)) }
 
-        public func encode(to encoder: any Encoder) throws(EncodingError) {
+        public func encode(to encoder: any Encoder) throws(any Error) {
             var fields = encoder.container(keyedBy: Field.self)
-            try fields.encodeField(name, forKey: .name)
-            try fields.encodeField(code.codeString, forKey: .code)
-            try fields.encodeField(respondsTo.isEmpty ? nil : respondsTo, forKey: .respondsTo)
+            try fields.encode(name, forKey: .name)
+            try fields.encode(code.codeString, forKey: .code)
+            try fields.encodeIfPresent(respondsTo.isEmpty ? nil : respondsTo, forKey: .respondsTo)
         }
     }
 
@@ -185,14 +185,12 @@ public struct ScriptingDictionary: Encodable, Sendable {
 
         var code: UInt64 { UInt64(eventClass: eventClass, eventID: eventID) }
 
-        public func encode(to encoder: any Encoder) throws(EncodingError) {
-            try EncodingError.converting(name, at: encoder.codingPath) {
-                var fields = encoder.container(keyedBy: Field.self)
-                try fields.encode(name, forKey: .name)
-                try fields.encode(code.codeString, forKey: .code)
-                try fields.encode(parameters.map(ParameterSummary.init), forKey: .parameters)
-                try fields.encodeIfPresent(result.map(ResultSummary.init), forKey: .result)
-            }
+        public func encode(to encoder: any Encoder) throws(any Error) {
+            var fields = encoder.container(keyedBy: Field.self)
+            try fields.encode(name, forKey: .name)
+            try fields.encode(code.codeString, forKey: .code)
+            try fields.encode(parameters.map(ParameterSummary.init), forKey: .parameters)
+            try fields.encodeIfPresent(result.map(ResultSummary.init), forKey: .result)
         }
     }
 
@@ -303,15 +301,13 @@ public struct ScriptingDictionary: Encodable, Sendable {
         self.enumerations = enumerations
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(commands, at: encoder.codingPath) {
-            var listing = encoder.container(keyedBy: Kind.self)
-            try listing.encode(commands.filter { command in !command.isHidden }, forKey: .command)
-            try declarations.forEach { kind, terms in try listing.encode(terms.filter { term in !term.isHidden }, forKey: kind) }
-            var derived = encoder.container(keyedBy: Field.self)
-            try derived.encodeIfPresent(command(.script)[case: \.success], forKey: .script)
-            try derived.encodeIfPresent(commands.first { command in command.eventClass == AEEventClass(kCoreEventClass) && command.eventID == AEEventID(kAEOpenDocuments) }, forKey: .open)
-        }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var listing = encoder.container(keyedBy: Kind.self)
+        try listing.encode(commands.filter { command in !command.isHidden }, forKey: .command)
+        try declarations.forEach { kind, terms in try listing.encode(terms.filter { term in !term.isHidden }, forKey: kind) }
+        var derived = encoder.container(keyedBy: Field.self)
+        try derived.encodeIfPresent(command(.script)[case: \.success], forKey: .script)
+        try derived.encodeIfPresent(commands.first { command in command.eventClass == AEEventClass(kCoreEventClass) && command.eventID == AEEventID(kAEOpenDocuments) }, forKey: .open)
     }
 }
 

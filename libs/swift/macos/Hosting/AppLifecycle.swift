@@ -215,7 +215,7 @@ public import UnixSignals
         notifyApproval?()
         let failures = result.compactMap { outcome in outcome[case: \.failure] }
         failures.forEach { logger.error("Launchd service registration failed", error: $0) }
-        try HostingError.checkFailures(failures)
+        _ = try result.mapCollectingErrors { outcome throws(HostingError) in try outcome.get() }
     }
 
     private static func diagnostics(to logger: Logger, watchdog configuration: WatchdogConfiguration) -> ClosureService {

@@ -19,24 +19,21 @@ public import Tagged
 
         private static let numberFormat = FloatingPointFormatStyle<Double>(locale: Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.significantDigits(1...17))
 
-        public init(from decoder: any Decoder) throws(DecodingError) {
-            self = try DecodingError.converting(at: decoder.codingPath) {
-                let value = try decoder.singleValueContainer()
-                return try value.decodeIfMatching(Bool.self).map(Self.bool) ?? value.decodeIfMatching(Double.self).map(Self.number) ?? value.decodeIfMatching(CGRect.self).map(Self.rect)
-                    ?? value.decodeIfMatching(Date.self).map(Self.date) ?? .text(value.decode(String.self))
-            }
+        public init(from decoder: any Decoder) throws(any Error) {
+            let value = try decoder.singleValueContainer()
+            self =
+                try value.decodeIfMatching(Bool.self).map(Self.bool) ?? value.decodeIfMatching(Double.self).map(Self.number) ?? value.decodeIfMatching(CGRect.self).map(Self.rect)
+                ?? value.decodeIfMatching(Date.self).map(Self.date) ?? .text(value.decode(String.self))
         }
 
-        public func encode(to encoder: any Encoder) throws(EncodingError) {
-            try EncodingError.converting(self, at: encoder.codingPath) {
-                var value = encoder.singleValueContainer()
-                switch self {
-                case .bool(let flag): try value.encode(flag)
-                case .number(let number): try value.encode(number)
-                case .text(let text): try value.encode(text)
-                case .date(let date): try value.encode(date)
-                case .rect(let frame): try value.encode(frame)
-                }
+        public func encode(to encoder: any Encoder) throws(any Error) {
+            var value = encoder.singleValueContainer()
+            switch self {
+            case .bool(let flag): try value.encode(flag)
+            case .number(let number): try value.encode(number)
+            case .text(let text): try value.encode(text)
+            case .date(let date): try value.encode(date)
+            case .rect(let frame): try value.encode(frame)
             }
         }
 
@@ -91,7 +88,7 @@ public import Tagged
     case element(id: AccessibilityElement.ID)
     case list(values: [Self])
     case record(fields: [String: Self])
-    case refused(error: Lenient<AXError>)
+    case refused(error: OpenEnum<AXError>)
 
     // --- [PROJECTIONS]
 

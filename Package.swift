@@ -51,7 +51,7 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
 
     (
         .package(url: "https://github.com/swiftlang/swift-syntax", from: "604.0.0"),
-        ["SwiftBasicFormat", "SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacros"]
+        ["SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacroExpansion", "SwiftSyntaxMacros"]
     ),
 
     // --- [CONFIGURATION]
@@ -227,8 +227,8 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(
             [
-                "Concurrency", "Desktop", "Effects", "Encoding", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms",
-                "CasePaths", "CasePathsCore", "IdentifiedCollections", "Tagged"
+                "Concurrency", "Desktop", "Effects", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths",
+                "CasePathsCore", "IdentifiedCollections", "Tagged"
             ], metal: ["Color", "Desktop", "Effects", "OverlayLayout", "Rendering", "AsyncAlgorithms"])
     ),
     (
@@ -251,7 +251,13 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     // --- [SERIALIZATION]
 
-    (library("Encoding", "libs/swift/serialization/Encoding", ["EncodingMacros", "CasePaths"]), ["AsyncAlgorithms", "CasePaths", "CasePathsCore", "PropertyBased"]),
+    (
+        library("Encoding", "libs/swift/serialization/Encoding", ["EncodingMacros", "CasePaths", "MemberwiseInit"]),
+        [
+            "EncodingMacros", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "PropertyBased", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxMacroExpansion",
+            "SwiftSyntaxMacros"
+        ]
+    ),
 
     // --- [SYSTEM]
 
@@ -316,8 +322,7 @@ let internalTargets: [Target] = [
     // --- [BUILD_TOOLS]
 
     .macro(
-        name: "EncodingMacros",
-        dependencies: ["SwiftBasicFormat", "SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacros"].map(dependency),
+        name: "EncodingMacros", dependencies: ["SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacros"].map(dependency),
         path: "libs/swift/serialization/EncodingMacros", swiftSettings: swiftSettings, linkerSettings: linkerSettings),
     .executableTarget(
         name: "MetalCompiler", dependencies: ["Concurrency", "Files", "Subprocess"].map(dependency), path: "libs/swift/graphics/MetalCompiler", swiftSettings: swiftSettings,

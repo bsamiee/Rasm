@@ -37,7 +37,7 @@ public struct Quarantine: Encodable, Hashable, Sendable {
 
     public static let extendedAttributeName: String = unsafe quarantineExtendedAttributeName().map { name in unsafe String(cString: name) } ?? "com.apple.quarantine"
 
-    public let type: Lenient<Kind>?
+    public let type: OpenEnum<Kind>?
     public let agentName: String?
     public let timeStamp: Date?
 }
@@ -45,7 +45,7 @@ public struct Quarantine: Encodable, Hashable, Sendable {
 extension Quarantine {
     init(_ properties: [String: Any]) {
         self.init(
-            type: (properties[kLSQuarantineTypeKey as String] as? String).map(Lenient.init(rawValue:)), agentName: properties[kLSQuarantineAgentNameKey as String] as? String,
+            type: (properties[kLSQuarantineTypeKey as String] as? String).map(OpenEnum.init(rawValue:)), agentName: properties[kLSQuarantineAgentNameKey as String] as? String,
             timeStamp: properties[kLSQuarantineTimeStampKey as String] as? Date)
     }
 }

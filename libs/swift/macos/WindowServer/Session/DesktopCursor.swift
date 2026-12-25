@@ -88,7 +88,7 @@ private actor SystemCursors {
                 var scale: Float = 1
                 let scaled = unsafe SLSGetCursorScale?(id, &scale)
                 let shape: DesktopCursor.Shape? = CursorImage.global.read(connectionID: id).map { image in
-                    names?[image.digest].map(DesktopCursor.Shape.system(name:)) ?? .custom(digest: Hex.encode(image.digest), hotSpot: image.hotSpot, size: image.size)
+                    names?[image.digest].map(DesktopCursor.Shape.system(name:)) ?? .custom(digest: image.digest.hexEncodedString(), hotSpot: image.hotSpot, size: image.size)
                 }
                 return DesktopCursor(location: location, scale: scaled == .success && scale > 0 ? Double(scale) : 1, seed: SLSCurrentCursorSeed?() ?? 0, shape: shape, draggingFrame: draggingFrame)
             }

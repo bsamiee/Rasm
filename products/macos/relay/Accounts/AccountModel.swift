@@ -1,5 +1,4 @@
 internal import CasePathsCore
-internal import Encoding
 internal import Foundation
 internal import Observation
 
@@ -28,15 +27,12 @@ enum StorageState: Sendable {
 
     init(account: Account, usage: UsageState, signIn: SignInCause? = nil) { (id, provider, identity, self.usage, self.signIn) = (account.id, account.provider, account.identity, usage, signIn) }
 
-    convenience init(from decoder: any Decoder) throws(DecodingError) {
-        let (account, usage, signIn) = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let signIn = try fields.decodeIfPresent(SignInCause.self, forKey: .signIn)
-            let usage = try fields.decodeIfPresent(AccountUsage.self, forKey: .usage)
-            let isStale = (try fields.decodeIfPresent(Bool.self, forKey: .usageIsStale) ?? false) || signIn != nil
-            return try (Account(from: decoder), usage.map(isStale ? UsageState.stale : UsageState.current) ?? .unavailable, signIn)
-        }
-        self.init(account: account, usage: usage, signIn: signIn)
+    convenience init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let signIn = try fields.decodeIfPresent(SignInCause.self, forKey: .signIn)
+        let usage = try fields.decodeIfPresent(AccountUsage.self, forKey: .usage)
+        let isStale = (try fields.decodeIfPresent(Bool.self, forKey: .usageIsStale) ?? false) || signIn != nil
+        self.init(account: try Account(from: decoder), usage: usage.map(isStale ? UsageState.stale : UsageState.current) ?? .unavailable, signIn: signIn)
     }
 
     var account: Account { Account(id: id, provider: provider, identity: identity) }
@@ -75,14 +71,12 @@ enum StorageState: Sendable {
         }
     }
 
-    func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try account.encode(to: encoder)
-            try fields.encodeIfPresent(signIn, forKey: .signIn)
-            try fields.encodeIfPresent(usage.usage, forKey: .usage)
-            try fields.encodeIfPresent(usage.is(\.stale) ? true : nil, forKey: .usageIsStale)
-        }
+    func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try account.encode(to: encoder)
+        try fields.encodeIfPresent(signIn, forKey: .signIn)
+        try fields.encodeIfPresent(usage.usage, forKey: .usage)
+        try fields.encodeIfPresent(usage.is(\.stale) ? true : nil, forKey: .usageIsStale)
     }
 }
 

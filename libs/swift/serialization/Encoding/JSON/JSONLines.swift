@@ -70,30 +70,6 @@ public enum JSONLines: Sendable {
     }
 
     private static let newline = UInt8(ascii: "\n")
-    private static let byteOrderMark: [UInt8] = [0xEF, 0xBB, 0xBF]
-
-    public static func encode(
-        _ value: some Encodable, using encoder: JSONEncoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
-    ) throws(CodingError) -> Data {
-        switch encoder.outputFormatting.intersection(.prettyPrinted) {
-        case []: try CodingError.catching { try encoder.encode(value) } + [newline]
-        default: throw .prettyPrinted
-        }
-    }
-
-    public static func decode<Value: Decodable>(_ type: Value.Type, from line: Data, using decoder: JSONDecoder = JSONDecoder(dateDecodingStrategy: .iso8601)) throws(CodingError) -> Value {
-        let body = line.last == newline ? line.dropLast() : line
-        return switch body.indices.first(where: { index in body[index] == 0 || body[index] == newline }) {
-        case let stray?: throw .unexpectedByte(body[stray], offset: body.distance(from: body.startIndex, to: stray))
-        case nil where body.starts(with: byteOrderMark): throw .byteOrderMark
-        case nil where body.allSatisfy({ byte in byte == UInt8(ascii: " ") || byte == UInt8(ascii: "\t") || byte == UInt8(ascii: "\r") }): throw .blankLine
-        case nil:
-            try CodingError.catching {
-                _ = try UTF8Span(validating: body.span)
-                return try decoder.decode(type, from: body)
-            }
-        }
-    }
 
     public static func chunks<Source: AsyncSequence>(_ source: Source, maxBytes: Int = .max) -> Chunks<Source> where Source.Element == Data { Chunks(source: source, maxBytes: max(0, maxBytes)) }
 }

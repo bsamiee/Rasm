@@ -186,7 +186,7 @@ struct LayoutPersistence: Sendable {
                 }
                 return files.filter { file in file.pathExtension == "json" }.sorted { lhs, rhs in lhs.lastPathComponent < rhs.lastPathComponent }.compactMap { file in
                     switch Result(catching: { () throws(WindowControlError) -> WorkspaceLayoutSnapshot in
-                        try persisting(file.filePath) { url in try JSONLines.decode(WorkspaceLayoutSnapshot.self, from: Data(contentsOf: url)) }
+                        try persisting(file.filePath) { url in try JSONDecoder(dateDecodingStrategy: .iso8601).decodeLine(WorkspaceLayoutSnapshot.self, from: Data(contentsOf: url)) }
                     }) {
                     case .success(let layout): return layout
                     case .failure(let failure):
@@ -196,7 +196,7 @@ struct LayoutPersistence: Sendable {
                 }
             },
             save: { layout throws(WindowControlError) in
-                try persisting(path(layout.id)) { url in try url.writeAtomically(JSONLines.encode(layout, using: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))) }
+                try persisting(path(layout.id)) { url in try url.writeAtomically(JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(layout)) }
             }, delete: { id throws(WindowControlError) in _ = try persisting(path(id)) { url in try url.ifPresent { try FileManager.default.removeItem(at: url) } } })
     }
 

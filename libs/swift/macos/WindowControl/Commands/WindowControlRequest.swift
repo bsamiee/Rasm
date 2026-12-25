@@ -139,11 +139,11 @@ extension WindowController {
 // --- [DECODING]
 
 extension KeyedDecodingContainer {
-    fileprivate func decode(_: WindowTarget.Type, forKey key: Key) throws(DecodingError) -> WindowTarget { try decodeField(forKey: key, as: WindowTarget?.self) ?? .focused }
+    fileprivate func decode(_: WindowTarget.Type, forKey key: Key) throws(any Error) -> WindowTarget { try decodeIfPresent(WindowTarget.self, forKey: key) ?? .focused }
 
-    fileprivate func decode(_: ModifierMask.Type, forKey key: Key) throws(DecodingError) -> ModifierMask { try decodeField(forKey: key, as: ModifierMask?.self) ?? [] }
+    fileprivate func decode(_: ModifierMask.Type, forKey key: Key) throws(any Error) -> ModifierMask { try decodeIfPresent(ModifierMask.self, forKey: key) ?? [] }
 
-    fileprivate func decode(_: WindowQuery.Type, forKey key: Key) throws(DecodingError) -> WindowQuery { try decodeField(forKey: key, as: WindowQuery?.self) ?? .state }
+    fileprivate func decode(_: WindowQuery.Type, forKey key: Key) throws(any Error) -> WindowQuery { try decodeIfPresent(WindowQuery.self, forKey: key) ?? .state }
 }
 
 extension WindowCommand {

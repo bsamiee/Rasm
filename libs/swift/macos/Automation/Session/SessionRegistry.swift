@@ -26,8 +26,8 @@ public struct ApplicationIdentity: Codable, Hashable, Sendable {
 
     init(_ process: ProcessInstance) { self.process = process }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        let process = try DecodingError.converting(at: decoder.codingPath) { try ProcessInstance(from: decoder) }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let process = try ProcessInstance(from: decoder)
         switch process.pid {
         case 1...: self.init(process)
         default: throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "A process identity requires a positive PID"))
@@ -36,7 +36,7 @@ public struct ApplicationIdentity: Codable, Hashable, Sendable {
 
     public var processIdentifier: Int32 { process.pid }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) { try EncodingError.converting(self, at: encoder.codingPath) { try process.encode(to: encoder) } }
+    public func encode(to encoder: any Encoder) throws(any Error) { try process.encode(to: encoder) }
 }
 
 struct ScriptingDictionaries: Sendable {

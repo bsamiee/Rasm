@@ -368,11 +368,11 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
     }
 
     private func encode(_ message: Message<some Encodable & Sendable, some Encodable & Sendable>) throws(JSONRPCError) -> Outgoing {
-        Outgoing(data: try JSONRPCError.catching { try JSONLines.encode(message, using: encoder) })
+        Outgoing(data: try JSONRPCError.catching { try encoder.encodeLine(message) })
     }
 
     private static func decode<Value: Decodable>(_ type: Value.Type, from line: Data, using decoder: JSONDecoder) throws(JSONRPCError) -> Value {
-        try JSONRPCError.catching { try JSONLines.decode(type, from: line, using: decoder) }
+        try JSONRPCError.catching { try decoder.decodeLine(type, from: line) }
     }
 
     private func withinDeadline<Value: Sendable>(sending item: Outgoing?, _ receive: @escaping @Sendable () async throws(JSONRPCError) -> Value) async throws(JSONRPCError) -> Value {

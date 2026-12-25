@@ -1,4 +1,3 @@
-internal import Encoding
 public import Foundation
 internal import Observation
 public import SwiftUI
@@ -280,14 +279,14 @@ private struct NavigationRestoration<Route: Hashable & Codable & Sendable>: View
     }
 
     private func decode(_ data: Data) -> NavigationPlan<Route>? {
-        switch Result(catching: { () throws(DecodingError) in try DecodingError.converting(at: []) { try JSONDecoder().decode(NavigationPlan<Route>.self, from: data) } }) {
+        switch Result(catching: { try JSONDecoder().decode(NavigationPlan<Route>.self, from: data) }) {
         case .success(let plan): plan
         case .failure: nil
         }
     }
 
     private func encode(_ plan: NavigationPlan<Route>) -> Data? {
-        switch Result(catching: { () throws(EncodingError) in try EncodingError.converting(plan, at: []) { try JSONEncoder().encode(plan) } }) {
+        switch Result(catching: { try JSONEncoder().encode(plan) }) {
         case .success(let data): data
         case .failure: nil
         }

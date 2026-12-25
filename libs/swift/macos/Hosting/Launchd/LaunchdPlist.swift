@@ -13,16 +13,12 @@ private protocol LaunchdDictionary: Codable {
 }
 
 extension LaunchdDictionary {
-    init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: StringCodingKey.self)
-            return try Self.keys.reduce(into: Self()) { value, key in try key.decode(&value, fields) }
-        }
+    init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: StringCodingKey.self)
+        self = try Self.keys.reduce(into: Self()) { value, key in try key.decode(&value, fields) }
     }
 
-    func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) { _ = try Self.keys.reduce(into: encoder.container(keyedBy: StringCodingKey.self)) { fields, key in try key.encode(self, &fields) } }
-    }
+    func encode(to encoder: any Encoder) throws(any Error) { _ = try Self.keys.reduce(into: encoder.container(keyedBy: StringCodingKey.self)) { fields, key in try key.encode(self, &fields) } }
 }
 
 private struct LaunchdKey<Root> {
@@ -110,19 +106,15 @@ struct LaunchdPlist: Equatable, Sendable {
             init() {}
         }
 
-        init(from decoder: any Decoder) throws(DecodingError) {
-            self = try DecodingError.converting(at: decoder.codingPath) {
-                let value = try decoder.singleValueContainer()
-                return try value.decodeIfMatching(Bool.self).map(Self.always) ?? .conditions(value.decode(Conditions.self))
-            }
+        init(from decoder: any Decoder) throws(any Error) {
+            let value = try decoder.singleValueContainer()
+            self = try value.decodeIfMatching(Bool.self).map(Self.always) ?? .conditions(value.decode(Conditions.self))
         }
 
-        func encode(to encoder: any Encoder) throws(EncodingError) {
-            try EncodingError.converting(self, at: encoder.codingPath) {
-                switch self {
-                case .always(let flag): try flag.encode(to: encoder)
-                case .conditions(let conditions): try conditions.encode(to: encoder)
-                }
+        func encode(to encoder: any Encoder) throws(any Error) {
+            switch self {
+            case .always(let flag): try flag.encode(to: encoder)
+            case .conditions(let conditions): try conditions.encode(to: encoder)
             }
         }
     }
@@ -142,19 +134,15 @@ struct LaunchdPlist: Equatable, Sendable {
             case name(String)
             case port(Int)
 
-            init(from decoder: any Decoder) throws(DecodingError) {
-                self = try DecodingError.converting(at: decoder.codingPath) {
-                    let value = try decoder.singleValueContainer()
-                    return try value.decodeIfMatching(String.self).map(Self.name) ?? .port(value.decode(Int.self))
-                }
+            init(from decoder: any Decoder) throws(any Error) {
+                let value = try decoder.singleValueContainer()
+                self = try value.decodeIfMatching(String.self).map(Self.name) ?? .port(value.decode(Int.self))
             }
 
-            func encode(to encoder: any Encoder) throws(EncodingError) {
-                try EncodingError.converting(self, at: encoder.codingPath) {
-                    switch self {
-                    case .name(let name): try name.encode(to: encoder)
-                    case .port(let port): try port.encode(to: encoder)
-                    }
+            func encode(to encoder: any Encoder) throws(any Error) {
+                switch self {
+                case .name(let name): try name.encode(to: encoder)
+                case .port(let port): try port.encode(to: encoder)
                 }
             }
         }

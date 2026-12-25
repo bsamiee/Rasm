@@ -1,6 +1,5 @@
 internal import Algorithms
 public import CoreGraphics
-internal import Encoding
 public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -33,11 +32,9 @@ public struct ColorGradient: Codable, Hashable, Sendable {
             self.location = Self.normalizedLocation(location)
         }
 
-        public init(from decoder: any Decoder) throws(DecodingError) {
-            self = try DecodingError.converting(at: decoder.codingPath) {
-                let values = try decoder.container(keyedBy: CodingKeys.self)
-                return try Self(color: values.decode(PerceptualColor.self, forKey: .color), location: values.decode(Double.self, forKey: .location), id: values.decode(UUID.self, forKey: .id))
-            }
+        public init(from decoder: any Decoder) throws(any Error) {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            self = try Self(color: values.decode(PerceptualColor.self, forKey: .color), location: values.decode(Double.self, forKey: .location), id: values.decode(UUID.self, forKey: .id))
         }
 
         public func withColor(_ color: PerceptualColor) -> Self { Self(color: color, location: location, id: id) }
@@ -61,13 +58,11 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         self.init(stops: stops, geometry: .linear(angleDegrees: angleDegrees.isFinite ? constrainAngle(angleDegrees) : 90), interpolation: interpolation)
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            return Self(
-                stops: try values.decode([Stop].self, forKey: .stops), geometry: try values.decodeIfPresent(GradientGeometry.self, forKey: .geometry) ?? .linear(angleDegrees: 90.0),
-                interpolation: try values.decodeIfPresent(GradientInterpolationSpace.self, forKey: .interpolation) ?? .oklch(.shorter))
-        }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self = Self(
+            stops: try values.decode([Stop].self, forKey: .stops), geometry: try values.decodeIfPresent(GradientGeometry.self, forKey: .geometry) ?? .linear(angleDegrees: 90.0),
+            interpolation: try values.decodeIfPresent(GradientInterpolationSpace.self, forKey: .interpolation) ?? .oklch(.shorter))
     }
 
     private var rampStops: [Stop] {

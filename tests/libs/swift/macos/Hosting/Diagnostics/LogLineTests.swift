@@ -1,6 +1,5 @@
 internal import CasePathsCore
 internal import CustomDump
-internal import Encoding
 internal import Files
 internal import Foundation
 internal import System

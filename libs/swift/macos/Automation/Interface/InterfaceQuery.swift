@@ -69,13 +69,11 @@ public struct InterfaceQuery: Decodable, Sendable {
             (self.role, self.identifier, self.label, self.value) = (role, identifier, label, value)
         }
 
-        public init(from decoder: any Decoder) throws(DecodingError) {
-            self = try DecodingError.converting(at: decoder.codingPath) {
-                let fields = try decoder.container(keyedBy: CodingKeys.self)
-                return try Self(
-                    role: fields.decodeIfPresent(String.self, forKey: .role).map(NSAccessibility.Role.init(rawValue:)), identifier: fields.decodeIfPresent(String.self, forKey: .identifier),
-                    label: fields.decodeIfPresent(String.self, forKey: .label), value: fields.decodeIfPresent(AttributeValue.Scalar.self, forKey: .value))
-            }
+        public init(from decoder: any Decoder) throws(any Error) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            self = try Self(
+                role: fields.decodeIfPresent(String.self, forKey: .role).map(NSAccessibility.Role.init(rawValue:)), identifier: fields.decodeIfPresent(String.self, forKey: .identifier),
+                label: fields.decodeIfPresent(String.self, forKey: .label), value: fields.decodeIfPresent(AttributeValue.Scalar.self, forKey: .value))
         }
     }
 
@@ -145,16 +143,14 @@ public struct InterfaceQuery: Decodable, Sendable {
         (self.attributes, self.offset, self.limit, self.depth) = (attributes, offset, limit, depth)
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            return try Self(
-                root: fields.decodeIfPresent(Root.self, forKey: .root) ?? .application, relation: fields.decodeIfPresent(Relation.self, forKey: .relation),
-                order: fields.decodeIfPresent(Order.self, forKey: .order) ?? .breadthFirst, matching: fields.decodeIfPresent(Criteria.self, forKey: .matching) ?? Criteria(),
-                attributes: fields.decodeIfPresent([String].self, forKey: .attributes)?.map(NSAccessibility.Attribute.init(rawValue:)) ?? [.role, .identifier, .title],
-                offset: fields.decodeIfPresent(Int.self, forKey: .offset) ?? 0, limit: fields.decodeIfPresent(Int.self, forKey: .limit) ?? Self.defaultLimit,
-                depth: fields.decodeIfPresent(Int.self, forKey: .depth))
-        }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self = try Self(
+            root: fields.decodeIfPresent(Root.self, forKey: .root) ?? .application, relation: fields.decodeIfPresent(Relation.self, forKey: .relation),
+            order: fields.decodeIfPresent(Order.self, forKey: .order) ?? .breadthFirst, matching: fields.decodeIfPresent(Criteria.self, forKey: .matching) ?? Criteria(),
+            attributes: fields.decodeIfPresent([String].self, forKey: .attributes)?.map(NSAccessibility.Attribute.init(rawValue:)) ?? [.role, .identifier, .title],
+            offset: fields.decodeIfPresent(Int.self, forKey: .offset) ?? 0, limit: fields.decodeIfPresent(Int.self, forKey: .limit) ?? Self.defaultLimit,
+            depth: fields.decodeIfPresent(Int.self, forKey: .depth))
     }
 }
 

@@ -60,7 +60,7 @@ enum DarwinExportsError: Error, Encodable, Sendable {
         }
     }
 
-    func encode(to encoder: any Encoder) throws(EncodingError) {
+    func encode(to encoder: any Encoder) throws(any Error) {
         let (reason, values, message) = wire
         do {
             var container = encoder.container(keyedBy: CodingKeys.self)

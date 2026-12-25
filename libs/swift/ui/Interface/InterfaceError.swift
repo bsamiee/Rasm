@@ -23,8 +23,8 @@ internal import System
     case invalidFileURL(URL)
     case invalidDirectory(URL)
     case notRegularFile(URL)
-    case decoding(URL, DecodingError)
-    case encoding(UUID, EncodingError)
+    case decoding(URL, any Error)
+    case encoding(UUID, any Error)
     case file(URL, FileError)
     case coordination(directory: URL, file: URL?, cause: NSError?)
     case colorScheme(UUID, ColorError)
@@ -63,7 +63,7 @@ extension InterfaceError {
     }
 
     static func decoded<Value: Decodable>(_ type: Value.Type, from data: Data, at file: URL) throws(Self) -> Value {
-        try catching(DecodingError.converting(at: []) { try JSONDecoder().decode(type, from: data) }) { failure in .decoding(file, failure) }
+        try catching(JSONDecoder().decode(type, from: data)) { failure in .decoding(file, failure) }
     }
 
     static func checkCancellation() throws(Self) { try catching(Task.checkCancellation()) { _ in .cancelled } }

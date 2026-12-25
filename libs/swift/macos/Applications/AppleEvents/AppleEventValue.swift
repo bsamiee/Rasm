@@ -102,21 +102,19 @@ extension AppleEventValue: Codable {
         case value
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let value = try decoder.singleValueContainer()
-            let primitive: Self? =
-                try value.decodeNil()
-                ? .null
-                : value.decodeIfMatching(Bool.self).map(Self.bool) ?? value.decodeIfMatching(Double.self).map(Self.number) ?? value.decodeIfMatching(String.self).map(Self.text)
-                    ?? value.decodeIfMatching([Self].self).map(Self.list)
-            return try primitive ?? Self(tagged: decoder.container(keyedBy: Key.self), untagged: value)
-        }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let value = try decoder.singleValueContainer()
+        let primitive: Self? =
+            try value.decodeNil()
+            ? .null
+            : value.decodeIfMatching(Bool.self).map(Self.bool) ?? value.decodeIfMatching(Double.self).map(Self.number) ?? value.decodeIfMatching(String.self).map(Self.text)
+                ?? value.decodeIfMatching([Self].self).map(Self.list)
+        self = try primitive ?? Self(tagged: decoder.container(keyedBy: Key.self), untagged: value)
     }
 
-    private init(tagged fields: KeyedDecodingContainer<Key>, untagged value: any SingleValueDecodingContainer) throws(DecodingError) {
-        let tag = try fields.decodeField(forKey: .tag, as: Tag?.self)
-        self = try DecodingError.converting(at: fields.codingPath) {
+    private init(tagged fields: KeyedDecodingContainer<Key>, untagged value: any SingleValueDecodingContainer) throws(any Error) {
+        let tag = try fields.decodeIfPresent(Tag.self, forKey: .tag)
+        self =
             switch tag {
             case .none: try .record(type: DescType(typeAERecord), fields: value.decode([String: Self].self))
             case .record: try .record(type: Self.code(in: fields), fields: fields.decode([String: Self].self, forKey: .fields))
@@ -130,25 +128,24 @@ extension AppleEventValue: Codable {
                     container: fields.decodeIfPresent(Self.self, forKey: .container) ?? .null)
             case .opaque: try .opaque(type: Self.code(in: fields), data: fields.decode(Data.self, forKey: .data), value: fields.decodeIfPresent(String.self, forKey: .value))
             }
-        }
     }
 
-    private static func code(in fields: KeyedDecodingContainer<Key>) throws(DecodingError) -> DescType {
-        let text = try fields.decodeField(forKey: .type, as: String.self)
+    private static func code(in fields: KeyedDecodingContainer<Key>) throws(any Error) -> DescType {
+        let text = try fields.decode(String.self, forKey: .type)
         return switch DescType(codeString: text) {
         case let code?: code
         case nil: throw DecodingError.dataCorruptedError(forKey: .type, in: fields, debugDescription: "invalid four-character code: \(text)")
         }
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
+    public func encode(to encoder: any Encoder) throws(any Error) {
         switch self {
-        case .null: try EncodingError.converting(self, at: encoder.codingPath) { try Never?.none.encode(to: encoder) }
-        case .bool(let value): try EncodingError.converting(self, at: encoder.codingPath) { try value.encode(to: encoder) }
-        case .number(let value): try EncodingError.converting(self, at: encoder.codingPath) { try value.encode(to: encoder) }
-        case .text(let value): try EncodingError.converting(self, at: encoder.codingPath) { try value.encode(to: encoder) }
-        case .list(let items): try EncodingError.converting(self, at: encoder.codingPath) { try items.encode(to: encoder) }
-        case .record(DescType(typeAERecord), let entries) where entries[Key.tag.rawValue] == nil: try EncodingError.converting(self, at: encoder.codingPath) { try entries.encode(to: encoder) }
+        case .null: try Never?.none.encode(to: encoder)
+        case .bool(let value): try value.encode(to: encoder)
+        case .number(let value): try value.encode(to: encoder)
+        case .text(let value): try value.encode(to: encoder)
+        case .list(let items): try items.encode(to: encoder)
+        case .record(DescType(typeAERecord), let entries) where entries[Key.tag.rawValue] == nil: try entries.encode(to: encoder)
         case .record(let type, let entries): try Self.tagged(.record, [.type: type.codeString, .fields: entries], to: encoder)
         case .type(let name): try Self.tagged(.type, [.name: name], to: encoder)
         case .enumerator(let name): try Self.tagged(.enumerator, [.name: name], to: encoder)
@@ -159,15 +156,13 @@ extension AppleEventValue: Codable {
         }
     }
 
-    private static func tagged(_ tag: Tag, _ fields: KeyValuePairs<Key, (any Encodable)?>, to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(tag, at: encoder.codingPath) { () throws(any Error) in
-            var container = encoder.container(keyedBy: Key.self)
-            try container.encode(tag, forKey: .tag)
-            try fields.forEach { key, value in
-                switch value {
-                case let value?: try container.encode(value, forKey: key)
-                case nil: ()
-                }
+    private static func tagged(_ tag: Tag, _ fields: KeyValuePairs<Key, (any Encodable)?>, to encoder: any Encoder) throws(any Error) {
+        var container = encoder.container(keyedBy: Key.self)
+        try container.encode(tag, forKey: .tag)
+        try fields.forEach { key, value in
+            switch value {
+            case let value?: try container.encode(value, forKey: key)
+            case nil: ()
             }
         }
     }

@@ -16,13 +16,13 @@ extension FixedWidthInteger where Self: UnsignedInteger {
     init?(codeString text: String) {
         let width = Self.bitWidth / 8
         let hex = text.hasPrefix("0x") && text.utf8.count == 2 + 2 * width && text.dropFirst(2).allSatisfy(\.isHexDigit) ? text.dropFirst(2) : nil
-        let characters = text.unicodeScalars.count == width ? text.data(using: .macOSRoman).map { data in Substring(Hex.encode(data)) } : nil
+        let characters = text.unicodeScalars.count == width ? text.data(using: .macOSRoman).map { data in Substring(data.hexEncodedString()) } : nil
         self.init(hex ?? characters ?? "", radix: 16)
     }
 
     var codeString: String {
         let bytes = stride(from: Self.bitWidth - 8, through: 0, by: -8).map { shift in UInt8(truncatingIfNeeded: self >> shift) }
-        return (bytes.contains { byte in byte < 0x20 || byte == 0x7F } ? nil : String(bytes: bytes, encoding: .macOSRoman)) ?? "0x" + Hex.encode(bytes, letterCase: .upper)
+        return (bytes.contains { byte in byte < 0x20 || byte == 0x7F } ? nil : String(bytes: bytes, encoding: .macOSRoman)) ?? "0x" + bytes.hexEncodedString(uppercase: true)
     }
 }
 

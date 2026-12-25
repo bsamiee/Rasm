@@ -12,19 +12,15 @@ internal import UniformTypeIdentifiers
 private struct KeyedValue<Value: Decodable>: DecodableWithConfiguration {
     let value: Value?
 
-    init(from decoder: any Decoder, configuration key: StringCodingKey) throws(DecodingError) {
-        value = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: StringCodingKey.self).decodeIfPresent(Value.self, forKey: key) }
-    }
+    init(from decoder: any Decoder, configuration key: StringCodingKey) throws(any Error) { value = try decoder.container(keyedBy: StringCodingKey.self).decodeIfPresent(Value.self, forKey: key) }
 }
 
 private struct Flag: Decodable {
     let value: Bool
 
-    init(from decoder: any Decoder) throws(DecodingError) {
-        value = try DecodingError.converting(at: decoder.codingPath) {
-            let container = try decoder.singleValueContainer()
-            return try container.decodeIfMatching(Bool.self) ?? container.decodeIfMatching(Double.self).map { number in number != 0 } ?? NSString(string: container.decode(String.self)).boolValue
-        }
+    init(from decoder: any Decoder) throws(any Error) {
+        let container = try decoder.singleValueContainer()
+        value = try container.decodeIfMatching(Bool.self) ?? container.decodeIfMatching(Double.self).map { number in number != 0 } ?? NSString(string: container.decode(String.self)).boolValue
     }
 }
 
@@ -49,11 +45,11 @@ private struct TypeEntry: Decodable {
 private struct BundleInfo: Decodable {
     let metadata: Installation.Info
 
-    init(from decoder: any Decoder) throws(DecodingError) {
-        let plist = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: StringCodingKey.self) }
-        let text = { (key: String) throws(DecodingError) -> String? in try plist.decodeField(forKey: StringCodingKey(stringValue: key)) }
-        let flag = { (key: String) throws(DecodingError) -> Bool? in try plist.decodeField(forKey: StringCodingKey(stringValue: key), as: Flag?.self)?.value }
-        let entries = { (key: String) throws(DecodingError) -> [TypeEntry]? in try plist.decodeField(forKey: StringCodingKey(stringValue: key)) }
+    init(from decoder: any Decoder) throws(any Error) {
+        let plist = try decoder.container(keyedBy: StringCodingKey.self)
+        let text = { (key: String) throws(any Error) -> String? in try plist.decode(forKey: StringCodingKey(stringValue: key)) }
+        let flag = { (key: String) throws(any Error) -> Bool? in try plist.decodeIfPresent(Flag.self, forKey: StringCodingKey(stringValue: key))?.value }
+        let entries = { (key: String) throws(any Error) -> [TypeEntry]? in try plist.decode(forKey: StringCodingKey(stringValue: key)) }
         let policies: [(key: String, policy: NSApplication.ActivationPolicy)] = [("LSBackgroundOnly", .prohibited), ("LSUIElement", .accessory)]
         let declarations: [TypeEntry] = try (entries("UTExportedTypeDeclarations") ?? []) + (entries("UTImportedTypeDeclarations") ?? [])
         let declared: [String: [String]] = Dictionary(
@@ -67,7 +63,7 @@ private struct BundleInfo: Decodable {
                 Installation.DocumentType(role: role, extensions: Array(grouped.flatMap(tags).map { tag in tag.lowercased() }.uniqued()))
             }
         }
-        let activationPolicy = try policies.map { entry throws(DecodingError) in (policy: entry.policy, set: try flag(entry.key) == true) }.first(where: \.set)?.policy ?? .regular
+        let activationPolicy = try policies.map { entry throws(any Error) in (policy: entry.policy, set: try flag(entry.key) == true) }.first(where: \.set)?.policy ?? .regular
         metadata = try Installation.Info(
             identifier: text(kCFBundleIdentifierKey as String), executableName: text(kCFBundleExecutableKey as String), bundleName: text(kCFBundleNameKey as String),
             version: text("CFBundleShortVersionString"), build: text(kCFBundleVersionKey as String), scriptingDefinitionFile: text("OSAScriptingDefinition"),
@@ -139,8 +135,8 @@ private struct BundleInfo: Decodable {
         hasher.combine(plist)
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(info, at: encoder.codingPath) { try info.encode(to: encoder) }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        try info.encode(to: encoder)
         var fields = encoder.container(keyedBy: CodingKeys.self)
         let unread: [ApplicationError] = [scriptability[case: \.failure], intents[case: \.failure]].compactMap(\.self)
         let policy: String =
@@ -150,15 +146,15 @@ private struct BundleInfo: Decodable {
             case .prohibited: "prohibited"
             @unknown default: String(info.activationPolicy.rawValue)
             }
-        try fields.encodeField(url, forKey: .url)
-        try fields.encodeField(executable, forKey: .executable)
-        try fields.encodeField(identifier, forKey: .identifier)
-        try fields.encodeField(name, forKey: .name)
-        try fields.encodeField(scriptability[case: \.success], forKey: .scriptable)
-        try fields.encodeField(policy, forKey: .activationPolicy)
-        try fields.encodeField(quarantine, forKey: .quarantine)
-        try fields.encodeField(intents[case: \.success], forKey: .appIntents)
-        try fields.encodeField(unread.isEmpty ? nil : unread, forKey: .unread)
+        try fields.encode(url, forKey: .url)
+        try fields.encodeIfPresent(executable, forKey: .executable)
+        try fields.encode(identifier, forKey: .identifier)
+        try fields.encode(name, forKey: .name)
+        try fields.encodeIfPresent(scriptability[case: \.success], forKey: .scriptable)
+        try fields.encode(policy, forKey: .activationPolicy)
+        try fields.encodeIfPresent(quarantine, forKey: .quarantine)
+        try fields.encodeIfPresent(intents[case: \.success], forKey: .appIntents)
+        try fields.encodeIfPresent(unread.isEmpty ? nil : unread, forKey: .unread)
     }
 }
 

@@ -59,14 +59,12 @@ nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
         (self.email, self.plan, self.workspaceName) = (Self.nonempty(email), Self.nonempty(plan), Self.nonempty(workspaceName))
     }
 
-    init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            return try Self(
-                accountID: fields.decode(String.self, forKey: .accountID), organizationID: fields.decodeIfPresent(String.self, forKey: .organizationID),
-                email: fields.decodeIfPresent(String.self, forKey: .email), plan: fields.decodeIfPresent(String.self, forKey: .plan),
-                workspaceName: fields.decodeIfPresent(String.self, forKey: .workspaceName))
-        }
+    init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self = try Self(
+            accountID: fields.decode(String.self, forKey: .accountID), organizationID: fields.decodeIfPresent(String.self, forKey: .organizationID),
+            email: fields.decodeIfPresent(String.self, forKey: .email), plan: fields.decodeIfPresent(String.self, forKey: .plan),
+            workspaceName: fields.decodeIfPresent(String.self, forKey: .workspaceName))
     }
 
     private init(identity: Self, email: String?, plan: String?, workspaceName: String?) {
@@ -90,11 +88,9 @@ nonisolated struct Account: Codable, Identifiable, Sendable {
 
     init(id: UUID, provider: Provider, identity: AccountIdentity) { (self.id, self.provider, self.identity) = (id, provider, identity) }
 
-    init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            return try Self(id: fields.decode(UUID.self, forKey: .id), provider: fields.decode(Provider.self, forKey: .provider), identity: AccountIdentity(from: decoder))
-        }
+    init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self = try Self(id: fields.decode(UUID.self, forKey: .id), provider: fields.decode(Provider.self, forKey: .provider), identity: AccountIdentity(from: decoder))
     }
 
     var personLabel: String { identity.email ?? "Account \(id.uuidString.suffix(8))" }
@@ -111,13 +107,11 @@ nonisolated struct Account: Codable, Identifiable, Sendable {
         provider.metadata(id, fields.merging(identity.email.map { email in ["email": "\(email, privacy: .private)"] } ?? [:]) { stated, _ in stated })
     }
 
-    func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(id, forKey: .id)
-            try fields.encode(provider, forKey: .provider)
-            try identity.encode(to: encoder)
-        }
+    func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(id, forKey: .id)
+        try fields.encode(provider, forKey: .provider)
+        try identity.encode(to: encoder)
     }
 }
 

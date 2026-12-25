@@ -33,13 +33,10 @@ public struct MeshStop: Codable, Hashable, Sendable {
         self.handles = handles
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            return try Self(
-                position: values.decode(SIMD2<Double>.self, forKey: .position), color: values.decode(PerceptualColor.self, forKey: .color),
-                handles: values.decodeIfPresent(Handles.self, forKey: .handles))
-        }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self = try Self(
+            position: values.decode(SIMD2<Double>.self, forKey: .position), color: values.decode(PerceptualColor.self, forKey: .color), handles: values.decodeIfPresent(Handles.self, forKey: .handles))
     }
 
     public func withColor(_ color: PerceptualColor) -> Self { Self(position: position, color: color, handles: handles) }
@@ -74,22 +71,21 @@ public struct MeshGrid: Codable, Hashable, Sendable {
         }
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            let rows = try values.decode(Int.self, forKey: .rows)
-            let columns = try values.decode(Int.self, forKey: .columns)
-            let points = try values.decode([MeshStop].self, forKey: .points)
-            let background = try values.decodeIfPresent(PerceptualColor.self, forKey: .background) ?? .clear
-            let smoothsColors = try values.decodeIfPresent(Bool.self, forKey: .smoothsColors) ?? true
-            let colorSpace = try values.decodeIfPresent(MeshColorSpace.self, forKey: .colorSpace) ?? .device
-            return switch Self(rows: rows, columns: columns, points: points, background: background, smoothsColors: smoothsColors, colorSpace: colorSpace) {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let rows = try values.decode(Int.self, forKey: .rows)
+        let columns = try values.decode(Int.self, forKey: .columns)
+        let points = try values.decode([MeshStop].self, forKey: .points)
+        let background = try values.decodeIfPresent(PerceptualColor.self, forKey: .background) ?? .clear
+        let smoothsColors = try values.decodeIfPresent(Bool.self, forKey: .smoothsColors) ?? true
+        let colorSpace = try values.decodeIfPresent(MeshColorSpace.self, forKey: .colorSpace) ?? .device
+        self =
+            switch Self(rows: rows, columns: columns, points: points, background: background, smoothsColors: smoothsColors, colorSpace: colorSpace) {
             case let grid?: grid
             case nil:
                 throw DecodingError.dataCorruptedError(
                     forKey: .points, in: values, debugDescription: "Mesh requires one point per grid position and finite handles supplied for every point or omitted throughout.")
             }
-        }
     }
 
     public static func uniform(rows: Int, columns: Int, color: PerceptualColor) -> Self? {

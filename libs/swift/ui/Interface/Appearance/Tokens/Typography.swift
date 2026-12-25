@@ -79,21 +79,19 @@ public struct Typography: Codable, Hashable, Sendable {
         case system
         case custom(postScriptName: String)
 
-        public init(from decoder: any Decoder) throws(DecodingError) {
-            self = try DecodingError.converting(at: decoder.codingPath) {
-                try decoder.rejectUnknownKeys(CodingKeys.self)
-                let fields = try decoder.container(keyedBy: CodingKeys.self)
-                switch fields.allKeys {
-                case [.system]:
-                    try fields.superDecoder(forKey: .system).rejectUnknownKeys(SystemCodingKeys.self)
-                    return .system
-                case [.custom]:
-                    let payload = try fields.superDecoder(forKey: .custom)
-                    try payload.rejectUnknownKeys(CustomCodingKeys.self)
-                    let custom = try payload.container(keyedBy: CustomCodingKeys.self)
-                    return .custom(postScriptName: try custom.decode(String.self, forKey: .postScriptName))
-                default: throw DecodingError.dataCorrupted(.init(codingPath: fields.codingPath, debugDescription: "Expected one font face."))
-                }
+        public init(from decoder: any Decoder) throws(any Error) {
+            try decoder.rejectUnknownKeys(CodingKeys.self)
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            switch fields.allKeys {
+            case [.system]:
+                try fields.superDecoder(forKey: .system).rejectUnknownKeys(SystemCodingKeys.self)
+                self = .system
+            case [.custom]:
+                let payload = try fields.superDecoder(forKey: .custom)
+                try payload.rejectUnknownKeys(CustomCodingKeys.self)
+                let custom = try payload.container(keyedBy: CustomCodingKeys.self)
+                self = .custom(postScriptName: try custom.decode(String.self, forKey: .postScriptName))
+            default: throw DecodingError.dataCorrupted(.init(codingPath: fields.codingPath, debugDescription: "Expected one font face."))
             }
         }
     }
@@ -128,20 +126,16 @@ public struct Typography: Codable, Hashable, Sendable {
         self.scale = scale
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            try decoder.rejectUnknownKeys(TypographyCodingKey.self)
-            let fields = try decoder.container(keyedBy: TypographyCodingKey.self)
-            return Self(faces: try fields.decodeIfPresent([Role: Face].self, forKey: .faces) ?? [:], scale: try fields.decodeIfPresent(Scale.self, forKey: .scale))
-        }
+    public init(from decoder: any Decoder) throws(any Error) {
+        try decoder.rejectUnknownKeys(TypographyCodingKey.self)
+        let fields = try decoder.container(keyedBy: TypographyCodingKey.self)
+        self = Self(faces: try fields.decodeIfPresent([Role: Face].self, forKey: .faces) ?? [:], scale: try fields.decodeIfPresent(Scale.self, forKey: .scale))
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var fields = encoder.container(keyedBy: TypographyCodingKey.self)
-            try fields.encodeIfPresent(faces.isEmpty ? nil : faces, forKey: .faces)
-            try fields.encodeIfPresent(scale, forKey: .scale)
-        }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: TypographyCodingKey.self)
+        try fields.encodeIfPresent(faces.isEmpty ? nil : faces, forKey: .faces)
+        try fields.encodeIfPresent(scale, forKey: .scale)
     }
 
     public func merging(over inherited: Self?) -> Self { inherited.map { parent in Self(faces: parent.faces.merging(faces) { _, child in child }, scale: scale ?? parent.scale) } ?? self }
@@ -240,8 +234,8 @@ public struct Typography: Codable, Hashable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Decoder {
-    func rejectUnknownKeys<Key: CodingKey>(_ keys: Key.Type) throws(DecodingError) {
-        let fields = try DecodingError.converting(at: codingPath) { try container(keyedBy: StringCodingKey.self) }
+    func rejectUnknownKeys<Key: CodingKey>(_ keys: Key.Type) throws(any Error) {
+        let fields = try container(keyedBy: StringCodingKey.self)
         switch fields.allKeys.first(where: { key in keys.init(stringValue: key.stringValue) == nil }) {
         case let unknown?: throw DecodingError.dataCorruptedError(forKey: unknown, in: fields, debugDescription: "Unsupported theme field")
         case nil: ()

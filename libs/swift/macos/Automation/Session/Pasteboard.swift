@@ -38,22 +38,20 @@ public struct Pasteboard: Encodable, Sendable {
 
     public var locator: Locator { Self.locator(of: name) }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(locator, forKey: .locator)
-            try fields.encode(types.map(\.rawValue), forKey: .types)
-            switch accessBehavior {
-            case .default: try fields.encode("default", forKey: .accessBehavior)
-            case .ask: try fields.encode("ask", forKey: .accessBehavior)
-            case .alwaysAllow: try fields.encode("alwaysAllow", forKey: .accessBehavior)
-            case .alwaysDeny: try fields.encode("alwaysDeny", forKey: .accessBehavior)
-            @unknown default: try fields.encode(accessBehavior.rawValue, forKey: .accessBehavior)
-            }
-            try fields.encodeIfPresent(detectedPatterns.isEmpty ? nil : detectedPatterns.map(\.rawValue).sorted(), forKey: .detectedPatterns)
-            try fields.encodeIfPresent(contentType?.identifier, forKey: .contentType)
-            try fields.encodeIfPresent(content, forKey: .content)
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(locator, forKey: .locator)
+        try fields.encode(types.map(\.rawValue), forKey: .types)
+        switch accessBehavior {
+        case .default: try fields.encode("default", forKey: .accessBehavior)
+        case .ask: try fields.encode("ask", forKey: .accessBehavior)
+        case .alwaysAllow: try fields.encode("alwaysAllow", forKey: .accessBehavior)
+        case .alwaysDeny: try fields.encode("alwaysDeny", forKey: .accessBehavior)
+        @unknown default: try fields.encode(accessBehavior.rawValue, forKey: .accessBehavior)
         }
+        try fields.encodeIfPresent(detectedPatterns.isEmpty ? nil : detectedPatterns.map(\.rawValue).sorted(), forKey: .detectedPatterns)
+        try fields.encodeIfPresent(contentType?.identifier, forKey: .contentType)
+        try fields.encodeIfPresent(content, forKey: .content)
     }
 }
 

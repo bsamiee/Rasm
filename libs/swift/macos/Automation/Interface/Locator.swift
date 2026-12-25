@@ -103,15 +103,15 @@ public struct Locator: Codable, Hashable, Sendable {
 
     init(steps: [Step]) { self.steps = steps }
 
-    init(text: String) throws(DecodingError) { steps = try DecodingError.converting(at: []) { try Self.decoder.decode([Step].self, from: Data(text.utf8)) } }
+    init(text: String) throws(any Error) { steps = try Self.decoder.decode([Step].self, from: Data(text.utf8)) }
 
-    public init(from decoder: any Decoder) throws(DecodingError) { try self.init(text: DecodingError.converting(at: decoder.codingPath) { try String(from: decoder) }) }
+    public init(from decoder: any Decoder) throws(any Error) { try self.init(text: String(from: decoder)) }
 
     var positional: Bool { steps.last?.key.is(\.offset) == true }
 
     var stored: Self { Self(steps: steps.map(\.stored)) }
 
-    private var json: String { get throws(EncodingError) { String(decoding: try EncodingError.converting(stored.steps, at: []) { try Self.encoder.encode(stored.steps) }, as: UTF8.self) } }
+    private var json: String { get throws(any Error) { String(decoding: try Self.encoder.encode(stored.steps), as: UTF8.self) } }
 
     public func appending(_ role: NSAccessibility.Role, matching selector: Selector) throws(AutomationError) -> Self {
         let key: Step.Key =
@@ -131,7 +131,7 @@ public struct Locator: Codable, Hashable, Sendable {
 
     func appending(_ step: Step) -> Self { Self(steps: steps + CollectionOfOne(step)) }
 
-    func text() throws(AutomationError) -> String { try AutomationError.catching(json, as: AutomationError.encoding) }
+    func text() throws(AutomationError) -> String { try AutomationError.catching { try json } }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) { try EncodingError.converting(self, at: encoder.codingPath) { try json.encode(to: encoder) } }
+    public func encode(to encoder: any Encoder) throws(any Error) { try json.encode(to: encoder) }
 }

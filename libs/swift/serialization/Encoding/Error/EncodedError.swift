@@ -1,4 +1,5 @@
 internal import Foundation
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,7 +15,7 @@ public struct ErrorCause: Sendable {
     fileprivate func isSame(as other: any Error) -> Bool { type(of: error) is AnyClass && type(of: other) is AnyClass && (error as AnyObject) === (other as AnyObject) }
 }
 
-public struct EncodedError: Encodable, Sendable {
+@MemberwiseInit(.public) public struct EncodedError: Encodable, Sendable {
     public enum Causes: Sendable {
         case nested
         case promoted
@@ -60,11 +61,9 @@ public struct EncodedError: Encodable, Sendable {
         }
     }
 
-    public let error: any Error
-    public let causes: Causes
-    public let maximumDepth: Int
-
-    public init(_ error: any Error, causes: Causes = .promoted, maximumDepth: Int = 2) { (self.error, self.causes, self.maximumDepth) = (error, causes, maximumDepth) }
+    @Init(label: "_") public let error: any Error
+    @Init(default: Causes.promoted) public let causes: Causes
+    @Init(default: 2) public let maximumDepth: Int
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         let found = error.causes(maximumDepth: maximumDepth) { ($0 as? any DomainError)?.reason.underlyingErrors ?? $0.underlyingErrors }

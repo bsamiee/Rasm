@@ -28,16 +28,14 @@ private struct LogRecord: Encodable {
     struct Attribute: Encodable {
         let value: Logging.Logger.MetadataValue
 
-        func encode(to encoder: any Encoder) throws(EncodingError) {
-            try EncodingError.converting(value, at: encoder.codingPath) {
-                var attribute = encoder.singleValueContainer()
-                switch value {
-                case .string(let text): try attribute.encode(text)
-                case .stringConvertible(let scalar as any Encodable) where scalar is Bool || scalar is any BinaryInteger || scalar is any BinaryFloatingPoint: try attribute.encode(scalar)
-                case .stringConvertible(let described): try attribute.encode(described.description)
-                case .dictionary(let fields): try attribute.encode(fields.mapValues(Self.init))
-                case .array(let elements): try attribute.encode(elements.map(Self.init))
-                }
+        func encode(to encoder: any Encoder) throws(any Error) {
+            var attribute = encoder.singleValueContainer()
+            switch value {
+            case .string(let text): try attribute.encode(text)
+            case .stringConvertible(let scalar as any Encodable) where scalar is Bool || scalar is any BinaryInteger || scalar is any BinaryFloatingPoint: try attribute.encode(scalar)
+            case .stringConvertible(let described): try attribute.encode(described.description)
+            case .dictionary(let fields): try attribute.encode(fields.mapValues(Self.init))
+            case .array(let elements): try attribute.encode(elements.map(Self.init))
             }
         }
     }
@@ -181,7 +179,7 @@ package struct JSONLogHandler: LogHandler {
         exportAction?()
         let reported = file?.failure != nil
         do {
-            let line = try JSONLines.encode(record, using: encoder)
+            let line = try encoder.encodeLine(record)
             switch file {
             case let file?: try file.append(line, at: now)
             case nil: try FileDescriptor.standardError.writeAll(line)

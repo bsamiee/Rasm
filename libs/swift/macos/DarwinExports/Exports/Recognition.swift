@@ -18,7 +18,7 @@ private struct WireOutcome<Success: Encodable>: Encodable {
 
     let result: Result<Success, DarwinExportsError>
 
-    func encode(to encoder: any Encoder) throws(EncodingError) {
+    func encode(to encoder: any Encoder) throws(any Error) {
         do {
             switch result {
             case .success(let value):

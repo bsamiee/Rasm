@@ -7,7 +7,7 @@ internal import Search
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-@TaggedEncodable @TaggedDecodable private enum WireRecord: Equatable, Sendable {
+@TaggedCodable private enum WireRecord: Equatable, Sendable {
     case ping(sequence: Int, timestamp: Double)
     case payload(id: String, scores: [Double], active: Bool)
     case fault(code: Int, detail: String)
@@ -61,11 +61,11 @@ private func catalog(_ count: Int) -> [SearchableCandidate] {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 private func lines(_ values: [some Encodable], using encoder: JSONEncoder) throws(DataBenchmarkError) -> [Data] {
-    try DataBenchmarkError.catching(values.map { value throws(CodingError) in try JSONLines.encode(value, using: encoder) }, as: DataBenchmarkError.coding)
+    try DataBenchmarkError.catching(values.map { value throws(CodingError) in try encoder.encodeLine(value) }, as: DataBenchmarkError.coding)
 }
 
 private func decoded<Value: Decodable>(_ type: Value.Type, _ lines: [Data], using decoder: JSONDecoder) throws(DataBenchmarkError) -> [Value] {
-    try DataBenchmarkError.catching(lines.map { line throws(CodingError) in try JSONLines.decode(type, from: line, using: decoder) }, as: DataBenchmarkError.coding)
+    try DataBenchmarkError.catching(lines.map { line throws(CodingError) in try decoder.decodeLine(type, from: line) }, as: DataBenchmarkError.coding)
 }
 
 private func tripled(_ value: Int) throws(DataBenchmarkError) -> Int {
@@ -81,12 +81,12 @@ let benchmarks: @Sendable () -> Void = {
     Benchmark.defaultConfiguration = Measurement.current.configuration()
     [64, 1_024].forEach { count in
         let tags = ["records": "\(count)"]
-        Benchmark("JSONLines.encode", configuration: .init(tags: tags)) { _, fixture in
+        Benchmark("JSONEncoder.encodeLine", configuration: .init(tags: tags)) { _, fixture in
             blackHole(try lines(fixture.records, using: fixture.encoder))
         } setup: {
             (records: wireRecords(count), encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))
         }
-        Benchmark("JSONLines.decode", configuration: .init(tags: tags)) { _, fixture in
+        Benchmark("JSONDecoder.decodeLine", configuration: .init(tags: tags)) { _, fixture in
             blackHole(try decoded(WireRecord.self, fixture.lines, using: fixture.decoder))
         } setup: {
             let records = wireRecords(count)
@@ -100,32 +100,32 @@ let benchmarks: @Sendable () -> Void = {
     [16, 256].forEach { count in
         let tags = ["entries": "\(count)"]
         Benchmark("JSONValue.encode", configuration: .init(tags: tags)) { _, fixture in
-            blackHole(try JSONLines.encode(fixture.document, using: fixture.encoder))
+            blackHole(try fixture.encoder.encodeLine(fixture.document))
         } setup: {
             (document: document(count), encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))
         }
         Benchmark("JSONValue.decode", configuration: .init(tags: tags)) { _, fixture in
-            blackHole(try JSONLines.decode(JSONValue.self, from: fixture.line, using: fixture.decoder))
+            blackHole(try fixture.decoder.decodeLine(JSONValue.self, from: fixture.line))
         } setup: {
-            (line: try JSONLines.encode(document(count), using: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])), decoder: JSONDecoder())
+            (line: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(document(count)), decoder: JSONDecoder())
         }
     }
     [256, 65_536].forEach { count in
         let tags = ["bytes": "\(count)"]
-        Benchmark("Hex.encode", configuration: .init(tags: tags)) { _, input in
-            blackHole(Hex.encode(input, letterCase: .lower))
+        Benchmark("Sequence.hexEncodedString", configuration: .init(tags: tags)) { _, input in
+            blackHole(input.hexEncodedString())
         } setup: {
             bytes(count)
         }
-        Benchmark("Hex.decode", configuration: .init(tags: tags)) { _, input in
-            blackHole(try DataBenchmarkError.catching(Hex.decode(input, as: [UInt8].self), as: DataBenchmarkError.coding))
+        Benchmark("RangeReplaceableCollection.init(hexEncoded:)", configuration: .init(tags: tags)) { _, input in
+            blackHole(try DataBenchmarkError.catching([UInt8](hexEncoded: input), as: DataBenchmarkError.coding))
         } setup: {
-            Hex.encode(bytes(count), letterCase: .lower)
+            bytes(count).hexEncodedString()
         }
     }
     [4, 32].forEach { depth in
         Benchmark("EncodedError.encode", configuration: .init(tags: ["depth": "\(depth)"])) { _, fixture in
-            blackHole(try JSONLines.encode(EncodedError(fixture.chain, causes: .nested, maximumDepth: depth), using: fixture.encoder))
+            blackHole(try fixture.encoder.encodeLine(EncodedError(fixture.chain, causes: .nested, maximumDepth: depth)))
         } setup: {
             (chain: causeChain(depth: depth), encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))
         }

@@ -1,5 +1,4 @@
 public import Darwin
-internal import Encoding
 internal import Files
 internal import Processes
 internal import System
@@ -39,14 +38,12 @@ public struct SystemLoad: Encodable, Sendable {
             return total == 0 ? nil : Double(ticks[Int(CPU_STATE_IDLE)]) / Double(total)
         }
 
-        public func encode(to encoder: any Encoder) throws(EncodingError) {
-            try EncodingError.converting(self, at: encoder.codingPath) {
-                var container = encoder.container(keyedBy: CodingKeys.self)
-                try container.encodeIfPresent(processorIdle, forKey: .processorIdle)
-                try container.encode(processorsIdle, forKey: .processorsIdle)
-                try container.encode(vmStatistics, forKey: .vmStatistics)
-                try container.encode(end, forKey: .end)
-            }
+        public func encode(to encoder: any Encoder) throws(any Error) {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encodeIfPresent(processorIdle, forKey: .processorIdle)
+            try container.encode(processorsIdle, forKey: .processorsIdle)
+            try container.encode(vmStatistics, forKey: .vmStatistics)
+            try container.encode(end, forKey: .end)
         }
     }
 
@@ -78,14 +75,12 @@ public struct SystemLoad: Encodable, Sendable {
     public let memoryFreePercentage: Int
     public let loadAverage: SIMD3<Double>
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var container = encoder.container(keyedBy: CodingKeys.self)
-            try container.encode(Self.vmFields(of: vmStatistics), forKey: .vmStatistics)
-            try container.encode(Self.swapFields(of: swapUsage), forKey: .swapUsage)
-            try container.encode(memoryFreePercentage, forKey: .memoryFreePercentage)
-            try container.encode(loadAverage, forKey: .loadAverage)
-        }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.vmFields(of: vmStatistics), forKey: .vmStatistics)
+        try container.encode(Self.swapFields(of: swapUsage), forKey: .swapUsage)
+        try container.encode(memoryFreePercentage, forKey: .memoryFreePercentage)
+        try container.encode(loadAverage, forKey: .loadAverage)
     }
 
     fileprivate static func vmFields(of stats: vm_statistics64) -> [String: UInt64] { Dictionary(uniqueKeysWithValues: vmDescriptors.map { key, read in (key, read(stats)) }) }

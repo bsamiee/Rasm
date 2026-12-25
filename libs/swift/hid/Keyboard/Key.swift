@@ -242,28 +242,27 @@ public enum Key: Codable, Hashable, Sendable {
 
     public init(_ character: Character) { self = Special.characters[character].map(Self.special) ?? .character(character) }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let value = try decoder.singleValueContainer()
-            let text: String? = try value.decodeIfMatching(String.self)
-            let decoded: Self? =
-                try value.decodeIfMatching(CGKeyCode.self).map(Self.code) ?? text.flatMap(Special.init(rawValue:)).map(Self.special)
-                ?? text.flatMap { (text: String) -> Self? in text.count == 1 ? text.first.map(Self.character) : nil }
-            return switch decoded {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let value = try decoder.singleValueContainer()
+        let text: String? = try value.decodeIfMatching(String.self)
+        let decoded: Self? =
+            try value.decodeIfMatching(CGKeyCode.self).map(Self.code) ?? text.flatMap(Special.init(rawValue:)).map(Self.special)
+            ?? text.flatMap { (text: String) -> Self? in text.count == 1 ? text.first.map(Self.character) : nil }
+        self =
+            switch decoded {
             case let key?: key
             case nil: throw DecodingError.dataCorruptedError(in: value, debugDescription: "invalid key \(text ?? "")")
             }
-        }
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
+    public func encode(to encoder: any Encoder) throws(any Error) {
         let wire: any Encodable =
             switch self {
             case .special(let special): special
             case .character(let character): String(character)
             case .code(let code): code
             }
-        try EncodingError.converting(self, at: encoder.codingPath) { try wire.encode(to: encoder) }
+        try wire.encode(to: encoder)
     }
 }
 
@@ -344,14 +343,12 @@ public struct SystemShortcut: Codable, Hashable, Sendable {
         }
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        let (keyCode, modifiers, capsLock) = try DecodingError.converting(at: decoder.codingPath) {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            return (
-                try values.decode(CGKeyCode.self, forKey: .keyCode), try ModifierMask(modifiers: values.decode(Set<Modifier>.self, forKey: .modifiers)),
-                try values.decodeIfPresent(Bool.self, forKey: .capsLock) == true
-            )
-        }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let (keyCode, modifiers, capsLock) = (
+            try values.decode(CGKeyCode.self, forKey: .keyCode), try ModifierMask(modifiers: values.decode(Set<Modifier>.self, forKey: .modifiers)),
+            try values.decodeIfPresent(Bool.self, forKey: .capsLock) == true
+        )
         self.init(keyCode: keyCode, modifierMask: capsLock ? modifiers.union(.capsLock) : modifiers)
     }
 
@@ -364,13 +361,11 @@ public struct SystemShortcut: Codable, Hashable, Sendable {
         return (keyCode, modifierMask) == (event.keyCode, flags)
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var values = encoder.container(keyedBy: CodingKeys.self)
-            try values.encode(keyCode, forKey: .keyCode)
-            try values.encode(modifiers, forKey: .modifiers)
-            try values.encodeIfPresent(modifierMask.contains(.capsLock) ? true : nil, forKey: .capsLock)
-        }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(keyCode, forKey: .keyCode)
+        try values.encode(modifiers, forKey: .modifiers)
+        try values.encodeIfPresent(modifierMask.contains(.capsLock) ? true : nil, forKey: .capsLock)
     }
 }
 

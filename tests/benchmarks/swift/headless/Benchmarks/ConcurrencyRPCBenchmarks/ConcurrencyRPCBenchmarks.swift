@@ -21,7 +21,7 @@ private func envelope(_ index: Int) -> JSONValue {
 
 private func transportChunks(frames: Int, chunkBytes: Int) throws(CodingError) -> [Data] {
     let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
-    let stream = try (0..<frames).map { index throws(CodingError) in try JSONLines.encode(envelope(index), using: encoder) }.reduce(into: Data()) { stream, line in stream.append(line) }
+    let stream = try (0..<frames).map { index throws(CodingError) in try encoder.encodeLine(envelope(index)) }.reduce(into: Data()) { stream, line in stream.append(line) }
     return stride(from: 0, to: stream.count, by: chunkBytes).map { start in Data(stream[start..<min(start + chunkBytes, stream.count)]) }
 }
 
@@ -92,7 +92,7 @@ let benchmarks: @Sendable () -> Void = {
         }
     }
     Benchmark("JSONRPCError.encode", configuration: .init(tags: ["faults": "\(load)"])) { _, fixture in
-        blackHole(try fixture.faults.map { fault throws(CodingError) in try JSONLines.encode(EncodedError(fault, causes: .nested), using: fixture.encoder) })
+        blackHole(try fixture.faults.map { fault throws(CodingError) in try fixture.encoder.encodeLine(EncodedError(fault, causes: .nested)) })
     } setup: {
         (faults: faults(load), encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))
     }
