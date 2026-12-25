@@ -90,6 +90,8 @@ Rust's `NESTED_LOGIC` counts nested closures, branches, match arms and loops. `S
 
 `ast-grep` matches syntax trees with no scope, symbol, or type resolution, and owns syntax shapes no rule API reaches:
 - Statement control flow in Swift, Bash, and C++ (Objective-C++ and Metal included), and type aliases in Swift and C++
+- Swift shapes SwiftLint has no rule for: copying initializers, a `switch` asking twice, a test copied over values, comparisons bound before `#expect`
+- Loops that cancellation leaves running and test waits without an end, as far as one file shows them
 - SDK traps of Swift frameworks, grouped by framework
 - Metal shaders and the headers they include, type names among them, as `clang-tidy` parses no MSL
 - Bash that ShellCheck never reads, in JSON command strings `languageInjections` hand to Bash rules
