@@ -16,7 +16,9 @@ struct PlotDomainTests {
         _ span: ClosedRange<Float>, _ axis: SIMD2<Float>
     ) throws { #expect(try span.axis() == axis) }
 
-    @Test(arguments: [1...(1 as Float).nextUp, 0...Float.leastNonzeroMagnitude, 16_777_216...16_777_217]) func aSpanTooSmallToDivideByIsDrawnAsOneValue(_ span: ClosedRange<Float>) throws {
+    @Test(arguments: [1...(1 as Float).nextUp, 0...Float.leastNonzeroMagnitude, 16_777_216...(16_777_216 as Float).nextUp]) func aSpanTooSmallToDivideByIsDrawnAsOneValue(
+        _ span: ClosedRange<Float>
+    ) throws {
         let axis = try span.axis()
         #expect(axis.y > span.upperBound * 0.05)
         #expect(axis.x < span.lowerBound)
