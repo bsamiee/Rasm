@@ -82,6 +82,25 @@ it.effect(
 );
 
 it.effect(
+    'stays where a hand stopped before it let go, though no frame was drawn since its last move',
+    Effect.fnUntraced(function* () {
+        const { touch, flight, at } = yield* open(DragCases.free);
+        touch('pointerdown', 0, 0);
+        touch('pointermove', 40, 30);
+        yield* expectEventually(at, [38, 28]);
+        touch('pointermove', 160, 120);
+        yield* Effect.promise(() => Promise.resolve());
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 150);
+        touch('pointerup', 160, 120);
+        clock.mockRestore();
+        yield* flight.finish;
+
+        yield* expectEventually(reports, 'Started Released Settled');
+        assert.deepStrictEqual(at(), [158, 118]);
+    }),
+);
+
+it.effect(
     'slides along one axis to the rest nearest to where it was let go',
     Effect.fnUntraced(function* () {
         const { touch, flight, at } = yield* open(DragCases.sliding);

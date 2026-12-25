@@ -1,5 +1,5 @@
 import type { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
-import { Effect, Function, MutableRef, Record, Result, Schema } from 'effect';
+import { Array, Effect, Function, MutableRef, Record, Result, Schema } from 'effect';
 import { Renderer } from 'effect/ui';
 import { type PanInfo, PanSession, time } from 'motion-dom';
 
@@ -89,10 +89,18 @@ const Pan = Object.assign(Args, {
             const { onStart, onMove, onRelease, onCancel } = press(down, box);
             const lockedAxis = MutableRef.make(axis);
             const projectToAxis = (point: typeof Point.Type) => Record.map(toLocal(box, { ...point, w: 0 }), (value, key) => ((MutableRef.get(lockedAxis) ?? key) === key ? value : 0));
+            const lastMove = MutableRef.make<PanSession['history'][number] | undefined>(undefined);
+            const recordMove = ({ pageX, pageY, pointerId, timeStamp }: PointerEvent) => {
+                MutableRef.update(lastMove, (previous) => (pointerId === down.pointerId ? { x: pageX, y: pageY, timestamp: timeStamp } : previous));
+            };
+            contextWindow.addEventListener('pointermove', recordMove, { signal, capture: true });
             contextWindow.addEventListener(
                 'pointerup',
                 ({ pageX, pageY }) => {
-                    session.history.push({ x: pageX, y: pageY, timestamp: time.now() });
+                    const drawnUntil = session.history.at(-1)?.timestamp ?? 0;
+                    const undrawnMoves = Array.fromNullishOr(MutableRef.get(lastMove)).filter(({ timestamp }) => timestamp > drawnUntil);
+                    contextWindow.removeEventListener('pointermove', recordMove, { capture: true });
+                    session.history.push(...undrawnMoves, { x: pageX, y: pageY, timestamp: time.now() });
                 },
                 { signal, capture: true, once: true },
             );
