@@ -3,7 +3,7 @@ import { Effect, Number } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class HostEmitter extends EventTarget {
+class FakeEventTarget extends EventTarget {
     readonly #events: ReadonlyMap<string, PromiseWithResolvers<void>>;
     readonly ready = Effect.promise(async () => {
         await Promise.all(this.#events.values().map(({ promise }) => promise));
@@ -30,4 +30,4 @@ class HostEmitter extends EventTarget {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { HostEmitter };
+export { FakeEventTarget };

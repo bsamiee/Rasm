@@ -2,9 +2,9 @@ import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { hostRequire } from '@rasm/testing-adobe/host-require';
+import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { uxpConfig } from '@rasm/uxp/vite.node';
+import { uxpVite } from '@rasm/uxp/vite.node';
 import { Array, Cause, Effect, FileSystem, Formatter, Path, Predicate, Result, Schema, Struct, UndefinedOr } from 'effect';
 import sharp from 'sharp';
 import { build, mergeConfig } from 'vite';
@@ -49,7 +49,7 @@ const built = Effect.fnUntraced(function* (manifest: object, main: string, optio
     );
     const out = path.join(folder, 'out');
     yield* Effect.tryPromise({
-        try: () => build(mergeConfig(uxpConfig({ link: UndefinedOr.map(link, () => ({ config: pathToFileURL(config), server: LINK.server })) }), { configFile: false, root: folder, logLevel: 'silent', build: { outDir: out } })),
+        try: () => build(mergeConfig(uxpVite({ link: UndefinedOr.map(link, () => ({ config: pathToFileURL(config), server: LINK.server })) }), { configFile: false, root: folder, logLevel: 'silent', build: { outDir: out } })),
         catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)),
     });
     return { out, text: yield* fs.readFileString(path.join(out, UxpManifest.file)) };
@@ -57,7 +57,7 @@ const built = Effect.fnUntraced(function* (manifest: object, main: string, optio
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(layer, { excludeTestServices: true })('uxpConfig', (suite) => {
+it.layer(layer, { excludeTestServices: true })('uxpVite', (suite) => {
     suite.effect(
         'gives the plugin list and each panel, never a command, icons of both scales in every theme, black for light themes and white for dark ones',
         Effect.fnUntraced(function* () {
@@ -98,7 +98,7 @@ it.layer(layer, { excludeTestServices: true })('uxpConfig', (suite) => {
             const { main } = yield* Schema.decodeEffect(UxpManifest.Json)(text);
             const entrypoints = { setup: () => undefined };
             const module = { exports: {} };
-            const answered: unknown = runInNewContext(`${yield* fs.readFileString(path.join(out, main ?? ''))}\n[module.exports.ready, module.exports.decode(new Uint8Array([128]))];`, { module, exports: module.exports, require: hostRequire({ uxp: { entrypoints } }) });
+            const answered: unknown = runInNewContext(`${yield* fs.readFileString(path.join(out, main ?? ''))}\n[module.exports.ready, module.exports.decode(new Uint8Array([128]))];`, { module, exports: module.exports, require: fakeRequire({ uxp: { entrypoints } }) });
             assert.deepStrictEqual(answered, [entrypoints, '€']);
         }),
     );

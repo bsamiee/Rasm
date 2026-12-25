@@ -16,7 +16,7 @@ import { lookup } from '@rasm/search/lookup';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Effect, Function, Layer, Option, Path, Predicate, Schema } from 'effect';
 import { type Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
-import { AppServers } from '#/app-servers';
+import { ApplicationMcpServers } from '#/application-mcp-servers';
 import { Applications } from '#/applications';
 import { Declarations } from '#/declarations';
 import manifest from '#/package.json' with { type: 'json' };
@@ -37,7 +37,7 @@ Cli.run(
             'Change document content through scripts, and drive the interface only where scripts cannot reach.',
             'An application comes forward to show a save dialog: save or close its documents through a script before closing it.',
             'InDesign adds document tools while its plugin is linked.',
-            AppServers.instruction,
+            ApplicationMcpServers.instruction,
         ],
         settings: [Applications.Registry],
         app: ({ identifier }) =>
@@ -47,7 +47,7 @@ Cli.run(
                     const links = yield* Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceRpcs, PeerTools.Rpcs)), UxpPeer.listener()).pipe(Effect.provide(RpcSerialization.layerJson));
                     type Connected = Effect.Success<typeof links.peers>[number];
                     yield* Upstream.serve(
-                        [Upstream.fromPeers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }), AppServers.upstreams],
+                        [Upstream.fromPeers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }), ApplicationMcpServers.upstreams],
                         { route: applications.route },
                     );
                     yield* Declarations.resources;
@@ -73,7 +73,7 @@ Cli.run(
                         source: (row) =>
                             Effect.map(links.peers, (peers) =>
                                 Option.map(Array.findFirst(peers, matching(row, InterfaceRpcs)), ({ client }) => ({
-                                    describe: (payload) => Effect.map(Effect.all([client.describe(payload), applications.toolbar(row)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)),
+                                    describe: (payload) => Effect.map(Effect.all([client.describe(payload), applications.toolSpecs(row)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)),
                                     operate: client.operate,
                                 })),
                             ),

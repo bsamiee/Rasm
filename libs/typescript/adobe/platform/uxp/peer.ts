@@ -13,13 +13,13 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
     static readonly origin = 'file://' as const;
 
     static readonly Event = Schema.Struct({ name: Schema.String, target: Schema.OptionFromOptionalKey(Schema.String), detail: Schema.OptionFromOptionalKey(Schema.Json) });
-    static readonly Evaluated = Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json) });
+    static readonly EvaluateResult = Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json) });
     static readonly Failure = Schema.Union([SearchError, ObjectModelError, Schema.ErrorInstance()]);
 
     // --- [RPCS]
 
     static readonly Events = RpcGroup.make(Rpc.make('events', { success: UxpPeer.Event, error: Schema.ErrorInstance(), stream: true }));
-    static readonly Evaluate = RpcGroup.make(Rpc.make('evaluate', { payload: Schema.Struct({ code: Schema.String, label: Schema.String }), success: UxpPeer.Evaluated, error: UxpPeer.Failure }));
+    static readonly Evaluate = RpcGroup.make(Rpc.make('evaluate', { payload: Schema.Struct({ code: Schema.String, label: Schema.String }), success: UxpPeer.EvaluateResult, error: UxpPeer.Failure }));
     static readonly Render = RpcGroup.make(Rpc.make('render', { payload: Schema.Struct({ target: Specifier.FromString }), success: Schema.Struct({ image: Schema.Uint8Array, width: Schema.Int, height: Schema.Int }), error: UxpPeer.Failure }));
 
     // --- [CONNECTIONS]

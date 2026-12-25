@@ -1,7 +1,7 @@
 import { layer } from '@effect/vitest';
 import { PremierePro } from '@rasm/premierepro/application';
-import { HostEmitter } from '@rasm/testing-adobe/host-emitter';
-import { hostRequire } from '@rasm/testing-adobe/host-require';
+import { FakeEventTarget } from '@rasm/testing-adobe/fake-event-target';
+import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import { Context, Effect, Layer, Path, Record } from 'effect';
 import { vi } from 'vitest';
 
@@ -12,7 +12,7 @@ class Sequence {
     readonly guid: { readonly toString: () => string };
     readonly position: { readonly seconds: number };
     readonly frame: { readonly width: number; readonly height: number };
-    readonly events = new HostEmitter(['SequenceEvent.SelectionChanged']);
+    readonly events = new FakeEventTarget(['SequenceEvent.SelectionChanged']);
 
     constructor(name: string, guid: string, seconds: number, frame: Sequence['frame']) {
         this.name = name;
@@ -76,7 +76,7 @@ class FakePremierePro extends Context.Service<FakePremierePro>()('@rasm/test-pre
             ExportType: { IMMEDIATELY: 2, QUEUE_TO_AME: 0 },
         };
         const project = new Project(sequences);
-        const emitter = new HostEmitter([...Record.values(Constants.ProjectEvent), Constants.SequenceEvent.ACTIVATED, Constants.SequenceEvent.CLOSED]);
+        const emitter = new FakeEventTarget([...Record.values(Constants.ProjectEvent), Constants.SequenceEvent.ACTIVATED, Constants.SequenceEvent.CLOSED]);
         const manager = { exportSequenceWithArea: vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(() => Promise.resolve(true)) };
         const module = {
             Project: { getActiveProject: (): Promise<unknown> => Promise.resolve(project) },
@@ -99,7 +99,7 @@ class FakePremierePro extends Context.Service<FakePremierePro>()('@rasm/test-pre
             },
             Constants,
         };
-        vi.stubGlobal('require', hostRequire({ premierepro: module }));
+        vi.stubGlobal('require', fakeRequire({ premierepro: module }));
         return { ...module, project, sequences, emitter, manager };
     }),
 }) {

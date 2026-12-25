@@ -34,7 +34,7 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
             { capacity: 64, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) },
         );
         return {
-            toolbar: (row: Listed) => Cache.get(declared, { href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }),
+            toolSpecs: (row: Listed) => Cache.get(declared, { href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }),
             logs: (row: Listed) => Effect.map(installation.logs(row), Option.toArray),
             route: Effect.fnUntraced(function* <P extends { readonly application: UxpPeer['application'] }>(peers: Array.NonEmptyReadonlyArray<P>) {
                 const [handle, known] = yield* Effect.all([ServerHandle.current, catalog.byBundle]);

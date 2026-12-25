@@ -1,5 +1,5 @@
 {
-    "name": "@rasm/atelier-aftereffects-plugin",
+    "name": "@rasm/atelier-aftereffects",
     "private": true,
     "description": "UXP plugin linking After Effects to Atelier's MCP server",
     "type": "module",

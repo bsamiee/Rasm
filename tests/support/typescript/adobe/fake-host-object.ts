@@ -2,7 +2,7 @@ import { Function, Option, Predicate } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hostValue = <T extends object>(stated: Partial<T>): T =>
+const fakeHostObject = <T extends object>(stated: Partial<T>): T =>
     new Proxy(Function.cast<Partial<T>, T>(stated), {
         get: (target, name): unknown =>
             Option.liftPredicate(name, (each) => each === 'then' || Predicate.isSymbol(each) || each in target).pipe(
@@ -13,4 +13,4 @@ const hostValue = <T extends object>(stated: Partial<T>): T =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { hostValue };
+export { fakeHostObject };

@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { ExtendScriptDebugSession } from '@rasm/extendscript/debug-adapter';
+import { ExtendScriptDebugAdapter } from '@rasm/extendscript/debug-adapter';
 import { runEcmaScript } from '@rasm/testing-adobe/run-ecmascript';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import type { DebugProtocol } from '@vscode/debugprotocol';
@@ -57,7 +57,7 @@ const makeSession = Effect.fnUntraced(function* () {
     control.configure({ specifier, engines: ['other', target.engine] });
     const session = yield* Effect.acquireRelease(
         Effect.sync(() => {
-            const client = new ExtendScriptDebugSession({ folder });
+            const client = new ExtendScriptDebugAdapter({ folder });
             client.setRunAsServer(true);
             return client;
         }),
@@ -152,7 +152,7 @@ const makeSession = Effect.fnUntraced(function* () {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(layer)), { buildPerTest: true, excludeTestServices: true })('ExtendScriptDebugSession', (suite) => {
+it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(layer)), { buildPerTest: true, excludeTestServices: true })('ExtendScriptDebugAdapter', (suite) => {
     suite.effect(
         'attaches to the named engine of the application it resolves as the one thread',
         Effect.fnUntraced(function* () {

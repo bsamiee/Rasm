@@ -4,7 +4,7 @@ import { Illustrator } from '@rasm/illustrator/application';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
-import { hostValue } from '@rasm/testing-adobe/host-value';
+import { fakeHostObject } from '@rasm/testing-adobe/fake-host-object';
 import type { File } from 'adobe:uxp';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
@@ -12,7 +12,7 @@ import { FakeIllustrator } from '#/fake-illustrator';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const WRITTEN = hostValue<File>({ nativePath: '/tmp/preview.png' });
+const WRITTEN = fakeHostObject<File>({ nativePath: '/tmp/preview.png' });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

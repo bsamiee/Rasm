@@ -54,7 +54,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
         };
         return {
             index: (host: typeof Host.Type) => Effect.map(resolved[host], Struct.get('index')),
-            definition: (host: typeof Host.Type, name: string) => Effect.flatMap(resolved[host], (catalog) => catalog.definition(name)),
+            declaration: (host: typeof Host.Type, name: string) => Effect.flatMap(resolved[host], (catalog) => catalog.declaration(name)),
             check: (row: Effect.Success<typeof entries>[number], program: CompiledScript['program']) =>
                 Option.match(Record.get(PRODUCTS, row.product), {
                     onNone: () => Effect.void,
@@ -74,7 +74,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
     static readonly instruction = `Read a host object model before scripting it: atelier://object-model/{host} lists its classes and enumerations, atelier://object-model/{host}/{name} holds one with its members, for host ${Host.literals.join(', ')}.`;
     static readonly checked = Record.keys(CHECKED);
     static readonly resources = Effect.gen(function* () {
-        const { index, definition } = yield* Declarations;
+        const { index, declaration } = yield* Declarations;
         const completeHost = () => Effect.succeed([...Host.literals]);
         yield* Resource.register`object-model/${McpSchema.param('host', Host)}`({
             name: 'object-model',
@@ -90,7 +90,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
             schema: Declaration,
             changes: Stream.empty,
             completion: { host: completeHost, name: (_, { host }) => Option.fromUndefinedOr(host).pipe(Option.map(index), Effect.transposeOption, Effect.map(Option.match({ onNone: Array.empty, onSome: ({ classes, enumerations }) => [...classes, ...enumerations] }))) },
-            content: (_, host, name) => definition(host, name),
+            content: (_, host, name) => declaration(host, name),
         });
     });
 }

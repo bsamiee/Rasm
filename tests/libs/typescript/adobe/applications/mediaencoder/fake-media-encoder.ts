@@ -1,7 +1,7 @@
 import { layer } from '@effect/vitest';
 import { MediaEncoder } from '@rasm/mediaencoder/application';
-import { HostEmitter } from '@rasm/testing-adobe/host-emitter';
-import { hostRequire } from '@rasm/testing-adobe/host-require';
+import { FakeEventTarget } from '@rasm/testing-adobe/fake-event-target';
+import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import { Context, Effect, Layer } from 'effect';
 import { vi } from 'vitest';
 
@@ -26,8 +26,8 @@ class FakeMediaEncoder extends Context.Service<FakeMediaEncoder>()('@rasm/test-m
         const presets = ['H.264', 'QuickTime'].map((format) => ({ getID: () => `${format} preset`, getFormatName: () => format, getSummaryJSON: () => '{"width":1920}' }));
         const queueEvents = { RENDER_QUEUE_STATUS_CHANGED: 'RenderQueueStatusEvent', NEXT_JOB_ENCODING_EVENT: 'RenderNextJobEvent', MEDIA_ITEM_CREATED_EVENT: 'RenderMediaInfoCreatedEvent', ENCODE_COMPLETE_EVENT: 'RenderQueueEncodeCompleteEvent' };
         const folderEvents = { WATCH_FOLDER_ENCODER_STATUS_CHANGED: 'WatchFolderStatusEvent' };
-        const queue = new HostEmitter(Object.values(queueEvents));
-        const folder = new HostEmitter(Object.values(folderEvents));
+        const queue = new FakeEventTarget(Object.values(queueEvents));
+        const folder = new FakeEventTarget(Object.values(folderEvents));
         const module = {
             RenderQueue: Object.assign(() => undefined, { ...queueEvents, getInstance: () => queue, getJob: (id: string) => (id === job.batchItemID ? job : null), getJobGroup: (id: string) => (id === job.groupID ? job.getGroup() : null) }),
             WatchFolder: Object.assign(() => undefined, { ...folderEvents, getInstance: () => folder }),
@@ -41,7 +41,7 @@ class FakeMediaEncoder extends Context.Service<FakeMediaEncoder>()('@rasm/test-m
             }),
             PresetManager: Object.assign(() => undefined, { getFormatNameList: () => presets.map(({ getFormatName }) => getFormatName()), getPresetsForFormat: (format: string): unknown => presets.filter(({ getFormatName }) => getFormatName() === format) }),
         };
-        vi.stubGlobal('require', hostRequire({ mediaencoder: module }));
+        vi.stubGlobal('require', fakeRequire({ mediaencoder: module }));
         return { ...module, queue, folder, job, progressItems, presets };
     }),
 }) {

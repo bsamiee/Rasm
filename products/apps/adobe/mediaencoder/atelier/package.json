@@ -1,5 +1,5 @@
 {
-    "name": "@rasm/atelier-mediaencoder-plugin",
+    "name": "@rasm/atelier-mediaencoder",
     "private": true,
     "description": "UXP plugin linking Media Encoder to Atelier's MCP server",
     "type": "module",

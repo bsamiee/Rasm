@@ -16,11 +16,11 @@ describe(MediaEncoderDeclarations.decode, () => {
     it.effect(
         'reads the access, receiver and asynchrony of properties',
         Effect.fnUntraced(function* () {
-            const { definition } = yield* MediaEncoderDeclarations.decode(`[{ "name": "EncoderManager", "methods": null, "properties": [
+            const { declaration } = yield* MediaEncoderDeclarations.decode(`[{ "name": "EncoderManager", "methods": null, "properties": [
                 { "name": "VERSION", "dataType": " string ", "propKind": "class", "propType": "readOnly", "async": "false" },
                 { "name": "enabled", "dataType": "boolean", "propKind": "instance", "propType": "readWrite", "async": "true" }
             ] }]`);
-            const manager = yield* definition('EncoderManager');
+            const manager = yield* declaration('EncoderManager');
             assert(manager._tag === 'Class');
             assert.deepStrictEqual(Array.map(manager.fields, Struct.pick(['name', 'type', 'readonly', 'static', 'async'])), [
                 { name: 'VERSION', type: Option.some('string'), readonly: true, static: true, async: false },
@@ -32,11 +32,11 @@ describe(MediaEncoderDeclarations.decode, () => {
     it.effect(
         'reads a constructor as constructibility, and an unnamed parameter by its position',
         Effect.fnUntraced(function* () {
-            const { definition } = yield* MediaEncoderDeclarations.decode(`[{ "name": "EncoderManager", "properties": null, "methods": [
+            const { declaration } = yield* MediaEncoderDeclarations.decode(`[{ "name": "EncoderManager", "properties": null, "methods": [
                 { "propKind": "constructor" },
                 { "name": "encode", "dataType": "boolean", "propKind": "instance", "async": "true", "params": [{ "name": "preset", "dataType": "", "optional": "true" }, { "dataType": "string", "optional": "false" }] }
             ] }]`);
-            const manager = yield* definition('EncoderManager');
+            const manager = yield* declaration('EncoderManager');
             assert(manager._tag === 'Class');
             assert.isTrue(manager.constructible);
             assert.deepStrictEqual(manager.methods.map(Struct.get('name')), ['encode']);

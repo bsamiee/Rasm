@@ -2,7 +2,7 @@ import { assert, layer } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Photoshop } from '@rasm/photoshop/application';
-import { hostValue } from '@rasm/testing-adobe/host-value';
+import { fakeHostObject } from '@rasm/testing-adobe/fake-host-object';
 import type { File } from 'adobe:uxp';
 import { Cause, Deferred, Effect, Exit, Fiber, Option, Queue, Schema, Stream } from 'effect';
 import { vi } from 'vitest';
@@ -10,7 +10,7 @@ import { FakePhotoshop } from '#/fake-photoshop';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const WRITTEN = hostValue<File>({ isEntry: true, url: 'file:///plugin/temp/proof.png', nativePath: '/plugin/temp/proof.png' });
+const WRITTEN = fakeHostObject<File>({ isEntry: true, url: 'file:///plugin/temp/proof.png', nativePath: '/plugin/temp/proof.png' });
 
 const nest = ({ app }: FakePhotoshop['Service'], document: InstanceType<FakePhotoshop['Service']['app']['Document']>) => {
     const group = new app.Layer(12, document);

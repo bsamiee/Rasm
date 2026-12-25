@@ -23,7 +23,7 @@ const THREAD = 1;
 interface SessionState {
     readonly host: Option.Option<{ readonly specifier: string; readonly engine: string; readonly mode: 'attach' | 'launch' }>;
     readonly firstLine: number;
-    readonly breakpoints: Record.ReadonlyRecord<string, readonly (typeof Requested.Type & { readonly id: number })[]>;
+    readonly breakpoints: Record.ReadonlyRecord<string, readonly (typeof SourceBreakpoint.Type & { readonly id: number })[]>;
     readonly maps: Record.ReadonlyRecord<string, ReturnType<typeof buildLineMap>>;
     readonly caught: boolean;
     readonly frames: number;
@@ -90,13 +90,13 @@ const OptionalEvaluated = Schema.OptionFromUndefinedOr(Evaluated);
 
 // --- [REQUESTS]
 
-const Requested = Schema.Struct({ line: Schema.Int, condition: Schema.optionalKey(Schema.String), hitCondition: Schema.optionalKey(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0))), logMessage: Schema.optionalKey(Schema.String) });
+const SourceBreakpoint = Schema.Struct({ line: Schema.Int, condition: Schema.optionalKey(Schema.String), hitCondition: Schema.optionalKey(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0))), logMessage: Schema.optionalKey(Schema.String) });
 const Target = Schema.Struct({ specifier: Schema.String, engine: Schema.OptionFromOptionalKey(Schema.String) });
 const DefaultFalse = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
 const Arguments = {
     initialize: Schema.Struct({ linesStartAt1: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))) }),
     launch: Schema.Struct({ ...Target.fields, program: Schema.String, stopOnEntry: DefaultFalse }),
-    setBreakpoints: Schema.Struct({ source: Schema.Struct({ path: Schema.String }), breakpoints: Schema.Array(Requested).pipe(Schema.withDecodingDefaultKey(Effect.sync(Array.empty))) }),
+    setBreakpoints: Schema.Struct({ source: Schema.Struct({ path: Schema.String }), breakpoints: Schema.Array(SourceBreakpoint).pipe(Schema.withDecodingDefaultKey(Effect.sync(Array.empty))) }),
     setExceptionBreakpoints: Schema.Struct({ filters: Schema.Array(Schema.String) }),
     stackTrace: Schema.Struct(Struct.Record(['startFrame', 'levels'], Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))))),
     source: Schema.Struct({ sourceReference: Schema.Int }),
@@ -109,7 +109,7 @@ const Arguments = {
 
 // --- [SESSION]
 
-class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter/Engine', {
+class RequestDispatcher extends Context.Service<RequestDispatcher>()('@rasm/extendscript/debug-adapter/RequestDispatcher', {
     make: Effect.fnUntraced(function* (folder: string, emit: (event: DebugProtocol.Event) => void) {
         const [fs, path, scope] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.scope]);
         const required = createRequire(import.meta.url);
@@ -379,10 +379,10 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
     }),
 }) {}
 
-class ExtendScriptDebugSession extends DebugSession {
-    static readonly start = (options: ConstructorParameters<typeof ExtendScriptDebugSession>[0]) => {
+class ExtendScriptDebugAdapter extends DebugSession {
+    static readonly start = (options: ConstructorParameters<typeof ExtendScriptDebugAdapter>[0]) => {
         DebugSession.run(
-            class extends ExtendScriptDebugSession {
+            class extends ExtendScriptDebugAdapter {
                 constructor() {
                     super(options);
                 }
@@ -393,15 +393,15 @@ class ExtendScriptDebugSession extends DebugSession {
     constructor({ folder }: { readonly folder: string }) {
         super();
         this.#runtime = Layer.effect(
-            Engine,
-            Engine.make(folder, (event) => {
+            RequestDispatcher,
+            RequestDispatcher.make(folder, (event) => {
                 this.sendEvent(event);
             }),
         ).pipe(Layer.provideMerge([layer, Layer.succeed(Logger.LogToStderr, true)]), ManagedRuntime.make);
     }
     protected override dispatchRequest(request: DebugProtocol.Request): void {
         this.#runtime.runCallback(
-            Engine.use((engine) => engine.dispatch(request)),
+            RequestDispatcher.use((dispatcher) => dispatcher.dispatch(request)),
             {
                 onExit: (exit) => {
                     this.sendResponse(Exit.match(exit, { onSuccess: (body) => Object.assign(new Response(request), { body }), onFailure: (cause) => new Response(request, Cause.prettyErrors(cause).map(Struct.get('message')).join('\n')) }));
@@ -472,4 +472,4 @@ const buildLineMap = (code: string, origin: (line: number) => Option.Option<numb
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ExtendScriptDebugSession };
+export { ExtendScriptDebugAdapter };

@@ -5,4 +5,4 @@ import { FakeIllustrator } from '#/fake-illustrator';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-illustrator.onDouble(Illustrator.layer.pipe(Layer.provideMerge(FakeIllustrator.layer)), { execute: Illustrator.execute, state: FakeIllustrator.useSync(({ documents: [, document] }) => ({ document: document.fullName, item: 'item-b' })) });
+illustrator.onFake(Illustrator.layer.pipe(Layer.provideMerge(FakeIllustrator.layer)), { execute: Illustrator.execute, state: FakeIllustrator.useSync(({ documents: [, document] }) => ({ document: document.fullName, item: 'item-b' })) });

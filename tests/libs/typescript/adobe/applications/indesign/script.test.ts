@@ -4,7 +4,7 @@ import { host } from '@rasm/extendscript/host-script';
 import { ScriptEngine } from '@rasm/extendscript/script-engine';
 import { InDesignScript } from '@rasm/indesign/script.node';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { hostRequire } from '@rasm/testing-adobe/host-require';
+import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import { Array, Effect, Function, Option, Result, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
 
@@ -30,7 +30,7 @@ const scripted = Effect.fnUntraced(function* (body: string, ran: (step: () => vo
         UserInteractionLevels: { NEVER_INTERACT: 'NEVER_INTERACT' },
     };
     const uxp = { script: { setResult } };
-    const restored: unknown = runInNewContext(`const original = () => 'previous stack'; Error.prepareStackTrace = original;\n${script.source.text}\nError.prepareStackTrace === original;`, { require: hostRequire(denied ? { uxp } : { uxp, indesign }) });
+    const restored: unknown = runInNewContext(`const original = () => 'previous stack'; Error.prepareStackTrace = original;\n${script.source.text}\nError.prepareStackTrace === original;`, { require: fakeRequire(denied ? { uxp } : { uxp, indesign }) });
     const answers = yield* Effect.forEach(setResult.mock.calls, ([reply]) => Effect.result(script.decode(Schema.Json)(reply)));
     return { steps: undo.mock.calls.flat(), answers, level: scriptPreferences.userInteractionLevel, restored };
 });

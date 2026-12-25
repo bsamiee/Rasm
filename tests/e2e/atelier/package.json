@@ -1,7 +1,7 @@
 {
     "name": "@rasm/e2e-atelier",
     "private": true,
-    "description": "Contract of each Adobe double run inside the installed application through Atelier",
+    "description": "Contract of each Adobe application, run inside the installed application through Atelier",
     "os": [
         "darwin"
     ],

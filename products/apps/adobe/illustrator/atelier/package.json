@@ -1,5 +1,5 @@
 {
-    "name": "@rasm/atelier-illustrator-plugin",
+    "name": "@rasm/atelier-illustrator",
     "private": true,
     "description": "UXP plugin linking Illustrator to Atelier's MCP server",
     "type": "module",

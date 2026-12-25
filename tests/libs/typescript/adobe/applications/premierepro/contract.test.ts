@@ -5,4 +5,4 @@ import { FakePremierePro } from '#/fake-premiere-pro';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-premierePro.onDouble(PremierePro.layer.pipe(Layer.provideMerge(FakePremierePro.layer)), { execute: PremierePro.execute, state: FakePremierePro.useSync(({ sequences: [, sequence] }) => ({ project: 'edit', sequence: sequence.guid.toString() })) });
+premierePro.onFake(PremierePro.layer.pipe(Layer.provideMerge(FakePremierePro.layer)), { execute: PremierePro.execute, state: FakePremierePro.useSync(({ sequences: [, sequence] }) => ({ project: 'edit', sequence: sequence.guid.toString() })) });

@@ -9,8 +9,8 @@ describe('AfterEffectsDeclarations', () => {
     it.effect(
         "states a class as its page in Adobe's reference does: access, version and prose of a property, and each parameter of a method",
         Effect.fnUntraced(function* () {
-            const { definition } = yield* AfterEffectsDeclarations;
-            const { fields, methods } = yield* Effect.filterOrFail(definition('CompItem'), Declaration.guards.Class);
+            const { declaration } = yield* AfterEffectsDeclarations;
+            const { fields, methods } = yield* Effect.filterOrFail(declaration('CompItem'), Declaration.guards.Class);
             assert.deepStrictEqual(fields.filter(({ name }) => ['activeCamera', 'bgColor'].includes(name)).map(Struct.pick(['name', 'type', 'readonly', 'version', 'description'])), [
                 { name: 'activeCamera', type: Option.some('CameraLayer | null'), readonly: true, version: Option.some('27.0'), description: Option.some('The active camera, which is the front-most camera layer that is enabled. The value is null if the composition contains no enabled camera layers.') },
                 { name: 'bgColor', type: Option.some('number[]'), readonly: false, version: Option.some('27.0'), description: Option.some('The background color of the composition. The three array values specify the red, green, and blue components of the color.') },

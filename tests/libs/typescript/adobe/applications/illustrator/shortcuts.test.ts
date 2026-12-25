@@ -5,12 +5,12 @@ import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import { readIllustratorShortcuts } from '@rasm/illustrator/shortcuts.node';
 import { Effect, FileSystem, Schema } from 'effect';
 import { vi } from 'vitest';
-import { installIllustrator } from '#/install-illustrator';
+import { fakeInstallation } from '#/fake-installation';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readRows = Effect.fnUntraced(function* (...files: Parameters<typeof installIllustrator>) {
-    const { product, library } = yield* installIllustrator(...files);
+const readRows = Effect.fnUntraced(function* (...files: Parameters<typeof fakeInstallation>) {
+    const { product, library } = yield* fakeInstallation(...files);
     const { rows } = yield* readIllustratorShortcuts(product).pipe(Effect.provide(AdobeInstallation.layer({ library })));
     return rows;
 });
@@ -46,7 +46,7 @@ it.layer(layer)('readIllustratorShortcuts', (suite) => {
         'opens the preferences and the chosen set once each',
         Effect.fnUntraced(function* () {
             const files = yield* FileSystem.FileSystem;
-            const { product, library } = yield* installIllustrator({ ...CUSTOM_CHOSEN, 'MySets.kys': '/Tools {}' });
+            const { product, library } = yield* fakeInstallation({ ...CUSTOM_CHOSEN, 'MySets.kys': '/Tools {}' });
             const readFileString = vi.fn<FileSystem.FileSystem['readFileString']>(files.readFileString);
             yield* readIllustratorShortcuts(product).pipe(Effect.provideService(FileSystem.FileSystem, { ...files, readFileString }), Effect.provide(AdobeInstallation.layer({ library })));
             assert.sameMembers(

@@ -8,7 +8,7 @@ import { ScriptEngine } from '#/script-engine';
 class ExtendScript extends ScriptEngine {
     constructor({ around = (_, body) => body() }: { readonly around?: (<A>(globals: never, body: () => A, host: typeof ExtendScriptHost) => A) | undefined } = {}) {
         super({
-            engine: { ie: '6' },
+            targets: { ie: '6' },
             offset: 1,
             program: (body) => `var body = ${body};\nvar around = ${String(around)};`,
             wrap: (lowered) =>

@@ -48,7 +48,7 @@ const MODERN = [
     { named: 'reserved words as property keys', code: 'var row = { default: 1, new: 2, in: 3 }; return row.default + 10 * row.new + 100 * row.in;', expected: 321 },
     { named: 'reserved words ending a grouped operand', code: 'var override = false, preset = {default: "print"}; return override || preset && preset.default;', expected: 'print' },
 ] as const;
-const ES3 = { engine: { ie: '6' }, offset: 0, program: (body: string) => `var body = ${body};`, wrap: (lowered: string) => `${lowered}\nbody();` };
+const ES3 = { targets: { ie: '6' }, offset: 0, program: (body: string) => `var body = ${body};`, wrap: (lowered: string) => `${lowered}\nbody();` };
 const COMPILED = new ScriptEngine(ES3);
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -85,7 +85,7 @@ describe(ScriptEngine, () => {
     it.effect(
         'keeps the syntax a modern engine runs, which ExtendScript refuses, and awaits a body where the engine does',
         Effect.fnUntraced(function* () {
-            const { source } = yield* new ScriptEngine({ ...ES3, engine: { chrome: '120' }, awaits: true }).compile('const preset = { default: "paper" };\nreturn null ?? await Promise.resolve(preset.default);');
+            const { source } = yield* new ScriptEngine({ ...ES3, targets: { chrome: '120' }, awaits: true }).compile('const preset = { default: "paper" };\nreturn null ?? await Promise.resolve(preset.default);');
             assert.strictEqual(yield* Effect.promise(() => Promise.resolve(runInNewContext(source.text))), 'paper');
             assert.throws(() => {
                 runEcmaScript(source.text, 3);

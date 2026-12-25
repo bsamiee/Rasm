@@ -51,7 +51,7 @@ class DeclarationReader {
         this.#baseNames = new Set(Option.match(enumeration, { onNone: () => [], onSome: (type) => type.getProperties().values().map(Struct.get('name')) }));
     }
 
-    definitions() {
+    declarations() {
         return {
             classes: Record.map(this.#classes, (symbol) => () => {
                 const declaredType = this.#checker.getDeclaredTypeOfSymbol(symbol);
@@ -239,7 +239,7 @@ class TypeScriptDeclarations extends Context.Service<TypeScriptDeclarations>()('
                     const project = program.getProject();
                     const files = program.getSourceFileNames().filter((name) => name === packageRoot || name.startsWith(`${packageRoot}/`));
                     const reader = new DeclarationReader(project, files, Option.fromUndefinedOr(enumeration));
-                    return Object.assign(new DeclarationCatalog(reader.definitions()), {
+                    return Object.assign(new DeclarationCatalog(reader.declarations()), {
                         model: () => reader.model(),
                         check: (code: string) =>
                             Effect.sync(() => {

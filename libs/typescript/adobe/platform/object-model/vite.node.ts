@@ -13,7 +13,7 @@ const compiler = () => Effect.fromNullishOr(findPackageJSON(`@typescript/typescr
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const typeScriptDeclarations = (packages: Record.ReadonlyRecord<string, readonly string[]>, { from }: { readonly from?: string | URL | undefined } = {}): Plugin[] => [
+const objectModelVite = (packages: Record.ReadonlyRecord<string, readonly string[]>, { from }: { readonly from?: string | URL | undefined } = {}): Plugin[] => [
     emitFiles({
         files: (project) =>
             Effect.all([
@@ -46,4 +46,4 @@ const typeScriptDeclarations = (packages: Record.ReadonlyRecord<string, readonly
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { typeScriptDeclarations };
+export { objectModelVite };

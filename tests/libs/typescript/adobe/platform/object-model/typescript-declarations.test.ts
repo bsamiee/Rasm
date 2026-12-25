@@ -17,8 +17,8 @@ class Press extends Context.Service<Press>()('@rasm/test-object-model/typescript
         return { check: catalog.check, catalog, model: catalog.model() };
     }),
 }) {
-    static readonly definition = (name: string) => Effect.flatMap(Press, ({ catalog }) => catalog.definition(name));
-    static readonly document = Press.definition('Document').pipe(Effect.filterOrFail(Declaration.guards.Class));
+    static readonly declaration = (name: string) => Effect.flatMap(Press, ({ catalog }) => catalog.declaration(name));
+    static readonly document = Press.declaration('Document').pipe(Effect.filterOrFail(Declaration.guards.Class));
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -39,9 +39,9 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
     ])(
         'reads $name as $expected',
         Effect.fnUntraced(function* ({ name, expected }) {
-            const definition = yield* Press.definition(name);
-            assert(Declaration.guards.Class(definition));
-            assert.deepStrictEqual(Struct.pick(definition, ['parents', 'constructible', 'description', 'version']), expected);
+            const declaration = yield* Press.declaration(name);
+            assert(Declaration.guards.Class(declaration));
+            assert.deepStrictEqual(Struct.pick(declaration, ['parents', 'constructible', 'description', 'version']), expected);
         }),
     );
 
@@ -103,9 +103,9 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
     ])(
         'reads $members as the members of $name',
         Effect.fnUntraced(function* ({ name, members }) {
-            const definition = yield* Press.definition(name);
-            assert(Declaration.guards.Enumeration(definition));
-            assert.deepStrictEqual(definition.members.map(Struct.pick(['name', 'value'])), members);
+            const declaration = yield* Press.declaration(name);
+            assert(Declaration.guards.Enumeration(declaration));
+            assert.deepStrictEqual(declaration.members.map(Struct.pick(['name', 'value'])), members);
         }),
     );
 
@@ -184,9 +184,9 @@ test.effect(
     'reads global declarations as classes: a constructor interface as the static side of its class, and an object of its own type as static members alone',
     Effect.fnUntraced(function* () {
         const { load } = yield* TypeScriptDeclarations.make({ modules: import.meta.dirname });
-        const { index, definition } = yield* load({ root: 'globals', lib: [], types: ['globals/index'] });
+        const { index, declaration } = yield* load({ root: 'globals', lib: [], types: ['globals/index'] });
         assert.deepStrictEqual(index.classes, ['BaseFile', 'File', 'Math']);
-        const declared = yield* Effect.forEach(['File', 'Math'], (name) => Effect.filterOrFail(definition(name), Declaration.guards.Class));
+        const declared = yield* Effect.forEach(['File', 'Math'], (name) => Effect.filterOrFail(declaration(name), Declaration.guards.Class));
         assert.deepStrictEqual(
             declared.map(({ parents, constructible, fields, methods }) => ({ parents, constructible, members: [...fields, ...methods].map(({ name, static: shared }) => [name, shared]) })),
             [

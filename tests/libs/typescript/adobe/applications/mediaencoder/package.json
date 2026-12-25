@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-mediaencoder",
     "private": true,
-    "description": "@rasm/mediaencoder suites over job references and queue events against a host double, and declarations",
+    "description": "@rasm/mediaencoder suites over job references and queue events against a fake host, and declarations",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

@@ -3,8 +3,8 @@ import { rm } from 'node:fs/promises';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { hostRequire } from '@rasm/testing-adobe/host-require';
-import { hostValue } from '@rasm/testing-adobe/host-value';
+import { fakeRequire } from '@rasm/testing-adobe/fake-require';
+import { fakeHostObject } from '@rasm/testing-adobe/fake-host-object';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
@@ -18,20 +18,20 @@ const hosted = ({ temporary, stat }: { readonly temporary?: string; readonly sta
     Effect.provideService(
         UxpHost,
         UxpHost.of({
-            fs: hostValue<UxpHost['Service']['fs']>({ lstatSync: stat ?? lstatSync, readFileSync }),
-            uxp: hostValue<UxpHost['Service']['uxp']>({
-                host: hostValue<UxpHost['Service']['uxp']['host'] & { readonly applicationPath: string }>({ applicationPath: '/Applications/Adobe Photoshop 2026/Adobe Photoshop.app' }),
+            fs: fakeHostObject<UxpHost['Service']['fs']>({ lstatSync: stat ?? lstatSync, readFileSync }),
+            uxp: fakeHostObject<UxpHost['Service']['uxp']>({
+                host: fakeHostObject<UxpHost['Service']['uxp']['host'] & { readonly applicationPath: string }>({ applicationPath: '/Applications/Adobe Photoshop 2026/Adobe Photoshop.app' }),
                 ...(temporary !== undefined && {
-                    storage: hostValue<UxpHost['Service']['uxp']['storage']>({
-                        localFileSystem: hostValue<UxpHost['Service']['uxp']['storage']['localFileSystem']>({
+                    storage: fakeHostObject<UxpHost['Service']['uxp']['storage']>({
+                        localFileSystem: fakeHostObject<UxpHost['Service']['uxp']['storage']['localFileSystem']>({
                             getTemporaryFolder: () =>
                                 Promise.resolve(
-                                    hostValue<Awaited<ReturnType<UxpHost['Service']['uxp']['storage']['localFileSystem']['getTemporaryFolder']>>>({
+                                    fakeHostObject<Awaited<ReturnType<UxpHost['Service']['uxp']['storage']['localFileSystem']['getTemporaryFolder']>>>({
                                         nativePath: temporary,
                                         createFile: (name: string) => {
                                             const nativePath = `${temporary}/${name}`;
                                             writeFileSync(nativePath, new Uint8Array());
-                                            return Promise.resolve(hostValue<File>({ nativePath, delete: () => rm(nativePath).then(() => 0) }));
+                                            return Promise.resolve(fakeHostObject<File>({ nativePath, delete: () => rm(nativePath).then(() => 0) }));
                                         },
                                     }),
                                 ),
@@ -48,7 +48,7 @@ it.layer(layer)('UxpHost', (suite) => {
     suite.effect(
         'decodes the host module require resolves by name through the given schema, and refuses a name it resolves none for',
         Effect.fnUntraced(function* () {
-            vi.stubGlobal('require', hostRequire({ indesign: { app: { version: '21.2' } } }));
+            vi.stubGlobal('require', fakeRequire({ indesign: { app: { version: '21.2' } } }));
             const [loaded, refused] = yield* Effect.all([UxpHost.require('indesign', Schema.Struct({ app: Schema.Struct({ version: Schema.String }) })), Effect.flip(UxpHost.require('photoshop', Schema.String))]);
             assert.instanceOf(refused, ObjectModelError);
             assert.deepStrictEqual([loaded, refused.reason], [{ app: { version: '21.2' } }, { _tag: 'Refused' }]);

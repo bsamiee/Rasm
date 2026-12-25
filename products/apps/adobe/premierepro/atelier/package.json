@@ -1,5 +1,5 @@
 {
-    "name": "@rasm/atelier-premierepro-plugin",
+    "name": "@rasm/atelier-premierepro",
     "private": true,
     "description": "UXP plugin linking Premiere Pro to Atelier's MCP server",
     "type": "module",

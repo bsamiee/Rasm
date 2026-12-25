@@ -5,7 +5,7 @@ import { FakePhotoshop } from '#/fake-photoshop';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-photoshop.onDouble(Photoshop.layer.pipe(Layer.provideMerge(FakePhotoshop.layer)), {
+photoshop.onFake(Photoshop.layer.pipe(Layer.provideMerge(FakePhotoshop.layer)), {
     execute: Photoshop.execute,
     state: FakePhotoshop.useSync(({ app, document }) => {
         const group = new app.Layer(12, document);

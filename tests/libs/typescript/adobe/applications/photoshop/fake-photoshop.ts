@@ -1,6 +1,6 @@
 import { layer } from '@effect/vitest';
 import { Photoshop } from '@rasm/photoshop/application';
-import { hostRequire } from '@rasm/testing-adobe/host-require';
+import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import { Context, Deferred, Effect, Function, Layer } from 'effect';
 import type { constants } from 'photoshop';
 import type { ActionDescriptor, HistoryStateInfo, HistorySuspension } from 'photoshop/dom/CoreModules';
@@ -79,7 +79,7 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
         };
         const core = { getActiveTool: vi.fn<() => Promise<unknown>>(() => Promise.resolve({ classId: 'marqueeRectTool', key: 'rect', title: 'Rectangular Marquee' })), executeAsModal: vi.fn((body: (held: typeof context) => Promise<unknown>, _options: { readonly commandName: string }) => body(context)) };
         const imaging = { getPixels: vi.fn<(options: object) => Promise<unknown>>() };
-        vi.stubGlobal('require', hostRequire({ photoshop: { app, action, constants: CONSTANTS, core, imaging } }));
+        vi.stubGlobal('require', fakeRequire({ photoshop: { app, action, constants: CONSTANTS, core, imaging } }));
         return { app, action, core, imaging, constants: CONSTANTS, context, document, ready: Deferred.await(ready), listeners, emit: (event: string, descriptor: unknown) => listeners.forEach((listen) => listen(event, descriptor)) };
     }),
 }) {

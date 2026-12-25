@@ -10,7 +10,7 @@ const DOCUMENT = { dirty: true, info: { Title: TITLE }, path: '/lots.pdf', getFi
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-acrobat.onDouble(Layer.empty, {
+acrobat.onFake(Layer.empty, {
     execute: Effect.fnUntraced(function* (code) {
         const script = yield* AcrobatScript.compile(`return (${code}).call(this);`);
         return yield* script.decode(Schema.Json)(runEcmaScript(script.source.text, 5, { app: { alert: () => 'shown', activeDocs: [DOCUMENT] }, event: {}, security: {}, spell: {}, util: {}, Report: {} }));

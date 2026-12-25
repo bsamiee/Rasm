@@ -44,17 +44,17 @@ const quoteReserved = (code: string) => {
     const [rest, pieces] = Array.mapAccum(Array.sortWith(quoted, Struct.get('start'), Order.Number), 0, (from, { start, end, text }) => [end, `${code.slice(from, start)}${text}`]);
     return `${pieces.join('')}${code.slice(rest)}`;
 };
-const lower = Effect.fnUntraced(function* (code: string, { filename, engine = { ie: '6' }, minify = false }: { readonly filename: string; readonly engine?: Record.ReadonlyRecord<string, string>; readonly minify?: boolean }) {
+const lower = Effect.fnUntraced(function* (code: string, { filename, targets = { ie: '6' }, minify = false }: { readonly filename: string; readonly targets?: Record.ReadonlyRecord<string, string>; readonly minify?: boolean }) {
     const refused = ObjectModelError.refused(`transform of ${filename}`);
     const jsc = { output: { charset: 'ascii' }, assumptions: { iterableIsArray: true }, minify: { compress: false, mangle: minify, format: { asciiOnly: true, comments: false } } } as const;
     const output = yield* Effect.try({
-        try: () => transformSync(code, { filename, isModule: false, minify, env: { targets: engine, exclude: ['transform-typeof-symbol'] }, jsc, sourceMaps: true }),
+        try: () => transformSync(code, { filename, isModule: false, minify, env: { targets, exclude: ['transform-typeof-symbol'] }, jsc, sourceMaps: true }),
         catch: (cause) => Option.match(decodeDiagnostic(cause), { onNone: () => refused, onSome: (parts) => ObjectModelError.thrown(parts[1], Option.some(parts[7])) })(cause),
     });
     const map = yield* Effect.fromNullishOr(output.map).pipe(Effect.orDie);
     const source = new SourceMap(yield* decodeMapping(map).pipe(Effect.orDie));
     return {
-        code: Record.has(engine, 'ie') ? yield* Effect.try({ try: () => protectCompatibility(quoteReserved(output.code)).code, catch: refused }) : output.code,
+        code: Record.has(targets, 'ie') ? yield* Effect.try({ try: () => protectCompatibility(quoteReserved(output.code)).code, catch: refused }) : output.code,
         map,
         origin: (line: number) => {
             const entry = source.findEntry(line - 1, Number.MAX_SAFE_INTEGER);

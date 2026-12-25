@@ -1,6 +1,6 @@
 import { layer } from '@effect/vitest';
 import { Illustrator } from '@rasm/illustrator/application';
-import { hostRequire } from '@rasm/testing-adobe/host-require';
+import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import { Context, Effect, Layer } from 'effect';
 import { vi } from 'vitest';
 
@@ -40,7 +40,7 @@ class FakeIllustrator extends Context.Service<FakeIllustrator>()('@rasm/test-ill
                 this.selectedTool = name;
             },
         };
-        vi.stubGlobal('require', hostRequire({ illustrator: { app } }));
+        vi.stubGlobal('require', fakeRequire({ illustrator: { app } }));
         vi.stubGlobal('UserInteractionLevel', { DONTDISPLAYALERTS: 'silent' });
         vi.stubGlobal('ImageCaptureOptions', Object);
         return { app, documents };

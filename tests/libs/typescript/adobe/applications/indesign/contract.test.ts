@@ -3,7 +3,7 @@ import { host } from '@rasm/extendscript/host-script';
 import { ScriptEngine } from '@rasm/extendscript/script-engine';
 import { InDesignScript } from '@rasm/indesign/script.node';
 import { inDesign } from '@rasm/testing-adobe/contracts/indesign';
-import { hostRequire } from '@rasm/testing-adobe/host-require';
+import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import indesign from 'adobe:indesign';
 import { Context, Effect, Layer, Predicate, type Record, Schema } from 'effect';
 import { FakeInDesign } from '#/fake-indesign';
@@ -27,7 +27,7 @@ class Scripts extends Context.Service<Scripts>()('@rasm/test-indesign/contract.t
                 const compiled = yield* engine.compile(`return (${code})();`);
                 const reply = yield* Effect.callback<string>((resume) => {
                     const script = { setResult: (answer: string) => resume(Effect.succeed(answer)) };
-                    runInNewContext(compiled.source.text, { require: hostRequire({ uxp: { script }, indesign: Object.assign(Object.create(indesign), { app }) }) });
+                    runInNewContext(compiled.source.text, { require: fakeRequire({ uxp: { script }, indesign: Object.assign(Object.create(indesign), { app }) }) });
                 });
                 return yield* compiled.decode(Schema.Json)(reply);
             }),
@@ -39,4 +39,4 @@ class Scripts extends Context.Service<Scripts>()('@rasm/test-indesign/contract.t
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-inDesign.onDouble(Scripts.layer.pipe(Layer.provide(FakeInDesign.layer)), { execute: (code) => Scripts.use(({ run }) => run(code)), state: Effect.succeed({ document: 7, page: 11 }) });
+inDesign.onFake(Scripts.layer.pipe(Layer.provide(FakeInDesign.layer)), { execute: (code) => Scripts.use(({ run }) => run(code)), state: Effect.succeed({ document: 7, page: 11 }) });

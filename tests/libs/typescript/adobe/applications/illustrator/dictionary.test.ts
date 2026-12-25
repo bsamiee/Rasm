@@ -3,12 +3,12 @@ import { assert, it } from '@effect/vitest';
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import { readPreferences } from '@rasm/illustrator/preferences.node';
 import { Effect, Schema, Struct } from 'effect';
-import { installIllustrator } from '#/install-illustrator';
+import { fakeInstallation } from '#/fake-installation';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readPlugins = Effect.fnUntraced(function* (source: string) {
-    const { product, library } = yield* installIllustrator({ 'Adobe Illustrator Prefs': source });
+    const { product, library } = yield* fakeInstallation({ 'Adobe Illustrator Prefs': source });
     return (yield* readPreferences(product).pipe(Effect.provide(AdobeInstallation.layer({ library })))).map(Struct.get('plugin'));
 });
 

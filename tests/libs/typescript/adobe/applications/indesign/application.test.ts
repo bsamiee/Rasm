@@ -3,7 +3,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert } from '@effect/vitest';
 import { InDesign } from '@rasm/indesign/application';
 import { Specifier } from '@rasm/object-model/specifier';
-import { hostValue } from '@rasm/testing-adobe/host-value';
+import { fakeHostObject } from '@rasm/testing-adobe/fake-host-object';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { UxpHost } from '@rasm/uxp/host';
 import { Array, Deferred, Effect, Fiber, Option, Path, Stream } from 'effect';
@@ -13,7 +13,7 @@ import { FakeInDesign } from '#/fake-indesign';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const FILES = UxpHost.of({ uxp: hostValue<UxpHost['Service']['uxp']>({}), fs: hostValue<UxpHost['Service']['fs']>({ readFileSync }) });
+const FILES = UxpHost.of({ uxp: fakeHostObject<UxpHost['Service']['uxp']>({}), fs: fakeHostObject<UxpHost['Service']['fs']>({ readFileSync }) });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

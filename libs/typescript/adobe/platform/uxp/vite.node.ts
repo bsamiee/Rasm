@@ -30,7 +30,7 @@ const NODE_BUILTIN = new RegExp(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg')) }: { readonly link?: { readonly config: URL; readonly server: string } | undefined; readonly mark?: string | undefined } = {}): UserConfig => {
+const uxpVite = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg')) }: { readonly link?: { readonly config: URL; readonly server: string } | undefined; readonly mark?: string | undefined } = {}): UserConfig => {
     const linked = Array.fromNullishOr(link).map(({ config, server }) => ({ config, server, file: fileURLToPath(config) }));
     return {
         build: {
@@ -77,4 +77,4 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg'
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { uxpConfig };
+export { uxpVite };

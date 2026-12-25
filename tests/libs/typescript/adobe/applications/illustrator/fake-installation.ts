@@ -3,7 +3,7 @@ import { Effect, Formatter, Option, Path, Record } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const installIllustrator = Effect.fnUntraced(function* (settings: Record.ReadonlyRecord<string, string>, presets: Record.ReadonlyRecord<string, string> = {}) {
+const fakeInstallation = Effect.fnUntraced(function* (settings: Record.ReadonlyRecord<string, string>, presets: Record.ReadonlyRecord<string, string> = {}) {
     const path = yield* Path.Path;
     const installation = { name: 'Adobe Illustrator', version: '31.1.0', locale: 'en_US', preferences: 'Preferences' };
     const application = path.join('Applications', `${installation.name} (Beta)`);
@@ -18,4 +18,4 @@ const installIllustrator = Effect.fnUntraced(function* (settings: Record.Readonl
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { installIllustrator };
+export { fakeInstallation };

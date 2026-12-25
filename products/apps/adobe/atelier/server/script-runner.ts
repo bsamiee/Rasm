@@ -21,7 +21,7 @@ import { Declarations } from '#/declarations';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LINKED = new ScriptEngine({ engine: UxpManifest.engine, offset: 0, awaits: true, wrap: (lowered, _, map) => `${lowered}\n//# sourceMappingURL=data:application/json;base64,${Base64.encode(map)}` });
+const LINKED = new ScriptEngine({ targets: UxpManifest.engine, offset: 0, awaits: true, wrap: (lowered, _, map) => `${lowered}\n//# sourceMappingURL=data:application/json;base64,${Base64.encode(map)}` });
 const INDESIGN = new ScriptEngine(InDesignScript.envelope({ host }));
 const SUITES: Record.ReadonlyRecord<string, ScriptEngine> = { CARO: AcrobatScript };
 const PRODUCTS: Record.ReadonlyRecord<string, ScriptEngine> = { [UxpManifest.hosts.AI.product]: new ExtendScript(AlertSuppression) };
@@ -52,10 +52,10 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
                 const stated = yield* row.product === UxpManifest.hosts.ID.product || !plugged ? dictionaries.pipe(Cache.get({ href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }), Effect.asSome) : Effect.succeedNone;
                 const command = Option.flatMap(stated, ({ script }) => script);
                 const commands = Option.toArray(stated).flatMap(({ command: entries }) => entries.map(Struct.get('name')));
-                const spoken = Option.flatMap(command, ({ parameters }) => Array.findFirst(parameters, ({ enumerators }) => Array.contains(enumerators.map(Struct.get('code')), InDesignScript.language)));
+                const languageParameter = Option.flatMap(command, ({ parameters }) => Array.findFirst(parameters, ({ enumerators }) => Array.contains(enumerators.map(Struct.get('code')), InDesignScript.language)));
                 return yield* Effect.fromOption(
                     Option.firstSomeOf([
-                        Option.map(spoken, ({ name }) => Route.Script({ engine: INDESIGN, given: { [name]: { _tag: 'enumerator', name: InDesignScript.language } } })),
+                        Option.map(languageParameter, ({ name }) => Route.Script({ engine: INDESIGN, given: { [name]: { _tag: 'enumerator', name: InDesignScript.language } } })),
                         plugged ? Option.some(Route.Unlinked()) : Option.none(),
                         Option.zipWith(stated, command, ({ suite }) =>
                             Route.Script({

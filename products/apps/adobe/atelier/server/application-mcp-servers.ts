@@ -33,7 +33,7 @@ const NATIVE = Record.fromEntries([
         },
     ],
     [UxpManifest.hosts.aftereffects.product, { prefix: 'aftereffects_', server: NetAddress.ipv4Loopback, ports: [3100, 3000], path: 'aftereffects/mcp' }],
-    [UxpManifest.hosts.premierepro.product, { prefix: 'premiere_', server: NetAddress.ipv4Loopback, ports: [3000], path: 'premiere/mcp' }],
+    [UxpManifest.hosts.premierepro.product, { prefix: 'premierepro_', server: NetAddress.ipv4Loopback, ports: [3000], path: 'premiere/mcp' }],
     [UxpManifest.hosts.ame.product, { prefix: 'mediaencoder_', server: NetAddress.ipv6Loopback, ports: [3001], path: 'ame/mcp' }],
 ]);
 
@@ -43,7 +43,7 @@ type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const AppServers = {
+const ApplicationMcpServers = {
     instruction: `A running application's own MCP server adds its tools under its prefix, one of ${new Intl.ListFormat('en', { style: 'narrow' }).format(Record.values(NATIVE).map(({ prefix }) => prefix))}.`,
     upstreams: Stream.unwrap(
         Effect.gen(function* () {
@@ -87,4 +87,4 @@ const AppServers = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { AppServers };
+export { ApplicationMcpServers };

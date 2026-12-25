@@ -8,7 +8,7 @@ import { runInUndoStep } from '#/undo-step';
 const InDesignScript = {
     language: 'USLg',
     envelope: ({ host }: { readonly host: string }) => ({
-        engine: UxpManifest.engine,
+        targets: UxpManifest.engine,
         offset: 2,
         program: Function.identity<string>,
         wrap: (body: string, label: string) =>
