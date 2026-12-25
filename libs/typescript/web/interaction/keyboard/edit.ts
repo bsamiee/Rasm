@@ -1,10 +1,7 @@
 import type { Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
+import { isCompositionKey } from '#/keyboard/composition';
 import { track } from '#/track';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const lastKeyDelay = 50;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,11 +23,11 @@ const stream = (node: HTMLElement): Stream.Stream<typeof Event.Type> =>
                     node,
                     {
                         compositionend: (_, { timeStamp }) => ({ state: timeStamp }),
-                        keydown: (composed, event) => {
-                            const { isComposing, repeat, defaultPrevented, timeStamp, key } = event;
-                            const ours = !(isComposing || repeat || defaultPrevented) && timeStamp - composed > lastKeyDelay;
+                        keydown: (ended, event) => {
+                            const { repeat, defaultPrevented, key } = event;
+                            const ours = !(repeat || defaultPrevented || isCompositionKey(event, ended));
                             const reverted = key === 'Escape' ? [Event.Reverted()] : [];
-                            return ours ? { state: composed, emit: commits(event) ? [Event.Committed()] : reverted } : undefined;
+                            return ours ? { state: ended, emit: commits(event) ? [Event.Committed()] : reverted } : undefined;
                         },
                     },
                 ],

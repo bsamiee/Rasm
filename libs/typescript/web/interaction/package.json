@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-interaction",
     "version": "0.1.0",
-    "description": "Pointer, pen, touch, keyboard, focus, drag and drop, selection, scrubbing, pane resizing, scrolling and clipboard input as typed events and state for effect/ui, with taps and sounds that answer it",
+    "description": "Pointer, pen, touch, keyboard, focus, drag and drop, selection, scrubbing, pane resizing, scrolling, clipboard and text input as typed events and state for effect/ui, with taps and sounds that answer it",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -22,10 +22,10 @@
         "./errors": "./errors.ts",
         "./feedback/haptic": "./feedback/haptic.ts",
         "./feedback/sound-player": "./feedback/sound-player.ts",
+        "./focus/first": "./focus/first.ts",
         "./focus/is-foreground": "./focus/is-foreground.ts",
         "./focus/roving": "./focus/roving.ts",
         "./focus/scope": "./focus/scope.ts",
-        "./focus/first": "./focus/first.ts",
         "./keyboard/edit": "./keyboard/edit.ts",
         "./keyboard/reserved": "./keyboard/reserved.ts",
         "./keyboard/scope": "./keyboard/scope.ts",
@@ -44,6 +44,9 @@
         "./scrubbing/scrub": "./scrubbing/scrub.ts",
         "./selection/list": "./selection/list.ts",
         "./selection/marquee": "./selection/marquee.ts",
+        "./text/editor": "./text/editor.ts",
+        "./text/token-text": "./text/token-text.ts",
+        "./text/trigger": "./text/trigger.ts",
         "./undo-history": "./undo-history.ts",
         "./package.json": "./package.json"
     },
