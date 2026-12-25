@@ -138,9 +138,12 @@ private struct Graph: View {
     private let host: NSHostingView<Content>
     private let window: NSWindow
 
-    init(_ content: Content, width: CGFloat, height: CGFloat) {
+    init(
+        _ content: Content, width: CGFloat, height: CGFloat,
+        in make: (CGRect) -> NSWindow = { frame in NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true) }
+    ) {
         host = NSHostingView(rootView: content)
-        window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: height), styleMask: .borderless, backing: .buffered, defer: true)
+        window = make(CGRect(x: 0, y: 0, width: width, height: height))
         window.contentView = host
         host.layoutSubtreeIfNeeded()
     }
@@ -151,6 +154,11 @@ private struct Graph: View {
             host.rootView = newValue
             host.layoutSubtreeIfNeeded()
         }
+    }
+
+    func layOut() {
+        host.needsLayout = true
+        host.layoutSubtreeIfNeeded()
     }
 
     var textView: NSTextView? { Self.textView(in: host) }
@@ -188,6 +196,37 @@ private struct Graph: View {
             view.insertText(typed, replacementRange: NSRange(location: middle, length: replaced))
             return text.utf16.count
         }
+    }
+}
+
+private final class ShownPanel: NSPanel {
+    override var isVisible: Bool { true }
+    override var isKeyWindow: Bool { true }
+    override var occlusionState: NSWindow.OcclusionState { .visible }
+}
+
+@MainActor private final class Notices {
+    private let overlays = OverlayController()
+    private let notice = Overlay(.toast) { $0.lane.waitingLimit = .max }
+    private let window: Window<WindowRoot<Color>>
+
+    init() async {
+        window = Window(WindowRoot(overlays: overlays) { Color.clear }, width: 800, height: 600) { frame in
+            ShownPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        }
+        for _ in 0..<8 where !overlays.isAttached {
+            await Task.yield()
+            window.layOut()
+        }
+    }
+
+    func show(_ count: Int) -> [Int] {
+        let shown = (0..<count).map { (_: Int) -> Overlay.Presentation in overlays.present(notice, animated: false) { EmptyView() } }
+        window.layOut()
+        let live = shown.count { presentation in presentation.phase.isLive }
+        overlays.dismiss(animated: false)
+        window.layOut()
+        return [live, shown.count { presentation in presentation.phase.endReason != nil }]
     }
 }
 
@@ -243,6 +282,15 @@ let benchmarks: @Sendable () -> Void = {
     } check: { _, lit in
         lit == [1, 2]
     }.register()
+    [4, 256].forEach { count in
+        BenchmarkCase("show-notices", "burst", count, "notices", moves: [.instructions, .timed]) { _ in
+            await Notices()
+        } run: { notices in
+            await notices.show(count)
+        } check: { _, counts in
+            counts == [Overlay.toast.lane.capacity, count]
+        }.register()
+    }
     [16, 1_024].forEach { nodes in
         BenchmarkCase("pan-graph", "chained", nodes, "nodes", moves: [.instructions, .timed]) { nodes in
             let resting = CanvasViewport(viewportSize: CGSize(width: 1_000, height: 700)) ?? CanvasViewport()

@@ -88,6 +88,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Interface` `find-nearest`: `SpatialIndex.nearest` visits every leaf in place of the closer branch (`instructions`)
 - `Interface` `flow-tags`: `FlowLayout` measures each tag again for every line (`instructions`)
 - `Interface` `pan-graph`: `GraphCanvas` routes edges again or evaluates nodes out of sight for each step of its viewport (`instructions`)
+- `Interface` `show-notices`: `OverlaySchedule` sorts its waiting requests again for each one it admits, or `OverlayController` draws every card for one that waits (`instructions`)
 - `Interface` `step-list`: `ListBox` flattens and filters every row for each step of its highlight, or evaluates rows out of sight (`instructions`)
 - `Interface` `type-character`: `CodeEditor` copies or scans the whole text for each key (`alloc_bytes`)
 - `WindowLayout` `fill-free-space`: `largestEmptyRect` searches linearly in place of `partitioningIndex` (`instructions`)
