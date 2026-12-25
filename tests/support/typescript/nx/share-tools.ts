@@ -26,7 +26,7 @@ const decodeFolder = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyStr
 const lease = Effect.fnUntraced(function* (...args: readonly string[]) {
     const { ended, holder } = yield* Effect.acquireRelease(
         Effect.sync(() => {
-            const held = fork(join(import.meta.dirname, 'lease.ts'), args, { detached: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+            const held = fork(new URL('lease.ts', import.meta.url), args, { detached: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
             return { ended: once(held, 'exit'), holder: held };
         }),
         ({ ended: exit, holder: held }) => {

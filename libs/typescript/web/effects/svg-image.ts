@@ -16,4 +16,4 @@ const svgImage = (attributes: SvgShape['attributes'], children: readonly SvgShap
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { svgImage, type SvgShape };
+export { svgImage };

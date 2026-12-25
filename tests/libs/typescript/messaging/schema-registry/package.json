@@ -4,8 +4,7 @@
     "description": "@rasm/schema-registry suites over a Redpanda registry and memory, message formats, wire formats, and rules",
     "type": "module",
     "imports": {
-        "#/*.json": "./*.json",
-        "#/*": "./*.ts"
+        "#/*.json": "./*.json"
     },
     "devDependencies": {
         "@bufbuild/protobuf": "catalog:",

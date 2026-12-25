@@ -152,7 +152,7 @@ const configuration = Effect.gen(function* () {
 
         oxlint: { config: Array.fromNullishOr(oxlintConfig) },
         stylelint: { config: Array.fromNullishOr(stylelintConfig) },
-        wrangler: { entry: ['cloudflare.config.ts', '**/*.worker.ts', '**/*.entry.ts'] },
+        wrangler: { entry: ['**/cloudflare.config.ts', '**/*.worker.ts', '**/*.entry.ts'] },
 
         workspaces: Record.union(
             {
