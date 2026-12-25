@@ -13,6 +13,11 @@ private let workbenchLogger = Logger(label: "Interface.Workbench")
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WorkbenchMetrics: Codable, Hashable, Sendable {
+    public enum CloseVisibility: String, Codable, Sendable {
+        case always
+        case engaged
+    }
+
     public static let standard = Self()
 
     public var headerHorizontalPadding: CGFloat?
@@ -26,6 +31,7 @@ public struct WorkbenchMetrics: Codable, Hashable, Sendable {
     public var tabContentSpacing: CGFloat?
     public var tabLabelSpacing: CGFloat?
     public var tabCornerRadius: CGFloat?
+    public var tabCloseVisibility: CloseVisibility
     public var trailingDropTargetWidth: CGFloat?
     public var dropZoneEdgeFraction: CGFloat
     public var dropPreviewOpacity: Double?
@@ -36,8 +42,8 @@ public struct WorkbenchMetrics: Codable, Hashable, Sendable {
     public init(
         headerHorizontalPadding: CGFloat? = nil, headerVerticalPadding: CGFloat? = nil, headerItemSpacing: CGFloat? = nil, headerLabelSpacing: CGFloat? = nil, tabBarHorizontalPadding: CGFloat? = nil,
         tabSpacing: CGFloat? = nil, tabHorizontalPadding: CGFloat? = nil, tabVerticalPadding: CGFloat? = nil, tabContentSpacing: CGFloat? = nil, tabLabelSpacing: CGFloat? = nil,
-        tabCornerRadius: CGFloat? = nil, trailingDropTargetWidth: CGFloat? = nil, dropZoneEdgeFraction: CGFloat = 0.25, dropPreviewOpacity: Double? = nil, dividerHitHalo: CGFloat = 3,
-        dividerAccessibilityStep: CGFloat = 0.05, splitResizeDuration: TimeInterval? = nil
+        tabCornerRadius: CGFloat? = nil, tabCloseVisibility: CloseVisibility = .always, trailingDropTargetWidth: CGFloat? = nil, dropZoneEdgeFraction: CGFloat = 0.25,
+        dropPreviewOpacity: Double? = nil, dividerHitHalo: CGFloat = 3, dividerAccessibilityStep: CGFloat = 0.05, splitResizeDuration: TimeInterval? = nil
     ) {
         self.headerHorizontalPadding = headerHorizontalPadding.flatMap(\.nonnegativeFinite)
         self.headerVerticalPadding = headerVerticalPadding.flatMap(\.nonnegativeFinite)
@@ -50,6 +56,7 @@ public struct WorkbenchMetrics: Codable, Hashable, Sendable {
         self.tabContentSpacing = tabContentSpacing.flatMap(\.nonnegativeFinite)
         self.tabLabelSpacing = tabLabelSpacing.flatMap(\.nonnegativeFinite)
         self.tabCornerRadius = tabCornerRadius.flatMap(\.nonnegativeFinite)
+        self.tabCloseVisibility = tabCloseVisibility
         self.trailingDropTargetWidth = trailingDropTargetWidth.flatMap(\.nonnegativeFinite)
         self.dropZoneEdgeFraction = SplitDropZone.clampedEdgeFraction(dropZoneEdgeFraction)
         self.dropPreviewOpacity = dropPreviewOpacity.flatMap { value in value.isFinite ? min(max(value, 0), 1) : nil }
@@ -384,13 +391,8 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
         let closeTitle = PanelDescriptor.closeTitle(panel.title)
         let isHeaderActive = isActive && appearsActive
         return HStack(spacing: metrics.headerItemSpacing ?? theme.spacing.sm) {
-            Button(action: onActivate) {
-                HStack(spacing: metrics.headerLabelSpacing ?? theme.spacing.xs) {
-                    panel.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
-                    Text(panel.title).lineLimit(1).helpWhenTruncated(Text(panel.title))
-                    panel.isDirty ? Image(systemName: "circle.fill").font(.system(size: theme.controls.dirtyIndicatorSize)).accessibilityLabel(Text("Unsaved Changes", bundle: .module)) : nil
-                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-            }.buttonStyle(.plain).focused($isHeaderFocused).focusEffectDisabled().focusVisibleRing(isFocused: isHeaderFocused).draggable(SplitDropPayload.self) { drag() }
+            Button(action: onActivate) { PanelLabel(panel: panel, spacing: metrics.headerLabelSpacing).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain)
+                .focused($isHeaderFocused).focusEffectDisabled().focusVisibleRing(isFocused: isHeaderFocused).draggable(SplitDropPayload.self) { drag() }
 
             panel.isPinned ? Image(systemName: "pin.fill").accessibilityLabel(Text("Pinned", bundle: .module)) : nil
             panel.isPinned ? nil : Button(action: onClose) { Image(systemName: "xmark").accessibilityLabel(Text(closeTitle)) }.buttonStyle(.borderless).help(Text(closeTitle))

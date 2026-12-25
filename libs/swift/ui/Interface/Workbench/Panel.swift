@@ -38,8 +38,10 @@ struct PanelDescriptor: Sendable {
     }
 
     var title: LocalizedStringResource
+    var detail: LocalizedStringResource?
     var systemImage: String?
     var size: PanelSize?
+    var isBusy = false
     var isDirty = false
     var isPinned = false
     var closePrompt: LocalizedStringResource?
@@ -90,16 +92,38 @@ struct PanelDescriptor: Sendable {
     }
 }
 
+struct PanelLabel: View {
+    let panel: PanelDescriptor
+    var spacing: CGFloat?
+    var isPreview = false
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: spacing ?? theme.spacing.xs) {
+            panel.isBusy ? ProgressView().controlSize(.mini).accessibilityLabel(Text("In progress", bundle: .module)) : nil
+            panel.isBusy ? nil : panel.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
+            Text(panel.title).italic(isPreview).lineLimit(1).truncationMode(.middle).helpWhenTruncated(Text(panel.title))
+            panel.detail.map { detail in Text(detail).monospacedDigit().foregroundStyle(theme.colors.secondary).lineLimit(1).layoutPriority(1) }
+            panel.isDirty ? Image(systemName: "circle.fill").font(.system(size: theme.controls.dirtyIndicatorSize)).accessibilityLabel(Text("Unsaved Changes", bundle: .module)) : nil
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ContainerValues { @Entry var workbenchPanel: PanelDescriptor? }
 
 extension View {
     public func panel(
-        _ title: LocalizedStringResource, systemImage: String? = nil, size: PanelSize? = nil, isDirty: Bool = false, isPinned: Bool = false, closePrompt: LocalizedStringResource? = nil,
-        save: (@MainActor @Sendable () async throws(any Error) -> Void)? = nil, shouldClose: (@MainActor @Sendable () async -> Bool)? = nil
+        _ title: LocalizedStringResource, detail: LocalizedStringResource? = nil, systemImage: String? = nil, size: PanelSize? = nil, isBusy: Bool = false, isDirty: Bool = false,
+        isPinned: Bool = false, closePrompt: LocalizedStringResource? = nil, save: (@MainActor @Sendable () async throws(any Error) -> Void)? = nil,
+        shouldClose: (@MainActor @Sendable () async -> Bool)? = nil
     ) -> some View {
         containerValue(
-            \.workbenchPanel, PanelDescriptor(title: title, systemImage: systemImage, size: size, isDirty: isDirty, isPinned: isPinned, closePrompt: closePrompt, save: save, shouldClose: shouldClose))
+            \.workbenchPanel,
+            PanelDescriptor(
+                title: title, detail: detail, systemImage: systemImage, size: size, isBusy: isBusy, isDirty: isDirty, isPinned: isPinned, closePrompt: closePrompt, save: save, shouldClose: shouldClose
+            ))
     }
 }

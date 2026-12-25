@@ -172,6 +172,18 @@ private struct WorkbenchTabSlot: NSViewRepresentable {
     static func dismantleNSView(_ view: WorkbenchTabSlotView, coordinator _: Void) { view.detach() }
 }
 
+private struct TabCloseOverlay<Close: View>: ViewModifier {
+    let isEngaged: Bool
+    let close: Close?
+
+    @Environment(\.workbenchMetrics) private var metrics
+    @State private var isHovered = false
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .trailing) { close.opacity(metrics.tabCloseVisibility == .always || isEngaged || isHovered ? 1 : 0) }.onHoverIntent { isHovered = $0 }
+    }
+}
+
 public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Sendable, Content: View>: View {
     private enum TabControlFocus: Hashable {
         case tab(UUID)
@@ -322,15 +334,16 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     }
 
     private func tabButton(_ tab: WorkbenchTab<Document>, in pane: Pane, group: WorkbenchTabGroup<Document>, panel: PanelDescriptor?, isSelected: Bool, isActivePane: Bool) -> some View {
-        let name = panel?.title ?? "\(String(describing: tab.document))"
-        let pinned = tab.kind == .pinned || panel?.isPinned == true
+        let panel = panel ?? PanelDescriptor(title: "\(String(describing: tab.document))")
+        let closeTitle = PanelDescriptor.closeTitle(panel.title)
+        let pinned = tab.kind == .pinned || panel.isPinned
+        let isFocused = focusedTabControl == .tab(tab.id)
+        let isCloseFocused = focusedTabControl == .close(tab.id)
         let isTabActive = isSelected && isActivePane && appearsActive
         let tabShape = metrics.tabCornerRadius.map { radius in ConcentricRectangle(corners: .fixed(radius), isUniform: true) } ?? theme.surfaceShape(.control)
         let inset = metrics.tabHorizontalPadding ?? theme.spacing.sm
         let label = HStack(spacing: metrics.tabLabelSpacing ?? theme.spacing.xs) {
-            panel?.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
-            Text(name).italic(tab.kind == .preview).lineLimit(1)
-            panel?.isDirty == true ? Image(systemName: "circle.fill").font(.system(size: theme.controls.dirtyIndicatorSize)).accessibilityLabel(Text("Unsaved Changes", bundle: .module)) : nil
+            PanelLabel(panel: panel, spacing: metrics.tabLabelSpacing, isPreview: tab.kind == .preview)
             pinned ? Image(systemName: "pin.fill").accessibilityLabel(Text("Pinned", bundle: .module)) : nil
         }.padding(.leading, inset).padding(.trailing, pinned ? inset : (metrics.tabContentSpacing ?? theme.spacing.sm) + theme.spacing.xl).padding(
             .vertical, metrics.tabVerticalPadding ?? theme.spacing.xs
@@ -339,22 +352,23 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             select(tab.id, in: pane)
         } label: {
             label
-        }.buttonStyle(.plain).focused($focusedTabControl, equals: .tab(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: focusedTabControl == .tab(tab.id), in: tabShape)
-            .accessibilityAddTraits(isSelected ? .isSelected : []).draggable(SplitDropPayload.self) {
-                let token = UUID()
-                drag = (token, tab.id)
-                return SplitDropPayload(id: token)
-            }
+        }.buttonStyle(.plain).focused($focusedTabControl, equals: .tab(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, in: tabShape).simultaneousGesture(
+            TapGesture(count: 2).onEnded { layout = layout.settingKind(.regular, of: tab.id, in: pane) }, isEnabled: tab.kind == .preview
+        ).accessibilityAddTraits(isSelected ? .isSelected : []).accessibilityActions { pinned ? nil : Button(closeTitle) { Task { await close(tab.id) } } }.draggable(SplitDropPayload.self) {
+            let token = UUID()
+            drag = (token, tab.id)
+            return SplitDropPayload(id: token)
+        }
         let closeButton = Button {
             Task { await close(tab.id) }
         } label: {
-            Image(systemName: "xmark").accessibilityLabel(Text(PanelDescriptor.closeTitle(name))).frame(width: theme.spacing.xl).frame(maxHeight: .infinity).contentShape(.rect)
-        }.buttonStyle(.plain).focused($focusedTabControl, equals: .close(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: focusedTabControl == .close(tab.id), tier: .pill).disabled(
-            closing.contains(tab.id))
+            Image(systemName: "xmark").accessibilityLabel(Text(closeTitle)).frame(width: theme.spacing.xl).frame(maxHeight: .infinity).contentShape(.rect)
+        }.buttonStyle(.plain).focused($focusedTabControl, equals: .close(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: isCloseFocused, tier: .pill).disabled(closing.contains(tab.id))
         return tabDropTarget(
-            button.overlay(alignment: .trailing) { pinned ? nil : closeButton }.font(theme.typography.caption).foregroundStyle(isTabActive ? theme.colors.primary : theme.colors.secondary).opacity(
-                appearsActive ? 1 : theme.controls.inactiveOpacity
-            ).background(isSelected ? theme.colors.selected.swiftUIColor.opacity(isActivePane && appearsActive ? 1 : theme.controls.inactiveOpacity) : .clear, in: tabShape), in: pane, before: tab.id
+            button.modifier(TabCloseOverlay(isEngaged: isSelected || isFocused || isCloseFocused, close: pinned ? nil : closeButton)).font(theme.typography.caption).foregroundStyle(
+                isTabActive ? theme.colors.primary : theme.colors.secondary
+            ).opacity(appearsActive ? 1 : theme.controls.inactiveOpacity).background(
+                isSelected ? theme.colors.selected.swiftUIColor.opacity(isActivePane && appearsActive ? 1 : theme.controls.inactiveOpacity) : .clear, in: tabShape), in: pane, before: tab.id
         ).contextMenu { tabMenu(tab, in: pane, group: group, pinned: pinned) }
     }
 
