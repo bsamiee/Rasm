@@ -118,11 +118,8 @@ public actor ThemeStore {
             case (let entry?, _) where entry.document.id != id: throw .mismatchedReplacement(original: entry.document.id, replacement: id)
             case (let entry?, let current) where entry != current: throw .staleDocument(id)
             case (let entry?, _) where entry.document == document: return entry
-            case (.some, _):
-                keepVersion(of: file)
-                return try write(document, to: file, in: catalog)
             case (nil, _) where catalog.resolutions[id] != nil: throw .duplicateDocument(id)
-            case (nil, _): return try write(document, to: file, in: catalog)
+            case (_, _): return try write(document, to: file, in: catalog)
             }
         }
     }
@@ -159,11 +156,21 @@ public actor ThemeStore {
     private func write(_ document: ThemeDocument, to file: URL, in catalog: Catalog) throws(InterfaceError) -> Entry {
         _ = try document.resolve { id in catalog.entries[id]?.document }
         let data = try document.encoded()
-        try InterfaceError.filing(file) { try data.write(to: file, options: .atomic) }
+        let isStored = catalog.contents.keys.contains(file)
+        try InterfaceError.filing(file) { try isStored ? replace(file, with: data) : data.write(to: file, options: .withoutOverwriting) }
         return switch try read().entries[document.id] {
         case let saved? where saved.file == file: saved
         default: throw .staleDocument(document.id)
         }
+    }
+
+    private func replace(_ file: URL, with data: Data) throws(any Error) {
+        keepVersion(of: file)
+        let staging = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: file, create: true)
+        let staged = staging.appending(component: file.lastPathComponent)
+        try data.write(to: staged)
+        _ = try FileManager.default.replaceItemAt(file, withItemAt: staged)
+        _ = Result { try FileManager.default.removeItem(at: staging) }
     }
 
     private func keepVersion(of file: URL) {

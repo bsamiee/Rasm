@@ -150,6 +150,26 @@ struct ThemeStoreTests {
         expectNoDifference(kept, restored)
     }
 
+    @Test(.temporaryFolder) func aThemeThatCannotBeSavedLeavesItsFileAndVersionsAlone() async throws {
+        let (store, _) = try erasingStore()
+        let saved = try await store.save(ThemeDocument(name: "Studio", id: id(1)))
+        let contents = try Data(contentsOf: saved.file)
+        let refused = await #expect(throws: InterfaceError.self) { try await store.save(ThemeDocument(name: "Child", id: id(1), parent: id(2)), replacing: saved) }
+        expectNoDifference(refused?[case: \.missingParent]?.parent, id(2))
+        expectNoDifference(try Data(contentsOf: saved.file), contents)
+        let versions = await store.versions(of: saved)
+        expectNoDifference(versions.map(\.document.name), [])
+    }
+
+    @Test(.temporaryFolder) func aReplacedFileKeepsItsFinderTags() async throws {
+        let (store, _) = try erasingStore()
+        let saved = try await store.save(ThemeDocument(name: "Studio", id: id(1)))
+        try (saved.file as NSURL).setResourceValue(["Blue"], forKey: .tagNamesKey)
+        let renamed = try await store.save(ThemeDocument(name: "Renamed", id: id(1)), replacing: saved)
+        let tags = try URL(filePath: renamed.file.path(percentEncoded: false)).resourceValues(forKeys: [.tagNamesKey]).tagNames
+        expectNoDifference(tags, ["Blue"])
+    }
+
     @Test(.temporaryFolder, arguments: [(0, [2], []), (1, [], ["full.json"])] as [(Int, [UInt8], [String])]) func aThemeFileLoadsUpToTheSizeLimit(
         excess: Int, loaded: [UInt8], refused: [String]
     ) async throws {
