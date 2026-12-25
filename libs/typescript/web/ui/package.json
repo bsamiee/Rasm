@@ -68,6 +68,7 @@
         "./input/inline-edit": "./input/inline-edit.ts",
         "./input/find-bar": "./input/find-bar.ts",
         "./input/find-query": "./input/find-query.ts",
+        "./input/number": "./input/number.ts",
         "./input/one-time-code": "./input/one-time-code.ts",
         "./input/schema-form": "./input/schema-form.ts",
         "./input/rich-text": "./input/rich-text.ts",
