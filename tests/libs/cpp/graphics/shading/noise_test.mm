@@ -297,13 +297,13 @@ TEST_CASE_METHOD(shading::Probes, "Patterns keep the mean, the variance and the 
         CAPTURE(Pattern);
         const auto values = samples.template values<Pattern>();
         const auto pixels = std::views::indices(points.size()) | std::views::transform([seen = drawn.template values<Pattern>()](std::size_t point) {
-            const auto pixel = seen.subspan(point * taps, taps);
-            const auto moment = [&](auto power) { return std::ranges::fold_left(pixel | std::views::transform(power), 0.0, std::plus{}) / double(taps); };
+            const auto tapped = seen.subspan(point * taps, taps);
+            const auto moment = [&](auto power) { return std::ranges::fold_left(tapped | std::views::transform(power), 0.0, std::plus{}) / double(taps); };
             const double mean = moment([](float value) static { return double(value); });
             return std::array{mean, moment([](float value) static { return double(value) * double(value); }) - (mean * mean)};
         }) | std::ranges::to<std::vector>();
         const auto gathered = [&](auto read) {
-            return std::ranges::fold_left(std::views::zip_transform([&](const auto& item, const auto& pixel) { return read(item, pixel[0], pixel[1]); }, values, pixels), 0.0, std::plus{})
+            return std::ranges::fold_left(std::views::zip_transform([&](const auto& item, const auto& moments) { return read(item, moments[0], moments[1]); }, values, pixels), 0.0, std::plus{})
                    / double(values.size());
         };
         const auto averaged = [&](auto read) { return std::ranges::fold_left(values | std::views::transform(read), 0.0, std::plus{}) / double(values.size()); };

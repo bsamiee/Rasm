@@ -51,6 +51,7 @@ struct Outline {
     std::uint32_t first;
     std::uint32_t count;
     simd_float4 bounds;
+    float longest;
 };
 
 struct Drawing {
@@ -77,7 +78,16 @@ struct Drawing {
             return std::ranges::fold_left(points, box, [](simd_float4 held, simd_float2 at) static { return simd_make_float4(simd_min(held.xy, at), simd_max(held.zw, at)); });
         };
         constexpr float limit = std::numeric_limits<float>::infinity();
-        return {.first = first, .count = count, .bounds = std::ranges::fold_left(pieces, simd_float4{limit, limit, -limit, -limit}, grown)};
+        const auto way = [](const vector_curve& piece) static {
+            return simd_distance(simd_float2(piece.start), simd_float2(piece.start_control)) + simd_distance(simd_float2(piece.start_control), simd_float2(piece.end_control))
+                   + simd_distance(simd_float2(piece.end_control), simd_float2(piece.end));
+        };
+        return {
+            .first = first,
+            .count = count,
+            .bounds = std::ranges::fold_left(pieces, simd_float4{limit, limit, -limit, -limit}, grown),
+            .longest = std::ranges::fold_left(pieces | std::views::transform(way), 0.0F, std::ranges::max)
+        };
     }
 
     auto paint(std::invocable<vector_paint&> auto change) -> std::uint32_t {
@@ -103,6 +113,7 @@ struct Drawing {
         return shapes.emplace_back(vector_shape{
             .transform = identity,
             .bounds = path.bounds,
+            .longest_curve = path.longest,
             .first_curve = path.first,
             .curve_count = path.count,
             .stroke = vector_none,
@@ -151,9 +162,11 @@ struct Tiled_scene {
     id<MTLBuffer> stops;
     id<MTLBuffer> mesh;
     id<MTLBuffer> hulls;
+    id<MTLBuffer> areas;
+    std::uint32_t deepest{};
     std::vector<Step> steps{};
 
-    auto resolve_buffers() const -> std::vector<Buffer_binding> { return numbered(std::array{view, shapes, placements, tiles, segments, bins, references, paints, stops, mesh, hulls}); }
+    auto resolve_buffers() const -> std::vector<Buffer_binding> { return numbered(std::array{view, shapes, placements, tiles, segments, bins, references, paints, stops, mesh, hulls, areas}); }
 };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -181,7 +194,9 @@ auto uploaded(const Compute_harness& harness, const Values& values) -> id<MTLBuf
 auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scene {
     auto view = drawing.view();
     std::vector<vector_placement> placements(drawing.shapes.size());
-    const auto placed = [&](vector_storage before, std::uint32_t index) { return vector_arranged(view, drawing.shapes.data(), drawing.strokes.data(), placements.data(), before, index); };
+    const auto placed = [&](vector_storage before, std::uint32_t index) {
+        return vector_arranged(view, drawing.shapes.data(), drawing.strokes.data(), drawing.dashes.data(), placements.data(), before, index);
+    };
     const auto storage = std::ranges::fold_left(std::views::indices(view.shape_count), vector_storage{}, placed);
     REQUIRE(vector_drawable(view, storage));
     const auto grid = vector_tile_grid(view);
@@ -191,6 +206,12 @@ auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scen
     const auto strokes = uploaded(harness, drawing.strokes);
     const auto dashes = uploaded(harness, drawing.dashes);
     const auto widths = uploaded(harness, drawing.widths);
+    constexpr std::uint32_t arcs_a_curve = 256U;
+    const auto capacity = arcs_a_curve * storage.curves * storage.dash_slices;
+    const auto arcs = uploaded(harness, std::vector<vector_arc>(capacity));
+    const auto totals = uploaded(harness, std::vector<vector_totals>(1U));
+    const auto dense = uploaded(harness, std::vector<vector_tile_reference>(storage.tiles + 1UZ));
+    std::vector<std::uint32_t> changes((grid.x + 1UZ) * (grid.y + 1UZ));
     Tiled_scene scene{
         .view = checked(harness.upload(std::views::single(view))),
         .shapes = uploaded(harness, drawing.shapes),
@@ -200,26 +221,49 @@ auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scen
         .bins = uploaded(harness, std::vector<vector_tile_bin>(std::size_t{grid.x} * grid.y)),
         .references = uploaded(harness, std::vector<vector_tile_reference>(storage.references)),
         .paints = uploaded(harness, drawing.paints),
-        .stops = uploaded(harness, std::vector<vector_stop>(drawing.stops.size())),
+        .stops = uploaded(harness, std::vector<vector_ramp_stop>(drawing.stops.size())),
         .mesh = uploaded(harness, std::vector<vector_mesh_point>(drawing.mesh.size())),
-        .hulls = uploaded(harness, std::vector<packed_float4>(drawing.mesh.size()))
+        .hulls = uploaded(harness, std::vector<packed_float4>(vector_hulls_a_point * drawing.mesh.size())),
+        .areas = uploaded(harness, std::vector<float>{}),
+        .deepest = vector_deepest_tile(view, drawing.shapes.data(), placements.data(), changes.data())
     };
-    const auto traced = [&] {
+    const auto placing = [&] {
         return Step{Dispatch{
             .entry = "vector_segments",
-            .grid = MTLSizeMake(storage.curves, 1, 1),
-            .buffers = numbered(std::array{scene.view, scene.shapes, scene.placements, scene.tiles, scene.segments, curves, contours, stations, strokes, dashes, widths})
+            .grid = MTLSizeMake(capacity, 1, 1),
+            .buffers = {
+                {.index = 0U, .buffer = scene.view},
+                {.index = 2U, .buffer = scene.placements},
+                {.index = 3U, .buffer = scene.tiles},
+                {.index = 4U, .buffer = scene.segments},
+                {.index = 5U, .buffer = arcs},
+                {.index = 6U, .buffer = totals}
+            }
         }};
     };
     const std::vector<Step> counting{
         Step{Dispatch{.entry = "vector_measure", .buffers = numbered(std::array{contours, curves, stations}), .threadgroups = MTLSizeMake(drawing.contours.size(), 1, 1)}},
         Step{test::metal::Fill{.buffer = scene.tiles, .value = 0U}},
-        traced(),
-        Step{Dispatch{.entry = "vector_tiles", .buffers = {{.index = 2U, .buffer = scene.placements}, {.index = 3U, .buffer = scene.tiles}}, .threadgroups = MTLSizeMake(drawing.shapes.size(), 1, 1)}}
+        Step{test::metal::Fill{.buffer = totals, .value = 0U}},
+        Step{Dispatch{
+            .entry = "vector_arcs",
+            .grid = MTLSizeMake(storage.curves, storage.dash_slices, 1),
+            .buffers = numbered(
+                std::array{scene.view, scene.shapes, scene.placements, totals, arcs, curves, contours, stations, strokes, dashes, widths, checked(harness.upload(std::views::single(capacity)))})
+        }},
+        placing(),
+        Step{Dispatch{
+            .entry = "vector_tiles",
+            .buffers = {{.index = 2U, .buffer = scene.placements}, {.index = 3U, .buffer = scene.tiles}, {.index = 4U, .buffer = totals}, {.index = 5U, .buffer = dense}},
+            .threadgroups = MTLSizeMake(drawing.shapes.size(), 1, 1)
+        }}
     };
-    view.segment_capacity = checked(harness.run(counting).and_then([&](const auto&) { return harness.read<vector_tile>(scene.tiles); })).front().first + 1U;
+    const auto found = checked(harness.run(counting).and_then([&](const auto&) { return harness.read<vector_totals>(totals); })).front();
+    REQUIRE(found.arcs <= capacity);
+    view.segment_capacity = found.segments + 1U;
     scene.view = checked(harness.upload(std::views::single(view)));
     scene.segments = uploaded(harness, std::vector<vector_segment>(view.segment_capacity));
+    scene.areas = uploaded(harness, std::vector<float>(std::size_t{view.tile_size} * view.tile_size * found.dense));
     scene.steps = counting;
     scene.steps.emplace_back(Dispatch{
         .entry = "vector_paint_colors",
@@ -234,7 +278,14 @@ auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scen
             {.index = 12U, .buffer = scene.mesh}
         }
     });
-    scene.steps.push_back(traced());
+    scene.steps.push_back(placing());
+    std::ranges::for_each(std::views::indices(std::min(found.dense, 1U)), [&](std::uint32_t) {
+        scene.steps.emplace_back(Dispatch{
+            .entry = "vector_dense_areas",
+            .grid = MTLSizeMake(std::size_t{view.tile_size} * view.tile_size, found.dense, 1),
+            .buffers = numbered(std::array{scene.view, scene.shapes, scene.placements, scene.tiles, scene.segments, dense, scene.areas, checked(harness.upload(std::views::single(std::uint32_t{0})))})
+        });
+    });
     const auto rows = uploaded(harness, std::vector<vector_tile_row>(grid.y));
     const auto row_shapes = uploaded(harness, std::vector<std::uint32_t>(storage.row_shapes));
     scene.steps.emplace_back(Dispatch{
@@ -266,7 +317,23 @@ auto rendered(const Drawing& drawing, Pipeline pipeline = Pipeline::compute) -> 
         const auto harness = checked(Compute_harness::open());
         auto scene = tiled(harness, drawing);
         const auto extent = MTLSizeMake(drawing.viewport.x, drawing.viewport.y, 1);
-        const auto compute = [&] { return rgba32f_pass(harness, Dispatch{.entry = "vector_resolve_compute", .grid = extent, .buffers = scene.resolve_buffers()}, std::move(scene.steps)); };
+        const auto compute = [&] {
+            auto buffers = scene.resolve_buffers();
+            buffers.push_back({.index = 12U, .buffer = uploaded(harness, std::vector<simd_float4>(std::size_t{drawing.viewport.x} * drawing.viewport.y))});
+            const auto resolved = [&](std::uint32_t pass) {
+                auto own = buffers;
+                own.push_back({.index = 13U, .buffer = checked(harness.upload(std::views::single(vector_resolve_request{.first = pass, .last = pass + 1U >= scene.deepest ? 1U : 0U})))});
+                return Dispatch{.entry = "vector_resolve_nested", .grid = extent, .buffers = std::move(own)};
+            };
+            const auto last = std::max(scene.deepest, 1U) - 1U;
+            const auto target = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite));
+            std::ranges::for_each(std::views::indices(last), [&](std::uint32_t pass) {
+                auto step = resolved(pass);
+                step.textures = {{.index = 0, .texture = target}};
+                scene.steps.emplace_back(std::move(step));
+            });
+            return rgba32f_pass(harness, resolved(last), std::move(scene.steps));
+        };
         const auto render = [&] {
             const auto target = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageRenderTarget));
             const simd_float4 clear = drawing.background;
@@ -281,7 +348,7 @@ auto rendered(const Drawing& drawing, Pipeline pipeline = Pipeline::compute) -> 
                     {.vertex_entry = "vector_quad_vertex",
                         .fragment_entry = "vector_resolve_fragment",
                         .vertex_buffers = {buffers[0], buffers[1], buffers[2]},
-                        .fragment_buffers = {buffers[0], buffers[1], buffers[2], buffers[3], buffers[4], buffers[7], buffers[8], buffers[9], buffers[10]},
+                        .fragment_buffers = {buffers[0], buffers[1], buffers[2], buffers[3], buffers[4], buffers[7], buffers[8], buffers[9], buffers[10], buffers[11]},
                         .primitive = MTLPrimitiveTypeTriangleStrip,
                         .vertex_count = 4U,
                         .instance_count = drawing.shapes.size()}
@@ -703,7 +770,32 @@ TEST_CASE("Distance fields ignore outline parts buried in an overlap", "[gpu][ve
         auto scene = tiled(harness, drawing);
         auto buffers = scene.resolve_buffers() | std::views::take(5) | std::ranges::to<std::vector>();
         buffers.push_back({.index = 5U, .buffer = checked(harness.upload(std::views::single(vector_distance_request{.shape = 0U, .reach = 40})))});
-        const auto field = rgba32f_pass(harness, Dispatch{.entry = "vector_distance", .grid = MTLSizeMake(64, 56, 1), .buffers = std::move(buffers)}, std::move(scene.steps));
+        const auto extent = checked(harness.read<vector_placement>(scene.placements)).front().outline.extent;
+        const auto exposures = uploaded(harness, std::vector<vector_exposure>(scene.segments.length / sizeof(vector_segment)));
+        const auto occupied = uploaded(harness, std::vector<std::uint32_t>(std::size_t{extent.x} * extent.y));
+        const auto with = [&](std::initializer_list<Buffer_binding> added) {
+            auto held = buffers;
+            held.append_range(added);
+            return held;
+        };
+        const auto summed = [&](std::uint32_t down) {
+            return Step{Dispatch{
+                .entry = "vector_occupancy",
+                .grid = MTLSizeMake(down != 0U ? extent.x : extent.y, 1, 1),
+                .buffers = {buffers[2], buffers[3], buffers[5], {.index = 6U, .buffer = occupied}, {.index = 7U, .buffer = checked(harness.upload(std::views::single(down)))}}
+            }};
+        };
+        scene.steps.push_back(summed(0U));
+        scene.steps.push_back(summed(1U));
+        scene.steps.emplace_back(
+            Dispatch{.entry = "vector_exposures", .grid = MTLSizeMake(scene.segments.length / sizeof(vector_segment), 1, 1), .buffers = with({{.index = 6U, .buffer = exposures}})});
+        const auto field = rgba32f_pass(harness,
+            Dispatch{
+                .entry = "vector_distance",
+                .grid = MTLSizeMake(64, 56, 1),
+                .buffers = with({{.index = 6U, .buffer = exposures}, {.index = 7U, .buffer = occupied}, {.index = 8U, .buffer = scene.areas}})
+            },
+            std::move(scene.steps));
         const auto expected = std::views::indices(64 * 56) | std::views::transform([&](int pixel) {
             const int row = pixel / 64;
             const simd_double2 at{pixel % 64 + 0.5, row + 0.5};

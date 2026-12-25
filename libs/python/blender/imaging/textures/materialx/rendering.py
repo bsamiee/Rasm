@@ -192,8 +192,8 @@ def _capture(
     origin: tuple[float, float],
     extent: tuple[float, float],
 ) -> Outcome[Path]:
-    renderer: object = import_module("MaterialX.PyMaterialXRenderMsl").MslRenderer.create(*size, BaseType.FLOAT)
-    if not (isinstance(renderer, ShaderRenderer) and isinstance(renderer, _TextureSpace)):
+    renderer: ShaderRenderer = import_module("MaterialX.PyMaterialXRenderMsl").MslRenderer.create(*size, BaseType.FLOAT)
+    if not isinstance(renderer, _TextureSpace):
         return Error(Fault.of(Reason.UNMET, type(renderer), member="texture-space rendering"))
     renderer.initialize()
     camera = renderer.getCamera()

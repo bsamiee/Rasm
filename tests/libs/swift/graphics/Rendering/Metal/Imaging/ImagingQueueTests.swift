@@ -80,6 +80,6 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
 
     @Test func functionsALibraryLacksAreNamed() throws {
         let library = try PipelineLibrary.loadEffectsLibrary(device: GPU.current.device)
-        #expect(throws: RenderingError.functionNotFound(["missing"])) { try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["vector_resolve_compute", "missing"]) }
+        #expect(throws: RenderingError.functionNotFound(["missing"])) { try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["vector_resolve_plain", "missing"]) }
     }
 }

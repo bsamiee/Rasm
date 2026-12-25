@@ -31,7 +31,7 @@ private func drawn(_ scene: VectorScene, width: Int, height: Int) async throws -
     // --- [BUFFERS]
 
     @Test func everyResolveBufferHoldsTheRecordItsSlotDeclares() async throws {
-        let pipeline = try await PipelineLibrary(device: GPU.current.device).pipeline(for: ComputeRequest("vector_resolve_compute"))
+        let pipeline = try await PipelineLibrary(device: GPU.current.device).pipeline(for: .vector(.nested))
         let bindings = try #require(pipeline.reflection).bindings
         try bindings.expectBuffer(VectorView.self, at: 0)
         try bindings.expectBuffer(VectorShape.self, at: 1)
@@ -41,7 +41,7 @@ private func drawn(_ scene: VectorScene, width: Int, height: Int) async throws -
         try bindings.expectBuffer(VectorTileBin.self, at: 5)
         try bindings.expectBuffer(VectorTileReference.self, at: 6)
         try bindings.expectBuffer(VectorPaintRecord.self, at: 7)
-        try bindings.expectBuffer(VectorGradientStop.self, at: 8)
+        try bindings.expectBuffer(VectorRampStop.self, at: 8)
         try bindings.expectBuffer(VectorMeshPoint.self, at: 9)
     }
 
