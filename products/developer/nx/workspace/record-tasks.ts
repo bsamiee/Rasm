@@ -168,13 +168,14 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
         onNone: () => Effect.void,
         onSome: Effect.fnUntraced(function* ({ caller: { handBack: hand }, call: [verb, ...rest] }) {
             const ran = [...own, ...returned].some(Struct.get('requested'));
+            const batches = Record.values(Array.groupBy(Record.values(Array.groupBy(sent, ({ project, configuration = '' }) => `${project}:${configuration}`)), (held) => [reachable(held[0].systems), held[0].configuration ?? '', ...held.map(Struct.get('target'))].join()));
             yield* Effect.forEach(
-                Record.values(Array.groupBy(sent, ({ target, configuration = '' }) => `${target}:${configuration}`)),
-                (group) => {
-                    const [{ target, configuration, forwarded, systems }] = group;
-                    const selected = ['-t', target, ...(configuration === undefined ? [] : ['-c', configuration]), '-p', group.map(Struct.get('project')).join(',')];
-                    return Effect.fromResult(Result.all([CommandLine.join(['run-on', reachable(systems), 'nx', 'run-many', ...selected, ...(forwarded.length > 0 ? ['--', ...forwarded] : [])]), CommandLine.join(unchecked(group))])).pipe(
-                        Effect.flatMap(([line, missed]) => hand(ran ? `{ ${line}; s=$?; case $s in 125) set -- "$@" ${missed} ;; *) (exit $s) ;; esac; }` : line)),
+                batches,
+                (batch) => {
+                    const [[{ configuration, forwarded, systems }]] = batch;
+                    const selected = ['-t', batch[0].map(Struct.get('target')).join(','), ...(configuration === undefined ? [] : ['-c', configuration]), '-p', batch.map(([{ project }]) => project).join(',')];
+                    return Effect.fromResult(Result.all([CommandLine.join(['run-on', reachable(systems), 'nx', 'run-many', ...selected, ...(forwarded.length > 0 ? ['--', ...forwarded] : [])]), CommandLine.join(unchecked(batch.flat()))])).pipe(
+                        Effect.flatMap(([line, missed]) => hand(`{ ${line}; s=$?; case $s in 0) ;; ${ran ? `125) set -- "$@" ${missed} ;; ` : ''}*) failed=$s ;; esac; }`)),
                     );
                 },
                 { discard: true },
@@ -202,6 +203,7 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
                 Effect.flatMap((missed) => hand(`{ set -- "$@" ${missed}; [ $# -eq 0 ] || echo "unchecked: $*"; }`)),
                 Effect.when(Effect.succeed(sent.length > 0 || (unreached.length > 0 && returned.length > 0))),
             );
+            yield* Effect.when(hand('(exit $failed)'), Effect.succeed(sent.length > 0));
             yield* Effect.when(hand('false'), Effect.succeed(listed.some(Struct.get('requested')) && sent.length === 0 && !ran));
         }),
     });

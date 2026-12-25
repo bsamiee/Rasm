@@ -12,7 +12,7 @@
     "environmentVariableEntries": [
       {
         "key": "SWIFT_BACKTRACE",
-        "value": "enable=yes"
+        "value": "enable=yes,interactive=no"
       }
     ],
     "testInteropMode": "strict",
