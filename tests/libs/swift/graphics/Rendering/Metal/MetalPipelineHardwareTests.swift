@@ -7,7 +7,6 @@ internal import Foundation
 internal import MetalFX
 internal import QuartzCore
 internal import ShadingLayout
-internal import Synchronization
 internal import Tagged
 internal import TestSupport
 internal import Testing
@@ -17,27 +16,6 @@ internal import simd
 @testable internal import Rendering
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
-    private let jobs = Mutex<[UnownedJob]>([])
-
-    var pendingCount: Int { jobs.withLock { queue in queue.count } }
-
-    func enqueue(_ job: consuming ExecutorJob) {
-        let unowned = UnownedJob(job)
-        jobs.withLock { queue in queue.append(unowned) }
-    }
-
-    func asUnownedSerialExecutor() -> UnownedSerialExecutor { unsafe UnownedSerialExecutor(ordinary: self) }
-
-    func asUnownedTaskExecutor() -> UnownedTaskExecutor { unsafe UnownedTaskExecutor(ordinary: self) }
-
-    func drain() {
-        sequence(state: ()) { _ in self.jobs.withLock { queue in queue.isEmpty ? nil : queue.removeFirst() } }.forEach { job in
-            unsafe job.runSynchronously(isolatedTo: asUnownedSerialExecutor(), taskExecutor: asUnownedTaskExecutor())
-        }
-    }
-}
 
 private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) -> [VectorSegment] {
     let corners = [SIMD2(x, y), SIMD2(x + width, y), SIMD2(x + width, y + height), SIMD2(x, y + height)]
@@ -177,77 +155,6 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         expectNoDifference(ring.residency.activeQueueSetCount, 2)
     }
 
-    @Test func frameRingHandlesTripleBufferContentionCancellationAndFaultRecovery() async throws {
-        let device = try GPU.current.device
-        let nextError = Mutex<NSError?>(nil)
-        let ring = try FrameRing(device: device, configuration: .standard) { error in error ?? nextError.withLock { exchange(&$0, with: nil) } }
-
-        let slot0 = try await ring.acquireSlot()
-        let slot1 = try await ring.acquireSlot()
-        let slot2 = try await ring.acquireSlot()
-        #expect(try ring.tryAcquireSlot() == nil)
-
-        let executor = ManualTaskExecutor()
-        let (grants, grantContinuation) = AsyncStream<Int>.makeStream()
-        let waiters = (0..<3).map { marker in
-            let waiter = Task<Result<Int, RenderingError>, Never>(executorPreference: executor) {
-                do throws(RenderingError) {
-                    let slot = try await ring.acquireSlot()
-                    let index = slot.index
-                    grantContinuation.yield(marker)
-                    ring.releaseUnusedSlot(slot)
-                    return .success(index)
-                } catch { return .failure(error) }
-            }
-            executor.drain()
-            return waiter
-        }
-
-        ring.releaseUnusedSlot(slot0)
-        #expect(try ring.tryAcquireSlot() == nil, "A slot reserved for the oldest waiter cannot be stolen")
-        waiters[0].cancel()
-        executor.drain()
-        let cancelledOutcome = await waiters[0].value
-        #expect(throws: RenderingError.cancelled) { _ = try cancelledOutcome.get() }
-        let firstGrant = try await waiters[1].value.get()
-        let secondGrant = try await waiters[2].value.get()
-        expectNoDifference([firstGrant, secondGrant], [0, 0])
-        grantContinuation.finish()
-        var grantOrder = grants.makeAsyncIterator()
-        let grantedFirst = await grantOrder.next()
-        let grantedSecond = await grantOrder.next()
-        let grantedThird = await grantOrder.next()
-        expectNoDifference(grantedFirst, 1)
-        expectNoDifference(grantedSecond, 2)
-        expectNoDifference(grantedThird, nil)
-        ring.releaseUnusedSlot(slot1)
-        ring.releaseUnusedSlot(slot2)
-
-        let faultTicket = try await ring.submit(label: "SimulatedFaultCheck") { _ in }
-        let healthyMetrics = try await ring.awaitCompletion(faultTicket)
-        expectNoDifference(healthyMetrics.error, nil)
-
-        let drained = try #require(device.makeSharedEvent())
-        let syntheticError = NSError(domain: "MetalPipelineTest", code: 42)
-        nextError.withLock { $0 = syntheticError }
-        let secondTicket = try await ring.submit(label: "FaultQuarantineCheck", signaling: [QueueEventSignal(event: drained, value: 1)]) { _ in }
-
-        await #expect(throws: RenderingError.submissionFailed(secondTicket.id, syntheticError)) { _ = try await ring.awaitCompletion(secondTicket) }
-        expectNoDifference(ring.faultedSubmissionID, secondTicket.id)
-        #expect(throws: RenderingError.ringFaulted(secondTicket.id)) { _ = try ring.tryAcquireSlot() }
-
-        expectNoDifference(drained.signaledValue, 0)
-        try await ring.recoverFromFault()
-        expectNoDifference(ring.faultedSubmissionID, nil)
-
-        let recoveredTicket = try await ring.submit(label: "PostRecovery") { _ in }
-        let recoveredMetrics = try await ring.awaitCompletion(recoveredTicket)
-        expectNoDifference(recoveredMetrics.error, nil)
-
-        let otherRing = try FrameRing(device: device)
-        await #expect(throws: RenderingError.unmet(.sameRing)) { _ = try await otherRing.awaitCompletion(recoveredTicket) }
-    }
-
     @Test func queueHandoffWaitsBeforeReadingAndSignalsOnlyAfterGPUWrites() async throws {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device)
@@ -278,14 +185,10 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
             completed.yield(())
             completed.finish()
         }
+        defer { event.signaledValue = max(event.signaledValue, 2) }
         consumer.commit()
         _ = try await ring.awaitCompletion(ticket)
-        let signaled = event.signaledValue
-        expectNoDifference(signaled, 2)
-        switch signaled {
-        case ..<2: event.signaledValue = 2
-        default: break
-        }
+        try #require(event.signaledValue == 2)
         var completionIterator = completion.makeAsyncIterator()
         _ = await completionIterator.next()
         expectNoDifference(consumer.status, .completed)

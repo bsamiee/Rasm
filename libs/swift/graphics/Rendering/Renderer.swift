@@ -215,7 +215,8 @@ public final class Renderer: Sendable {
     private static let reflection = PipelineLibrary.bindingReflection
 
     public let device: any MTLDevice
-    package let offscreen: FrameRing
+    private let configuration: FrameRing.Configuration
+    private let ring: Mutex<FrameRing>
     let imageContexts = Mutex<[Bool: ImageResources]>([:])
     private let libraries = Mutex<[URL: PipelineLibrary]>([:])
     private let pipelineArchive: URL?
@@ -227,7 +228,15 @@ public final class Renderer: Sendable {
     public init(device: any MTLDevice, configuration: FrameRing.Configuration, pipelineArchive: URL? = nil) throws(RenderingError) {
         self.device = device
         self.pipelineArchive = pipelineArchive
-        offscreen = try FrameRing(device: device, configuration: configuration)
+        self.configuration = configuration
+        ring = Mutex(try FrameRing(device: device, configuration: configuration))
+    }
+
+    package var offscreen: FrameRing {
+        ring.withLock { held in
+            held = held.needsReplacement ? (try? FrameRing(device: device, configuration: configuration)) ?? held : held
+            return held
+        }
     }
 
     public static var shared: Renderer {
@@ -345,7 +354,7 @@ public final class Renderer: Sendable {
                     destinationAccelerationStructure: structure, descriptor: descriptor, scratchBuffer: MTL4BufferRange(bufferAddress: scratch.gpuAddress, length: UInt64(scratch.length)))
             }
         }
-        _ = try await offscreen.awaitCompletion(ticket)
+        _ = try await ticket.completion()
         return structure
     }
 

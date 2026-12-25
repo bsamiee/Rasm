@@ -19,6 +19,7 @@ public import Tagged
     case submissionFailed(GPUCommitMetrics.ID, NSError)
     case dependencyTimedOut(UInt64)
     case ringFaulted(GPUCommitMetrics.ID)
+    case suspended(for: Duration)
     case unmet(Requirement)
     case captureUnsupported(MTLCaptureDestination)
     case captureFailed(NSError)
@@ -99,6 +100,20 @@ public import Tagged
 }
 
 extension RenderingError {
+    public var gpuFault: GPUFault? {
+        switch self {
+        case .submissionFailed(_, let error): GPUFault(error)
+        default: nil
+        }
+    }
+
+    public var refusesResubmission: Bool {
+        switch gpuFault {
+        case .displaced?, .outOfMemory?, nil: false
+        case .internal?, .timedOut?, .invalidAccess?, .refused?: true
+        }
+    }
+
     package static func bridging<Value: ~Copyable, Failure: Error>(as reason: (NSError) -> Self, _ body: () throws(Failure) -> Value) throws(Self) -> Value {
         do { return try body() } catch { throw error as? Self ?? reason(error as NSError) }
     }
