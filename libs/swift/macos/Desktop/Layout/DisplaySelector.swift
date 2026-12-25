@@ -100,7 +100,7 @@ extension Collection<Display> {
     public func display(_ selector: DisplaySelector, from origin: Display.ID, order: DisplaySelector.Order = .clockwise, wraps: Bool = true) -> Display? {
         switch selector {
         case .direction(let direction): return neighbor(of: origin, toward: direction, wraps: wraps)
-        case .index(let slot): return usable.arranged(.rows, by: \.bounds).enumerated().first { index, _ in index + 1 == slot }?.element
+        case .index(let slot): return zip(1..., usable.arranged(.rows, by: \.bounds)).first { number, _ in number == slot }?.1
         case .next, .previous:
             let usable = usable
             let ring = usable.arranged(usable.count > 2 ? order : .rows, by: \.bounds)

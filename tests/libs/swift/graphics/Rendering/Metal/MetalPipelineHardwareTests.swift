@@ -35,7 +35,7 @@ private struct GrownColor: BitwiseCopyable {
         let device = try GPU.current.device
         let pipeline = try await PipelineLibrary(device: device).computePipeline(functionName: "signal_color", reflection: PipelineLibrary.bindingReflection)
         let bindings = try #require(pipeline.reflection?.bindings)
-        #expect(zip(bindings, pipeline.reflection?.bindings ?? []).allSatisfy { $0 === $1 }, "Metal makes new bindings per read, so no layout is ever found again")
+        #expect(zip(bindings, pipeline.reflection?.bindings ?? []).allSatisfy { first, second in first === second }, "Metal makes new bindings per read, so no layout is ever found again")
         let grown = GrownColor(color: SignalColor(color: .zero), seed: 0)
         #expect(throws: RenderingError.unmet(.recordSize(binding: "parameters", host: 20, shader: 16))) {
             try ReflectedArguments(bindings.filter { $0.type == .buffer && $0.index == 0 }, arguments: [.buffer(0): .value(grown)], stages: .dispatch, device: device)

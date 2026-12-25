@@ -33,8 +33,7 @@ struct ScrollMotionTests {
     }
 
     @Test func contentSmallerThanItsViewStillResists() {
-        let still = CGRect(x: 0, y: 0, width: 0, height: 0)
-        expectNoDifference(RubberBand(resistance: 1).clampedPoint(CGPoint(x: 100, y: 0), within: still, viewport: CGSize(width: 100, height: 50)), CGPoint(x: 50, y: 0))
+        expectNoDifference(RubberBand(resistance: 1).clampedPoint(CGPoint(x: 100, y: 0), within: .zero, viewport: CGSize(width: 100, height: 50)), CGPoint(x: 50, y: 0))
     }
 
     @Test func quarticMomentumReachesExactStopWithinMaxDuration() {

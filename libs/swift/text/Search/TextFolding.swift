@@ -48,7 +48,7 @@ struct TextFolding: Sendable {
     }
 
     func traced(_ source: String) -> TracedText {
-        let units = source.trimming(while: \.isWhitespace).chunked { $0.isWhitespace && $1.isWhitespace }.map { unit in
+        let units = source.trimming(while: \.isWhitespace).chunked { first, second in first.isWhitespace && second.isWhitespace }.map { unit in
             (text: unit.first?.isWhitespace == true ? " " : canonical(unit), source: unit.startIndex..<unit.endIndex)
         }
         return TracedText(folded: units.map(\.text).joined(), origins: units.flatMap { unit in repeatElement(unit.source, count: unit.text.unicodeScalars.count) })

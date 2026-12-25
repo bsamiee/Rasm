@@ -34,8 +34,8 @@ private func write(_ plist: [String: Any], to file: URL) throws {
 private func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, information: [String] = ["Contents", "Info.plist"]) throws -> URL {
     let bundle = folder.appending(component: "\(name).app", directoryHint: .isDirectory)
     try write(
-        ["CFBundleIdentifier": "com.example.\(name.lowercased())", "CFBundlePackageType": "APPL"].merging(plist) { _, stated in stated }, to: information.reduce(bundle) { $0.appending(component: $1) }
-    )
+        ["CFBundleIdentifier": "com.example.\(name.lowercased())", "CFBundlePackageType": "APPL"].merging(plist) { _, stated in stated },
+        to: information.reduce(bundle) { joined, next in joined.appending(component: next) })
     return bundle
 }
 
@@ -63,7 +63,7 @@ private func application(_ name: String, _ plist: [String: Any] = [:], in folder
             )
         ]
         try intents.forEach { path, text in
-            let file = path.reduce(bundle.appending(component: "Contents")) { $0.appending(component: $1) }
+            let file = path.reduce(bundle.appending(component: "Contents")) { joined, next in joined.appending(component: next) }
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(text.utf8).write(to: file)
         }

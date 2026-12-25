@@ -71,11 +71,11 @@ internal import Testing
                 }
             }
             let changes = try SystemSleep.powerChanges(
-                acknowledgment: acknowledgment, bufferingPolicy: .bufferingNewest(16), answers: { _ in [.allowPowerChange: answer(.allowPowerChange), .cancelPowerChange: answer(.cancelPowerChange)] }
-            ) { receive in
-                [.canSleep, .willPowerOn, .willSleep].enumerated().forEach { id, message in receive(message, id) }
-                return { stopped.yield() }
-            }
+                acknowledgment: acknowledgment, bufferingPolicy: .bufferingNewest(16), answers: { _ in [.allowPowerChange: answer(.allowPowerChange), .cancelPowerChange: answer(.cancelPowerChange)] },
+                register: { receive in
+                    [.canSleep, .willPowerOn, .willSleep].enumerated().forEach { id, message in receive(message, id) }
+                    return { stopped.yield() }
+                })
             expectNoDifference(sent.withLock(\.self), unread)
             var reader = changes.makeAsyncIterator()
             let change = try #require(await reader.next(isolation: #isolation))

@@ -57,8 +57,8 @@ internal import UserNotifications
         let panel = SurfacePanel(profile: .menuBar, transitionConfiguration: .instant) { MenuBarExtraContent(menuBar: self) }
         let session = StatusItemSession(
             autosaveName: AppIdentity.current.identifier, opening: .panel(panel), contextMenu: NSHostingMenu(rootView: RelayMenuItems(menuBar: self)),
-            describing: { [self] in StatusItemDescription(name: "Relay", value: status.reading, help: status.reading) }
-        ) { [self] in StatusItemGlyph(hasStatusDot: status.needsAttention) { Image(.mark).resizable().scaledToFit() } }
+            describing: { [self] in StatusItemDescription(name: "Relay", value: status.reading, help: status.reading) },
+            label: { [self] in StatusItemGlyph(hasStatusDot: status.needsAttention) { Image(.mark).resizable().scaledToFit() } })
         NSApplication.shared.unhideWithoutActivation()
         session.install()
         defer { session.tearDownSession() }

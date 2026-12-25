@@ -46,7 +46,8 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
 
     public func entries(intersecting rect: CGRect, margin: CGFloat = 0) -> [Entry] {
         let query = rect.standardized.insetBy(dx: -margin, dy: -margin)
-        return found { bounds in bounds.minX <= query.maxX && bounds.maxX >= query.minX && bounds.minY <= query.maxY && bounds.maxY >= query.minY }.sorted { $0.order < $1.order }
+        return found { bounds in bounds.minX <= query.maxX && bounds.maxX >= query.minX && bounds.minY <= query.maxY && bounds.maxY >= query.minY }.sorted { first, second in first.order < second.order
+        }
     }
 
     public func entries(containing point: CGPoint, margin: CGFloat = 0) -> [Entry] { entries(intersecting: CGRect(origin: point, size: .zero), margin: margin) }

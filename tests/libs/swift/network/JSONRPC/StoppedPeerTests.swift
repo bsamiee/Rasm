@@ -96,17 +96,19 @@ private struct Host: Sendable {
         let url = try TemporaryFolder.current.url.appending(component: "host.sock")
         let ((performed, perform), (cancelled, cancel), (dropped, drop)) = (AsyncStream<Void>.makeStream(), AsyncStream<Void>.makeStream(), AsyncStream<JSONRPCError>.makeStream())
         let server = { @Sendable (ready: @escaping @Sendable () -> Void) in
-            Server(on: .socket(url), configuration: .init(timeout: timeout), clock: clock, onReady: ready, onDrop: { failure in drop.yield(failure) }) { (request: Request) async throws in
-                switch request {
-                case .text(let size):
-                    defer { perform.yield() }
-                    return .value(String(repeating: "x", count: size))
-                case .hold:
-                    defer { cancel.yield() }
-                    perform.yield()
-                    try await Task.waitForCancellation()
-                }
-            }
+            Server(
+                on: .socket(url), configuration: .init(timeout: timeout), clock: clock, onReady: ready, onDrop: { failure in drop.yield(failure) },
+                { (request: Request) async throws in
+                    switch request {
+                    case .text(let size):
+                        defer { perform.yield() }
+                        return .value(String(repeating: "x", count: size))
+                    case .hold:
+                        defer { cancel.yield() }
+                        perform.yield()
+                        try await Task.waitForCancellation()
+                    }
+                })
         }
         try await withService { ready in
             try await server { ready(()) }.run()
@@ -254,16 +256,16 @@ private struct Host: Sendable {
                 try await client.call(1, "hold", "{}")
                 _ = await host.performed.first { _ in true }
             }
-            #expect(await host.cancelled.first { _ in true } != nil)
+            #expect(await host.cancelled.contains { _ in true })
         }
     }
 
     @Test func notificationsPastTheLimitAreDroppedAndReported() async throws {
         let transport = LineTransport()
         let (drops, drop) = AsyncStream<JSONRPCError>.makeStream()
-        let server = Server(on: .messages(transport.lines, write: transport.write), configuration: .init(maxConcurrentCalls: 2), onDrop: { failure in drop.yield(failure) }) {
-            (_: Request) async throws in try await Task.waitForCancellation()
-        }
+        let server = Server(
+            on: .messages(transport.lines, write: transport.write), configuration: .init(maxConcurrentCalls: 2), onDrop: { failure in drop.yield(failure) },
+            { (_: Request) async throws in try await Task.waitForCancellation() })
         let running = Task { try await server.run() }
         (0..<3).forEach { _ in transport.input.yield(Data(#"{"jsonrpc":"2.0","method":"hold"}"#.utf8)) }
         let dropped = await drops.first { _ in true }?.reason

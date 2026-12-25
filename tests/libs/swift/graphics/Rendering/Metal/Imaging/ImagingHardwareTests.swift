@@ -17,7 +17,7 @@ internal import Testing
 private final class CountedPicture: NSObject, Sendable {
     let reads = Atomic(0)
 
-    override func provideImageData(_ data: UnsafeMutableRawPointer, bytesPerRow: Int, origin x: Int, _ y: Int, size width: Int, _ height: Int, userInfo: Any?) {
+    override func provideImageData(_ data: UnsafeMutableRawPointer, bytesPerRow: Int, origin _: Int, _: Int, size _: Int, _ height: Int, userInfo _: Any?) {
         reads.add(1, ordering: .relaxed)
         unsafe data.initializeMemory(as: UInt8.self, repeating: .max, count: bytesPerRow * height)
     }

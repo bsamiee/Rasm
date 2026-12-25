@@ -24,7 +24,7 @@ struct ResourceUsageTests {
     @Test func aChangeOfAnyByteOfTheKernelRecordIsUnequal() {
         let equal = (0..<MemoryLayout<rusage_info_current>.size).filter { offset in reading() == reading { usage in withUnsafeMutableBytes(of: &usage) { bytes in unsafe bytes[offset] = 1 } } }
         expectNoDifference(equal, [])
-        #expect(reading() == reading())
+        expectNoDifference(reading(), reading())
     }
 
     private static let spending: [(ResourceUsage.Interval.Cause, @Sendable (inout rusage_info_current) -> Void)] = [

@@ -67,7 +67,7 @@ private func exchanging<Value: Sendable>(_ body: (Connection<JSONRPCError>, _ ca
             let request = Task { await Result { () async throws(JSONRPCError) in try await connection.request("hold" as RemoteMethod<Never, Int>) } }
             _ = try await connection.request("echo" as RemoteMethod<Date, Date>, .now)
             request.cancel()
-            return await cancelled.first { _ in true } != nil
+            return await cancelled.contains { _ in true }
         }
         #expect(isCancelled)
     }

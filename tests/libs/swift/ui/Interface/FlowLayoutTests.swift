@@ -10,10 +10,10 @@ internal import Testing
     var origins: [Int: CGPoint] = [:]
     let content = layout {
         ForEach(Array(widths.enumerated()), id: \.offset) { index, width in
-            Color.clear.frame(width: width, height: 10).onGeometryChange(for: CGPoint.self) {
-                $0.frame(in: .named("flow")).origin
-            } action: {
-                origins[index] = $0
+            Color.clear.frame(width: width, height: 10).onGeometryChange(for: CGPoint.self) { geometry in
+                geometry.frame(in: .named("flow")).origin
+            } action: { origin in
+                origins[index] = origin
             }
         }
     }.frame(width: width, height: height, alignment: .topLeading).coordinateSpace(.named("flow")).environment(\.layoutDirection, direction)
@@ -43,6 +43,6 @@ internal import Testing
     @Test func aVerticalFlowFillsColumns() {
         var columns = flow
         columns.axis = .vertical
-        expectNoDifference(origins(of: [40, 40, 40], in: 100, height: 30, columns), [CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 14), CGPoint(x: 42, y: 0)])
+        expectNoDifference(origins(of: [40, 40, 40], in: 100, height: 30, columns), [.zero, CGPoint(x: 0, y: 14), CGPoint(x: 42, y: 0)])
     }
 }

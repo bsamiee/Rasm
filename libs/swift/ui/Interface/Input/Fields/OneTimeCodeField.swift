@@ -90,7 +90,7 @@ public struct OneTimeCodeField: View {
                 ).modifier(OneTimeCodeCell(isActive: highlighted.contains(index)))
             }
         }.font(theme.typography.code).monospacedDigit().environment(\.layoutDirection, .leftToRight).contentShape(.interaction, .rect).onGeometryChange(for: CGFloat.self, of: \.size.width) {
-            width = max(1, $0)
+            measured in width = max(1, measured)
         }.gesture(DragGesture(minimumDistance: 0).onChanged { select(from: $0.startLocation.x, to: $0.location.x) }).simultaneousGesture(
             TapGesture(count: 2).onEnded { selection = TextSelection(range: entry.startIndex..<entry.endIndex) }
         ).pointerStyle(.horizontalText).accessibilityHidden(true)

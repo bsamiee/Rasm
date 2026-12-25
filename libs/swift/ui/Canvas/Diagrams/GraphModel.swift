@@ -211,8 +211,8 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
 
     public func visibleNodeIDs(in viewport: CanvasViewport, margin: CGFloat = 96) -> [NodeID] {
         let retained = pinnedNodes.union(selection).union(focusedNodeID.map { [$0] } ?? []).filter { nodeIndex.bounds(for: $0) != nil }
-        return retained.union(viewport.queryVisible(in: nodeIndex, viewportMargin: margin)).subtracting(concealedNodeIDs).compactMap { nodeStorage.index(forKey: $0) }.sorted().map {
-            nodeStorage.keys[$0]
+        return retained.union(viewport.queryVisible(in: nodeIndex, viewportMargin: margin)).subtracting(concealedNodeIDs).compactMap { id in nodeStorage.index(forKey: id) }.sorted().map { index in
+            nodeStorage.keys[index]
         }
     }
 

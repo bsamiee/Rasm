@@ -135,7 +135,7 @@ private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream
             return { stops.add(1, ordering: .relaxed) }
         }
         #expect(stops.load(ordering: .relaxed) == 1)
-        #expect(await stream.first { _ in true } == nil)
+        #expect(!(await stream.contains { _ in true }))
     }
 
     private static let endings: [@Sendable (inout Broadcast<Int>?) -> Void] = [{ broadcast in broadcast?.finish() }, { broadcast in broadcast = nil }]

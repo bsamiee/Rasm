@@ -42,7 +42,7 @@ private func parts(of value: Any) -> (values: [Any], separator: String)? {
     }
 }
 
-private func sorted(_ values: [Any]) -> [Any] { values.map { value in (value: value, text: text(of: value) ?? "") }.sorted { $0.text < $1.text }.map(\.value) }
+private func sorted(_ values: [Any]) -> [Any] { values.map { value in (value: value, text: text(of: value) ?? "") }.sorted { first, second in first.text < second.text }.map(\.value) }
 
 private func errors(in value: Any) -> [any Error] {
     switch value {

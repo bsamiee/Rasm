@@ -36,7 +36,7 @@ struct SubmissionBudgetTests {
             var budget = SubmissionBudget(ceiling: 32)
             var sent = 0
             let outcome = await Result { () async throws(RenderingError) in
-                try await budget.spend(on: Self.hoursOfSun) { units throws(RenderingError) in
+                try await budget.spend(on: Self.hoursOfSun) { _ throws(RenderingError) in
                     sent += 1
                     unsafe withUnsafeCurrentTask { task in unsafe sent == 3 ? task?.cancel() : nil }
                     return 0.001
@@ -52,7 +52,7 @@ struct SubmissionBudgetTests {
         var budget = SubmissionBudget(ceiling: 32)
         var sent = 0
         let outcome = await Result { () async throws(RenderingError) in
-            try await budget.spend(on: Self.hoursOfSun) { units throws(RenderingError) in
+            try await budget.spend(on: Self.hoursOfSun) { _ throws(RenderingError) in
                 sent += 1
                 return try sent < 3 ? 0.001 : { () throws(RenderingError) in throw .metal4Unsupported }()
             }

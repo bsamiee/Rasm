@@ -78,30 +78,32 @@ private func sorted(_ line: String?) throws -> String? {
         let limit = ping().utf8.count + slack
         let dropped = Mutex<[JSONRPCError]>([])
         try await serving(
-            at: try TemporaryFolder.current.url.appending(component: "limit.sock"), configuration: .init(maxMessageBytes: limit), onDrop: { error in dropped.withLock { $0.append(error) } }
-        ) { peer in
-            try await peer.send(ping())
-            let answer = try await peer.next()
-            expectNoDifference(try sorted(answer), isAnswered ? pong() : nil)
-        }
+            at: try TemporaryFolder.current.url.appending(component: "limit.sock"), configuration: .init(maxMessageBytes: limit), onDrop: { error in dropped.withLock { $0.append(error) } },
+            { peer in
+                try await peer.send(ping())
+                let answer = try await peer.next()
+                expectNoDifference(try sorted(answer), isAnswered ? pong() : nil)
+            })
         expectNoDifference(dropped.withLock { held in held.map(\.[case: \.overflow]) }, isAnswered ? [] : [limit])
     }
 
     @Test func refusesAConnectionPastTheLimitAndServesTheOneOpen() async throws {
         let url = try TemporaryFolder.current.url.appending(component: "full.sock")
         let dropped = Mutex<[JSONRPCError]>([])
-        try await serving(at: url, configuration: .init(maxConnections: 1), onDrop: { error in dropped.withLock { $0.append(error) } }) { peer in
-            try await peer.send(ping())
-            let answer = try await peer.next()
-            expectNoDifference(try sorted(answer), pong())
-            try await LinePeer.connected(to: .unix(path: url.path(percentEncoded: false))) { second in
-                let refused = try await second.next()
-                expectNoDifference(refused, nil)
-            }
-            try await peer.send(ping())
-            let next = try await peer.next()
-            expectNoDifference(try sorted(next), pong())
-        }
+        try await serving(
+            at: url, configuration: .init(maxConnections: 1), onDrop: { error in dropped.withLock { $0.append(error) } },
+            { peer in
+                try await peer.send(ping())
+                let answer = try await peer.next()
+                expectNoDifference(try sorted(answer), pong())
+                try await LinePeer.connected(to: .unix(path: url.path(percentEncoded: false))) { second in
+                    let refused = try await second.next()
+                    expectNoDifference(refused, nil)
+                }
+                try await peer.send(ping())
+                let next = try await peer.next()
+                expectNoDifference(try sorted(next), pong())
+            })
         expectNoDifference(dropped.withLock { held in held.map(\.reason) }, [JSONRPCError.atCapacity.reason])
     }
 

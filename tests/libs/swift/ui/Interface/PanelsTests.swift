@@ -23,7 +23,7 @@ internal import Testing
                 self.activations += 1
                 return nil
             }, present: { _, profile in self.shown.append(profile) }, dismiss: { _ in self.hidden += 1 })
-        return SurfacePanel(profile: profile, spaceBinder: { _ in Issue.record("A panel without a window was bound to a space") }, presenter: presenter) { SwiftUI.Color.black }
+        return SurfacePanel(profile: profile, spaceBinder: { _ in Issue.record("A panel without a window was bound to a space") }, presenter: presenter, content: { SwiftUI.Color.black })
     }
 }
 

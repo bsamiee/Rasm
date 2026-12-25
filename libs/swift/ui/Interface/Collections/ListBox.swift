@@ -39,7 +39,7 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
         }.concentricScrollIndicators().scrollBounceBehavior(.basedOnSize).scrollPosition($position).onScrollPhaseChange { _, phase in isScrolling = phase.isScrolling }.onScrollTargetVisibilityChange(
             idType: Item.ID.self
         ) { ids in visibleCount = max(1, ids.count) }.focusable(isEnabled && !reachable.isEmpty).focusEffectDisabled().onKeyPress(keys: RovingDelta.keys, phases: [.down, .repeat]) { press in
-            navigate(press, reachable: reachable)
+            navigate(press)
         }.onKeyPress(keys: [.return, .space], phases: .down) { press in
             let target = press.heldModifiers.isEmpty ? highlighted.flatMap { outline[$0] } : nil
             return target.map { row in
@@ -73,7 +73,7 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
             .id(entry.id)
     }
 
-    private func navigate(_ press: KeyPress, reachable: [Item.ID]) -> KeyPress.Result {
+    private func navigate(_ press: KeyPress) -> KeyPress.Result {
         let axes: Axis.Set = outline.isFlat ? .vertical : [.horizontal, .vertical]
         let delta = press.heldModifiers.isEmpty ? RovingDelta.movement(for: press.key, axes: axes, layoutDirection: layoutDirection, pageSize: visibleCount) : nil
         return delta.map { delta in

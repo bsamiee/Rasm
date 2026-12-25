@@ -31,10 +31,10 @@ struct LayoutsAndFeedbackTests {
             ForEach([CGFloat(32), 80], id: \.self) { width in
                 HStack(spacing: 12) {
                     Color.clear.frame(width: width, height: 16).alignedColumn(0)
-                    Color.clear.frame(width: 20, height: 16).onGeometryChange(for: CGFloat.self) {
-                        $0.frame(in: .named("rows")).minX
-                    } action: {
-                        starts[width] = $0
+                    Color.clear.frame(width: 20, height: 16).onGeometryChange(for: CGFloat.self) { geometry in
+                        geometry.frame(in: .named("rows")).minX
+                    } action: { start in
+                        starts[width] = start
                     }.alignedColumn(1, fills: true)
                 }
             }
@@ -52,10 +52,10 @@ struct LayoutsAndFeedbackTests {
         var centers: [Int: CGFloat] = [:]
         let row = { (lines: Int) in
             HStack(alignment: .firstTextMidline, spacing: 0) {
-                Color.clear.frame(width: 4, height: 4).onGeometryChange(for: CGFloat.self) {
-                    $0.frame(in: .named("row")).midY
-                } action: {
-                    centers[lines] = $0
+                Color.clear.frame(width: 4, height: 4).onGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.frame(in: .named("row")).midY
+                } action: { center in
+                    centers[lines] = center
                 }
                 Text(verbatim: Array(repeating: "Line", count: lines).joined(separator: "\n"))
             }.coordinateSpace(.named("row"))

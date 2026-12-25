@@ -40,6 +40,7 @@ public import Observation
         blockSize = min(256, max(1, capacity / 4))
     }
 
+    public var isEmpty: Bool { blocks.allSatisfy { block in block.lines.isEmpty } }
     public var lines: [LogLine<ID>] { blocks.flatMap(\.lines) }
 
     public func append(_ line: LogLine<ID>) { append(contentsOf: CollectionOfOne(line)) }

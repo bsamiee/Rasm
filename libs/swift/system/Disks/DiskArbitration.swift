@@ -120,7 +120,7 @@ extension Disk {
     }
 
     private static func dissenter(from approval: Approval?, in context: UnsafeMutableRawPointer?) -> Unmanaged<DADissenter>? {
-        let refusal: Refusal? = approval.flatMap { approval in unsafe Session<Approval, Refusal?>.ask(approval, in: context) ?? nil }
+        let refusal: Refusal? = approval.flatMap { approval in unsafe Session<Approval, Refusal?>.ask(approval, in: context).flatMap(\.self) }
         return unsafe refusal.map { refusal in unsafe Unmanaged.passRetained(DADissenterCreate(nil, refusal.status.code, refusal.explanation as CFString?)) }
     }
 

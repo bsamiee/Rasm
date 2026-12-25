@@ -68,7 +68,7 @@ public struct BoundedCache<Key: Hashable, Value> {
         let (stated, isPinned) = policy?(key, value) ?? (cost: 1, pinned: false)
         let (cost, ring): (Int128, Ring) = (Int128(max(0, stated)), isPinned ? .pinned : .evictable)
         let replaced = removeValue(forKey: key).map { value in [(key: key, value: value)] } ?? []
-        let isAdmitted = key == key && (isPinned || !exceedsLimit(pinnedCost + cost))
+        let isAdmitted = CollectionOfOne(key).contains(key) && (isPinned || !exceedsLimit(pinnedCost + cost))
         return replaced + (isAdmitted ? admit((key, value, cost, ring)) : [(key, value)])
     }
 

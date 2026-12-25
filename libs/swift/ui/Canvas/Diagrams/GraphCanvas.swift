@@ -352,8 +352,8 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
             let worldPointer = sample.location.applying(viewport.viewportToWorld)
             let snapped = model.snapPort(near: sample.location, from: portID, in: viewport, retaining: connectingDraft?.snappedPortID, policy: policy, style: graphStyle.port)
             connectingDraft = ConnectingDraft(sourcePortID: portID, pointerWorld: worldPointer, snappedPortID: snapped?.portID)
-            refusal = (snapped == nil ? model.rejection(near: sample.location, from: portID, in: viewport, policy: policy, radius: graphStyle.port.snapViewportRadii.lowerBound) : nil).map {
-                (worldPointer, $0)
+            refusal = (snapped == nil ? model.rejection(near: sample.location, from: portID, in: viewport, policy: policy, radius: graphStyle.port.snapViewportRadii.lowerBound) : nil).map { reason in
+                (worldPointer, reason)
             }
         case (.ended, _):
             let draft = connectingDraft.take()
@@ -400,7 +400,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
         model.setFocus(node: port.flatMap { model.ownerNodeID(for: $0) }, port: port)
     }
 
-    private func reveal(_ frames: [CGRect]) { viewport = viewport.revealing(frames.reduce(.null) { $0.union($1) }, within: limits.region(around: model.contentBounds)) }
+    private func reveal(_ frames: [CGRect]) { viewport = viewport.revealing(frames.reduce(.null) { joined, next in joined.union(next) }, within: limits.region(around: model.contentBounds)) }
 
     // --- [EDITING]
 

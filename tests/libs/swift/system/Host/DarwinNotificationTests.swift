@@ -21,7 +21,7 @@ private enum Level: UInt64, DarwinNotification.State {
             try names.forEach { name in
                 let deliveries = try DarwinNotification.deliveries(of: Set(names))
                 try DarwinNotification(name: name).post()
-                group.addTask { #expect(await deliveries.first { _ in true } != nil) }
+                group.addTask { #expect(await deliveries.contains { _ in true }) }
             }
             try await group.waitForAll()
         }

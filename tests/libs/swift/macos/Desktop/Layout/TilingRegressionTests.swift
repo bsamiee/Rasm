@@ -83,7 +83,7 @@ struct TilingRegressionTests {
         let bounds = CGRect(x: 0, y: 0, width: 800, height: 200)
         let origin = CGPoint(x: 400, y: 100)
         let divider = try #require(workspace.root?.divider(at: origin, in: bounds, minimumSize: CGSize(width: 100, height: 100)))
-        let width = { (x: Double) in self.rounded(workspace.resizing(divider, to: CGPoint(x: x, y: 100), from: origin).root?.frames(in: bounds))?[1]?.width }
+        let width = { (x: Double) in rounded(workspace.resizing(divider, to: CGPoint(x: x, y: 100), from: origin).root?.frames(in: bounds))?[1]?.width }
         expectNoDifference([0, 300, 800].map(width), [100, 300, 600])
     }
 
@@ -94,11 +94,11 @@ struct TilingRegressionTests {
         await propertyCheck(
             input: Self.trees,
             perform: { codes in
-                let node = self.tree(codes)
+                let node = tree(codes)
                 let normalized = node.retaining()
                 expectNoDifference(normalized?.retaining(), normalized)
                 expectNoDifference(normalized?.activeWindow, node.activeWindow)
-                expectNoDifference(self.rounded(normalized?.frames(in: bounds)), self.rounded(node.frames(in: bounds)))
+                expectNoDifference(rounded(normalized?.frames(in: bounds)), rounded(node.frames(in: bounds)))
             }, sourceLocation: #Testing::sourceLocation)
     }
 
@@ -108,7 +108,7 @@ struct TilingRegressionTests {
         await propertyCheck(
             input: Self.trees,
             perform: { codes in
-                let workspace = TilingWorkspace(root: self.tree(codes, styles: styles))
+                let workspace = TilingWorkspace(root: tree(codes, styles: styles))
                 let frames = workspace.root?.frames(in: bounds, gap: 10)
                 codes.indices.forEach { id in expectNoDifference(workspace.focusing(id).root?.frames(in: bounds, gap: 10), frames) }
             }, sourceLocation: #Testing::sourceLocation)

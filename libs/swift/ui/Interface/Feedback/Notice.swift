@@ -184,11 +184,11 @@ extension OverlayController {
                 NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled ? nil : metrics.automaticTimeout
             case (.automatic, _, _, _, _), (.persistent, _, _, _, _): nil
             }
-        let shown = Overlay(overlay) {
-            ($0.priority, $0.timeout, $0.maxWidth) = (notice.severity.traits.priority, timeout, $0.maxWidth ?? metrics.overlayMaxWidth)
-            $0.swipe = $0.swipe ?? Overlay.Swipe(toward: edge == .top ? .top : .trailing)
-            $0.transition = { AnyTransition(SlideTransition.slide(toward: edge, distance: metrics.slideOffset).combined(with: .opacity)) }
-            $0.announcement = announces ? notice.announcement : nil
+        let shown = Overlay(overlay) { shown in
+            (shown.priority, shown.timeout, shown.maxWidth) = (notice.severity.traits.priority, timeout, shown.maxWidth ?? metrics.overlayMaxWidth)
+            shown.swipe = shown.swipe ?? Overlay.Swipe(toward: edge == .top ? .top : .trailing)
+            shown.transition = { AnyTransition(SlideTransition.slide(toward: edge, distance: metrics.slideOffset).combined(with: .opacity)) }
+            shown.announcement = announces ? notice.announcement : nil
         }
         return present(shown, replacing: previous) { NoticeOverlayContainer(notice: notice) }
     }

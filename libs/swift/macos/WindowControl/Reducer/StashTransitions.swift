@@ -50,7 +50,7 @@ extension DesktopState {
         let homes = OrderedSet(([parked].compactMap(\.self) + frames.keys.sorted()).compactMap { id in windowMembership[id] })
         let arranged = homes.filter(isWorkspaceVisible).compactMap { key in projection(for: key) }.map(\.frames)
         let loose = frames.filter { id, _ in !arranged.contains { shown in shown[id] != nil } }
-        let parking = parked.map { id in park(id, animates: false) } ?? nil
+        let parking = parked.flatMap { id in park(id, animates: false) }
         let writes = [parking] + settle(loose, animates: true, within: Set(activeSpaceByDisplay.values))
         return written(writes) + homes.flatMap { key in reconcile(key) }
     }

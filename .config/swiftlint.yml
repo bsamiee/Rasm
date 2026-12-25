@@ -120,6 +120,7 @@ disabled_rules:
     - discouraged_optional_boolean # `Bool?` inheriting an environment value when nil
     - discouraged_optional_collection # Collection absent apart from empty
     - empty_collection_literal # `#expect(rows == [])` prints each row, `no-empty-literal-comparison` reads the rest
+    - function_default_parameter_at_end # A label names each argument, and SwiftUI too puts `trigger:` and `value:` behind defaulted ones
     - file_types_order # Sections follow docs/FileOrganization.md
     - implicit_optional_initialization # `@MemberwiseInit` reads `= nil` as the default of its parameter
     - incompatible_concurrency_annotation # Swift 6 public API needs no `@preconcurrency`
@@ -132,6 +133,7 @@ disabled_rules:
     - sorted_enum_cases # Case order carries meaning
     - strict_fileprivate # Members a sibling type of the file reads, where deleting the keyword widens them to `internal`
     - type_contents_order # Sections follow docs/FileOrganization.md
+    - unneeded_escaping # A delegate method states the `@escaping` of its protocol, and a local function captures the closure for another
     - unneeded_throws_rethrows # Typed-throws closures that throw through `try`
     - untyped_error_in_catch # Nested typed `catch` naming its error beside the outer `error`, `no-redundant-catch-binding` reads the rest
     - variable_shadowing # A local can refine an outer value, such as compacting optional elements
@@ -160,7 +162,8 @@ discouraged_direct_init:
         - PersonNameComponentsFormatter
         - RelativeDateTimeFormatter
 legacy_objc_type:
-    allowed_types: [NSNumber, NSString, NSURL]
+    # `NSDictionary` compares a property list, which `[String: Any]` cannot, and `NSArray` is what a C callback hands over
+    allowed_types: [NSArray, NSDictionary, NSNumber, NSString, NSURL]
 modifier_order:
     preferred_modifier_order: [acl, setterACL, override, isolation, dynamic, mutators, lazy, final, required, convenience, typeMethods, owned]
 non_optional_string_data_conversion:

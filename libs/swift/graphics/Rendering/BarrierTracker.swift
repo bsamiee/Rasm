@@ -7,9 +7,9 @@ struct FencePool: ~Copyable, Sendable {
     private var pooled: [any MTLFence] = []
     private var nextIndex = 0
 
-    public init(device: any MTLDevice) { self.device = device }
+    init(device: any MTLDevice) { self.device = device }
 
-    public mutating func acquire() throws(RenderingError) -> any MTLFence {
+    mutating func acquire() throws(RenderingError) -> any MTLFence {
         switch nextIndex {
         case pooled.count:
             switch device.makeFence() {
@@ -23,7 +23,7 @@ struct FencePool: ~Copyable, Sendable {
         return fence
     }
 
-    public mutating func reset() { nextIndex = 0 }
+    mutating func reset() { nextIndex = 0 }
 }
 
 struct BarrierTracker {

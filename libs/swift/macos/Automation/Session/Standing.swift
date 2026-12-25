@@ -140,10 +140,13 @@ extension Standing {
             case let entry?: entry.focused
             case nil: await key()
             }
-        let raised = await raises.async.compactMap { number in owners[number].flatMap { pid in windows[pid]?[number] } }.reduce(into: false) { raised, window in
-            do throws(AutomationError) { raised = try await accessibility.ask(window.element) { window in window.performAction(.raise) == .success } || raised } catch {}
+        let raised = await raises.async.compactMap { number in owners[number].flatMap { pid in windows[pid]?[number] } }.reduce(into: 0) { raised, window in
+            do throws(AutomationError) {
+                let isRaised = try await accessibility.ask(window.element) { window in window.performAction(.raise) == .success }
+                raised += isRaised ? 1 : 0
+            } catch {}
         }
-        let rekeyed = raised ? await key() != held : false
+        let rekeyed = raised > 0 ? await key() != held : false
         let deadline = clock.now.advanced(by: settle)
         let (signals, signal) = AsyncStream<Bool>.makeStream()
         signal.yield(watched.isEmpty)

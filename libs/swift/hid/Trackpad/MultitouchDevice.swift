@@ -201,7 +201,7 @@ extension io_registry_entry_t {
             defer { IOObjectRelease(entry) }
             return entry.isEventService ? entry.registryID : nil
         }
-        return isEventService ? registryID : ancestors.first { id in id != nil } ?? nil
+        return isEventService ? registryID : ancestors.first { id in id != nil }.flatMap(\.self)
     }
 
     private var isEventService: Bool { unsafe IOObjectConformsTo(self, "IOHIDEventService") != 0 }

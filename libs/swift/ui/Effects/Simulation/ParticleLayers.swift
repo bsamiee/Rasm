@@ -40,8 +40,8 @@ public import Rendering
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         lifetime(in: budget)?.contains(context.time) == true
             ? [
-                .surface(.overlay, cadence: .demand, pipelines: [Self.pipeline]) {
-                    graph, drawable, _, _, _, budget, _ throws(RenderingError) in try encode(at: context.time, destination: drawable.texture, context: context, budget: budget, into: &graph)
+                .surface(.overlay, cadence: .demand, pipelines: [Self.pipeline]) { graph, drawable, _, _, _, budget, _ throws(RenderingError) in
+                    try encode(at: context.time, destination: drawable.texture, context: context, budget: budget, into: &graph)
                 }
             ] : []
     }
@@ -49,7 +49,7 @@ public import Rendering
     public func encode(at time: Double, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
         try RenderingError.require(
             [origin.x, origin.y, duration, size, speed, gravity, drag, spread, sway].allSatisfy(\.isFinite) && startTime.isFinite && time.isFinite && duration > 0 && size > 0 && speed >= 0
-                && drag >= 0 && spread >= 0 && sway >= 0 && 0...1 ~= speedSpread && 0...1 ~= sizeSpread && 0...1 ~= fadeStart && aspect.isFinite && aspect > 0 && count > 0, .parameters)
+                && drag >= 0 && spread >= 0 && sway >= 0 && 0...1 ~= speedSpread && 0...1 ~= sizeSpread && 0...1 ~= fadeStart && aspect.isFinite && aspect > 0 && count >= 1, .parameters)
         try RenderingError.require(count <= 1 << 16, .capacity(count, limit: 1 << 16))
         let interval = lifetime(in: budget)
         let visible = interval?.contains(time) == true

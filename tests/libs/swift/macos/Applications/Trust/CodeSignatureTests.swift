@@ -43,7 +43,7 @@ private func resigned(_ tool: FilePath, as identifier: String) async throws -> F
 
     // --- [CALLS]
 
-    @Test(arguments: calls) @MainActor func leavesTheMainActorFree(name: String, call: @escaping @Sendable () async throws -> Void) async {
+    @Test(arguments: calls) @MainActor func leavesTheMainActorFree(_: String, call: @escaping @Sendable () async throws -> Void) async {
         var order: [String] = []
         let check = Task.immediate { @MainActor in
             _ = await Result { try await call() }

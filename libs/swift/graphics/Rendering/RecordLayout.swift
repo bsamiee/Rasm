@@ -87,7 +87,7 @@ public struct RecordLayout: Equatable, Sendable {
         }
     }
 
-    private static func filled<Element: BitwiseCopyable>(_ type: Element.Type, with byte: (Int) -> UInt8) -> Element {
+    private static func filled<Element: BitwiseCopyable>(_: Element.Type, with byte: (Int) -> UInt8) -> Element {
         withUnsafeTemporaryAllocation(of: Element.self, capacity: 1) { memory in
             unsafe UnsafeMutableRawBufferPointer(memory).copyBytes(from: (0..<MemoryLayout<Element>.stride).map(byte))
             return unsafe memory[0]
@@ -137,7 +137,7 @@ private struct Prototype {
     let marks: [Any]
 
     var measure: (size: Int, stride: Int) {
-        func measure<Value>(_ type: Value.Type) -> (size: Int, stride: Int) { (MemoryLayout<Value>.size, MemoryLayout<Value>.stride) }
+        func measure<Value>(_: Value.Type) -> (size: Int, stride: Int) { (MemoryLayout<Value>.size, MemoryLayout<Value>.stride) }
         return _openExistential(type(of: zero), do: measure)
     }
 
@@ -152,16 +152,16 @@ private struct Prototype {
     }
 
     var fields: [(name: String, value: Self)] {
-        let marked = marks.map { Array(Mirror(reflecting: $0).children) }
-        return Mirror(reflecting: zero).children.enumerated().map { index, child in (child.label ?? "", Self(zero: child.value, marks: marked.map { $0[index].value })) }.filter {
-            $0.value.measure.size > 0
+        let marked = marks.map { mark in Array(Mirror(reflecting: mark).children) }
+        return Mirror(reflecting: zero).children.enumerated().map { index, child in (child.label ?? "", Self(zero: child.value, marks: marked.map { children in children[index].value })) }.filter {
+            field in field.value.measure.size > 0
         }
     }
 }
 
 extension RecordLayout.Content {
     fileprivate init(_ prototype: Prototype) {
-        func lanes<Vector: SIMD>(_ vector: Vector) -> Self {
+        func lanes<Vector: SIMD>(_: Vector) -> Self {
             .scalars(Vector.Scalar.self is any BinaryFloatingPoint.Type ? .real : .integer, width: MemoryLayout<Vector.Scalar>.size, count: Vector.scalarCount)
         }
         let size = prototype.measure.size

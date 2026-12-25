@@ -24,7 +24,9 @@ public struct FileIconRules: Equatable, Sendable {
     }
 
     public init(types: [UTType: Artwork] = [:], filenames: [String: Artwork] = [:], folders: [String: Folder] = [:], defaultFolder: Folder? = nil) {
-        func folded<Value>(_ rules: [String: Value]) -> [String: Value] { Dictionary(rules.sorted { $0.key < $1.key }.map { ($0.key.lowercased(), $0.value) }) { _, last in last } }
+        func folded<Value>(_ rules: [String: Value]) -> [String: Value] {
+            Dictionary(rules.sorted { first, second in first.key < second.key }.map { ($0.key.lowercased(), $0.value) }) { _, last in last }
+        }
         self.types = types
         self.filenames = folded(filenames)
         self.folders = folded(folders)
@@ -35,7 +37,7 @@ public struct FileIconRules: Equatable, Sendable {
         let state: KeyPath<Folder, Artwork> = isExpanded ? \.expanded : \.collapsed
         let name = name?.lowercased() ?? ""
         let matching = types.keys.filter { type.conforms(to: $0) }
-        let nearest = matching.filter { candidate in !matching.contains { $0 != candidate && $0.conforms(to: candidate) } }.min { $0.identifier < $1.identifier }
+        let nearest = matching.filter { candidate in !matching.contains { $0 != candidate && $0.conforms(to: candidate) } }.min { first, second in first.identifier < second.identifier }
         let isFolder = type.conforms(to: .directory) && !type.conforms(to: .package)
         let (named, general) = isFolder ? (folders[name]?[keyPath: state], defaultFolder?[keyPath: state]) : (filenames[name], nil)
         return named ?? nearest.flatMap { types[$0] } ?? general

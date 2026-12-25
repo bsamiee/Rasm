@@ -146,7 +146,7 @@ public struct FormFieldState: Equatable, Sendable {
     fileprivate func update(_ id: FieldID, _ edit: (inout FormFieldState) -> Void = { _ in }) {
         var next = fields
         edit(&next[id, default: FormFieldState()])
-        next[id]?.rule = rules[id, default: [:]].values.reduce(.valid) { $0.merging(with: $1()) }
+        next[id]?.rule = rules[id, default: [:]].values.reduce(.valid) { joined, validate in joined.merging(with: validate()) }
         fields = next
     }
 

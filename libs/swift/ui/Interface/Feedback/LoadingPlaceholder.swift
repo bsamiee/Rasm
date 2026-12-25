@@ -34,10 +34,10 @@ private struct LoadingPlaceholder: ViewModifier {
                 startPoint: UnitPoint(x: (center - metrics.bandWidth / 2) / width, y: 0.5), endPoint: UnitPoint(x: (center + metrics.bandWidth / 2) / width, y: 0.5))
         } still: {
             Color.clear
-        }.onGeometryChange(for: CGRect.self) {
-            $0.frame(in: .global)
-        } action: {
-            frame = $0
+        }.onGeometryChange(for: CGRect.self) { geometry in
+            geometry.frame(in: .global)
+        } action: { shown in
+            frame = shown
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
 }

@@ -202,7 +202,7 @@ private actor InMemoryClient: ProviderClient {
             running.store.accounts.forEach(running.store.checkUsage)
             var arrivals = calls.makeAsyncIterator()
             let first = [try #require(await arrivals.next()), try #require(await arrivals.next())]
-            let third = await Task.withDeadline(in: .milliseconds(50)) { await calls.first { @Sendable _ in true }?.input } ?? nil
+            let third = await Task.withDeadline(in: .milliseconds(50)) { await calls.first { @Sendable _ in true }?.input }.flatMap(\.self)
             expectNoDifference(third, nil)
             first.forEach { call in call.answer(AccountUsage(observedAt: .testEpoch)) }
         }
@@ -214,7 +214,7 @@ private actor InMemoryClient: ProviderClient {
         let passed = AccountUsage(
             windows: [try RateLimitWindow(kind: .weekly, percent: 40, resetsAt: .testEpoch.addingTimeInterval(-50), observedAt: .testEpoch.addingTimeInterval(-100))],
             observedAt: .testEpoch.addingTimeInterval(-100))
-        @Sendable func readUsage(_: UUID) async throws -> AccountUsage {
+        @Sendable func readUsage(_: UUID) throws -> AccountUsage {
             reads.withLock { count in count += 1 }
             throw AccountError.usageUnavailable(.claude)
         }
@@ -239,11 +239,11 @@ private actor InMemoryClient: ProviderClient {
             readUsage: { id in
                 reads.withLock { reads in reads[id, default: 0] += 1 }
                 return AccountUsage(observedAt: .testEpoch)
-            }
-        ) { running in
-            await running.store.checkUsage(of: .claude)
-            expectNoDifference(reads.withLock { reads in reads }, Dictionary(uniqueKeysWithValues: running.store.accounts.ids.map { id in (id, 1) }))
-        }
+            },
+            { running in
+                await running.store.checkUsage(of: .claude)
+                expectNoDifference(reads.withLock { reads in reads }, Dictionary(uniqueKeysWithValues: running.store.accounts.ids.map { id in (id, 1) }))
+            })
     }
 
     @Test func openedMenuMovesTheNextReadForward() async throws {
@@ -253,7 +253,7 @@ private actor InMemoryClient: ProviderClient {
             let rest = await pauses.first { @Sendable _ in true }?.input
             expectNoDifference(rest, RefreshSchedule.spacing.inactive)
             running.store.menuOpened()
-            let next = await Task.withDeadline(in: .seconds(3)) { await pauses.first { @Sendable _ in true }?.input } ?? nil
+            let next = await Task.withDeadline(in: .seconds(3)) { await pauses.first { @Sendable _ in true }?.input }.flatMap(\.self)
             expectNoDifference(next, RefreshSchedule.spacing.active)
         }
     }
@@ -351,7 +351,7 @@ private actor InMemoryClient: ProviderClient {
             await work.value
             ended.resolve()
         }
-        let quit = await Task.withDeadline(in: .seconds(3)) { await ended.outcome() } ?? nil
+        let quit = await Task.withDeadline(in: .seconds(3)) { await ended.outcome() }.flatMap(\.self)
         release.resolve()
         #expect(quit != nil)
         expectNoDifference(AccountStore(state: folder).accounts.map(\.account.identity.email), ["ada"])

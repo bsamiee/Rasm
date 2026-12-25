@@ -22,8 +22,8 @@ struct GestureEndTests {
                     state = isRunning && (phase != .down || isReadable) ? press.next(from: state, on: phase, isOwn: isOwn, hasCrossed: hasCrossed) ?? state : state
                 }
                 steps.forEach { step in
-                    let isOwn = step % 2 == 0
-                    send(isOwn, isReadable: step / 2 % 3 != 0, hasCrossed: step / 6 % 2 == 0, phase: !down.contains(isOwn) ? .down : step / 12 == 0 ? .dragged : .up)
+                    let isOwn = step.isMultiple(of: 2)
+                    send(isOwn, isReadable: !(step / 2).isMultiple(of: 3), hasCrossed: (step / 6).isMultiple(of: 2), phase: !down.contains(isOwn) ? .down : step / 12 == 0 ? .dragged : .up)
                     down = !down.contains(isOwn) ? down.union([isOwn]) : step / 12 == 0 ? down : down.subtracting([isOwn])
                 }
                 down.sorted { own, _ in own }.enumerated().forEach { index, isOwn in send(isOwn, isReadable: releases >> index & 1 == 0, hasCrossed: true, phase: .up) }

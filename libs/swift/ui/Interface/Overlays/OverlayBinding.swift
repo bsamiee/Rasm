@@ -84,8 +84,7 @@ private struct OverlayBinding<Item: Sendable, ID: Hashable, Card: View>: ViewMod
                     let isCleared = reason != .ownerReleased && clear(id)
                     onEnd?(reason)
                     return isCleared
-                }
-            ) { content(shown) }
+                }, content: { content(shown) })
         case (.some, nil):
             overlayLogger.warning("An overlay is not shown, as its view stands in no WindowRoot and names no controller")
             bound.withdraw(animated: bound.animated)

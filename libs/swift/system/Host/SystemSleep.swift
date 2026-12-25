@@ -122,11 +122,11 @@ extension SystemSleep {
     ) throws(HostError) -> AsyncStream<PowerChange> {
         let root = try RootDomain()
         return try powerChanges(
-            acknowledgment: acknowledgment, bufferingPolicy: bufferingPolicy, answers: { id in [.allowPowerChange: { root.allowChange(id) }, .cancelPowerChange: { root.cancelChange(id) }] }
-        ) { receive throws(HostError) in
-            let registration = try PowerRegistration(receive)
-            return { registration.queue.async { withExtendedLifetime(registration) {} } }
-        }
+            acknowledgment: acknowledgment, bufferingPolicy: bufferingPolicy, answers: { id in [.allowPowerChange: { root.allowChange(id) }, .cancelPowerChange: { root.cancelChange(id) }] },
+            register: { receive throws(HostError) in
+                let registration = try PowerRegistration(receive)
+                return { registration.queue.async { withExtendedLifetime(registration) {} } }
+            })
     }
 
     static func powerChanges(

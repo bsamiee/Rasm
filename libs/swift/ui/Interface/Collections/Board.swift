@@ -52,7 +52,7 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
     }
 
     public func card(nearest place: Location) -> Card.ID? {
-        columns.indices.filter { !columns[$0].cards.isEmpty }.min { (abs($0 - place.column), $0) < (abs($1 - place.column), $1) }.map { column in
+        columns.indices.filter { !columns[$0].cards.isEmpty }.min { first, second in (abs(first - place.column), first) < (abs(second - place.column), second) }.map { column in
             let cards = columns[column].cards
             return cards[min(max(0, place.row), cards.count - 1)].id
         }
@@ -113,7 +113,7 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
 
     private func arrangement(moving ids: [Card.ID], to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool) -> (target: Int, cards: [Card], sources: Set<Int>)? {
         let requested = Set(ids)
-        let places = requested.compactMap { locations[$0] }.sorted { ($0.column, $0.row) < ($1.column, $1.row) }
+        let places = requested.compactMap { locations[$0] }.sorted { first, second in (first.column, first.row) < (second.column, second.row) }
         return columns.index(id: destination.collectionID).flatMap { target in
             let (column, moved) = (columns[target], places.map { columns[$0.column].cards[$0.row] })
             let arriving = places.count { $0.column != target }

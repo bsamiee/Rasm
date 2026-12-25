@@ -25,7 +25,7 @@ final class Time: Sendable {
         let end = state.withLock { $0.now + duration }
         AnyIterator {
             self.state.withLock { held in
-                held.actions.indices.filter { held.actions[$0].at <= end }.min { held.actions[$0].at < held.actions[$1].at }.map { index in
+                held.actions.indices.filter { held.actions[$0].at <= end }.min { first, second in held.actions[first].at < held.actions[second].at }.map { index in
                     let action = held.actions.remove(at: index)
                     held.now = max(held.now, action.at)
                     return action.run

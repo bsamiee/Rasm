@@ -62,7 +62,7 @@ public struct SearchMatcher: Sendable {
     init(_ query: some StringProtocol, matching: Matching, folding: TextFolding) {
         let phrase = folding.folded(query)
         (self.folding, self.phrase) = (folding, phrase)
-        words = matching == .phrase ? [] : phrase.split { !$0.isWordPart }.sorted { $0.count > $1.count }
+        words = matching == .phrase ? [] : phrase.split { !$0.isWordPart }.sorted { first, second in first.count > second.count }
         letters = matching == .fuzzy ? phrase.filter(\.isWordPart) : []
         positions = Dictionary(grouping: letters.indices.reversed()) { [letters] in letters[$0] }
         required = LetterSet(words.isEmpty ? Array(phrase) : words.flatMap(\.self))
@@ -113,8 +113,8 @@ public struct SearchMatcher: Sendable {
     private func nearestPhrase(in title: String, starts: (String) -> [String.Index]) -> Hit? {
         isEmpty
             ? Hit(.title)
-            : title.ranges(ofFolded: phrase).map { range in (range: range, tier: tier(of: range, in: title, starts: starts)) }.min { $0.tier.rawValue < $1.tier.rawValue }.map { nearest in
-                Hit(nearest.tier, title: RangeSet(nearest.range))
+            : title.ranges(ofFolded: phrase).map { range in (range: range, tier: tier(of: range, in: title, starts: starts)) }.min { first, second in first.tier.rawValue < second.tier.rawValue }.map {
+                nearest in Hit(nearest.tier, title: RangeSet(nearest.range))
             }
     }
 

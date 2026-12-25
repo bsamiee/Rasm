@@ -11,7 +11,7 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct FrameScheduleTests {
-    @Test func servesWaitersInOrderAndGivesACancelledWaitersSlotToTheNext() async throws {
+    @Test func servesWaitersInOrderAndGivesACancelledWaitersSlotToTheNext() throws {
         let frames = Frames(depth: 1)
         let slot = try #require(try frames.schedule.tryAcquire())
         let executor = ManualExecutor()

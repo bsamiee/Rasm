@@ -28,7 +28,7 @@ struct CommandCosts: Sendable {
 
     init(target: TimeInterval = 0.008) { self.target = target }
 
-    func count(of works: some Collection<Work>) -> Int { max(min(works.count, 1), works.map(expected).reductions { $0 + $1 }.prefix { $0 <= target }.count) }
+    func count(of works: some Collection<Work>) -> Int { max(min(works.count, 1), works.map(expected).reductions { total, amount in total + amount }.prefix { $0 <= target }.count) }
 
     private func expected(_ work: Work) -> TimeInterval {
         costs.peek(work.kind).flatMap { cost in cost.measured >= 262_144 || work.amount <= 8 * cost.measured ? cost.seconds * work.amount : nil } ?? .infinity
@@ -38,7 +38,7 @@ struct CommandCosts: Sendable {
         let took = max(seconds, 1e-7)
         let known = max(works.reduce(0) { total, work in total + expected(work) }, 1e-7)
         let change = max(took, known) > 0.25 * target ? max(took / known, (took / known + 1) / 2) : 1
-        let amounts = Dictionary(works.lazy.map { ($0.kind, $0.amount) }) { $0 + $1 }
+        let amounts = Dictionary(works.lazy.map { ($0.kind, $0.amount) }) { total, amount in total + amount }
         amounts.forEach { kind, amount in
             let before = costs.peek(kind)
             let learned = before.flatMap { cost in known.isFinite ? cost.seconds * change : nil }

@@ -63,7 +63,7 @@ private struct OverlayHost<Content: View>: View {
         let input = OverlayInput(window: window, observer: windowObserver, scenePhase: scenePhase)
         let isVisible = windowObserver.map { $0.isVisible && !$0.isOccluded } == true
         let activity = renderActivity.merged(with: window == nil || isVisible ? .active : .paused)
-        let exposure: OverlaySchedule.Exposure = input == .none ? .hidden : .visible(acceptsInput: input != .display, activity: activity)
+        let exposure: OverlaySchedule.Exposure = input == .hidden ? .hidden : .visible(acceptsInput: input != .display, activity: activity)
         let tracker = window.map(FocusModalityTracker.for)
         let isSameWindow = tracker != nil && tracker === inheritedInputTracker
         let focusStack = commands.windowFocusStack ?? (isSameWindow ? inheritedFocusStack : nil) ?? focusStack
@@ -91,7 +91,7 @@ private struct OverlayMount: Equatable {
 }
 
 private enum OverlayInput {
-    case none
+    case hidden
     case display
     case pointer
     case keyboard
@@ -105,9 +105,9 @@ private enum OverlayInput {
                 switch (observer.isKey && (isPanel || isActive), isPanel || (isActive && scenePhase == .active && !window.canBecomeKey)) {
                 case (true, _): .keyboard
                 case (false, true): window.ignoresMouseEvents ? .display : .pointer
-                case (false, false): .none
+                case (false, false): .hidden
                 }
-            default: .none
+            default: .hidden
             }
     }
 
@@ -115,7 +115,7 @@ private enum OverlayInput {
         switch self {
         case .keyboard: .keyboard
         case .pointer: .pointer
-        case .none, .display: .inactive
+        case .hidden, .display: .inactive
         }
     }
 }

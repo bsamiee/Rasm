@@ -22,7 +22,7 @@ private func shows(_ query: String, in candidate: SearchableCandidate, matching:
     let wanted = words(phrase)
     let inPhrase = phrase.isEmpty || title.contains(phrase) || ((matching == .phrase || wanted.isEmpty) && others.contains { $0.contains(phrase) })
     var starts = ([title] + others).flatMap(words)
-    let inWords = wanted.sorted { $0.count > $1.count }.allSatisfy { word in starts.firstIndex { $0.hasPrefix(word) }.map { starts.remove(at: $0) } != nil }
+    let inWords = wanted.sorted { first, second in first.count > second.count }.allSatisfy { word in starts.firstIndex { $0.hasPrefix(word) }.map { starts.remove(at: $0) } != nil }
     var rest = title[...]
     let inLetters = wanted.joined().allSatisfy { letter in
         rest.firstIndex(of: letter).map { index in
@@ -148,7 +148,7 @@ struct SearchIndexTests {
                 let folding = folding ?? []
                 try [SearchMatcher.Matching.phrase, .words, .fuzzy].forEach { matching in
                     let matcher = SearchMatcher(query, locale: locale, matching: matching, folding: folding)
-                    let hits = try candidates.filter { matcher.match($0) != nil }.sorted { try #require(matcher.match($0)).distance < #require(matcher.match($1)).distance }
+                    let hits = try candidates.filter { matcher.match($0) != nil }.sorted { first, second in try #require(matcher.match(first)).distance < #require(matcher.match(second)).distance }
                     expectNoDifference(SearchIndex(candidates, locale: locale, folding: folding, candidate: \.self).ranked(query, matching: matching), hits)
                     expectNoDifference(hits.isEmpty, !candidates.contains { shows(query, in: $0, matching: matching, folding: folding) })
                 }

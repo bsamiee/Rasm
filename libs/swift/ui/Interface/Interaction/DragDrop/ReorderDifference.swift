@@ -76,8 +76,8 @@ extension Collection where Element: Hashable & Sendable {
         let (back, forward): ((Edge, LocalizedStringResource), (Edge, LocalizedStringResource)) =
             axis == .vertical ? ((.top, .moveUp), (.bottom, .moveDown)) : ((.leading, .moveBackward), (.trailing, .moveForward))
         return firstIndex(of: id).map { index in
-            let previous = self[..<index].suffix(1).first.map {
-                ReorderStep(edge: back.0, title: back.1, destination: ReorderDifference<Element, ReorderableSingleCollectionIdentifier>.Destination(position: .before($0)))
+            let previous = self[..<index].suffix(1).first.map { neighbor in
+                ReorderStep(edge: back.0, title: back.1, destination: ReorderDifference<Element, ReorderableSingleCollectionIdentifier>.Destination(position: .before(neighbor)))
             }
             let later = self[index...].dropFirst()
             let next = later.first.map { _ in

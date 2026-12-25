@@ -246,20 +246,23 @@ private struct HeldChild: ~Copyable {
 
     @Test func aChildNobodyCollectedYetHasEnded() async throws {
         let command = Configuration(executable: .path("/bin/sleep"), arguments: ["60"])
-        let child = try await command.run(input: .none, output: .discarded, error: .discarded, accepting: { _ in true }) { execution async throws(ProcessError) in
-            try await ProcessError.catching {
-                let child = try ProcessInstance(of: execution.processIdentifier.value)
-                expectNoDifference(try child.presence(), .living)
-                try execution.send(signal: .kill)
-                _ = try await child.waitForExit()
-                expectNoDifference(try child.presence(), .zombie)
-                let ended = try await child.waitForExit()
-                expectNoDifference(ended, .unobserved(.signaled(SIGKILL)))
-                #expect(child.hasExited)
-                #expect(throws: Errno.noSuchProcess) { try ProcessInstance(of: child.pid) }
-                return child
+        let child = try await command.run(
+            input: .none, output: .discarded, error: .discarded, accepting: { _ in true },
+            body: { execution async throws(ProcessError) in
+                try await ProcessError.catching {
+                    let child = try ProcessInstance(of: execution.processIdentifier.value)
+                    expectNoDifference(try child.presence(), .living)
+                    try execution.send(signal: .kill)
+                    _ = try await child.waitForExit()
+                    expectNoDifference(try child.presence(), .zombie)
+                    let ended = try await child.waitForExit()
+                    expectNoDifference(ended, .unobserved(.signaled(SIGKILL)))
+                    #expect(child.hasExited)
+                    #expect(throws: Errno.noSuchProcess) { try ProcessInstance(of: child.pid) }
+                    return child
+                }
             }
-        }.closureResult
+        ).closureResult
         expectNoDifference(try child.presence(), .gone)
     }
 

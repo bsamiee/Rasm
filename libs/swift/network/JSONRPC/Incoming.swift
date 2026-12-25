@@ -85,7 +85,7 @@ extension Envelope {
     fileprivate var traceParent: String? {
         get throws(any Error) {
             let (trace, span, sampled) = try (fields.stated(String?.self, at: .traceId), fields.stated(String?.self, at: .spanId), fields.stated(Bool?.self, at: .sampled))
-            return (trace ?? nil).flatMap { trace in (span ?? nil).map { span in "00-\(trace)-\(span)-\(sampled == false ? "00" : "01")" } }
+            return trace.flatMap(\.self).flatMap { trace in span.flatMap(\.self).map { span in "00-\(trace)-\(span)-\(sampled == false ? "00" : "01")" } }
         }
     }
 }

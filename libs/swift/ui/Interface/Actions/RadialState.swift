@@ -182,9 +182,9 @@ public struct RadialState: Hashable, Sendable {
         }
         let next: Int? =
             switch gaps.first(where: { $0.slot == currentSlot })?.gap {
-            case nil: gaps.min { abs($0.gap) < abs($1.gap) }?.slot
+            case nil: gaps.min { first, second in abs(first.gap) < abs(second.gap) }?.slot
             case let turn? where hasCenter && abs(turn) >= metrics.originCrossingDegrees: nil
-            case let turn?: gaps.filter { abs($0.gap) + 1 < abs(turn) }.min { abs(turn - $0.gap) < abs(turn - $1.gap) }?.slot ?? currentSlot
+            case let turn?: gaps.filter { abs($0.gap) + 1 < abs(turn) }.min { first, second in abs(turn - first.gap) < abs(turn - second.gap) }?.slot ?? currentSlot
             }
         let angle = next.map { metrics.sector(at: $0, count: slotCount).angle } ?? lastAngleDegrees
         var state = Self(

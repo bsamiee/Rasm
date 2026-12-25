@@ -47,7 +47,7 @@ struct Session: Sendable {
         case wait(id: Int)
     }
 
-    struct Limited: Decodable, Sendable { init(from decoder: any Decoder) throws { throw Errno.outOfRange } }
+    struct Limited: Decodable, Sendable { init(from _: any Decoder) throws { throw Errno.outOfRange } }
 
     enum Event: Equatable, Sendable {
         case started(Int)

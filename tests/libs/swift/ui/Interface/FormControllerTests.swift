@@ -16,7 +16,10 @@ private enum Field: Hashable, Sendable { case name, age }
     private var registrations: [FormRegistration] = []
 
     init() {
-        registrations = [form.register(.name) { [unowned self] in FieldRule<String>.nonEmpty().evaluate(name) }, form.register(.age) { [unowned self] in FieldRule<Int>.range(18...120).evaluate(age) }]
+        registrations = [
+            form.register(.name) { [weak self] in FieldRule<String>.nonEmpty().evaluate(self?.name ?? "") },
+            form.register(.age) { [weak self] in FieldRule<Int>.range(18...120).evaluate(self?.age ?? 0) }
+        ]
     }
 
     func leave(_ index: Int) { registrations.remove(at: index) }
@@ -46,7 +49,7 @@ private enum Field: Hashable, Sendable { case name, age }
     @Test nonisolated func anErrorIsNeverHiddenByAWarning() {
         let (warning, refusal) = (FieldValidation.warning(Text(verbatim: "Weak")), FieldValidation.invalid(Text(verbatim: "Taken")))
         let pairs = [(FieldValidation.valid, warning), (warning, .valid), (warning, refusal), (refusal, warning), (.valid, refusal)]
-        expectNoDifference(pairs.map { $0.merging(with: $1) }, [warning, warning, refusal, refusal, refusal])
+        expectNoDifference(pairs.map { first, second in first.merging(with: second) }, [warning, warning, refusal, refusal, refusal])
         let rules = [FieldRule<Int> { _ in warning } && FieldRule { _ in refusal }, FieldRule { _ in refusal } && FieldRule { _ in warning }]
         expectNoDifference(rules.map { $0.evaluate(0) }, [refusal, refusal])
     }

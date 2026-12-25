@@ -125,7 +125,7 @@ struct MenuBarTests {
 
     @MainActor @Test func cardItemRunsItsClosureOnlyWhileItIsAvailable() {
         var (isAvailable, runs) = (false, 0)
-        let item = StatusMenuItem("Inspect", isAvailable: { isAvailable }, perform: { runs += 1 }) { Text("Inspect") }
+        let item = StatusMenuItem("Inspect", isAvailable: { isAvailable }, perform: { runs += 1 }, label: { Text("Inspect") })
         let menu = NSMenu()
         menu.addItem(item)
         menu.update()

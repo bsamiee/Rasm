@@ -684,7 +684,7 @@ internal import Tracing
     }
 
     func neighbor(of model: AccountModel, toward edge: VerticalEdge) -> AccountModel? {
-        let pairs = canReorderAccounts ? models(model.provider).adjacentPairs().map { (above: $0, below: $1) } : []
+        let pairs = canReorderAccounts ? models(model.provider).adjacentPairs().map { above, below in (above: above, below: below) } : []
         return switch edge {
         case .top: pairs.first { pair in pair.below === model }?.above
         case .bottom: pairs.first { pair in pair.above === model }?.below

@@ -11,7 +11,7 @@ private final class Memory: NSObject, MTLAllocation, Sendable {
     init(_ size: Int) { allocatedSize = size }
 }
 
-extension [any MTLAllocation] { fileprivate func holds(_ expected: Memory...) -> Bool { count == expected.count && zip(self, expected).allSatisfy { $0 === $1 } } }
+extension [any MTLAllocation] { fileprivate func holds(_ expected: Memory...) -> Bool { count == expected.count && zip(self, expected).allSatisfy { first, second in first === second } } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
