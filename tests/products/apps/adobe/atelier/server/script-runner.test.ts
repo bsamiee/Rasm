@@ -62,7 +62,7 @@ const install = (product: string, name: string, version: string, { dictionaries 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const PHOTOSHOP = { app: { activeDocument: { name: 'poster.psd' } } };
-const INDESIGN = { app: { activeDocument: { name: 'menu.indd' }, scriptPreferences: {}, doScript: (step: () => void) => step() }, ...Struct.Record(['ScriptLanguage', 'UndoModes', 'UserInteractionLevels'], {}) };
+const INDESIGN = { app: { activeDocument: { name: 'menu.indd' }, scriptPreferences: {}, doScript: (step: () => void) => step() }, ...Struct.Record(['MeasurementUnits', 'ScriptLanguage', 'UndoModes', 'UserInteractionLevels'], {}) };
 const ILLUSTRATOR = { app: { userInteractionLevel: 'DISPLAYALERTS' }, UserInteractionLevel: { DONTDISPLAYALERTS: 'DONTDISPLAYALERTS' } };
 const ACROBAT = { ...Struct.Record(['event', 'security', 'spell', 'util', 'Report'], {}), app: { alert: () => 'shown' }, documentFileName: 'form.pdf' };
 const WRITTEN = Result.succeed([new URL('file:///Users/artist/menu.pdf')]);
