@@ -13,15 +13,15 @@ class ToastPage {
     readonly #page: Page;
     readonly #extension: ChromeExtension;
     readonly host: Locator;
-    readonly surface: Locator;
+    readonly popover: Locator;
     readonly share: Locator;
 
     constructor(page: Page, extension: ChromeExtension) {
         this.#page = page;
         this.#extension = extension;
         this.host = page.locator('mezrab-toast');
-        this.surface = page.getByRole('status');
-        this.share = this.surface.getByRole('button');
+        this.popover = page.getByRole('status');
+        this.share = this.popover.getByRole('button');
     }
 
     // --- [PAGE]
@@ -43,16 +43,16 @@ class ToastPage {
 
     async show() {
         await this.#extension.act(this.#page);
-        await expect(this.surface).toBeVisible();
+        await expect(this.popover).toBeVisible();
     }
 
-    async hold<R>(read: (animations: CSSAnimation[]) => R): Promise<R> {
-        await using animations = await this.surface.evaluateHandle((element) => element.getAnimations().filter((animation) => animation instanceof CSSAnimation));
+    async timeout<R>(read: (animations: CSSAnimation[]) => R): Promise<R> {
+        await using animations = await this.popover.evaluateHandle((element) => element.getAnimations().filter((animation) => animation instanceof CSSAnimation));
         return await animations.evaluate(read);
     }
 
-    settled() {
-        return this.surface.evaluate(async (element) => {
+    waitForTransitions() {
+        return this.popover.evaluate(async (element) => {
             await Promise.allSettled(
                 element
                     .getAnimations()
@@ -67,7 +67,7 @@ class ToastPage {
     async installWebShare(install: () => void) {
         await this.show();
         await this.evaluate(install);
-        await this.surface.evaluate((element: HTMLElement) => element.hidePopover());
+        await this.popover.evaluate((element: HTMLElement) => element.hidePopover());
         await expect(this.host).toHaveCount(0);
     }
 

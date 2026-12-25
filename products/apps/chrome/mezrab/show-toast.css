@@ -1,0 +1,105 @@
+/* --- [TOKENS] ----------------------------------------------------------------------- */
+
+@layer tokens {
+    :host > [popover] {
+        --fill: light-dark(oklch(32.06% 0.121 260.2deg), oklch(96.21% 0.017 259.4deg));
+        --text: light-dark(oklch(96.12% 0 0deg), oklch(22.17% 0.0084 264.39deg));
+        --ring: light-dark(oklch(82.48% 0.08 260.3deg), oklch(49.49% 0.199 260.6deg));
+        --shadow-color: light-dark(oklch(36.88% 0.0074 240.02deg), oklch(0% 0 0deg));
+        --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
+        --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
+        --height: 48px;
+        --icon-mask: none;
+        --icon-size: 20px;
+        --ring-width: 2px;
+    }
+}
+
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
+
+@layer components {
+    :host > [popover] {
+        --open: 0;
+        --move: 150ms var(--ease-exit);
+        --color-timing: 100ms linear;
+        --opacity-timing: 50ms linear 100ms;
+        --timeout: 4s;
+
+        inset-block: 6px auto;
+        box-sizing: border-box;
+        max-inline-size: calc(100vi - 8px);
+        block-size: var(--height);
+        padding-inline: 14px 16px;
+        overflow: hidden;
+        font: 400 13px / 24px system-ui;
+        color: if(style(--open: 0): transparent; media(prefers-contrast: more): Canvas; else: var(--text));
+        white-space: nowrap;
+        pointer-events: none;
+        user-select: none;
+        background: if(media(prefers-contrast: more): CanvasText; else: var(--fill));
+        border: if(media(forced-colors: active): 1px solid CanvasText; else: none);
+        border-radius: 48px;
+        box-shadow: 0 2px 4px oklch(from var(--shadow-color) l c h / 0.2), 0 2px 6px oklch(from var(--shadow-color) l c h / 0.1);
+        opacity: var(--open);
+        scale: 1 calc((1 + var(--open)) / 2);
+        translate: 0 calc(50px * (var(--open) - 1));
+        transition: if(media(prefers-reduced-motion: reduce): none; else: translate var(--move), scale var(--move), color var(--color-timing), opacity var(--opacity-timing), display var(--move) allow-discrete, overlay var(--move) allow-discrete);
+
+        &::before { flex: none; inline-size: var(--icon-size); block-size: var(--icon-size); margin-inline-end: 6px; forced-color-adjust: preserve-parent-color; content: ''; background: currentcolor; mask: url('@material-symbols/svg-400/outlined/link.svg') center / contain no-repeat; }
+
+        &:has(button) {
+            --timeout: 8s;
+
+            padding-inline-end: 0;
+        }
+
+        span { overflow: hidden; text-overflow: ellipsis; }
+
+        button {
+            all: unset;
+            position: relative;
+            flex: none;
+            inline-size: 50px;
+            block-size: var(--height);
+            pointer-events: auto;
+            cursor: default;
+
+            &::before, &::after { position: absolute; inset-block: 10px; inset-inline: 12px 10px; content: ''; }
+
+            &::before { border-radius: 14px; transition: if(media(prefers-reduced-motion: reduce): none; else: background-color 250ms ease-in-out); }
+
+            &::after { forced-color-adjust: preserve-parent-color; background: currentcolor; mask: var(--icon-mask) center / var(--icon-size) no-repeat; }
+
+            &:focus-visible::before { outline: var(--ring-width) solid if(media(forced-colors: active): ButtonText; else: var(--ring)); }
+
+            &:active::before { background-image: linear-gradient(color-mix(in oklab, currentcolor 17.5%, transparent) 0 0); }
+        }
+
+        &:popover-open {
+            --open: 1;
+            --move: 300ms var(--ease-enter);
+            --color-timing: 150ms linear 50ms;
+            --opacity-timing: 50ms linear;
+
+            display: flex;
+            align-items: center;
+            animation: timeout var(--timeout) linear;
+
+            &:focus-within { animation-play-state: paused; }
+
+            @starting-style { --open: 0; }
+        }
+
+        @media (hover: hover) {
+            &:popover-open:hover { animation-play-state: paused; }
+
+            button:hover::before { background-color: color-mix(in oklab, currentcolor 12.8%, transparent); }
+        }
+
+        @media (hover: hover) and (forced-colors: active) { button:hover::before { outline: var(--ring-width) solid ButtonText; } }
+    }
+}
+
+/* --- [MOTION] ----------------------------------------------------------------------- */
+
+@keyframes timeout { 100% { visibility: visible; } }
