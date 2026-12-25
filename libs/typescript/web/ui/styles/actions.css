@@ -1,6 +1,5 @@
 @property --hold { inherits: true; initial-value: 0; syntax: '<number>'; }
 
-<<<<<<< HEAD
 @property --grows { inherits: true; initial-value: 1; syntax: '<number>'; }
 
 @property --radius { inherits: true; initial-value: 96px; syntax: '<length>'; }
@@ -9,19 +8,6 @@
 
 @property --slot-index { inherits: true; initial-value: 0; syntax: '<integer>'; }
 
-||||||| parent of 4cfe7d4690 (fix(@rasm/web-ui): keep check marks and arrows of right-to-left pages in shape, and register the values scripts set)
-=======
-@property --hold-delay { inherits: true; initial-value: 0s; syntax: '<time>'; }
-
-@property --grows { inherits: true; initial-value: 1; syntax: '<number>'; }
-
-@property --radius { inherits: true; initial-value: 0; syntax: '<length>'; }
-
-@property --slot-count { inherits: true; initial-value: 1; syntax: '<integer>'; }
-
-@property --slot-index { inherits: true; initial-value: 0; syntax: '<integer>'; }
-
->>>>>>> 4cfe7d4690 (fix(@rasm/web-ui): keep check marks and arrows of right-to-left pages in shape, and register the values scripts set)
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
@@ -64,13 +50,7 @@
 
         &[data-outcome='waiting']::before { inline-size: 1em; aspect-ratio: 1; border: 0.125em solid color-mix(in oklab, currentcolor 25%, transparent); border-block-start-color: currentcolor; border-radius: 50%; animation: outcome-turn calc(var(--motion-cycle, 4s) / 4) linear infinite var(--motion-ambient, running); }
 
-<<<<<<< HEAD
         &[data-outcome='success']::before { inline-size: 0.35em; block-size: 0.7em; border: solid; direction: ltr; border-block-width: 0 0.125em; border-inline-width: 0 0.125em; rotate: 45deg; }
-||||||| parent of 4cfe7d4690 (fix(@rasm/web-ui): keep check marks and arrows of right-to-left pages in shape, and register the values scripts set)
-        &[data-outcome='success']::before { inline-size: 0.35em; block-size: 0.7em; border: solid; border-width: 0 0.125em 0.125em 0; rotate: 45deg; }
-=======
-        &[data-outcome='success']::before { inline-size: 0.35em; direction: ltr; block-size: 0.7em; border: solid; border-block-width: 0 0.125em; border-inline-width: 0 0.125em; rotate: 45deg; }
->>>>>>> 4cfe7d4690 (fix(@rasm/web-ui): keep check marks and arrows of right-to-left pages in shape, and register the values scripts set)
 
         &[data-outcome='failure']::before { inline-size: 0.2em; block-size: 0.9em; background: linear-gradient(currentcolor 60%, transparent 0 80%, currentcolor 0); }
 
@@ -159,13 +139,7 @@
         &[data-control='radio'][data-checked]::before { display: block; inline-size: 0.5em; block-size: 0.5em; margin-block: 0.25em; margin-inline: auto; content: ''; border: 0.25em solid; border-radius: 50%; }
     }
 
-<<<<<<< HEAD
     [part~='submenuIndicator'] { display: inline-block; inline-size: 0.5em; aspect-ratio: 1; border: solid; border-block-width: 0.125em 0; border-inline-width: 0 0.125em; rotate: 45deg; &:dir(rtl) { rotate: -45deg; } }
-||||||| parent of 4cfe7d4690 (fix(@rasm/web-ui): keep check marks and arrows of right-to-left pages in shape, and register the values scripts set)
-    [part~='submenuIndicator'] { display: inline-block; inline-size: 0.5em; aspect-ratio: 1; border: solid; border-width: 0.125em 0.125em 0 0; rotate: calc(45deg * var(--inline-direction, 1)); &:dir(rtl) { rotate: -135deg; } }
-=======
-    [part~='submenuIndicator'] { display: inline-block; inline-size: 0.5em; aspect-ratio: 1; border: solid; border-block-width: 0.125em 0; border-inline-width: 0 0.125em; rotate: calc(45deg * var(--inline-direction, 1)); }
->>>>>>> 4cfe7d4690 (fix(@rasm/web-ui): keep check marks and arrows of right-to-left pages in shape, and register the values scripts set)
 
     [part~='Menubar-root'] { display: inline-flex; gap: var(--space-3xs); }
 
@@ -195,7 +169,6 @@
 
             &:is(:has(+ [part~='button']:focus-visible), :focus-visible + [part~='button']) { scale: calc((1 + var(--grows)) / 2); }
 
-<<<<<<< HEAD
             @media (hover: hover) {
                 &:is(:has(+ [part~='button']:hover), :hover + [part~='button']) { scale: calc((1 + var(--grows)) / 2); }
 
@@ -203,17 +176,6 @@
             }
 
             &:focus-visible { scale: var(--grows); }
-||||||| parent of 4cfe7d4690 (fix(@rasm/web-ui): keep check marks and arrows of right-to-left pages in shape, and register the values scripts set)
-            &:is(:hover, :focus-visible) { scale: var(--grows); }
-=======
-            &:focus-visible { scale: var(--grows); }
-
-            @media (hover: hover) {
-                &:is(:has(+ [part~='button']:hover), :hover + [part~='button']) { scale: calc((1 + var(--grows)) / 2); }
-
-                &:hover { scale: var(--grows); }
-            }
->>>>>>> 4cfe7d4690 (fix(@rasm/web-ui): keep check marks and arrows of right-to-left pages in shape, and register the values scripts set)
         }
     }
 
@@ -274,20 +236,12 @@
                 --half: calc(var(--turn) / 2);
 
                 position: absolute;
-<<<<<<< HEAD
                 inset-block: 50% auto;
                 content: '';
                 inset-inline: 50% auto;
-||||||| parent of 4cfe7d4690 (fix(@rasm/web-ui): keep check marks and arrows of right-to-left pages in shape, and register the values scripts set)
-                inset: 50% auto auto 50%;
-=======
-                inset-block: 50% auto;
-                inset-inline: 50% auto;
->>>>>>> 4cfe7d4690 (fix(@rasm/web-ui): keep check marks and arrows of right-to-left pages in shape, and register the values scripts set)
                 z-index: -1;
                 inline-size: 200vmax;
                 block-size: 200vmax;
-<<<<<<< HEAD
                 margin-block: -100vmax 0;
                 margin-inline: -100vmax 0;
                 clip-path: polygon(
@@ -298,23 +252,6 @@
                     calc(50% + 50% * sin(var(--half) / 2)) calc(50% - 50% * cos(var(--half) / 2)),
                     calc(50% + 50% * sin(var(--half))) calc(50% - 50% * cos(var(--half)))
                 );
-||||||| parent of 4cfe7d4690 (fix(@rasm/web-ui): keep check marks and arrows of right-to-left pages in shape, and register the values scripts set)
-                margin: -100vmax 0 0 -100vmax;
-                clip-path: polygon(50% 50%, calc(50% - 50% * sin(var(--half))) calc(50% - 50% * cos(var(--half))), calc(50% - 50% * sin(var(--half) / 2)) calc(50% - 50% * cos(var(--half) / 2)), 50% 0%, calc(50% + 50% * sin(var(--half) / 2)) calc(50% - 50% * cos(var(--half) / 2)), calc(50% + 50% * sin(var(--half))) calc(50% - 50% * cos(var(--half))));
-                content: '';
-=======
-                margin-block: -100vmax 0;
-                margin-inline: -100vmax 0;
-                content: '';
-                clip-path: polygon(
-                    50% 50%,
-                    calc(50% - 50% * sin(var(--half))) calc(50% - 50% * cos(var(--half))),
-                    calc(50% - 50% * sin(var(--half) / 2)) calc(50% - 50% * cos(var(--half) / 2)),
-                    50% 0%,
-                    calc(50% + 50% * sin(var(--half) / 2)) calc(50% - 50% * cos(var(--half) / 2)),
-                    calc(50% + 50% * sin(var(--half))) calc(50% - 50% * cos(var(--half)))
-                );
->>>>>>> 4cfe7d4690 (fix(@rasm/web-ui): keep check marks and arrows of right-to-left pages in shape, and register the values scripts set)
                 rotate: var(--angle);
                 translate: calc(var(--x) * -1) calc(var(--y) * -1);
             }
