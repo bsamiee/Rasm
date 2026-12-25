@@ -47,14 +47,6 @@ public struct GraphEdgeRoute: Equatable, Sendable {
     public var start: CGPoint { waypoints.first ?? .zero }
     public var end: CGPoint { waypoints.last ?? .zero }
 
-    public func applying(_ transform: CGAffineTransform) -> Self {
-        let transformedWaypoints = waypoints.map { $0.applying(transform) }
-        let transformedPath = path.applying(transform)
-        return Self(
-            waypoints: transformedWaypoints, style: style, startEdge: startEdge, endEdge: endEdge, cornerRadius: cornerRadius, curvature: curvature, path: transformedPath,
-            labelAnchor: labelAnchor.applying(transform), boundingBox: boundingBox.applying(transform), cost: cost)
-    }
-
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.waypoints == rhs.waypoints && lhs.style == rhs.style && lhs.startEdge == rhs.startEdge && lhs.endEdge == rhs.endEdge && lhs.cornerRadius == rhs.cornerRadius
             && lhs.curvature == rhs.curvature && lhs.labelAnchor == rhs.labelAnchor && lhs.boundingBox == rhs.boundingBox && lhs.cost == rhs.cost
@@ -72,7 +64,7 @@ public struct GraphRouteRequest: Equatable, Hashable, Sendable {
     public let style: GraphEdgeStyle
     public let clearance: CGFloat?
     public let obstacles: [CGRect]
-    public let edgeStyle: GraphStyle.Edge
+    public private(set) var edgeStyle: GraphStyle.Edge
 
     public init(
         start: CGPoint, end: CGPoint, startEdge: Edge = .trailing, endEdge: Edge = .leading, startTangent: CGVector? = nil, endTangent: CGVector? = nil, relays: [CGPoint] = [],
@@ -82,17 +74,19 @@ public struct GraphRouteRequest: Equatable, Hashable, Sendable {
         self.end = end
         self.startEdge = startEdge
         self.endEdge = endEdge
-        func unit(_ vector: CGVector) -> CGVector? {
-            let length = hypot(vector.dx, vector.dy)
-            return length.isFinite && length > 1e-6 ? CGVector(dx: vector.dx / length, dy: vector.dy / length) : nil
-        }
-        self.startTangent = startTangent.flatMap(unit)
-        self.endTangent = endTangent.flatMap(unit)
+        self.startTangent = startTangent?.unit
+        self.endTangent = endTangent?.unit
         self.relays = relays.filter(\.isFinite)
         self.style = style
         self.clearance = clearance.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         self.obstacles = obstacles.filter(\.isFiniteNonEmpty).map(\.standardized).sorted { lhs, rhs in (lhs.minX, lhs.minY, lhs.maxX, lhs.maxY) < (rhs.minX, rhs.minY, rhs.maxX, rhs.maxY) }
         self.edgeStyle = edgeStyle
+    }
+
+    public func styled(by edgeStyle: GraphStyle.Edge) -> Self {
+        var styled = self
+        styled.edgeStyle = edgeStyle
+        return styled
     }
 
     func orthogonalVertices() -> [CGPoint] {
@@ -194,11 +188,6 @@ public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable 
 }
 
 public struct GraphEdge<Label: View>: View {
-    private enum Source {
-        case endpoints(start: CGPoint, end: CGPoint, startEdge: Edge, endEdge: Edge, style: GraphEdgeStyle, clearance: CGFloat?)
-        case precomputed(Result<GraphEdgeRoute, GraphRouteFailure>, fallbackStart: CGPoint, fallbackEnd: CGPoint)
-    }
-
     @Environment(\.graphStyle) private var graphStyle
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -208,69 +197,43 @@ public struct GraphEdge<Label: View>: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var isHovered = false
 
-    private let source: Source
+    private let request: GraphRouteRequest
+    private let outcome: Result<GraphEdgeRoute, GraphRouteFailure>?
+    private let transform: CGAffineTransform
     private let isSelected: Bool
     private let requestedLineWidth: CGFloat?
     private let dash: [CGFloat]
-    private let accessibilityLabel: LocalizedStringResource?
     private let color: Color?
-    private let isViewportScaled: Bool
+    private let accessibilityLabel: LocalizedStringResource?
     private let action: (() -> Void)?
     private let label: Label
 
     public init(
-        from start: CGPoint, to end: CGPoint, startEdge: Edge = .trailing, endEdge: Edge = .leading, style: GraphEdgeStyle = .bezier(), clearance: CGFloat? = nil, isSelected: Bool = false,
-        lineWidth: CGFloat? = nil, dash: [CGFloat] = [], color: Color? = nil, accessibilityLabel: LocalizedStringResource? = nil, isViewportScaled: Bool = false, action: (() -> Void)? = nil,
-        @ContentBuilder label: () -> Label = { EmptyView() }
+        _ request: GraphRouteRequest, outcome: Result<GraphEdgeRoute, GraphRouteFailure>? = nil, transform: CGAffineTransform = .identity, isSelected: Bool = false, lineWidth: CGFloat? = nil,
+        dash: [CGFloat] = [], color: Color? = nil, accessibilityLabel: LocalizedStringResource? = nil, action: (() -> Void)? = nil, @ContentBuilder label: () -> Label = { EmptyView() }
     ) {
-        source = .endpoints(start: start, end: end, startEdge: startEdge, endEdge: endEdge, style: style, clearance: clearance)
+        self.request = request
+        self.outcome = outcome
+        self.transform = transform
         self.isSelected = isSelected
         requestedLineWidth = lineWidth
-        self.color = color
         self.dash = dash.filter { length in length.isFinite && length > 0 }
-        self.accessibilityLabel = accessibilityLabel
-        self.isViewportScaled = isViewportScaled
-        self.action = action
-        self.label = label()
-    }
-
-    public init(
-        outcome: Result<GraphEdgeRoute, GraphRouteFailure>, fallbackStart: CGPoint = .zero, fallbackEnd: CGPoint = .zero, isSelected: Bool = false, lineWidth: CGFloat? = nil, dash: [CGFloat] = [],
-        color: Color? = nil, accessibilityLabel: LocalizedStringResource? = nil, isViewportScaled: Bool = false, action: (() -> Void)? = nil, @ContentBuilder label: () -> Label = { EmptyView() }
-    ) {
-        source = .precomputed(outcome, fallbackStart: fallbackStart, fallbackEnd: fallbackEnd)
-        self.isSelected = isSelected
-        requestedLineWidth = lineWidth
         self.color = color
-        self.dash = dash.filter { length in length.isFinite && length > 0 }
         self.accessibilityLabel = accessibilityLabel
-        self.isViewportScaled = isViewportScaled
         self.action = action
         self.label = label()
     }
 
     public var body: some View {
         let edgeStyle = graphStyle.edge
-        let resolved: (path: Path, anchor: CGPoint?, failure: GraphRouteFailure?) =
-            switch source {
-            case .endpoints(let start, let end, let startEdge, let endEdge, let style, let clearance):
-                switch GraphEdgeRouter.route(GraphRouteRequest(start: start, end: end, startEdge: startEdge, endEdge: endEdge, style: style, clearance: clearance, edgeStyle: edgeStyle)) {
-                case .success(let route): (route.path, route.labelAnchor, nil)
-                case .failure: (Path(), nil, nil)
-                }
-            case .precomputed(.success(let route), _, _): (route.path, route.labelAnchor, nil)
-            case .precomputed(.failure(let failure), let fallbackStart, let fallbackEnd):
-                {
-                    let fallbackPath =
-                        fallbackStart.isFinite && fallbackEnd.isFinite
-                        ? Path { path in
-                            path.move(to: fallbackStart)
-                            path.addLine(to: fallbackEnd)
-                        } : Path()
-                    let mid = fallbackStart.isFinite && fallbackEnd.isFinite ? CGPoint(x: (fallbackStart.x + fallbackEnd.x) * 0.5, y: (fallbackStart.y + fallbackEnd.y) * 0.5) : nil
-                    return (fallbackPath, mid, failure)
-                }()
+        let (start, end) = (request.start, request.end)
+        let drawn: (path: Path, anchor: CGPoint?, failure: GraphRouteFailure?) =
+            switch outcome ?? GraphEdgeRouter.route(request.styled(by: edgeStyle)) {
+            case .success(let route): (route.path, route.labelAnchor, nil)
+            case .failure(.invalidEndpoints): (Path(), nil, .invalidEndpoints)
+            case .failure(let failure): (Path { $0.addLines([start, end]) }, CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2), failure)
             }
+        let resolved = (path: drawn.path.applying(transform), anchor: drawn.anchor?.applying(transform), failure: drawn.failure)
         let adaptiveStroke: AdaptiveColor =
             switch (resolved.failure, isSelected || isHovered) {
             case (.some, _): theme.colors.warning
@@ -278,10 +241,10 @@ public struct GraphEdge<Label: View>: View {
             case (nil, false): theme.colors.border
             }
         let ink = color.map { AnyShapeStyle($0) } ?? AnyShapeStyle(adaptiveStroke)
-        let lineWidth = requestedLineWidth.flatMap { width in width.isFinite ? max(edgeStyle.minimumLineWidth, width) : nil } ?? edgeStyle.lineWidth
+        let lineWidth = max(edgeStyle.minimumLineWidth, requestedLineWidth ?? edgeStyle.lineWidth)
         let selectedMinimum = edgeStyle.selectedLineWidthMinimum ?? theme.controls.focusRingWidth
         let strokeWidth = isSelected ? max(selectedMinimum, lineWidth + edgeStyle.selectedLineWidthIncrement) : lineWidth
-        let viewportScale = isViewportScaled ? CGFloat(1) : (viewport.map { max(0.001, $0.scale) } ?? 1)
+        let viewportScale = transform.isIdentity ? viewport?.scale ?? 1 : 1
         let hitWidth = max(edgeStyle.minimumHitWidth, strokeWidth * edgeStyle.hitWidthMultiplier) / viewportScale
         let strokeDash: [CGFloat] =
             switch (resolved.failure, usesNonColorCue && isSelected && dash.isEmpty) {
@@ -392,7 +355,7 @@ public enum GraphEdgeRouter: Sendable {
                 let waypoints = collapseCollinear([request.start] + request.relays + [request.end])
                 return .success(buildRoute(waypoints: waypoints, request: request, cornerRadius: 0, curvature: 0, smooth: false))
             case .bezier(let curvature):
-                let resolvedCurvature = curvature.flatMap { $0.isFinite ? max(request.edgeStyle.minimumCurvature, $0) : nil } ?? request.edgeStyle.curvature
+                let resolvedCurvature = max(request.edgeStyle.minimumCurvature, curvature ?? request.edgeStyle.curvature)
                 let waypoints = collapseCollinear([request.start] + request.relays + [request.end])
                 return .success(buildRoute(waypoints: waypoints, request: request, cornerRadius: 0, curvature: resolvedCurvature, smooth: true))
             case .orthogonal(let cornerRadius):
@@ -450,7 +413,7 @@ public enum GraphEdgeRouter: Sendable {
             do throws(GraphRouteFailure) {
                 let completed = try legs.map { leg throws(GraphRouteFailure) in
                     try shortestOrthogonalLeg(
-                        from: leg.0, to: leg.1, obstacles: inflated, searchMargin: request.edgeStyle.routingMargin, bendPenalty: clearance * 2,
+                        from: leg.0, to: leg.1, obstacles: inflated, searchMargin: request.edgeStyle.searchMargin, bendPenalty: clearance * 2,
                         steps: max(1, request.edgeStyle.maximumRouteSteps / legs.count))
                 }
                 let waypoints = collapseCollinear([request.start] + completed.joined() + [request.end], preserving: Set(request.relays + [exit, entry]))

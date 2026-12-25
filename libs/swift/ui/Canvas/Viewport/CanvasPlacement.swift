@@ -132,6 +132,17 @@ public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatab
     }
 }
 
+struct CanvasGrip: Equatable, Sendable {
+    private let offset: CGSize
+
+    init(of origin: CGPoint, at start: CGPoint, in viewport: CanvasViewport) {
+        let anchor = origin.applying(viewport.worldToViewport)
+        offset = CGSize(width: start.x - anchor.x, height: start.y - anchor.y)
+    }
+
+    func anchor(for pointer: CGPoint) -> CGPoint { CGPoint(x: pointer.x - offset.width, y: pointer.y - offset.height) }
+}
+
 private struct CanvasPlacementDrag<ID: Comparable & Hashable & Sendable> {
     struct Context: Equatable {
         let viewport: CanvasViewport
@@ -139,14 +150,13 @@ private struct CanvasPlacementDrag<ID: Comparable & Hashable & Sendable> {
     }
 
     let origin: CGPoint
-    private let viewportGrip: CGSize
+    private let grip: CanvasGrip
     var pointer: CGPoint
     private var projection: (context: Context, solution: (point: CGPoint, target: ID?)?)?
 
     init(origin: CGPoint, start: CGPoint, pointer: CGPoint, viewport: CanvasViewport) {
-        let anchor = origin.applying(viewport.worldToViewport)
         self.origin = origin
-        viewportGrip = CGSize(width: start.x - anchor.x, height: start.y - anchor.y)
+        grip = CanvasGrip(of: origin, at: start, in: viewport)
         self.pointer = pointer
     }
 
@@ -166,7 +176,7 @@ private struct CanvasPlacementDrag<ID: Comparable & Hashable & Sendable> {
 
     private func solve(in context: Context) -> (point: CGPoint, target: ID?)? {
         let viewport = context.viewport
-        let anchor = CGPoint(x: pointer.x - viewportGrip.width, y: pointer.y - viewportGrip.height)
+        let anchor = grip.anchor(for: pointer)
         let target = anchor.isFinite ? context.snapping?.target(near: anchor, in: viewport.worldToViewport, retaining: projection?.solution?.target) : nil
         let point = target?.value ?? anchor.applying(viewport.viewportToWorld)
         return point.isFinite ? (point, target?.key) : nil

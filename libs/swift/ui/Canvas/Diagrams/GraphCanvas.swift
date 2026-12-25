@@ -51,7 +51,7 @@ public struct GraphOverview: View {
 public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comparable & Hashable & Sendable, EdgeID: Hashable & Sendable, PortKind: Hashable & Sendable, NodeContent: View>: View {
     private struct DraggingNode {
         let id: NodeID
-        let grip: CGSize
+        let grip: CanvasGrip
         let origins: [NodeID: CGPoint]
         let guides: [CanvasAlignmentGuide]
     }
@@ -178,7 +178,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                             }
                         nodeContent(spec, nodeState, isReadable).graphConnections(for: PortID.self) { measured in
                             let offsets = measured.mapValues { placement in
-                                GraphPortPlacement(
+                                GraphPortGeometry(
                                     center: CGPoint(x: placement.center.x / activeViewport.scale, y: placement.center.y / activeViewport.scale).pixelAligned(scale: 100), edge: placement.edge)
                             }
                             Color.clear.onChange(of: offsets, initial: true) { _, updated in model.applyMeasuredPorts(updated, in: spec.id) }.onChange(
@@ -194,17 +194,16 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                             }
                         ).accessibilityRotorEntry(id: spec.id, in: rotor).canvasPlacement(.bounds(displayFrame))
 
-                        ForEach(isReadable ? spec.ports : []) { descriptor in
-                            let geometry = model.portPlacements[descriptor.id]
+                        ForEach(isReadable ? spec.ports : []) { port in
+                            let geometry = model.portPlacements[port.id]
                             let center = geometry.map { CGPoint(x: $0.center.x + (origin.x - spec.frame.origin.x), y: $0.center.y + (origin.y - spec.frame.origin.y)) }
                             switch center {
                             case let point?:
-                                let highlighted = connectingDraft?.snappedPortID == descriptor.id || keyboardPendingPortID == descriptor.id || model.focusedPortID == descriptor.id
+                                let highlighted = connectingDraft?.snappedPortID == port.id || keyboardPendingPortID == port.id || model.focusedPortID == port.id
                                 GraphPortView(
-                                    descriptor.port(isConnected: connected.contains(descriptor.id)), isHighlighted: highlighted, coordinateSpace: .canvasViewport,
-                                    activation: .action { handlePortActivate(descriptor.id) },
-                                    onDrag: { transition in handlePortDrag(from: descriptor.id, transition: transition, viewport: activeViewport) },
-                                    onDetach: { edit(.init("Detach Connections", bundle: .module)) { $0.detachAll(for: descriptor.id) > 0 } }
+                                    port, isConnected: connected.contains(port.id), isHighlighted: highlighted, coordinateSpace: .canvasViewport, activation: .action { handlePortActivate(port.id) },
+                                    onDrag: { transition in handlePortDrag(from: port.id, transition: transition, viewport: activeViewport) },
+                                    onDetach: { edit(.init("Detach Connections", bundle: .module)) { $0.detachAll(for: port.id) > 0 } }
                                 ).canvasPlacement(.point(point, anchor: .center))
                             case nil: EmptyView()
                             }
@@ -272,10 +271,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
         let padding = max(edgeStyle.minimumHitWidth, edgeStyle.lineWidth * edgeStyle.hitWidthMultiplier) / viewport.scale
         let envelope = bounds.insetBy(dx: -padding, dy: -padding)
         let local = CGAffineTransform(translationX: -envelope.minX, y: -envelope.minY).concatenating(CGAffineTransform(scaleX: viewport.scale, y: viewport.scale))
-        return GraphEdge(
-            outcome: outcome.map { $0.applying(local) }, fallbackStart: request.start.applying(local), fallbackEnd: request.end.applying(local), isSelected: isSelected, isViewportScaled: true,
-            action: action
-        ).canvasPlacement(.bounds(envelope))
+        return GraphEdge(request, outcome: outcome, transform: local, isSelected: isSelected, action: action).canvasPlacement(.bounds(envelope))
     }
 
     // --- [INPUT]
@@ -284,11 +280,10 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
         switch (transition.phase, transition.sample) {
         case (.active, let sample?):
             let started = draggingNode.flatMap { $0.id == spec.id ? $0 : nil }
-            let anchor = spec.frame.origin.applying(viewport.worldToViewport)
-            let grip = started?.grip ?? CGSize(width: sample.startLocation.x - anchor.x, height: sample.startLocation.y - anchor.y)
+            let grip = started?.grip ?? CanvasGrip(of: spec.frame.origin, at: sample.startLocation, in: viewport)
             let selected = model.selection.contains(spec.id) ? model.selection : [spec.id]
             let members = started.map { Set($0.origins.keys) } ?? selected
-            let rawOrigin = CGPoint(x: sample.location.x - grip.width, y: sample.location.y - grip.height).applying(viewport.viewportToWorld)
+            let rawOrigin = grip.anchor(for: sample.location).applying(viewport.viewportToWorld)
             let snapped = model.alignmentSnap(moving: spec.id, with: members, proposedOrigin: rawOrigin, in: viewport, tolerance: graphStyle.node.alignmentTolerance)
             let offset = CGVector(dx: snapped.origin.x - spec.frame.minX, dy: snapped.origin.y - spec.frame.minY)
             draggingNode = DraggingNode(id: spec.id, grip: grip, origins: model.origins(of: members, movedBy: offset), guides: snapped.guides)
@@ -310,7 +305,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
         switch (transition.phase, transition.sample) {
         case (.active, let sample?):
             let worldPointer = sample.location.applying(viewport.viewportToWorld)
-            let snapped = model.snapPort(near: sample.location, from: portID, in: viewport, retaining: connectingDraft?.snappedPortID, policy: policy, radii: graphStyle.port.snapViewportRadii)
+            let snapped = model.snapPort(near: sample.location, from: portID, in: viewport, retaining: connectingDraft?.snappedPortID, policy: policy, style: graphStyle.port)
             connectingDraft = ConnectingDraft(sourcePortID: portID, pointerWorld: worldPointer, snappedPortID: snapped?.portID)
             refusal = (snapped == nil ? model.rejection(near: sample.location, from: portID, in: viewport, policy: policy, radius: graphStyle.port.snapViewportRadii.lowerBound) : nil).map {
                 (worldPointer, $0)

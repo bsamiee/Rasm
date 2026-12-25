@@ -45,12 +45,12 @@ public enum GraphConnectionRejection: Error, Equatable, Hashable, Sendable {
 public struct GraphNodeSpec<NodeID: Hashable & Sendable, PortID: Hashable & Sendable, PortKind: Hashable & Sendable>: Equatable, Identifiable, Sendable {
     public let id: NodeID
     public var frame: CGRect
-    public var ports: [GraphPortDescriptor<PortID, PortKind>]
+    public var ports: [GraphPort<PortID, PortKind>]
     public var groupID: UUID?
     public var isPinned: Bool
     public var isObstacle: Bool
 
-    public init(id: NodeID, frame: CGRect, ports: [GraphPortDescriptor<PortID, PortKind>] = [], groupID: UUID? = nil, isPinned: Bool = false, isObstacle: Bool = true) {
+    public init(id: NodeID, frame: CGRect, ports: [GraphPort<PortID, PortKind>] = [], groupID: UUID? = nil, isPinned: Bool = false, isObstacle: Bool = true) {
         self.id = id
         self.frame = frame.standardized
         self.ports = ports
@@ -121,11 +121,11 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     private var nodeStorage: OrderedDictionary<NodeID, GraphNodeSpec<NodeID, PortID, PortKind>>
     private var edgeStorage: OrderedDictionary<EdgeID, GraphEdgeSpec<EdgeID, NodeID, PortID>>
     private var groupStorage: OrderedDictionary<UUID, GraphGroup<NodeID>>
-    private var portOwners: [PortID: (nodeID: NodeID, descriptor: GraphPortDescriptor<PortID, PortKind>)]
+    private var portOwners: [PortID: (nodeID: NodeID, port: GraphPort<PortID, PortKind>)]
     public private(set) var nodeIndex: SpatialIndex<NodeID>
     public private(set) var portIndex: SpatialIndex<PortID>
     public private(set) var portPlacements: [PortID: GraphPortGeometry]
-    private var portMeasurements: [PortID: GraphPortPlacement] = [:]
+    private var portMeasurements: [PortID: GraphPortGeometry] = [:]
     public private(set) var selection: Set<NodeID>
     public private(set) var selectedEdges: Set<EdgeID>
     public private(set) var pinnedNodes: Set<NodeID>
@@ -185,8 +185,9 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         return bounds.isNull ? nil : bounds
     }
 
-    private static func buildPortOwners(from nodes: OrderedDictionary<NodeID, GraphNodeSpec<NodeID, PortID, PortKind>>) -> [PortID: (nodeID: NodeID, descriptor: GraphPortDescriptor<PortID, PortKind>)]
-    { Dictionary(nodes.values.flatMap { spec in spec.ports.map { port in (port.id, (spec.id, port)) } }, uniquingKeysWith: { first, _ in first }) }
+    private static func buildPortOwners(from nodes: OrderedDictionary<NodeID, GraphNodeSpec<NodeID, PortID, PortKind>>) -> [PortID: (nodeID: NodeID, port: GraphPort<PortID, PortKind>)] {
+        Dictionary(nodes.values.flatMap { spec in spec.ports.map { port in (port.id, (spec.id, port)) } }, uniquingKeysWith: { first, _ in first })
+    }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.layoutDirection == rhs.layoutDirection && lhs.undoLimit == rhs.undoLimit && lhs.currentSnapshot() == rhs.currentSnapshot() && lhs.portMeasurements == rhs.portMeasurements
@@ -198,7 +199,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     public func node(for id: NodeID) -> GraphNodeSpec<NodeID, PortID, PortKind>? { nodeStorage[id] }
     public func edge(for id: EdgeID) -> GraphEdgeSpec<EdgeID, NodeID, PortID>? { edgeStorage[id] }
     public func ownerNodeID(for portID: PortID) -> NodeID? { portOwners[portID]?.nodeID }
-    public func portDescriptor(for portID: PortID) -> GraphPortDescriptor<PortID, PortKind>? { portOwners[portID]?.descriptor }
+    public func port(for portID: PortID) -> GraphPort<PortID, PortKind>? { portOwners[portID]?.port }
 
     public func edgeCount(for portID: PortID) -> Int { edgeStorage.values.count { $0.sourcePortID == portID || $0.targetPortID == portID } }
 
@@ -253,7 +254,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     ) -> Result<(sourceNode: NodeID, sourcePort: PortID, targetNode: NodeID, targetPort: PortID), GraphConnectionRejection> {
         switch (portOwners[firstPortID], portOwners[secondPortID]) {
         case (let first?, let second?):
-            switch first.descriptor.direction.oriented(with: second.descriptor.direction) {
+            switch first.port.direction.oriented(with: second.port.direction) {
             case nil: return .failure(.incompatibleDirection)
             case let forward?:
                 let source = forward ? first : second
@@ -262,11 +263,11 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
                 let targetPortID = forward ? secondPortID : firstPortID
                 let existing = incident(sourcePortID)
                 return switch policy {
-                case _ where !policy.areKindsCompatible(source.descriptor.kind, target.descriptor.kind): .failure(.incompatibleKind)
+                case _ where !policy.areKindsCompatible(source.port.kind, target.port.kind): .failure(.incompatibleKind)
                 case _ where !policy.allowsSelfLinks && source.nodeID == target.nodeID: .failure(.selfLinkDisallowed)
                 case _ where !policy.allowsParallelEdges && existing.contains(where: { $0.sourcePortID == sourcePortID && $0.targetPortID == targetPortID }): .failure(.duplicateEdge)
-                case _ where !source.descriptor.cardinality.permits(existingCount: existing.count): .failure(.sourceCardinalityExceeded)
-                case _ where !target.descriptor.cardinality.permits(existingCount: incident(targetPortID).count): .failure(.targetCardinalityExceeded)
+                case _ where !source.port.cardinality.permits(existingCount: existing.count): .failure(.sourceCardinalityExceeded)
+                case _ where !target.port.cardinality.permits(existingCount: incident(targetPortID).count): .failure(.targetCardinalityExceeded)
                 case _ where !policy.allowsCycles && wouldCycle(source.nodeID, target.nodeID): .failure(.cycleDisallowed)
                 default: .success((source.nodeID, sourcePortID, target.nodeID, targetPortID))
                 }
@@ -327,10 +328,10 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
 
     public func snapPort(
         near viewportPoint: CGPoint, from sourcePortID: PortID, in viewport: CanvasViewport, retaining lockedPortID: PortID? = nil, policy: GraphConnectionPolicy<PortKind> = .standard,
-        radii: ClosedRange<CGFloat> = GraphStyle.Port.standard.snapViewportRadii
+        style: GraphStyle.Port = .standard
     ) -> (portID: PortID, geometry: GraphPortGeometry)? {
         let worldPoint = viewportPoint.applying(viewport.viewportToWorld)
-        let worldRadius = radii.upperBound / max(0.001, viewport.scale)
+        let worldRadius = style.snapViewportRadii.upperBound / viewport.scale
         let neighbors = portIndex.matches(within: worldRadius, of: worldPoint) { $0.id != sourcePortID && !isConcealed($0.id) }.map(\.entry)
         return ownerNodeID(for: sourcePortID).flatMap { owner in
             let entries = edgeStorage.values
@@ -356,16 +357,9 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
                 case .failure: false
                 }
             }
-            let projected: [(id: PortID, geometry: GraphPortGeometry, distance: CGFloat)] = candidates.compactMap { match in
-                portPlacements[match.id].map { geometry in
-                    let screen = geometry.center.applying(viewport.worldToViewport)
-                    return (match.id, geometry, hypot(screen.x - viewportPoint.x, screen.y - viewportPoint.y))
-                }
-            }
-            let retained = lockedPortID.flatMap { id in projected.first { $0.id == id && $0.distance <= radii.upperBound } }
-            let captured = projected.filter { $0.distance <= radii.lowerBound }.min { lhs, rhs in (lhs.distance, lhs.id) < (rhs.distance, rhs.id) }
-            let chosen = retained.flatMap { active in captured.map { candidate in candidate.distance + 2 < active.distance ? candidate : active } ?? active } ?? captured
-            return chosen.map { ($0.id, $0.geometry) }
+            let targets = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0.bounds.origin) })
+            let snapping = CanvasPointSnapping(targets: targets, excluding: sourcePortID, viewportRadii: style.snapViewportRadii, switchingDistance: style.snapSwitchingDistance)
+            return snapping?.target(near: viewportPoint, in: viewport.worldToViewport, retaining: lockedPortID).flatMap { target in portPlacements[target.key].map { (target.key, $0) } }
         }
     }
 
@@ -414,7 +408,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         return removes
     }
 
-    public mutating func applyMeasuredPorts(_ placements: [PortID: GraphPortPlacement]) {
+    public mutating func applyMeasuredPorts(_ placements: [PortID: GraphPortGeometry]) {
         Dictionary(grouping: placements) { portOwners[$0.key]?.nodeID }.forEach { nodeID, measured in
             nodeID.flatMap { nodeStorage[$0] }.map { spec in
                 let origin = CGVector(dx: -spec.frame.minX, dy: -spec.frame.minY)
@@ -423,7 +417,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         }
     }
 
-    mutating func applyMeasuredPorts(_ offsets: [PortID: GraphPortPlacement], in nodeID: NodeID) {
+    mutating func applyMeasuredPorts(_ offsets: [PortID: GraphPortGeometry], in nodeID: NodeID) {
         nodeStorage[nodeID].map { spec in
             portMeasurements.merge(offsets.filter { portOwners[$0.key]?.nodeID == nodeID && $0.value.center.isFinite }) { _, measured in measured }
             place(portGeometry(of: spec))
@@ -558,7 +552,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
                 case .obstacleAware(_, let clearance, _):
                     {
                         let reach = GraphRouteRequest.clearance(clearance, default: edgeStyle.obstacleClearance)
-                        let support = edgeStyle.routingMargin + reach * 1.5
+                        let support = edgeStyle.searchMargin + reach * 1.5
                         let corridor = GraphRouteRequest.bounds(of: [from.center] + edge.relays + [to.center]).insetBy(dx: -support, dy: -support)
                         let nearby = nodeIndex.entries(intersecting: corridor).map(\.id)
                         let cards = groupStorage.values.filter { $0.isCollapsed && $0.memberNodeIDs.isDisjoint(with: [edge.sourceNodeID, edge.targetNodeID]) }.compactMap { groupBounds(for: $0) }
@@ -583,10 +577,10 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         switch (portPlacements[portID], portOwners[portID]) {
         case (let geometry?, let owner?):
             switch (collapsedGroup(of: owner.nodeID).flatMap { groupBounds(for: $0) }, previewOrigins[owner.nodeID], nodeStorage[owner.nodeID]) {
-            case (let card?, _, _): return GraphPortLayout.resolve(ports: [owner.descriptor], in: card, layoutDirection: layoutDirection)[portID]
+            case (let card?, _, _): return GraphPortLayout.resolve(ports: [owner.port], in: card, layoutDirection: layoutDirection)[portID]
             case (nil, let previewOrigin?, let spec?):
-                let moved = geometry.placement.offset(by: CGVector(dx: previewOrigin.x - spec.frame.minX, dy: previewOrigin.y - spec.frame.minY))
-                return GraphPortGeometry(center: moved.center, edge: geometry.edge, tangent: geometry.tangent)
+                let moved = geometry.offset(by: CGVector(dx: previewOrigin.x - spec.frame.minX, dy: previewOrigin.y - spec.frame.minY))
+                return moved
             default: return geometry
             }
         default: return nil

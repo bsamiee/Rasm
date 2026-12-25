@@ -14,8 +14,7 @@ struct DiagramTests {
         let nodes = ["a", "b", "c"].enumerated().map { index, id in
             GraphNodeSpec(
                 id: id, frame: CGRect(x: 200 * index, y: 0, width: 100, height: 50),
-                ports: [GraphPortDescriptor(id: "\(id).in", edge: .leading, kind: "value", direction: .input), GraphPortDescriptor(id: "\(id).out", edge: .trailing, kind: "value", direction: .output)]
-            )
+                ports: [GraphPort(id: "\(id).in", edge: .leading, kind: "value", direction: .input), GraphPort(id: "\(id).out", edge: .trailing, kind: "value", direction: .output)])
         }
         return GraphModel(
             nodes: nodes,
