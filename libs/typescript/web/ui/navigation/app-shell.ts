@@ -2,7 +2,7 @@ import { translate } from '@rasm/intl/translate';
 import { isForeground } from '@rasm/web-interaction/focus/is-foreground';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
 import { scrollContainers } from '@rasm/web-interaction/scroll/containers';
-import { Array, Duration, Effect, MutableRef, Option, Queue, Record, Schema, Stream } from 'effect';
+import { Array, Duration, Effect, MutableRef, Option, Queue, Record, Scheduler, Schema, Stream } from 'effect';
 import { Mount, Router, UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Progress, VirtualKeyboard } from 'effect/ui/kit';
@@ -45,44 +45,42 @@ const scrollerOf = (node: Element) => scrollContainers(node).find(({ free, eleme
 const barOf = (node: Element) => node.querySelector(':scope > [data-pinned]') ?? node.querySelector(':scope > header');
 
 const followLayout = (node: HTMLElement) =>
-    Stream.callback<never>(() =>
-        Effect.acquireRelease(
-            Effect.sync(() => {
-                const padded = MutableRef.make<HTMLElement | undefined>(undefined);
-                const pad = (scroller: HTMLElement | undefined, height: number) => {
-                    MutableRef.getAndSet(padded, scroller)?.style.removeProperty('scroll-padding-block-start');
-                    scroller?.style.setProperty('scroll-padding-block-start', `${height}px`);
-                };
-                const apply = () => {
-                    const height = barOf(node)?.getBoundingClientRect().height ?? 0;
-                    const scroller = scrollerOf(node);
-                    node.style.setProperty('--app-shell-bar', `${height}px`);
-                    pad(scroller instanceof HTMLElement ? scroller : undefined, height);
-                    landmarksOf(node)
-                        .filter((landmark) => landmark.matches(':popover-open') && getComputedStyle(landmark).getPropertyValue('--sidebar-fits') === '1')
-                        .forEach((landmark) => {
-                            landmark.hidePopover();
-                        });
-                };
-                const sizes = new ResizeObserver(apply);
-                const observe = () => {
-                    sizes.disconnect();
-                    Array.fromNullishOr(barOf(node)).forEach((bar) => {
-                        sizes.observe(bar, { box: 'border-box' });
+    Effect.acquireRelease(
+        Effect.sync(() => {
+            const padded = MutableRef.make<HTMLElement | undefined>(undefined);
+            const pad = (scroller: HTMLElement | undefined, height: number) => {
+                MutableRef.getAndSet(padded, scroller)?.style.removeProperty('scroll-padding-block-start');
+                scroller?.style.setProperty('scroll-padding-block-start', `${height}px`);
+            };
+            const apply = () => {
+                const height = barOf(node)?.getBoundingClientRect().height ?? 0;
+                const scroller = scrollerOf(node);
+                node.style.setProperty('--app-shell-bar', `${height}px`);
+                pad(scroller instanceof HTMLElement ? scroller : undefined, height);
+                landmarksOf(node)
+                    .filter((landmark) => landmark.matches(':popover-open') && getComputedStyle(landmark).getPropertyValue('--sidebar-fits') === '1')
+                    .forEach((landmark) => {
+                        landmark.hidePopover();
                     });
-                    apply();
-                };
-                const parts = new MutationObserver(observe);
-                parts.observe(node, { childList: true });
-                observe();
-                return () => {
-                    parts.disconnect();
-                    sizes.disconnect();
-                    pad(undefined, 0);
-                };
-            }),
-            Effect.sync,
-        ),
+            };
+            const sizes = new ResizeObserver(apply);
+            const observe = () => {
+                sizes.disconnect();
+                Array.fromNullishOr(barOf(node)).forEach((bar) => {
+                    sizes.observe(bar, { box: 'border-box' });
+                });
+                apply();
+            };
+            const parts = new MutationObserver(observe);
+            parts.observe(node, { childList: true });
+            observe();
+            return () => {
+                parts.disconnect();
+                sizes.disconnect();
+                pad(undefined, 0);
+            };
+        }),
+        Effect.sync,
     );
 
 const followKeyboard = (node: HTMLElement) =>
@@ -95,27 +93,29 @@ const followKeyboard = (node: HTMLElement) =>
         Stream.drain,
     );
 
-const followScroll = (node: HTMLElement) => {
-    const start = scrollerOf(node)?.scrollTop ?? 0;
-    const last = MutableRef.make({ top: start, turn: start, isDown: false });
-    return Stream.fromEventListener<Event>(node.ownerDocument, 'scroll', { capture: true, passive: true }).pipe(
-        Stream.map(({ target }) => (target instanceof Document ? target.scrollingElement : target)),
-        Stream.filter((scroller) => scroller instanceof Element && scroller.contains(node)),
-        Stream.tap((scroller) =>
-            Effect.sync(() => {
-                const top = scroller instanceof Element ? Math.max(0, scroller.scrollTop) : 0;
-                const { turn, isDown } = MutableRef.updateAndGet(last, (previous) => {
-                    const isDescending = top === previous.top ? previous.isDown : top > previous.top;
-                    return { top, isDown: isDescending, turn: isDescending === previous.isDown ? previous.turn : previous.top };
-                });
-                landmarksOf(node).forEach((landmark) => {
-                    landmark.toggleAttribute('data-away', isDown && (Object.hasOwn(landmark.dataset, 'away') || top - turn > landmark.offsetHeight));
-                });
-            }),
-        ),
-        Stream.drain,
-    );
-};
+const followScroll = (node: HTMLElement) =>
+    Effect.map(Effect.abortSignal, (signal) => {
+        const start = scrollerOf(node)?.scrollTop ?? 0;
+        const last = MutableRef.make({ top: start, turn: start, isDown: false });
+        const follow = (scroller: Element) => {
+            const top = Math.max(0, scroller.scrollTop);
+            const { turn, isDown } = MutableRef.updateAndGet(last, (previous) => {
+                const isDescending = top === previous.top ? previous.isDown : top > previous.top;
+                return { top, isDown: isDescending, turn: isDescending === previous.isDown ? previous.turn : previous.top };
+            });
+            landmarksOf(node).forEach((landmark) => {
+                landmark.toggleAttribute('data-away', isDown && (Object.hasOwn(landmark.dataset, 'away') || top - turn > landmark.offsetHeight));
+            });
+        };
+        node.ownerDocument.addEventListener(
+            'scroll',
+            ({ target }) => {
+                const scroller = target instanceof Document ? target.scrollingElement : target;
+                (scroller instanceof Element && scroller.contains(node) ? [scroller] : []).forEach(follow);
+            },
+            { capture: true, passive: true, signal },
+        );
+    });
 
 const followFocus = (node: HTMLElement) => {
     const lastFocused = new Map<HTMLElement, HTMLElement>();
@@ -143,31 +143,31 @@ const followFocus = (node: HTMLElement) => {
     });
 };
 
-const followPresses = (node: HTMLElement, path: (typeof Props.Type)['path']) =>
-    Effect.serviceOption(Router.Router).pipe(
-        Effect.map((router) =>
-            Stream.callback<string>((queue) =>
-                Effect.gen(function* () {
-                    const signal = yield* Effect.abortSignal;
-                    const press = (event: MouseEvent) => {
-                        const { target, button, metaKey, ctrlKey, shiftKey, altKey, defaultPrevented } = event;
-                        const isPlain = button === 0 && !(metaKey || ctrlKey || shiftKey || altKey || defaultPrevented);
-                        const link = isPlain && target instanceof Element ? target.closest('a') : null;
-                        const isRouted = path === 'own' && Option.isSome(router) && link?.origin === location.origin && !link.hasAttribute('download') && !link.relList.contains('external') && ['', '_self'].includes(link.target);
-                        const href = link?.getAttribute('href') ?? '';
-                        const region = href.startsWith('#') && (isRouted || link?.matches('[data-skip-link]') === true) ? node.ownerDocument.getElementById(href.slice(1)) : null;
-                        (isRouted || region !== null ? event : undefined)?.preventDefault();
-                        region?.scrollIntoView({ block: 'start' });
-                        region?.focus({ preventScroll: true });
-                        Queue.offerAllUnsafe(queue, isRouted && region === null ? [href] : []);
-                    };
-                    node.addEventListener('click', press, { signal });
-                }),
-            ).pipe(Stream.mapEffect((href) => Option.match(router, { onNone: () => Effect.void, onSome: ({ navigate }) => navigate(href) }))),
-        ),
-        Stream.unwrap,
+const followPresses = Effect.fnUntraced(function* (node: HTMLElement) {
+    const signal = yield* Effect.abortSignal;
+    const router = yield* Effect.serviceOption(Router.Router);
+    const hrefs = yield* Queue.unbounded<string>();
+    node.addEventListener(
+        'click',
+        (event) => {
+            const { target, button, metaKey, ctrlKey, shiftKey, altKey, defaultPrevented } = event;
+            const isPlain = button === 0 && !(metaKey || ctrlKey || shiftKey || altKey || defaultPrevented);
+            const link = isPlain && target instanceof Element ? target.closest('a') : null;
+            const isRouted = node.matches('[data-path="own"]') && Option.isSome(router) && link?.origin === location.origin && !link.hasAttribute('download') && !link.relList.contains('external') && ['', '_self'].includes(link.target);
+            const href = link?.getAttribute('href') ?? '';
+            const region = href.startsWith('#') && (isRouted || link?.matches('[data-skip-link]') === true) ? node.ownerDocument.getElementById(href.slice(1)) : null;
+            (isRouted || region !== null ? event : undefined)?.preventDefault();
+            region?.scrollIntoView({ block: 'start' });
+            region?.focus({ preventScroll: true });
+            Queue.offerAllUnsafe(hrefs, isRouted && region === null ? [href] : []);
+        },
+        { signal },
+    );
+    return Stream.fromQueue(hrefs).pipe(
+        Stream.mapEffect((href) => Option.match(router, { onNone: () => Effect.void, onSome: ({ navigate }) => navigate(href) })),
         Stream.drain,
     );
+});
 
 const followLoading = (delay: Duration.Duration) =>
     Effect.serviceOption(Router.Router).pipe(
@@ -185,8 +185,12 @@ const followLoading = (delay: Duration.Duration) =>
         Stream.unwrap,
     );
 
-const Follow = Mount.makeStream('AppShellFollow', { args: { path: Props.fields.path, loadingDelay: Props.fields.loadingDelay } }, (node: HTMLElement, _args, changes) =>
-    Stream.unwrap(Effect.map(followFocus(node), (focusMoves) => Stream.mergeAll([focusMoves, followLayout(node), followKeyboard(node), followScroll(node), Stream.switchMap(changes, ({ path, loadingDelay }) => Stream.merge(followPresses(node, path), followLoading(loadingDelay)))], { concurrency: 'unbounded' }))),
+const Follow = Mount.makeStream('AppShellFollow', { args: { loadingDelay: Props.fields.loadingDelay } }, (node: HTMLElement, _args, changes) =>
+    Effect.all([followFocus(node), followPresses(node), followLayout(node), followScroll(node)]).pipe(
+        Effect.map(([focusMoves, navigations]) => Stream.mergeAll([focusMoves, navigations, followKeyboard(node), Stream.switchMap(changes, ({ loadingDelay }) => followLoading(loadingDelay))], { concurrency: 'unbounded' })),
+        Effect.provideService(Scheduler.PreventSchedulerYield, true),
+        Stream.unwrap,
+    ),
 );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -229,7 +233,7 @@ const Frame = decorate(
                 formIn,
                 sidebarHref: (name: string) => `#${idOf(name)}`,
                 mainHref: `#${p.id('main')}`,
-                root: p.part('div', (b) => b.attr('data-app-shell', '').onMount(Follow({ path, loadingDelay }))),
+                root: p.part('div', (b) => b.attrs({ 'data-app-shell': '', 'data-path': path }).onMount(Follow({ loadingDelay }))),
                 header: p.part('header', (b) => b.attrs({ 'data-landmark': '', tabindex: '-1' })),
                 footer: p.part('footer', (b) => b.attrs({ 'data-landmark': '', tabindex: '-1' })),
                 main: p.part('main', (b) => b.attrs({ id: p.id('main'), 'data-landmark': '', tabindex: '-1' })),
