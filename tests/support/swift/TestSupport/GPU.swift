@@ -1,3 +1,4 @@
+internal import Dispatch
 public import Metal
 public import Testing
 
@@ -10,6 +11,8 @@ public struct GPU: CaseResource {
 
         public init(_ feature: Comment, isMet: @escaping @Sendable (any MTLDevice) -> Bool) { (self.feature, self.isMet) = (feature, isMet) }
     }
+
+    private static let commandLimit = DispatchTimeInterval.seconds(10)
 
     public let device: any MTLDevice
     public let queue: any MTL4CommandQueue
@@ -49,6 +52,9 @@ extension GPU {
             try encode(commands)
         }
         let options = MTL4CommitOptions()
+        let overdue = DispatchWorkItem { fatalError("A GPU command passed its limit, and other programs cannot draw until it ends") }
+        defer { overdue.cancel() }
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + Self.commandLimit, execute: overdue)
         try await withCheckedThrowingContinuation { (completed: CheckedContinuation<Void, any Error>) in
             options.addFeedbackHandler { feedback in completed.resume(with: feedback.error.map(Result.failure) ?? .success(())) }
             queue.commit([commands], options: options)
