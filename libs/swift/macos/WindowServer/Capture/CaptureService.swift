@@ -361,6 +361,16 @@ package struct WindowCaptureSource: Sendable {
         try await texture(of: frame.image, pixelFormat: pixelFormat)
     }
 
+    public func makeTexture(
+        over frame: StreamedWindowFrame, planeIndex: Int = 0, usage: MTLTextureUsage = .shaderRead
+    ) throws(WindowServerError) -> (texture: any MTLTexture, frame: StreamedWindowFrame) {
+        let queue = try imaging
+        return switch frame.surface {
+        case let surface?: (try WindowServerError.catching { try queue.makeTexture(from: surface, planeIndex: planeIndex, usage: usage) }, frame)
+        case nil: throw .absent
+        }
+    }
+
     private func texture(of image: CIImage, pixelFormat: MTLPixelFormat? = nil) async throws(WindowServerError) -> any MTLTexture {
         let queue = try imaging
         return try await WindowServerError.catching { () async throws(any Error) -> any MTLTexture in

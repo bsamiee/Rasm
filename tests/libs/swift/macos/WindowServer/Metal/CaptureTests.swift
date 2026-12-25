@@ -6,6 +6,8 @@ internal import CustomDump
 internal import Encoding
 internal import Fixtures
 internal import Foundation
+internal import IOSurface
+@unsafe @preconcurrency internal import Metal
 internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
 internal import Synchronization
@@ -41,7 +43,7 @@ private func sample(_ status: SCFrameStatus, dirty: [CGRect] = [], fill: CIColor
     let options = [kCVPixelBufferIOSurfacePropertiesKey: [String: Any](), kCVPixelBufferMetalCompatibilityKey: true] as [CFString: Any]
     #expect(unsafe CVPixelBufferCreate(nil, 8, 4, kCVPixelFormatType_32BGRA, options as CFDictionary, &buffer) == kCVReturnSuccess)
     let source = try #require(buffer)
-    CIContext().render(CIImage(color: fill).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 4)), to: source)
+    CIContext(options: [.useSoftwareRenderer: true]).render(CIImage(color: fill).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 4)), to: source)
     let format = try CMVideoFormatDescription(imageBuffer: source)
     let sample = try CMSampleBuffer(imageBuffer: source, formatDescription: format, sampleTiming: CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid))
     let attachments = try #require(CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary])
@@ -107,6 +109,36 @@ struct CaptureTests {
         context.render(CIImage(color: .blue).cropped(to: area), to: buffer)
         expectNoDifference(try read(detached), first)
         #expect(try read(lent) != first)
+    }
+
+    @Test func aStreamCopiesIntoABufferNobodyHoldsAnyMore() throws {
+        let copier = StreamedWindowFrame.Copier()
+        let area = CGRect(x: 0, y: 0, width: 8, height: 4)
+        let copy = { (fill: CIColor) in
+            let drawn = try sample(.complete, fill: fill)
+            return try StreamedWindowFrame(drawn, info: #require(ScreenFrameInfo(drawn)), scope: .region(area), copier: copier).detached()
+        }
+        let identity = { (frame: StreamedWindowFrame) -> IOSurfaceID? in frame.surface.map { surface in IOSurfaceGetID(surface) } }
+        let kept = try copy(.red)
+        let released = try identity(copy(.green))
+        let next = try copy(.blue)
+        let context = CIContext(options: [.useSoftwareRenderer: true])
+        let picture = try Raster(#require(context.createCGImage(kept.image, from: area)))[3, 2]
+
+        #expect(released != nil)
+        #expect(identity(next) == released)
+        #expect(identity(kept) != released)
+        #expect(picture == SIMD4(255, 0, 0, 255))
+    }
+
+    @Test(.gpu) func aTextureOverAFrameSharesItsMemory() throws {
+        let drawn = try sample(.complete)
+        let frame = try StreamedWindowFrame(drawn, info: #require(ScreenFrameInfo(drawn)), scope: .region(CGRect(x: 0, y: 0, width: 8, height: 4)))
+        let connection = try ServerConnection(transport: ServerTransport(openConnection: { 10 }))
+        let service = CaptureService(connection: connection, imagingQueue: try ImagingQueue(device: GPU.current.device))
+        let held = try service.makeTexture(over: frame)
+        let surface = try #require(held.frame.surface)
+        #expect(held.texture.iosurface === surface)
     }
 
     @Test func aPictureJoinedFromPartsKeepsWhatIsBrighterThanWhite() async throws {

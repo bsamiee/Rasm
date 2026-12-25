@@ -64,6 +64,7 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
         mutating func settle() { (pending, isMoving) = (isMoving ? CaptureStream.Change(frame: pending?.frame, changed: pending?.changed, isSettled: true) : pending, false) }
     }
 
+    private let copier = StreamedWindowFrame.Copier()
     private let recordingStarted = Atomic(false)
     private let recorded = Deferred<Void, WindowServerError>()
     private let signals = ThrowingStream<Void, WindowServerError>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -90,7 +91,7 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
         switch info.status {
         case .complete, .started:
             do throws(WindowServerError) {
-                let frame = try StreamedWindowFrame(sample, info: info, scope: scope)
+                let frame = try StreamedWindowFrame(sample, info: info, scope: scope, copier: copier)
                 change { held in held.show(frame) }
             } catch { finish(error) }
         case .idle, .blank, .suspended: change { held in held.settle() }
