@@ -78,11 +78,10 @@ extension BlurEffect {
     ) async throws(RenderingError) -> PreparedSource {
         let crop = try source.blurCrop(pixelExtent, device: ring.device)
         let encoding = colorSpace.stored(in: source.pixelFormat).displayEncoding
-        let pyramid = try ComputeEffectSession(device: ring.device).makePyramid(
-            width: crop.width, height: crop.height, pixelFormat: source.pixelFormat.blurIntermediate(on: ring.device), levels: Self.levelCount(width: crop.width, height: crop.height))
+        let pyramid = try MipPyramid(width: crop.width, height: crop.height, pixelFormat: source.pixelFormat.blurIntermediate(on: ring.device), on: ring.device)
         let submission = try await ring.submit(label: "Effects.Blur.Prepare", after: producers) { graph throws(RenderingError) in
             graph.residency.retain(pyramid.texture)
-            try EffectLibrary.encode(Self.sourcePasses(source: source, origin: crop.origin, encoding: encoding, levels: pyramid.levels), into: &graph)
+            try EffectLibrary.encode(Self.sourcePasses(source: source, origin: crop.origin, encoding: encoding, into: pyramid), into: &graph)
         }
         _ = try await submission.completion()
         return PreparedSource(revision: revision, texture: pyramid.texture, colorSpace: colorSpace.linear)
@@ -134,10 +133,10 @@ extension BlurEffect {
         let filterable = texture.pixelFormat != .rgba32Float || format == .rgba32Float
         let support = recipe.support / sampleLength
         let cell = hypot(sqrt(12.0 / 5.0) * support, sqrt(1.0 / 5.0))
-        let targetLevel = Int(min(ceil(log2(max(1, cell))), Float(Self.levelCount(width: crop.width, height: crop.height) - 1)))
+        let targetLevel = Int(min(ceil(log2(max(1, cell))), Float(MipPyramid.levelCount(width: crop.width, height: crop.height) - 1)))
         let importsSource = !(recipe.isCopy && aligned) && !(uncropped && filterable && encoding == working && targetLevel <= availableLevel)
-        let pyramid = importsSource ? try session.pyramid(of: PreparedSource.self, width: crop.width, height: crop.height, pixelFormat: format, levels: targetLevel + 1, in: &graph) : nil
-        let preparation = pyramid.map { pyramid in Self.sourcePasses(source: texture, origin: crop.origin, encoding: encoding, levels: pyramid.levels) } ?? []
+        let pyramid = importsSource ? try session.pyramid(of: PreparedSource.self, width: crop.width, height: crop.height, pixelFormat: format, levels: targetLevel + 1, in: graph) : nil
+        let preparation = try pyramid.map { pyramid throws(RenderingError) in try Self.sourcePasses(source: texture, origin: crop.origin, encoding: encoding, into: pyramid) } ?? []
         let input = pyramid?.texture ?? texture
 
         let (stages, intermediates) = try Self.filterStages(recipe, format: format, destination: destination, pixelLength: pixelLength, session: session, into: &graph)
@@ -166,12 +165,8 @@ extension BlurEffect {
         }
     }
 
-    internal static func levelCount(width: Int, height: Int) -> Int { Int.bitWidth - max(width, height).leadingZeroBitCount }
-
-    internal static func sourcePasses(source: any MTLTexture, origin: SIMD2<UInt32>, encoding: DisplayEncoding, levels: [any MTLTexture]) -> [Pass] {
-        let prepare = EffectLibrary.pass("blur_import_source", textures: [levels[0], source], buffers: [.value(BlurImportRecord(origin: origin, encoding: encoding))])
-        let reduce = PlatformImagePass.PyramidReduction.average.rawValue
-        return [prepare] + levels.adjacentPairs().map { upper, lower in EffectLibrary.pass("image_pyramid", textures: [lower, upper], buffers: [.value(reduce)]) }
+    internal static func sourcePasses(source: any MTLTexture, origin: SIMD2<UInt32>, encoding: DisplayEncoding, into pyramid: MipPyramid) throws(RenderingError) -> [Pass] {
+        try pyramid.passes { base in EffectLibrary.pass("blur_import_source", textures: [base, source], buffers: [.value(BlurImportRecord(origin: origin, encoding: encoding))]) }
     }
 
     private static func filterStages(
@@ -192,13 +187,13 @@ extension BlurEffect {
             let reach = radius / pixelLength
             let stride = 1 + reach / 5
             let levels = max(Float(passes), ceil(log2(stride)))
-            let depth = Float(Self.levelCount(width: width, height: height) - 1)
+            let depth = Float(MipPyramid.levelCount(width: width, height: height) - 1)
             let count = Int(min(floor(log2(max(1, reach))), levels, depth))
             let weighted: UInt32 = karis ? 1 : 0
             switch count {
             case 0: return ([SurfaceBlurStage(.karis, BlurStageRecord(radius: radius * 0.5, karis: weighted))], [])
             default:
-                let levels = try session.pyramid(of: BlurStageRecord.self, width: max(1, width / 2), height: max(1, height / 2), pixelFormat: format, levels: count, in: &graph).levels
+                let levels = try session.pyramid(of: BlurStageRecord.self, width: max(1, width / 2), height: max(1, height / 2), pixelFormat: format, levels: count, in: graph).levels
                 let largest = Float(1 << count)
                 let step = radius / (largest + 4 * (largest - 1))
                 let down = (0..<count).map { index in SurfaceBlurStage(index == 0 ? .karis : .downsample, BlurStageRecord(radius: step * Float(1 << index), karis: index == 0 ? weighted : 0)) }

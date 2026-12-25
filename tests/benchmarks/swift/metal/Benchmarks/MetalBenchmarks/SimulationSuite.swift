@@ -104,7 +104,7 @@ private let steppedFields: KeyValuePairs<String, FieldEffect> = ["plasma": .plas
 
 private let strokePositions: KeyValuePairs<String, StrokePosition> = ["inside": .inside, "center": .center, "outside": .outside]
 
-private let pyramidReductions: KeyValuePairs<String, PlatformImagePass.PyramidReduction> = ["average": .average, "minimum": .minimum, "maximum": .maximum]
+private let pyramidReductions: KeyValuePairs<String, MipPyramid.Reduction> = ["average": .average, "minimum": .minimum, "maximum": .maximum]
 
 private let weatherKinds: KeyValuePairs<String, WeatherLayer.Kind> = ["rain": .rain, "snow": .snow]
 

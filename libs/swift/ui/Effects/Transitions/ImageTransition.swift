@@ -610,32 +610,18 @@ private func filterablePyramid(_ source: any MTLTexture, pixels: PixelEncoding, 
     switch (levels, linearize) {
     case (...source.mipmapLevelCount, false): return (source, pixels)
     default:
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: linearize ? PixelContract.sdr.pixelFormat(for: .working) : source.pixelFormat, width: source.width, height: source.height, mipmapped: true)
-        descriptor.mipmapLevelCount = min(descriptor.mipmapLevelCount, levels)
-        descriptor.storageMode = .private
-        descriptor.usage = linearize ? [.shaderRead, .shaderWrite] : .shaderRead
-        let pyramid = try source.device.texture(descriptor)
-        graph.residency.retain(pyramid)
-        let base = { (image: any MTLTexture) throws(RenderingError) -> any MTLTexture in
-            switch image.makeTextureView(pixelFormat: image.pixelFormat, textureType: .type2D, levels: 0..<1, slices: 0..<1) {
-            case let level?: level
-            case nil: throw .unavailable(.texture(width: image.width, height: image.height))
-            }
-        }
+        let format = linearize ? PixelContract.sdr.pixelFormat(for: .working) : source.pixelFormat
+        let pyramid = try MipPyramid(width: source.width, height: source.height, pixelFormat: format, levels: levels, in: &graph)
         let origin = TransitionFrame(progress: 0, source: pixels, destination: PixelEncoding(), output: PixelEncoding())
-        let filled =
-            try linearize
-            ? EffectLibrary.pass("pair_\(LinearCrossfade.name)_kernel", textures: [base(pyramid), source, nil, nil, nil, nil], buffers: [.value(origin), .value(LinearCrossfade())])
-            : Pass.copy(from: base(source), to: base(pyramid))
-        try EffectLibrary.encode([filled], into: &graph)
-        switch pyramid.mipmapLevelCount {
-        case 1: ()
-        default:
-            try graph.computePass(label: "Transition mip pyramid", usages: [PassResourceUsage(resource: pyramid, access: .readWrite(stages: .blit))]) { scope in
-                scope.encoder.generateMipmaps(texture: pyramid)
+        let passes = try pyramid.passes { base throws(RenderingError) in
+            switch (linearize, source.makeTextureView(pixelFormat: source.pixelFormat, textureType: .type2D, levels: 0..<1, slices: 0..<1)) {
+            case (true, _):
+                EffectLibrary.pass("pair_\(LinearCrossfade.name)_kernel", textures: [base, source, nil, nil, nil, nil], buffers: [.value(origin), .value(LinearCrossfade())])
+            case (false, let first?): Pass.copy(from: first, to: base)
+            case (false, nil): throw .unavailable(.texture(width: source.width, height: source.height))
             }
         }
-        return (pyramid, linearize ? PixelEncoding() : pixels)
+        try EffectLibrary.encode(passes, into: &graph)
+        return (pyramid.texture, linearize ? PixelEncoding() : pixels)
     }
 }

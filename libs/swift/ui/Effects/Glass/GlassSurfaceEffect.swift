@@ -89,16 +89,16 @@ public enum GlassEffect {
 
         private func frosted(_ source: any MTLTexture, radius: CGFloat, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)?
         {
-            let available = BlurEffect.levelCount(width: source.width, height: source.height)
+            let available = MipPyramid.levelCount(width: source.width, height: source.height)
             let count = 1 + Int(min(CGFloat(available - 1), ceil(log2(max(1, radius)))))
             switch count {
             case ...1: return nil
             default:
                 let encoding = context.destination.stored(in: source.pixelFormat).displayEncoding
                 let format = source.pixelFormat.blurIntermediate(on: session.device)
-                let (pyramid, views) = try session.pyramid(of: ClearGlassRecord.self, width: source.width, height: source.height, pixelFormat: format, levels: count, in: &graph)
-                try EffectLibrary.encode(BlurEffect.sourcePasses(source: source, origin: .zero, encoding: encoding, levels: views), into: &graph, label: "Effects.GlassFrost")
-                return pyramid
+                let pyramid = try session.pyramid(of: ClearGlassRecord.self, width: source.width, height: source.height, pixelFormat: format, levels: count, in: graph)
+                try EffectLibrary.encode(BlurEffect.sourcePasses(source: source, origin: .zero, encoding: encoding, into: pyramid), into: &graph, label: "Effects.GlassFrost")
+                return pyramid.texture
             }
         }
     }

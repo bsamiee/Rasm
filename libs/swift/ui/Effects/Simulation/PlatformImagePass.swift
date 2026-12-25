@@ -6,12 +6,6 @@ public import simd
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum PlatformImagePass: Sendable {
-    public enum PyramidReduction: UInt32, Sendable {
-        case average
-        case minimum
-        case maximum
-    }
-
     private struct BounceHistory: Sendable {
         let previous: any MTLTexture
         let position: any MTLTexture
@@ -21,16 +15,11 @@ public enum PlatformImagePass: Sendable {
     }
 
     public static func imagePyramid(
-        source: any MTLTexture, levels: Int, session: ComputeEffectSession, into graph: inout PassGraph, reduction: PyramidReduction = .average, pixelFormat: MTLPixelFormat = .rgba16Float
+        source: any MTLTexture, levels: Int = .max, session: ComputeEffectSession, into graph: inout PassGraph, reduction: MipPyramid.Reduction = .average, pixelFormat: MTLPixelFormat = .rgba16Float
     ) throws(RenderingError) -> any MTLTexture {
-        let pyramid = try session.pyramid(of: Self.self, width: source.width, height: source.height, pixelFormat: pixelFormat, levels: levels, in: &graph)
-        let base = pyramid.levels[0]
-        try base.validateField(inputs: [source], device: graph.commandQueue.device)
-        let reduce = pyramid.levels.indices.dropFirst().map { index in
-            EffectLibrary.pass("image_pyramid", textures: [pyramid.levels[index], pyramid.levels[index - 1]], buffers: [.value(reduction.rawValue)])
-        }
-        let importBase = source.pixelFormat.proceduralDepth ? "image_pyramid_depth" : "field_copy"
-        try EffectLibrary.encode([EffectLibrary.pass(importBase, textures: [base, source])] + reduce, into: &graph)
+        let pyramid = try session.pyramid(of: Self.self, width: source.width, height: source.height, pixelFormat: pixelFormat, levels: levels, in: graph)
+        let decode = source.pixelFormat.proceduralDepth ? "image_pyramid_depth" : "field_copy"
+        try EffectLibrary.encode(pyramid.passes(reducing: reduction) { base in EffectLibrary.pass(decode, textures: [base, source]) }, into: &graph)
         return pyramid.texture
     }
 

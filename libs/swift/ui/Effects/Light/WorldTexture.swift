@@ -54,16 +54,8 @@ public import SwiftUI
     }
 
     private static func colorPyramid(_ source: any MTLTexture, format: MTLPixelFormat, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: source.width, height: source.height, mipmapped: true)
-        descriptor.storageMode = .private
-        descriptor.usage = [.shaderRead, .shaderWrite]
-        let pyramid = try source.device.texture(descriptor)
-        try EffectLibrary.encode([EffectLibrary.pass("world_texture_associate", textures: [pyramid, source])], into: &graph)
-        switch pyramid.mipmapLevelCount {
-        case 1: ()
-        default:
-            try graph.computePass(label: "World texture mipmaps", usages: [.init(resource: pyramid, access: .readWrite(stages: .blit))]) { scope in scope.encoder.generateMipmaps(texture: pyramid) }
-        }
-        return pyramid
+        let pyramid = try MipPyramid(width: source.width, height: source.height, pixelFormat: format, in: &graph)
+        try EffectLibrary.encode(pyramid.passes { base in EffectLibrary.pass("world_texture_associate", textures: [base, source]) }, into: &graph)
+        return pyramid.texture
     }
 }

@@ -52,8 +52,8 @@ public final class ComputeEffectSession: Sendable {
             return built
         }
 
-        public func pyramid(width: Int, height: Int, pixelFormat: MTLPixelFormat, levels count: Int) throws(RenderingError) -> (texture: any MTLTexture, levels: [any MTLTexture]) {
-            let built = try ComputeEffectSession.allocatePyramid(on: device, width: width, height: height, pixelFormat: pixelFormat, levels: count)
+        public func pyramid(width: Int, height: Int, pixelFormat: MTLPixelFormat, levels count: Int = .max) throws(RenderingError) -> MipPyramid {
+            let built = try MipPyramid(width: width, height: height, pixelFormat: pixelFormat, levels: count, on: device)
             track(built.texture)
             return built
         }
@@ -428,14 +428,11 @@ public final class ComputeEffectSession: Sendable {
     }
 
     public func pyramid(
-        of effect: Any.Type, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int, in graph: inout PassGraph
-    ) throws(RenderingError) -> (texture: any MTLTexture, levels: [any MTLTexture]) {
-        let count = min(max(levels, 1), max(1, Int.bitWidth - max(width, height).leadingZeroBitCount))
-        let pyramid = try resources(of: effect, for: (width, height, pixelFormat, count), in: graph) { allocator throws(RenderingError) in
-            try allocator.pyramid(width: width, height: height, pixelFormat: pixelFormat, levels: count)
+        of effect: Any.Type, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int = .max, in graph: borrowing PassGraph
+    ) throws(RenderingError) -> MipPyramid {
+        try resources(of: effect, for: (width, height, pixelFormat, min(max(levels, 1), MipPyramid.levelCount(width: width, height: height))), in: graph) { allocator throws(RenderingError) in
+            try allocator.pyramid(width: width, height: height, pixelFormat: pixelFormat, levels: levels)
         }
-        graph.residency.retain(pyramid.texture)
-        return pyramid
     }
 
     public func reset() {
@@ -466,31 +463,6 @@ public final class ComputeEffectSession: Sendable {
         descriptor.usage = usage
         descriptor.storageMode = .private
         return try device.texture(descriptor, label: label)
-    }
-
-    public func makePyramid(width: Int, height: Int, pixelFormat: MTLPixelFormat, levels count: Int) throws(RenderingError) -> (texture: any MTLTexture, levels: [any MTLTexture]) {
-        try Self.allocatePyramid(on: device, width: width, height: height, pixelFormat: pixelFormat, levels: count)
-    }
-
-    private static func allocatePyramid(
-        on device: any MTLDevice, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels count: Int
-    ) throws(RenderingError) -> (texture: any MTLTexture, levels: [any MTLTexture]) {
-        try RenderingError.require(count > 0, .parameters)
-        let texture = try allocateTexture(on: device, width: width, height: height, pixelFormat: pixelFormat, label: "Effects.Pyramid", levels: count)
-        let levels = try (0..<count).map { level throws(RenderingError) in
-            try created(
-                texture.makeTextureView(pixelFormat: pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: 0..<1),
-                .texture(width: max(1, width >> level), height: max(1, height >> level)), label: "Effects.Pyramid.\(level)")
-        }
-        return (texture: texture, levels: levels)
-    }
-
-    private static func created<Resource: MTLResource>(_ resource: Resource?, _ missing: RenderingError.Resource, label: String) throws(RenderingError) -> Resource {
-        resource?.label = label
-        return switch resource {
-        case let resource?: resource
-        case nil: throw RenderingError.unavailable(missing)
-        }
     }
 
     public func seedArguments(_ grids: MTLSize..., label: String, threadsPerThreadgroup: MTLSize? = nil) throws(RenderingError) -> any MTLBuffer {
