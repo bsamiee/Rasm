@@ -17,6 +17,7 @@
     "exports": {
         "./arrival": "./arrival.ts",
         "./emphasis": "./emphasis.ts",
+        "./formation": "./formation.ts",
         "./gestures/drag": "./gestures/drag.ts",
         "./gestures/pan-zoom": "./gestures/pan-zoom.ts",
         "./gestures/pointer-position": "./gestures/pointer-position.ts",
@@ -29,6 +30,7 @@
         "./presence": "./presence.ts",
         "./rubber-band": "./rubber-band.ts",
         "./scheme": "./scheme.ts",
+        "./styles/formation.css": "./styles/formation.css",
         "./styles/loop.css": "./styles/loop.css",
         "./styles/motion.css": "./styles/motion.css",
         "./styles/navigation.css": "./styles/navigation.css",

@@ -12,6 +12,7 @@ import type { Case } from 'effect/ui/testing';
 import { page, userEvent } from 'vitest/browser';
 import { DisclosureCases } from '#/disclosure.cases';
 import { EmphasisCases } from '#/emphasis.cases';
+import { FormationCases } from '#/formation.cases';
 import { LayoutTransitionCases } from '#/layout-transition.cases';
 import { MarqueeCases } from '#/marquee.cases';
 import { PresenceCases } from '#/presence.cases';
@@ -31,6 +32,7 @@ const cases: readonly { readonly move: string; readonly state: Case.Case<Case.An
     { move: 'a tile that grows by its scale', state: LayoutTransitionCases.scale, press: 'Grow the plan' },
     { move: 'text that changes', state: TextTransitionCases.wrapped, press: 'Next' },
     { move: 'a number that rolls', state: TextTransitionCases.price, press: 'Next' },
+    { move: 'a wheel that turns to its next card', state: FormationCases.wheel, press: 'Next' },
 ];
 
 // --- [TESTS] ---------------------------------------------------------------------------
