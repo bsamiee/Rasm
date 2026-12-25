@@ -1,6 +1,7 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it } from '@effect/vitest';
+import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { validateHtml } from '@rasm/testing/web/validate-html';
@@ -36,6 +37,17 @@ it.live.each(['choice', 'segments', 'cards'] as const)('chooses by a press, an a
         yield* reads('Value', 'brushed');
         yield* keys('a');
         yield* reads('Value', 'matt');
+    }),
+);
+
+it.live.each(['choice', 'segments', 'cards'] as const)('marks the choice in forced colors, where the page keeps none of its own (%s)', (state) =>
+    Effect.gen(function* () {
+        const { reads } = yield* openCase(OptionsCases[state]);
+        yield* emulateMedia({ forcedColors: 'active' });
+        yield* press(page.getByRole('radio', { name: 'Limestone' }));
+        yield* reads('Value', 'matt');
+        const paint = (name: string) => getComputedStyle(page.getByRole('radio', { name }).element()).backgroundColor;
+        yield* Effect.promise(() => expect.poll(() => paint('Limestone') === paint('Steel')).toBe(false));
     }),
 );
 
