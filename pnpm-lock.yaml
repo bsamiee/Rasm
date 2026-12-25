@@ -4247,9 +4247,6 @@ importers:
       '@rasm/automation-tools':
         specifier: workspace:*
         version: link:../../../../libs/typescript/ai/automation-tools
-      '@rasm/macos-automation':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/macos/automation
       '@rasm/mcp':
         specifier: workspace:*
         version: link:../../../../libs/typescript/ai/mcp
