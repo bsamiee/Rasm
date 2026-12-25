@@ -17,7 +17,7 @@ type Resolution<A> = Result.Result<A, SchemaIssue.Issue>;
 
 type Node = { readonly document: unknown; readonly definitions: Array.NonEmptyReadonlyArray<Definition>; readonly inValue: boolean };
 
-const Component = Schema.Union([Schema.Finite, Schema.Literal('none')]).pipe(Schema.decodeTo(Schema.NullOr(Schema.Finite), SchemaTransformation.transform({ decode: (stated) => (stated === 'none' ? null : stated), encode: (coord) => coord ?? 'none' })));
+const Component = Schema.Union([Schema.Finite, Schema.Literal('none')]).pipe(Schema.decodeTo(Schema.NullOr(Schema.Finite), SchemaTransformation.transform({ decode: (component) => (component === 'none' ? null : component), encode: (coord) => coord ?? 'none' })));
 
 const Space = Schema.String.pipe(
     Schema.decodeTo(Schema.instanceOf(ColorSpace), { decode: SchemaGetter.transformEffect((id) => Effect.fromOption(Record.get(SPACES, id)).pipe(Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: Record.keys(SPACES).join(', ') })))), encode: SchemaGetter.transform((space) => space.cssId) }),
@@ -29,8 +29,8 @@ const Value = Schema.Struct({ colorSpace: Space, components: Schema.Tuple([Compo
         SchemaTransformation.transform({
             decode: ({ colorSpace, components, alpha }) => Color.of(colorSpace, components, alpha),
             encode: (color) => {
-                const held = Array.findFirst([color.space, spaces.sRGB], (space) => Record.has(SPACES, space.cssId) && color.inGamut(space)).pipe(Option.getOrElse(() => spaces.OKLCH));
-                const { space, coords, alpha } = color.to(held);
+                const target = Array.findFirst([color.space, spaces.sRGB], (space) => Record.has(SPACES, space.cssId) && color.inGamut(space)).pipe(Option.getOrElse(() => spaces.OKLCH));
+                const { space, coords, alpha } = color.to(target);
                 return { colorSpace: space, components: coords, ...(alpha !== 1 && { alpha: alpha ?? 0 }), hex: color.withAlpha(1).toHex() };
             },
         }),
@@ -43,41 +43,41 @@ const Value = Schema.Struct({ colorSpace: Space, components: Schema.Tuple([Compo
 
 const decodeAlias = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['{', Schema.String, '}']));
 
-const refused = (expected: string) => new SchemaIssue.InvalidValue({ expected });
+const refuse = (expected: string) => new SchemaIssue.InvalidValue({ expected });
 
 const has = (held: unknown, key: string): held is Readonly<Record<string, unknown>> => Predicate.isObjectOrArray(held) && Object.hasOwn(held, key);
 
-const rooted = (document: unknown, followed: readonly string[] = []): Resolution<Node> => Result.map(open(document, { held: document, type: undefined, followed }, false), (definitions) => ({ document, definitions, inValue: false }));
+const openRoot = (document: unknown, followed: readonly string[] = []): Resolution<Node> => Result.map(open(document, { held: document, type: undefined, followed }, false), (definitions) => ({ document, definitions, inValue: false }));
 
 const step = ({ document, definitions, inValue: isInside }: Node, key: string): Resolution<Node> => {
     const inValue = isInside || key === '$value';
     const isGroup = ({ held }: Definition) => !inValue && Predicate.isReadonlyObject(held) && !has(held, '$value');
-    const stated = definitions.flatMap(({ held, type, followed }) => (has(held, key) ? [{ held: held[key], type, followed }] : []));
-    return Array.match(stated.slice(0, 1).some(isGroup) ? Array.takeWhile(stated, isGroup) : stated.slice(0, 1), {
-        onEmpty: () => Result.fail(refused(`${key}, which a reference names`)),
-        onNonEmpty: (kept) => Result.map(Result.all(Array.map(kept, (definition) => open(document, definition, inValue))), (opened) => ({ document, definitions: Array.flatten(opened), inValue })),
+    const candidates = definitions.flatMap(({ held, type, followed }) => (has(held, key) ? [{ held: held[key], type, followed }] : []));
+    return Array.match(candidates.slice(0, 1).some(isGroup) ? Array.takeWhile(candidates, isGroup) : candidates.slice(0, 1), {
+        onEmpty: () => Result.fail(refuse(`${key}, which a reference names`)),
+        onNonEmpty: (merged) => Result.map(Result.all(Array.map(merged, (definition) => open(document, definition, inValue))), (opened) => ({ document, definitions: Array.flatten(opened), inValue })),
     });
 };
 
 const open = (document: unknown, { held, type: inherited, followed }: Definition, inValue: boolean): Resolution<Node['definitions']> => {
-    const { $extends, $ref = $extends, ...own } = Predicate.isReadonlyObject(held) ? held : { $ref: inValue ? Option.map(decodeAlias(held), ([, path]) => `{${path}.$value}`).pipe(Option.getOrUndefined) : undefined };
-    const type = Predicate.isString(own['$type']) ? own['$type'] : undefined;
+    const { $extends, $ref = $extends, ...ownMembers } = Predicate.isReadonlyObject(held) ? held : { $ref: inValue ? Option.map(decodeAlias(held), ([, path]) => `{${path}.$value}`).pipe(Option.getOrUndefined) : undefined };
+    const type = Predicate.isString(ownMembers['$type']) ? ownMembers['$type'] : undefined;
     return $ref === undefined
         ? Result.succeed([{ held, type: type ?? inherited, followed }])
         : Result.gen(function* () {
-              const reference = yield* Result.liftPredicate($ref, Predicate.isString, () => refused('reference in braces or as a JSON pointer'));
+              const reference = yield* Result.liftPredicate($ref, Predicate.isString, () => refuse('reference in braces or as a JSON pointer'));
               yield* Result.liftPredicate(
                   followed,
                   (earlier) => !earlier.includes(reference),
-                  () => refused('reference that does not lead back to itself'),
+                  () => refuse('reference that does not lead back to itself'),
               );
               const path = yield* Option.match(decodeAlias(reference), {
-                  onNone: () => Result.fromNullishOr(JsonPointer.parseUriFragment(reference) ?? JsonPointer.parseUriFragment(encodeURI(reference.toWellFormed())), () => refused('reference in braces or as a JSON pointer')),
+                  onNone: () => Result.fromNullishOr(JsonPointer.parseUriFragment(reference) ?? JsonPointer.parseUriFragment(encodeURI(reference.toWellFormed())), () => refuse('reference in braces or as a JSON pointer')),
                   onSome: ([, dotted]) => Result.succeed(dotted.split('.')),
               });
-              const target = yield* Array.reduce(path, rooted(document, [...followed, reference]), (node, key) => Result.flatMap(node, (found) => step(found, key)));
+              const target = yield* Array.reduce(path, openRoot(document, [...followed, reference]), (node, key) => Result.flatMap(node, (found) => step(found, key)));
               const isToken = target.inValue && !inValue;
-              const local = isToken ? { ...own, $value: { $ref: reference } } : own;
+              const local = isToken ? { ...ownMembers, $value: { $ref: reference } } : ownMembers;
               return Record.isEmptyRecord(local) ? target.definitions : [{ held: local, type: type ?? target.definitions[0].type ?? inherited, followed }, ...(isToken ? [] : target.definitions)];
           });
 };
@@ -125,7 +125,7 @@ const colorsOf = (node: Node, token: ReturnType<typeof tokenOf>) =>
     Result.gen(function* () {
         const [{ held }] = node.definitions;
         const value = yield* step(node, '$value');
-        const type = yield* Result.liftPredicate(has(held, '$type') ? held['$type'] : value.definitions[0].type, Predicate.isString, () => refused('type, of its own, its reference or its group'));
+        const type = yield* Result.liftPredicate(has(held, '$type') ? held['$type'] : value.definitions[0].type, Predicate.isString, () => refuse('type, of its own, its reference or its group'));
         const $value = type === 'color' ? [yield* plain(value)] : [];
         return yield* Result.all($value.map((stated) => Result.mapError(Schema.decodeUnknownResult(token)({ $type: type, $value: stated, ...(has(held, '$extensions') && { $extensions: held['$extensions'] }) }), ({ issue }) => issue)));
     });
@@ -137,17 +137,17 @@ const read = (parent: Node, key: string, path: readonly string[], token: ReturnT
         yield* Result.liftPredicate(
             node,
             ({ definitions }) => definitions.every(({ held }) => Predicate.isReadonlyObject(held)) && !(isToken(node) && Array.isArrayNonEmpty(children)),
-            () => refused('token or a group, not both'),
+            () => refuse('token or a group, not both'),
         );
-        const own = isToken(node) ? yield* colorsOf(node, token) : [];
+        const ownColors = isToken(node) ? yield* colorsOf(node, token) : [];
         const nested = yield* Result.all(children.map((child) => read(node, child, [...path, child], token)));
-        return { key, node, isEmpty: Array.isArrayEmpty(children), swatches: [...own.map((swatch) => ({ ...swatch, name: (key === '$root' ? path.slice(0, -1) : path).join('.') })), ...nested.flatMap(({ swatches }) => swatches)] };
+        return { key, node, isEmpty: Array.isArrayEmpty(children), swatches: [...ownColors.map((swatch) => ({ ...swatch, name: (key === '$root' ? path.slice(0, -1) : path).join('.') })), ...nested.flatMap(({ swatches }) => swatches)] };
     }).pipe(Result.mapError((issue) => new SchemaIssue.Pointer([key], issue)));
 
 const nest = (entries: readonly (readonly [path: readonly string[], token: unknown])[]): Record.ReadonlyRecord<string, unknown> =>
     Record.map(
         Array.groupBy(entries, ([[head = '$root']]) => head),
-        ([[path, token], ...others]) => (path.length < 2 && Array.isArrayEmpty(others) ? token : nest([[path.slice(1), token], ...others.map(([[, ...rest], held]) => [rest, held] as const)])),
+        ([[path, token], ...others]) => (path.length < 2 && Array.isArrayEmpty(others) ? token : nest([[path.slice(1), token], ...others.map(([[, ...rest], other]) => [rest, other] as const)])),
     );
 
 const Dtcg = ({ extension, indent }: { readonly extension?: string | undefined; readonly indent?: number | undefined } = {}) => {
@@ -157,7 +157,7 @@ const Dtcg = ({ extension, indent }: { readonly extension?: string | undefined; 
             Schema.toType(Palette),
             SchemaTransformation.transformEffect({
                 decode: (document) =>
-                    rooted(document).pipe(
+                    openRoot(document).pipe(
                         Result.flatMap((root) =>
                             Result.all(
                                 members(root)
@@ -178,16 +178,16 @@ const Dtcg = ({ extension, indent }: { readonly extension?: string | undefined; 
                 encode: ({ name, swatches, groups }) => {
                     const outer = [...swatches, ...groups].map((entry) => [entry.name]);
                     const inner = groups.map((group) => group.swatches.map((swatch) => (String.isEmpty(swatch.name) ? [] : swatch.name.split('.'))));
-                    const tokens = (paths: readonly (readonly string[])[], held: Palette['swatches']) => nest(Array.zipWith(paths, held, (path, swatch) => [path, Schema.encodeSync(token)(swatch)] as const));
+                    const tokens = (paths: readonly (readonly string[])[], colors: Palette['swatches']) => nest(Array.zipWith(paths, colors, (path, swatch) => [path, Schema.encodeSync(token)(swatch)] as const));
                     const refusedNames = [outer, ...inner].flatMap((paths) => [
                         ...paths.flat().filter((segment) => !/^(?!\$)[^.\{\}]+$/v.test(segment)),
                         ...Map.groupBy(paths, (path) => path.join('.'))
                             .entries()
-                            .flatMap(([held, { length }]) => (length > 1 ? [held] : [])),
+                            .flatMap(([repeated, { length }]) => (length > 1 ? [repeated] : [])),
                     ]);
                     return Array.match(refusedNames, {
                         onEmpty: () => Effect.succeed({ ...(name !== undefined && { $description: name }), ...tokens(outer, swatches), ...Record.fromEntries(Array.zipWith(groups, inner, (group, paths) => [group.name, { $type: 'color', ...tokens(paths, group.swatches) }] as const)) }),
-                        onNonEmpty: ([first]) => Effect.fail(new SchemaIssue.Pointer([first], refused('name of its own without braces, a leading $ or, outside a group, a dot'))),
+                        onNonEmpty: ([first]) => Effect.fail(new SchemaIssue.Pointer([first], refuse('name of its own without braces, a leading $ or, outside a group, a dot'))),
                     });
                 },
             }),

@@ -30,15 +30,15 @@ type Coords = PlainColorObject['coords'];
 const Rgb = Schema.Literals(['r', 'g', 'b']);
 const Rgba = Schema.Literals([...Rgb.literals, 'a']);
 const Pixels = Schema.Int.check(Schema.isGreaterThan(0));
-const Opaque = Schema.TemplateLiteralParser([Rgb, Rgb, Rgb]).pipe(
+const RgbOrder = Schema.TemplateLiteralParser([Rgb, Rgb, Rgb]).pipe(
     Schema.refine((order): order is Permutation<typeof Rgb.Type> => Array.dedupe(order).length === order.length, { expected: 'permutation of r, g and b' }),
     Schema.withConstructorDefault(Effect.succeed(Rgb.literals)),
 );
-const Covered = Schema.TemplateLiteralParser([Rgba, Rgba, Rgba, Rgba]).pipe(
+const RgbaOrder = Schema.TemplateLiteralParser([Rgba, Rgba, Rgba, Rgba]).pipe(
     Schema.refine((order): order is Permutation<typeof Rgba.Type> => Array.dedupe(order).length === order.length, { expected: 'permutation of r, g, b and a' }),
     Schema.withConstructorDefault(Effect.succeed(Rgba.literals)),
 );
-const Channels = Schema.TaggedUnion({ Opaque: { order: Opaque }, Straight: { order: Covered }, Premultiplied: { order: Covered } });
+const Channels = Schema.TaggedUnion({ Opaque: { order: RgbOrder }, Straight: { order: RgbaOrder }, Premultiplied: { order: RgbaOrder } });
 
 const STRAIGHT = Channels.cases.Straight.make({});
 
@@ -67,8 +67,8 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
         const space = CANVAS[colorSpace];
         const isExtended = Raster.maxSample(this.data) === 1;
         const convert = converter(this.space, space);
-        const shown = isExtended ? this.map(space, ({ coords, alpha }) => ({ space, coords: convert(coords), alpha })) : this.to(space);
-        const { data } = shown.arrange({ channels: STRAIGHT, samples: isExtended ? 'Float16Array' : 'Uint8ClampedArray' });
+        const converted = isExtended ? this.map(space, ({ coords, alpha }) => ({ space, coords: convert(coords), alpha })) : this.to(space);
+        const { data } = converted.arrange({ channels: STRAIGHT, samples: isExtended ? 'Float16Array' : 'Uint8ClampedArray' });
         return { width, height, data: isExtended ? new Float16Array(data) : new Uint8ClampedArray(data), colorSpace };
     }
 
@@ -79,11 +79,11 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
         const data = new TypedArray(this.data.length);
         const read = pixelReader(this);
         const store = storeAt(scale);
-        const cover = coverage(STRAIGHT, channels);
+        const alphaFactor = alphaFactorBetween(STRAIGHT, channels);
         new Uint8Array(width * height).forEach((_, pixel) => {
             const { coords, alpha } = transform(read(pixel));
             const opacity = alpha ?? 0;
-            const factor = cover(opacity);
+            const factor = alphaFactor(opacity);
             slots.forEach((slot, offset) => {
                 data[pixel * slots.length + offset] = store(slot === Rgb.literals.length ? opacity : (coords[slot] ?? 0) * factor);
             });
@@ -94,37 +94,37 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
     to(space: RGBColorSpace, mapping: Parameters<typeof Color.gamutMapping>[0] = {}): Raster {
         const { scale, step } = SAMPLES[this.data[Symbol.toStringTag]];
         const target = mapping.gamut === undefined ? (mapping.space ?? space) : Color.gamuts[mapping.gamut].space;
-        const reach = converter(this.space, target);
-        const onward = converter(target, space);
+        const toTarget = converter(this.space, target);
+        const toOutput = converter(target, space);
         const isWithin = gamutTest(target, step / 2);
-        const mapped = Color.gamutMapping(mapping, target);
+        const mapGamut = Color.gamutMapping(mapping, target);
         return this.space === space && target === space && scale > 1
             ? this
             : this.map(space, (plain) => {
-                  const coords = reach(plain.coords);
-                  return { space, coords: onward(isWithin(coords) ? coords : mapped(plain).coords), alpha: plain.alpha };
+                  const coords = toTarget(plain.coords);
+                  return { space, coords: toOutput(isWithin(coords) ? coords : mapGamut(plain).coords), alpha: plain.alpha };
               });
     }
 
     arrange({ channels = this.channels, samples = this.data[Symbol.toStringTag] }: { readonly channels?: Raster['channels'] | undefined; readonly samples?: keyof typeof SAMPLES | undefined }): Raster {
         const { TypedArray, scale } = SAMPLES[samples];
         const { data } = this;
-        const held = SAMPLES[data[Symbol.toStringTag]].scale;
-        const own: readonly string[] = this.channels.order;
-        const sources = channels.order.map((channel) => own.indexOf(channel));
-        const alpha = own.indexOf('a');
-        const cover = coverage(this.channels, channels);
+        const sourceScale = SAMPLES[data[Symbol.toStringTag]].scale;
+        const sourceOrder: readonly string[] = this.channels.order;
+        const sourceSlots = channels.order.map((channel) => sourceOrder.indexOf(channel));
+        const alpha = sourceOrder.indexOf('a');
+        const alphaFactor = alphaFactorBetween(this.channels, channels);
         const store = storeAt(scale);
-        const sampleAt = (pixel: number, slot: number) => (slot === -1 ? 1 : (data[pixel * own.length + slot] ?? 0) / held);
+        const readSample = (pixel: number, slot: number) => (slot === -1 ? 1 : (data[pixel * sourceOrder.length + slot] ?? 0) / sourceScale);
         return Equal.equals(channels, this.channels) && samples === data[Symbol.toStringTag]
             ? this
             : Raster.make({
                   ...this,
                   channels,
-                  data: new TypedArray(this.width * this.height * sources.length).map((_, index) => {
-                      const pixel = Math.floor(index / sources.length);
-                      const slot = sources[index % sources.length] ?? -1;
-                      return store(sampleAt(pixel, slot) * (slot === alpha ? 1 : cover(sampleAt(pixel, alpha))));
+                  data: new TypedArray(this.width * this.height * sourceSlots.length).map((_, index) => {
+                      const pixel = Math.floor(index / sourceSlots.length);
+                      const slot = sourceSlots[index % sourceSlots.length] ?? -1;
+                      return store(readSample(pixel, slot) * (slot === alpha ? 1 : alphaFactor(readSample(pixel, alpha))));
                   }),
               });
     }
@@ -136,7 +136,7 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
 
 const storeAt = (scale: number) => (scale === 1 ? Function.identity<number> : (value: number) => (value >= 1 ? scale : Math.round(Math.max(value, 0) * scale)));
 
-const coverage = (from: Raster['channels'], into: Raster['channels']) => {
+const alphaFactorBetween = (from: Raster['channels'], into: Raster['channels']) => {
     const { Premultiplied: isPremultiplied } = Channels.guards;
     const power = Number(isPremultiplied(into)) - Number(isPremultiplied(from));
     return power === 0 ? Function.constant(1) : (alpha: number) => (alpha === 0 ? 0 : alpha ** power);
@@ -146,11 +146,11 @@ const pixelReader = ({ channels, data, space }: Raster) => {
     const { scale } = SAMPLES[data[Symbol.toStringTag]];
     const order: readonly string[] = channels.order;
     const [red = 0, green = 0, blue = 0, alpha = 0] = Rgba.literals.map((channel) => order.indexOf(channel));
-    const cover = coverage(channels, STRAIGHT);
+    const alphaFactor = alphaFactorBetween(channels, STRAIGHT);
     return (pixel: number): PlainColorObject => {
         const base = pixel * order.length;
         const opacity = alpha === -1 ? 1 : (data[base + alpha] ?? 0) / scale;
-        const factor = cover(opacity) / scale;
+        const factor = alphaFactor(opacity) / scale;
         return { space, coords: [(data[base + red] ?? 0) * factor, (data[base + green] ?? 0) * factor, (data[base + blue] ?? 0) * factor], alpha: opacity };
     };
 };

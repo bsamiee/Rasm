@@ -60,9 +60,9 @@ const { kind, value: Ink } = Palette.Swatch.fields;
 
 // --- [FIELDS]
 
-const refused = (expected: string, cause: unknown, path: readonly number[] = []) => (SchemaIssue.isIssue(cause) ? cause : new SchemaIssue.Pointer(path, new SchemaIssue.InvalidValue({ expected, cause })));
+const refuse = (expected: string, cause: unknown, path: readonly number[] = []) => (SchemaIssue.isIssue(cause) ? cause : new SchemaIssue.Pointer(path, new SchemaIssue.InvalidValue({ expected, cause })));
 
-const expecting = <A>(expected: string, codec: Codec<A>): Codec<A> => createCodec({ ...codec, read: (bytes, offset) => Result.try({ try: () => codec.read(bytes, offset), catch: (cause) => refused(expected, cause, [offset]) }).pipe(Result.getOrThrowWith(Function.identity)) });
+const expecting = <A>(expected: string, codec: Codec<A>): Codec<A> => createCodec({ ...codec, read: (bytes, offset) => Result.try({ try: () => codec.read(bytes, offset), catch: (cause) => refuse(expected, cause, [offset]) }).pipe(Result.getOrThrowWith(Function.identity)) });
 
 const optional = <A>(codec: Codec<A>, absent: NoInfer<A>) => transformCodec(getNullableCodec(codec, { prefix: null }), Function.identity<A>, (held) => held ?? absent);
 
@@ -73,16 +73,16 @@ const text = (length: FixedSizeCodec<number | bigint, number>) =>
         (units) => String.fromCharCode(...units).replace(/\0$/v, ''),
     );
 
-const between = (none: number, whole: number, { units = 1, codec = U16 }: { readonly units?: number; readonly codec?: Channel } = {}) =>
+const scaledBetween = (none: number, whole: number, { units = 1, codec = U16 }: { readonly units?: number; readonly codec?: Channel } = {}) =>
     transformCodec(
         codec,
         (value: number) => Math.round(none + (value / units) * (whole - none)),
         (stored) => 0 + ((stored - none) / (whole - none)) * units,
     );
 
-const inks = <Model>(model: FixedSizeCodec<Model>, colors: Array.NonEmptyReadonlyArray<readonly [model: Model, space: ColorSpace, channels: readonly [Channel, Channel, Channel]]>, [cmyk, ink]: readonly [model: Model, ink: Channel], [gray, light]: readonly [model: Model, light: Channel]) => {
+const inkCodec = <Model>(model: FixedSizeCodec<Model>, colors: Array.NonEmptyReadonlyArray<readonly [model: Model, space: ColorSpace, channels: readonly [Channel, Channel, Channel]]>, [cmyk, ink]: readonly [model: Model, ink: Channel], [gray, light]: readonly [model: Model, light: Channel]) => {
     const models = [...colors.map(([held]) => held), cmyk, gray];
-    const tagged = <A>(held: Model, codec: Codec<A>) =>
+    const withModel = <A>(held: Model, codec: Codec<A>) =>
         transformCodec(
             getTupleCodec([model, codec]),
             (value: A) => [held, value] as const,
@@ -91,7 +91,7 @@ const inks = <Model>(model: FixedSizeCodec<Model>, colors: Array.NonEmptyReadonl
     return getUnionCodec(
         [
             ...colors.map(([held, space, channels]) =>
-                tagged(
+                withModel(
                     held,
                     transformCodec(
                         getTupleCodec(channels),
@@ -100,7 +100,7 @@ const inks = <Model>(model: FixedSizeCodec<Model>, colors: Array.NonEmptyReadonl
                     ),
                 ),
             ),
-            tagged(
+            withModel(
                 cmyk,
                 transformCodec(
                     getStructCodec([
@@ -113,7 +113,7 @@ const inks = <Model>(model: FixedSizeCodec<Model>, colors: Array.NonEmptyReadonl
                     ({ c, m, y, k }) => Ink.cases.Cmyk.make({ c: Color.clampUnit(c), m: Color.clampUnit(m), y: Color.clampUnit(y), k: Color.clampUnit(k) }),
                 ),
             ),
-            tagged(
+            withModel(
                 gray,
                 transformCodec(getStructCodec([['gray', light]]), Function.identity<typeof Ink.cases.Gray.Type>, (held) => Ink.cases.Gray.make({ gray: Color.clampUnit(held.gray) })),
             ),
@@ -133,7 +133,7 @@ const inks = <Model>(model: FixedSizeCodec<Model>, colors: Array.NonEmptyReadonl
 
 // --- [FILES]
 
-const exchange = (): Codec<Palette> => {
+const exchangeFile = (): Codec<Palette> => {
     const block = <A>(type: typeof OPEN, body: Codec<A>) => getHiddenPrefixCodec(addCodecSizePrefix(body, U32), [getConstantCodec(type)]);
     const lightness = transformCodec(
         F32,
@@ -148,7 +148,7 @@ const exchange = (): Codec<Palette> => {
                 ['name', text(U16)],
                 [
                     'value',
-                    inks(
+                    inkCodec(
                         transformCodec(fixCodecSize(getUtf8Codec(), 4), Function.identity<string>, (model) => (model === 'GRAY' ? 'Gray' : model)),
                         [
                             ['RGB ', spaces.sRGB, [F32, F32, F32]],
@@ -177,22 +177,22 @@ const exchange = (): Codec<Palette> => {
         (held) => ('swatches' in held ? 1 : 0),
         (bytes, offset) => (containsBytes(bytes, OPEN, offset) ? 1 : 0),
     );
-    const blocksOf = (held: ReturnType<typeof entry.decode>) => ('swatches' in held ? held.swatches.length + 2 : 1);
+    const countBlocks = (held: ReturnType<typeof entry.decode>) => ('swatches' in held ? held.swatches.length + 2 : 1);
     const entries = combineCodec(
-        transformEncoder(getTupleEncoder([U32, getArrayEncoder(entry, { size: 'remainder' })]), (held: Parameters<typeof entry.encode>[0][]) => [Number.sumAll(held.map(blocksOf)), held] as const),
+        transformEncoder(getTupleEncoder([U32, getArrayEncoder(entry, { size: 'remainder' })]), (held: Parameters<typeof entry.encode>[0][]) => [Number.sumAll(held.map(countBlocks)), held] as const),
         createDecoder({
             read: (bytes, offset) => {
                 const [blocks, first] = U32.read(bytes, offset);
                 const read = Array.unfold({ left: blocks, at: first }, ({ left, at }) =>
                     Option.map(left > 0 ? Option.some(entry.read(bytes, at)) : Option.none(), ([held, next]) => {
-                        const state = { left: left - blocksOf(held), at: next };
+                        const state = { left: left - countBlocks(held), at: next };
                         return [{ held, ...state }, state] as const;
                     }),
                 );
                 const { left, at } = read.at(-1) ?? { left: blocks, at: first };
                 Option.getOrThrowWith(
                     Option.liftPredicate(left, (count) => count === 0),
-                    () => refused(`block count of ${blocks}, as the file states`, undefined, [offset]),
+                    () => refuse(`block count of ${blocks}, as the file states`, undefined, [offset]),
                 );
                 return [read.map(({ held }) => held), at];
             },
@@ -208,20 +208,20 @@ const exchange = (): Codec<Palette> => {
     );
 };
 
-const color = (named: boolean): Codec<Palette> => {
-    const share = between(0, FULL);
-    const percent = between(0, FULL, { units: 100 });
-    const hundredth = between(0, 100, { codec: getI16Codec({ endian: Endian.Big }) });
-    const hue = transformCodec(between(0, FULL, { units: 360 }), constrain, Function.identity<number>);
-    const value = inks(
+const colorFile = (named: boolean): Codec<Palette> => {
+    const share = scaledBetween(0, FULL);
+    const percent = scaledBetween(0, FULL, { units: 100 });
+    const hundredth = scaledBetween(0, 100, { codec: getI16Codec({ endian: Endian.Big }) });
+    const hue = transformCodec(scaledBetween(0, FULL, { units: 360 }), constrain, Function.identity<number>);
+    const value = inkCodec(
         U16,
         [
             [0, spaces.sRGB, [share, share, share]],
             [1, spaces.HSV, [hue, percent, percent]],
             [7, spaces.Lab, [hundredth, hundredth, hundredth]],
         ],
-        [2, between(FULL, 0)],
-        [8, between(10_000, 0)],
+        [2, scaledBetween(FULL, 0)],
+        [8, scaledBetween(10_000, 0)],
     );
     const size = 5 * U16.fixedSize;
     const version = (number: number, name: Codec<string>) =>
@@ -258,13 +258,13 @@ const color = (named: boolean): Codec<Palette> => {
 };
 
 const AdobeSwatches = (file: { readonly format?: 'ase' | undefined } | { readonly format: 'aco'; readonly named?: boolean | undefined } = {}) => {
-    const files = { ase: exchange(), aco: color(file.format !== 'aco' || (file.named ?? true)) };
+    const files = { ase: exchangeFile(), aco: colorFile(file.format !== 'aco' || (file.named ?? true)) };
     return Schema.Uint8Array.pipe(
         Schema.decodeTo(
             Schema.toType(Palette),
             SchemaTransformation.transformEffect({
-                decode: (bytes) => Effect.try({ try: () => files[containsBytes(bytes, SIGNATURE, 0) ? 'ase' : 'aco'].decode(bytes), catch: (cause) => refused('Adobe Swatch Exchange or Adobe Color file', cause) }),
-                encode: (palette) => Effect.try({ try: () => new Uint8Array(files[file.format ?? 'ase'].encode(palette)), catch: (cause) => refused('colors and names an Adobe swatch file holds', cause) }),
+                decode: (bytes) => Effect.try({ try: () => files[containsBytes(bytes, SIGNATURE, 0) ? 'ase' : 'aco'].decode(bytes), catch: (cause) => refuse('Adobe Swatch Exchange or Adobe Color file', cause) }),
+                encode: (palette) => Effect.try({ try: () => new Uint8Array(files[file.format ?? 'ase'].encode(palette)), catch: (cause) => refuse('colors and names an Adobe swatch file holds', cause) }),
             }),
         ),
     );

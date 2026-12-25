@@ -51,7 +51,7 @@ type Job = {
 
 const Entries = Schema.Array(Finding).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 
-const Rejected = Schema.Struct({ ok: Schema.Literal(false), errorCode: Schema.NonEmptyString, error: Schema.String, suggestedLevel: Schema.String.pipe(Schema.NullOr, Schema.optionalKey) });
+const Rejection = Schema.Struct({ ok: Schema.Literal(false), errorCode: Schema.NonEmptyString, error: Schema.String, suggestedLevel: Schema.String.pipe(Schema.NullOr, Schema.optionalKey) });
 
 const Accepted = Schema.Struct({ ok: Schema.Literal(true), compliant: Schema.optionalKey(Schema.Boolean), pdf: Schema.optionalKey(Schema.Uint8Array), issues: Entries, analysis: Entries });
 
@@ -72,10 +72,10 @@ class ConformanceEngine extends Context.Reference<(input: Uint8Array, job: Job) 
 const encodeDate = Schema.encodeSync(PdfObject.Date);
 const isStandard = Schema.is(Standard);
 const decodeStandard = Schema.decodeUnknownOption(Standard);
-const decodeRejected = Schema.decodeUnknownOption(Rejected);
+const decodeRejected = Schema.decodeUnknownOption(Rejection);
 const decodeAccepted = Schema.decodeUnknownEffect(Accepted);
 
-const reason = ({ errorCode, suggestedLevel }: typeof Rejected.Type, password: string | undefined): PdfError['reason'] =>
+const reason = ({ errorCode, suggestedLevel }: typeof Rejection.Type, password: string | undefined): PdfError['reason'] =>
     Match.value(REJECTIONS.get(errorCode) ?? 'Engine').pipe(
         Match.withReturnType<PdfError['reason']>(),
         Match.when('PasswordRequired', () => ({ _tag: password === undefined ? 'PasswordRequired' : 'PasswordRejected' })),

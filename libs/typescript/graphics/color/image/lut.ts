@@ -23,11 +23,11 @@ class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
     static readonly of = (transform: (color: Color) => Color, { input, output, ...sampling }: NonNullable<Parameters<typeof table>[2]> & Ends): Result.Result<Lut, ColorError> =>
         Result.try({
             try: () => {
-                const sampled = (r: number, g: number, b: number) =>
+                const sampleTransform = (r: number, g: number, b: number) =>
                     transform(Color.of(input, [r, g, b]))
                         .to(output)
                         .coords.map((coord) => coord ?? Number.NaN);
-                const lattice = table({ name: input.id, range: rangeOf(input), [output.id]: sampled }, { name: output.id, range: rangeOf(output) }, sampling);
+                const lattice = table({ name: input.id, range: rangeOf(input), [output.id]: sampleTransform }, { name: output.id, range: rangeOf(output) }, sampling);
                 return Lut.make({ input, output, lattice, deviation: Struct.pick(verify(lattice), ['median', 'max']) });
             },
             catch: ColorError.from({ _tag: 'Domain' }, `${input.id} to ${output.id}`),
@@ -42,36 +42,36 @@ class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
                         const [key = '', ...words] = line.split(/\s+/v);
                         const count = HEADERS[key.toUpperCase()];
                         const values = (count === undefined ? [key, ...words] : words).map(Number);
-                        const isHeld = key.toUpperCase() === 'TITLE' || (values.length === (count ?? 3) && values.every(Number.isFinite));
-                        return line === '' || line.startsWith('#') ? [] : [isHeld ? Result.succeed({ key: key.toUpperCase(), line, values }) : Result.fail(ColorError.of({ _tag: 'Codec' }, `line ${index + 1}, ${line}`))];
+                        const isValid = key.toUpperCase() === 'TITLE' || (values.length === (count ?? 3) && values.every(Number.isFinite));
+                        return line === '' || line.startsWith('#') ? [] : [isValid ? Result.succeed({ key: key.toUpperCase(), line, values }) : Result.fail(ColorError.of({ _tag: 'Codec' }, `line ${index + 1}, ${line}`))];
                     }),
                 ),
                 (entry) => (/^[A-Z]/v.test(entry.key) ? Result.succeed([entry.key, entry] as const) : Result.fail(entry.values)),
             );
-            const stated = Record.fromEntries(headers);
-            const [curve = 0] = stated['LUT_1D_SIZE']?.values ?? [];
-            const [cube = 0] = stated['LUT_3D_SIZE']?.values ?? [];
+            const headerByKey = Record.fromEntries(headers);
+            const [curveSize = 0] = headerByKey['LUT_1D_SIZE']?.values ?? [];
+            const [cubeSize = 0] = headerByKey['LUT_3D_SIZE']?.values ?? [];
             yield* Result.liftPredicate(
                 rows.length,
-                (count) => Math.max(curve, cube) > 1 && count === curve + cube ** 3,
-                (count) => ColorError.of({ _tag: 'Codec' }, `line ${lines.length}, ${count} of ${curve + cube ** 3} rows`),
+                (count) => Math.max(curveSize, cubeSize) > 1 && count === curveSize + cubeSize ** 3,
+                (count) => ColorError.of({ _tag: 'Codec' }, `line ${lines.length}, ${count} of ${curveSize + cubeSize ** 3} rows`),
             );
-            const [low = 0, high = 1] = stated['LUT_3D_INPUT_RANGE']?.values ?? [];
-            const [from = low, into = high] = stated['LUT_1D_INPUT_RANGE']?.values ?? [];
-            const isShaped = curve > 0 && cube > 0;
+            const [low = 0, high = 1] = headerByKey['LUT_3D_INPUT_RANGE']?.values ?? [];
+            const [from = low, into = high] = headerByKey['LUT_1D_INPUT_RANGE']?.values ?? [];
+            const isShaped = curveSize > 0 && cubeSize > 0;
             const unit = Array.makeBy(3, () => [0, 1] as const);
-            const domain = Array.makeBy(3, (axis) => [stated['DOMAIN_MIN']?.values[axis] ?? from, stated['DOMAIN_MAX']?.values[axis] ?? into] as const);
+            const domain = Array.makeBy(3, (axis) => [headerByKey['DOMAIN_MIN']?.values[axis] ?? from, headerByKey['DOMAIN_MAX']?.values[axis] ?? into] as const);
             const lattice: LutTable = {
                 from: { name: input.id, range: domain },
                 to: { name: output.id, range: unit },
-                dims: cube > 0 ? 3 : 1,
-                size: cube > 0 ? cube : curve,
+                dims: cubeSize > 0 ? 3 : 1,
+                size: cubeSize > 0 ? cubeSize : curveSize,
                 domain,
                 range: unit,
-                data: Float64Array.from(rows.slice(isShaped ? curve : 0).flat()),
-                ...(isShaped && { shaper: Float64Array.from(rows.slice(0, curve).flat(), (value) => (value - low) / (high - low)), shaperSize: curve }),
+                data: Float64Array.from(rows.slice(isShaped ? curveSize : 0).flat()),
+                ...(isShaped && { shaper: Float64Array.from(rows.slice(0, curveSize).flat(), (value) => (value - low) / (high - low)), shaperSize: curveSize }),
             };
-            const title = /"(?<title>.*)"/v.exec(stated['TITLE']?.line ?? '')?.groups?.['title'];
+            const title = /"(?<title>.*)"/v.exec(headerByKey['TITLE']?.line ?? '')?.groups?.['title'];
             return Lut.make({ input, output, lattice, ...(title !== undefined && { title }) });
         });
 
