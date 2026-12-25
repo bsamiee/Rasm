@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import Containers
@@ -220,11 +221,9 @@ public struct RasterSnapshot: Equatable, Sendable {
         let lastRow = Int32(exactly: ceil(topLeftRegion.maxY / dimension) - 1)
         return switch (firstColumn, lastColumn, firstRow, lastRow) {
         case (let left?, let right?, let top?, let bottom?) where right >= left && bottom >= top && Double(Int(right) - Int(left) + 1) * Double(Int(bottom) - Int(top) + 1) < Double(tiles.count):
-            (top...bottom).flatMap { y in
-                (left...right).compactMap { x in
-                    let coordinate = TileCoordinate(x: x, y: y, level: level)
-                    return tiles[coordinate].map { (coordinate, $0) }
-                }
+            product(top...bottom, left...right).compactMap { y, x in
+                let coordinate = TileCoordinate(x: x, y: y, level: level)
+                return tiles[coordinate].map { (coordinate, $0) }
             }
         default: tiles.compactMap { coordinate, tile in coordinate.level == level ? (coordinate, tile) : nil }
         }
@@ -370,14 +369,12 @@ public struct RasterSnapshot: Equatable, Sendable {
             case let overlap where overlap.hasFinitePixels:
                 let columns = (Int(overlap.minX) / dimension)...((Int(overlap.maxX) - 1) / dimension)
                 let rows = (Int(overlap.minY) / dimension)...((Int(overlap.maxY) - 1) / dimension)
-                return rows.flatMap { row in
-                    columns.map { column in
-                        let bounds = CGRect(x: column * dimension, y: row * dimension, width: dimension, height: dimension)
-                        let fragment = overlap.intersection(bounds)
-                        return TileSlice(
-                            coordinate: TileCoordinate(x: Int32(column), y: Int32(row), level: coordinate.level), source: fragment.offsetBy(dx: -shift.x, dy: -shift.y),
-                            destination: fragment.offsetBy(dx: -bounds.minX, dy: -bounds.minY), data: tile.data)
-                    }
+                return product(rows, columns).map { row, column in
+                    let bounds = CGRect(x: column * dimension, y: row * dimension, width: dimension, height: dimension)
+                    let fragment = overlap.intersection(bounds)
+                    return TileSlice(
+                        coordinate: TileCoordinate(x: Int32(column), y: Int32(row), level: coordinate.level), source: fragment.offsetBy(dx: -shift.x, dy: -shift.y),
+                        destination: fragment.offsetBy(dx: -bounds.minX, dy: -bounds.minY), data: tile.data)
                 }
             default: return []
             }
@@ -534,17 +531,19 @@ public final class RasterCache: Sendable {
         var textures: [any MTLTexture] = []
         try await (0..<min(levels, descriptor.mipmapLevelCount)).async.forEach { level async throws(RenderingError) in
             let key = RasterCacheKey(tier: .lanczosPyramid, revision: revision.id, on: queue.device, color: queue.colorContract, level: level)
+            let larger = textures.last
             let texture = try await prepare(key) { () async throws(RenderingError) in
                 let width = max(1, baseWidth >> level)
                 let height = max(1, baseHeight >> level)
                 let scaled: CIImage
-                switch level {
-                case 0: scaled = source
-                default:
+                switch larger {
+                case nil: scaled = source
+                case let larger?:
+                    let space = try queue.colorContract.colorSpace(for: .working)
                     let filter = CIFilter.lanczosScaleTransform()
-                    filter.inputImage = source.clampedToExtent()
-                    filter.scale = Float(height) / Float(baseHeight)
-                    filter.aspectRatio = Float(width) / Float(baseWidth) / filter.scale
+                    filter.inputImage = try ImageTexture(larger, colorSpace: space, orientation: .downMirrored, alpha: .premultiplied).image().clampedToExtent()
+                    filter.scale = Float(height) / Float(larger.height)
+                    filter.aspectRatio = Float(width) / Float(larger.width) / filter.scale
                     switch filter.outputImage {
                     case let output?: scaled = output
                     case nil: throw .renderFailed(nil)

@@ -7,8 +7,20 @@ internal import Foundation
 @unsafe @preconcurrency internal import IOSurface
 internal import Metal
 internal import Rendering
+internal import Synchronization
 internal import TestSupport
 internal import Testing
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private final class CountedPicture: NSObject, Sendable {
+    let reads = Atomic(0)
+
+    override func provideImageData(_ data: UnsafeMutableRawPointer, bytesPerRow: Int, origin x: Int, _ y: Int, size width: Int, _ height: Int, userInfo: Any?) {
+        reads.add(1, ordering: .relaxed)
+        unsafe data.initializeMemory(as: UInt8.self, repeating: .max, count: bytesPerRow * height)
+    }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -189,6 +201,24 @@ internal import Testing
         let right = Array(repeating: untouched, count: target.width - region.origin.x - region.size.width)
         let expected = [untouchedRow, left + firstRow + right, left + secondRow + right, untouchedRow, untouchedRow]
         expectNoDifference(try copied.raster(.rgba8).values, expected.flatMap(\.self))
+    }
+
+    @Test func readsAPictureOnceForAllLevelsOfItsPyramidAndKeepsItsTopAtTheTop() async throws {
+        let queue = try ImagingQueue(device: GPU.current.device, depth: .double)
+        let top = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 4, width: 8, height: 4))
+        let pictures = (0..<2).map { _ in CountedPicture() }
+        let revisions = try pictures.map { picture in
+            try RasterRevision(top.composited(over: CIImage(imageProvider: picture, size: 8, 8, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3), options: nil)))
+        }
+        _ = try await RasterCache().buildLanczosPyramid(from: revisions[0], levels: 1, using: queue)
+        let pyramid = try await RasterCache().buildLanczosPyramid(from: revisions[1], levels: 3, using: queue)
+        expectNoDifference(pictures[1].reads.load(ordering: .relaxed), pictures[0].reads.load(ordering: .relaxed))
+
+        let smallest = try #require(pyramid.last)
+        let readback = try queue.makeTexture(width: smallest.width, height: smallest.height, storageMode: .shared)
+        _ = try await queue.ring.submit { graph throws(RenderingError) in try graph.encode(.copy(from: smallest, to: readback)) }.completion()
+        let pixels = try readback.raster(.rgba16)
+        #expect(pixels[0, 0].x < 0.3 && pixels[0, 1].x > 0.7)
     }
 
     @Test func buildsLanczosPyramidAndFitsEditsToCacheLimit() async throws {
