@@ -197,7 +197,7 @@ public struct WindowSnapHandleView: NSViewRepresentable {
 
     public func updateNSView(_ view: WindowSnapHandle, context _: Context) {
         view.policy = policy
-        view.preview = preview ?? view.preview
+        view.preview = preview ?? (view.preview as? PlainSnapPreview) ?? PlainSnapPreview()
         view.acceptSnap = acceptSnap
     }
 
