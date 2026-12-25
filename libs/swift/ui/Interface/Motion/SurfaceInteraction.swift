@@ -19,7 +19,7 @@ public struct SurfaceInteraction: Equatable, Sendable {
 
     public let phase: Phase
     public private(set) var normalizedLocation: CGPoint
-    public let velocity: CGVector
+    public private(set) var velocity: CGVector
     public private(set) var presence: CGFloat
     public private(set) var press: CGFloat
 
@@ -43,9 +43,9 @@ public struct SurfaceInteraction: Equatable, Sendable {
 }
 
 extension SurfaceInteraction: Animatable {
-    public var animatableData: AnimatableValues<CGFloat, CGFloat, CGFloat, CGFloat> {
-        get { AnimatableValues(normalizedLocation.x, normalizedLocation.y, presence, press) }
-        set { (normalizedLocation.x, normalizedLocation.y, presence, press) = newValue.value }
+    public var animatableData: AnimatableValues<CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat> {
+        get { AnimatableValues(normalizedLocation.x, normalizedLocation.y, velocity.dx, velocity.dy, presence, press) }
+        set { (normalizedLocation.x, normalizedLocation.y, velocity.dx, velocity.dy, presence, press) = newValue.value }
     }
 }
 
