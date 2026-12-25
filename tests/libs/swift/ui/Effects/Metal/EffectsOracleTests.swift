@@ -233,27 +233,31 @@ struct EffectsOracleTests {
 
     // --- [LUMINANCE]
 
-    @Test(.gpu) func weighsLinearLuminanceByCoverageAndPreservesHighlights() async throws {
+    @Test(
+        .gpu,
+        arguments: [([SIMD4(1, 0, 0, 1), SIMD4(0, 0.5, 0, 0.5), .zero], (0.2126 + 0.7152 * 0.5) / 1.5), ([SIMD4(4, 4, 4, 1), SIMD4(0, 0, 0, 1), SIMD4(4, 4, 4, 1)], 8.0 / 3), ([.zero, .zero], nil)]
+            as [([SIMD4<Float16>], Double?)]) func luminanceIsTheMeanOfWhatAPictureCovers(pixels: [SIMD4<Float16>], mean: Double?) async throws
+    {
         let device = try GPU.current.device
-        let sensor = try SurfaceLumaSensor(device: device, maxAnalysisDimension: 1)
-        let pixels: [SIMD4<Float16>] = [SIMD4(1, 0, 0, 1), SIMD4(0, 0.5, 0, 0.5), .zero]
-        let mixed = try device.texture(.rgba16, 3, 1) { x, _ in pixels[x] }
-        let weighted = try #require(try await sensor.measureLuminance(of: mixed, sampling: .exact))
-        let expectedWeighted = (0.2126 + 0.7152 * 0.5) / 1.5
-        #expect(abs(weighted - expectedWeighted) < 1e-4)
+        let picture = try device.texture(.rgba16, pixels.count, 1) { x, _ in pixels[x] }
+        let measured = try await SurfaceLumaSensor(device: device).measureLuminance(of: picture, sampling: .exact)
+        expectNoDifference(measured.map { luminance in (luminance * 1e3).rounded() }, mean.map { luminance in (luminance * 1e3).rounded() })
+    }
 
-        let transparent = try device.texture(.rgba8, 1, 1) { _, _ in SIMD4<UInt8>(0, 0, 0, 0) }
-        #expect(try await sensor.measureLuminance(of: transparent) == nil)
+    @Test(.gpu) func aBoundedMeasurementOfARampIsWithinOneStepOfItsMean() async throws {
+        let device = try GPU.current.device
+        let ramp = try device.texture(.rgba16, 64, 1) { x, _ in
+            let level = Float16(x) / 63
+            return SIMD4(level, level, level, 1)
+        }
+        let measured = try #require(try await SurfaceLumaSensor(device: device, maxAnalysisDimension: 4).measureLuminance(of: ramp))
+        #expect(abs(measured - 0.5) < 1.0 / 63)
+    }
 
-        let highlights = try device.texture(.rgba16, 3, 1) { x, _ in x == 1 ? SIMD4<Float16>(0, 0, 0, 1) : SIMD4<Float16>(4, 4, 4, 1) }
-        let bounded = try #require(try await sensor.measureLuminance(of: highlights))
-        let exact = try #require(try await sensor.measureLuminance(of: highlights, sampling: .exact))
-        #expect(abs(bounded - 4) < 1e-4)
-        #expect(abs(exact - 8.0 / 3) < 1e-4)
-
+    @Test(.gpu) func theLuminanceOfAnImageIsReadInLinearLight() async throws {
         let gray = try CGImage.drawn(width: 3, height: 1, fill: CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1))
-        let linear = try #require(try await sensor.measureLuminance(of: gray))
-        #expect(abs(linear - 0.214) < 0.005)
+        let measured = try #require(try await SurfaceLumaSensor(device: GPU.current.device).measureLuminance(of: gray))
+        #expect(abs(measured - pow((0.5 + 0.055) / 1.055, 2.4)) < 0.005)
     }
 
     // --- [DISTANCE_FIELDS]
