@@ -231,7 +231,8 @@ Files cross by Git's rules:
 - `warm` reads the project graph and fetches Cargo's packages, as a first run otherwise repeats both on each new machine
 - `warm` packs each package store and Python environment into one squashfs image and empties its folder, so each restores as one file
 - Setup step `images` mounts each image under an overlay at each boot, as `store` does for the Nix store
-- Step `snapshot-scope` writes `.boatignore` rules before a folder's first capture, as a later rule removes nothing Boat saved
+- Step `snapshot-scope` writes `.boatignore` rules for package stores under the home folder, as Boat obeys none in `/usr`, `/etc` or `/boot`
+- `warm` empties each package store after packing it, which alone keeps `/usr/local/cargo` out of a base
 - Overlay writes stay on one machine, so a resume onto a new one fetches again each package newer than its image
 - `uv` installs by copy and keeps no cache in a sandbox, so each Python environment is whole inside its image
 - Steps read CPU counts at run time and leave Boat's systemd at its installed version

@@ -555,17 +555,16 @@
           ensure = [
             {
               name = "snapshot-scope";
-              check = ''test -f "$HOME/.boatignore" && printf "%s\n" $IMAGE_ROOTS | grep -v "^$HOME/" | xargs -r -I{} test -f {}/.boatignore'';
+              check = ''test -f "$HOME/.boatignore"'';
               run = ''
                 set -eu
+                printf '%s\n' $IMAGE_ROOTS | grep -v "^$HOME/" | while read -r root; do
+                    sudo install -d -o "$(id -u)" -g "$(id -g)" "$root"
+                done
                 {
                     printf '%s\n' $IMAGE_ROOTS | grep "^$HOME/" | sed "s|^$HOME||; s|\$|/|"
                     printf '/%s/.cache/.build/**/incremental/\n' "''${PWD#"$HOME"/}"
                 } > "$HOME/.boatignore"
-                printf '%s\n' $IMAGE_ROOTS | grep -v "^$HOME/" | while read -r root; do
-                    sudo install -d -o "$(id -u)" -g "$(id -g)" "$root"
-                    printf '%s\n' '*' '!.boatignore' > "$root/.boatignore"
-                done
               '';
             }
             {
@@ -625,7 +624,7 @@
                   sudo mksquashfs "$1" "$image.new" -comp zstd -Xcompression-level 3 -b 1M -noappend -no-progress -quiet
                   sudo chown "$(id -u):$(id -g)" "$image.new"
                   mv "$image.new" "$image.sqsh"
-                  mountpoint -q "$1" || sudo find "$1" -mindepth 1 ! -name .boatignore -delete
+                  mountpoint -q "$1" || sudo find "$1" -mindepth 1 -delete
               }
               for root in $IMAGE_ROOTS; do pack "$root"; done
             '';
