@@ -33,7 +33,7 @@ const encoding: Parameters<typeof encode>[1] = {
         Match.when(InDesign.is.Enumerator, String),
         Match.when(
             InDesign.is.Collection,
-            flow(collectionReference, ({ specifier, ...held }) => ({ ...held, ...Record.getSomes({ specifier }) })),
+            flow(collectionReference, ({ specifier, ...collection }) => ({ ...collection, ...Record.getSomes({ specifier }) })),
         ),
         Match.when(InDesign.is.Object, flow(reference, Specifier.encodeReference, Option.getOrUndefined)),
         Match.orElse(Function.constUndefined),
@@ -72,17 +72,17 @@ const pickBy = <E, R>(compute: Compute<E, R>) => {
         Match.when({ ast: SchemaAST.isArrays, value: (items: unknown): items is readonly unknown[] => Array.isArray(items) }, ({ ast, value }) => Effect.forEach(value, (item, index) => pick({ ast: ast.elements[index] ?? ast.rest[0] ?? SchemaAST.unknown, value: item }))),
         Match.when({ value: InDesign.is.Collection }, ({ value }) => Effect.succeed(value)),
         Match.when({ ast: isStruct, value: isReadable }, ({ ast, value }) => {
-            const held: Record.ReadonlyRecord<string, unknown> = InDesign.is.Object(value) && ast.propertySignatures.some(({ name }) => name === ('specifier' satisfies keyof typeof Specifier.Reference.fields)) ? reference(value) : {};
-            const computed = InDesign.is.Object(value) ? compute(value) : {};
+            const referenceFields: Record.ReadonlyRecord<string, unknown> = InDesign.is.Object(value) && ast.propertySignatures.some(({ name }) => name === ('specifier' satisfies keyof typeof Specifier.Reference.fields)) ? reference(value) : {};
+            const computedFields = InDesign.is.Object(value) ? compute(value) : {};
             const fields = Effect.forEach(
-                ast.propertySignatures.filter((signature): signature is typeof signature & { readonly name: string } => Predicate.isString(signature.name) && !Record.has(held, signature.name)),
+                ast.propertySignatures.filter((signature): signature is typeof signature & { readonly name: string } => Predicate.isString(signature.name) && !Record.has(referenceFields, signature.name)),
                 ({ name, type }) =>
-                    (computed[name] ?? Effect.sync(() => (name === '_tag' && SchemaAST.isLiteral(type) ? type.literal : Option.getOrUndefined(Option.liftThrowable((): unknown => Reflect.get(value, name))())))).pipe(
+                    (computedFields[name] ?? Effect.sync(() => (name === '_tag' && SchemaAST.isLiteral(type) ? type.literal : Option.getOrUndefined(Option.liftThrowable((): unknown => Reflect.get(value, name))())))).pipe(
                         Effect.flatMap((property) => (InDesign.isNothing(property) ? Effect.undefined : pick({ ast: type, value: property ?? undefined }))),
                         Effect.map((property) => (property === undefined ? [] : [[name, property] as const])),
                     ),
             );
-            return Effect.map(fields, (read) => ({ ...held, ...Record.fromEntries(read.flat()) }));
+            return Effect.map(fields, (read) => ({ ...referenceFields, ...Record.fromEntries(read.flat()) }));
         }),
         Match.orElse(({ value }) => Effect.succeed(value)),
     );
@@ -98,7 +98,7 @@ const Fields = {
         const refused = (cause: unknown) => (isObjectModelError(cause) ? cause : ObjectModelError.refused(subject)(cause));
         return Effect.try({ try: value, catch: refused }).pipe(
             Effect.flatMap((native) => pickBy(compute)({ ast: SchemaAST.toEncoded(schema.ast), value: native })),
-            Effect.flatMap((picked) => Effect.try({ try: () => Fields.encode(picked), catch: refused })),
+            Effect.flatMap((fields) => Effect.try({ try: () => Fields.encode(fields), catch: refused })),
             Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.toCodecJson(schema)), Effect.orDie)),
         );
     },

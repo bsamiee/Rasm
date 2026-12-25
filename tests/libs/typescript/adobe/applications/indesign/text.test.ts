@@ -146,10 +146,10 @@ FakeInDesign.suite('InDesignText', (it) => {
                 ],
             );
             const writes = insertions.map((point) => {
-                const written = vi.fn<(value: number) => void>();
-                const held = point.kerningValue;
-                Object.defineProperty(point, 'kerningValue', { get: () => written.mock.lastCall?.[0] ?? held, set: written });
-                return written;
+                const write = vi.fn<(value: number) => void>();
+                const { kerningValue } = point;
+                Object.defineProperty(point, 'kerningValue', { get: () => write.mock.lastCall?.[0] ?? kerningValue, set: write });
+                return write;
             });
             yield* new InDesignText({ text }).adjust({ kerning: -0.05 });
             assert.deepStrictEqual(
@@ -212,7 +212,7 @@ FakeInDesign.suite('InDesignText', (it) => {
                 },
             });
             const text = Option.liftPredicate(range, InDesign.is.Text).pipe(
-                Option.map((held) => new InDesignText({ text: held })),
+                Option.map((textRange) => new InDesignText({ text: textRange })),
                 Option.getOrThrow,
             );
             const issues = yield* text.grammar();

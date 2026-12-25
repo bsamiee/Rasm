@@ -25,9 +25,9 @@ it.effect('reads objects as references, collections by count, maps as records an
         Function.identity,
     );
     return Effect.map(
-        new InDesignObject({ object: page }).read(Schema.Struct({ held: Schema.JsonObject }), () => ({ held: Effect.succeed(fields) })),
-        ({ held }) =>
-            assert.deepStrictEqual(held, {
+        new InDesignObject({ object: page }).read(Schema.Struct({ fieldValues: Schema.JsonObject }), () => ({ fieldValues: Effect.succeed(fields) })),
+        ({ fieldValues }) =>
+            assert.deepStrictEqual(fieldValues, {
                 page: { type: 'Page', specifier: '/document[0]/page[@id=4]', name: '4', valid: true },
                 stale: { type: 'Page', specifier: '/document[0]/page[@id=9]', valid: false },
                 pages: { type: 'Pages', specifier: '/document[0]/page', length: 2 },
@@ -76,9 +76,9 @@ FakeInDesign.suite('InDesignObject', (suite) => {
                 object,
                 Record.fromIterableWith(crashing.length === 0 ? [] : [...crashing, 'properties'], (field) => [field, { get: crash, set: crash }]),
             );
-            const held = yield* new InDesignObject({ object }).properties();
-            assert.deepInclude(held, harmless);
-            assert.doesNotHaveAnyKeys(held, ['none', ...crashing]);
+            const properties = yield* new InDesignObject({ object }).properties();
+            assert.deepInclude(properties, harmless);
+            assert.doesNotHaveAnyKeys(properties, ['none', ...crashing]);
             assert.isEmpty(crash.mock.calls);
         }),
     );

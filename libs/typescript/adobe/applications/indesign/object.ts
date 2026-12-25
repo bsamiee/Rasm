@@ -23,7 +23,7 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
         return Array.unfold(Reflect.get(this.object, link), (ancestor: unknown) =>
             Option.map(
                 Option.liftPredicate(ancestor, (value): value is InDesignDOMObject<unknown> => InDesign.is.Object(value) && !InDesign.is.Application(value)),
-                (at) => [at, Reflect.get(at, link)] as const,
+                (object) => [object, Reflect.get(object, link)] as const,
             ),
         );
     }
@@ -66,7 +66,7 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
     // --- [WRITES]
 
     prepare(values: Record.ReadonlyRecord<string, unknown>) {
-        return Effect.map(planWrites(this, values), (writes) => validateAll(writes, ([name, written]) => Effect.as(written, name)));
+        return Effect.map(planWrites(this, values), (writes) => validateAll(writes, ([name, write]) => Effect.as(write, name)));
     }
     write(values: Record.ReadonlyRecord<string, unknown>) {
         return Effect.flatten(this.prepare(values));
@@ -74,15 +74,15 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
     decode(value: unknown, classes: readonly string[]): Effect.Effect<unknown, SearchError, InDesign> {
         return Match.value(value).pipe(
             Match.when(
-                (held: unknown): held is string => Predicate.isString(held) && Array.isReadonlyArrayNonEmpty(classes),
+                (text: unknown): text is string => Predicate.isString(text) && Array.isReadonlyArrayNonEmpty(classes),
                 (text) =>
                     Effect.partition(classes, (kind) => this.#resolveName(kind, text)).pipe(
-                        Effect.flatMap(([[found], failures]) => (found === undefined ? SearchError.from({ _tag: 'Missing' }, failures.map(({ subject }) => subject).join(' or '), { query: text, candidates: failures.flatMap(({ candidates }) => candidates) })() : Effect.succeed(found))),
+                        Effect.flatMap(([[native], failures]) => (native === undefined ? SearchError.from({ _tag: 'Missing' }, failures.map(({ subject }) => subject).join(' or '), { query: text, candidates: failures.flatMap(({ candidates }) => candidates) })() : Effect.succeed(native))),
                     ),
             ),
             Match.when(Array.isArray, (items: readonly unknown[]): Effect.Effect<unknown, SearchError, InDesign> => Effect.forEach(items, (item) => this.decode(item, classes))),
             Match.when(Fields.isRecord, (values): Effect.Effect<unknown, SearchError, InDesign> => Effect.all(Record.map(values, (each) => this.decode(each, [])))),
-            Match.orElse((held): Effect.Effect<unknown, SearchError, InDesign> => Effect.succeed(held)),
+            Match.orElse((native): Effect.Effect<unknown, SearchError, InDesign> => Effect.succeed(native)),
         );
     }
 
@@ -91,7 +91,7 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
         const lookupNamed = (items: readonly unknown[]) => lookup(items.filter(InDesign.is.Named), { subject: kind, name: text, names: (each) => [each.toSpecifier(), each.name] });
         const findIn = Effect.fnUntraced(function* (owner: Document) {
             const { fields } = yield* InDesign.declaration(owner.constructorName);
-            const read = (field: string) => Option.match(Option.liftThrowable((): unknown => Reflect.get(owner, field))(), { onNone: Array.empty<unknown>, onSome: (held): readonly unknown[] => (InDesign.is.Collection(held) ? held.everyItem().getElements() : Array.ensure(held)) });
+            const read = (field: string) => Option.match(Option.liftThrowable((): unknown => Reflect.get(owner, field))(), { onNone: Array.empty<unknown>, onSome: (items): readonly unknown[] => (InDesign.is.Collection(items) ? items.everyItem().getElements() : Array.ensure(items)) });
             const own = Record.findFirst(fields, ({ array, collection }) => Option.contains(collection, kind) || Option.exists(array, (classes) => classes.length === 1 && classes.includes(kind)));
             const mixed = Effect.sync(() =>
                 Array.map(Record.keys(Record.filter(fields, ({ array }) => Option.exists(array, (classes) => classes.length > 1))), (field) => read(field).filter((item) => InDesign.is.Object(item) && item.constructorName === kind)).reduce(
@@ -135,10 +135,10 @@ const planWrites = Effect.fnUntraced(function* (target: InDesignObject, values: 
             const refused = ObjectModelError.refused(`${specifier} ${field}`);
             yield* Predicate.hasProperty(object, field) ? Effect.void : SearchError.from({ _tag: 'Missing' }, `field of ${specifier}`, { query: field, candidates: Record.keys(fields) })();
             yield* target.crashReason(field, Fields.isRecord(value) ? 'read' : 'write').pipe(Option.map(refused), Effect.transposeOption);
-            const held: unknown = Fields.isRecord(value) ? yield* Effect.try({ try: (): unknown => Reflect.get(object, field), catch: refused }) : undefined;
-            return yield* Fields.isRecord(value) && InDesign.is.Object(held)
+            const current: unknown = Fields.isRecord(value) ? yield* Effect.try({ try: (): unknown => Reflect.get(object, field), catch: refused }) : undefined;
+            return yield* Fields.isRecord(value) && InDesign.is.Object(current)
                 ? Effect.map(
-                      planWrites(new InDesignObject({ object: held }), value),
+                      planWrites(new InDesignObject({ object: current }), value),
                       Array.map(([name, write]) => [`${field}.${name}`, write] as const),
                   )
                 : Effect.map(target.decode(value, Record.get(fields, field).pipe(Option.flatMap(Struct.get('setter')), Option.getOrElse(Array.empty<string>))), (decoded) => [[field, Effect.try({ try: () => Object.assign(object, { [field]: decoded }), catch: refused })] as const]);

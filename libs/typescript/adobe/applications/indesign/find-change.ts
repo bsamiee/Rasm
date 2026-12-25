@@ -1,5 +1,5 @@
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { preserve } from '@rasm/object-model/preserve';
+import { preserveProperties } from '@rasm/object-model/preserve-properties';
 import { SearchError } from '@rasm/search/errors';
 import type { Application, Document, InDesignDOMObject, PageItem, Text } from 'adobe:indesign';
 import { Array, Effect, Formatter, identity, Match, Number, Option, Predicate, Struct } from 'effect';
@@ -30,7 +30,7 @@ const applyPreferences = Effect.fnUntraced(function* (member: `${'find' | 'chang
     yield* Effect.acquireRelease(new InDesignObject({ object: app[member] }).snapshot().pipe(Effect.tap(reset)), (saved) =>
         reset.pipe(
             Effect.orDie,
-            Effect.flatMap((cleared) => preserve(cleared, {}, saved).pipe(Effect.scoped, Effect.orDie)),
+            Effect.flatMap((cleared) => preserveProperties(cleared, {}, saved).pipe(Effect.scoped, Effect.orDie)),
         ),
     );
     yield* new InDesignObject({ object: app[member] }).write({ ...values });
@@ -39,36 +39,34 @@ const search = Effect.fnUntraced(function* (mode: Mode, { find, change, options,
     const methods = { find: `find${mode}`, change: `change${mode}` } as const;
     const { app } = yield* InDesign;
     yield* Effect.all([applyPreferences(`${methods.find}Preferences`, find), applyPreferences(`findChange${mode}Options`, options), applyPreferences(`${methods.change}Preferences`, change)]);
-    const searched = yield* Effect.forEach(targets ?? [yield* InDesign.currentDocument], (each) =>
+    const scopes = yield* Effect.forEach(targets ?? [yield* InDesign.currentDocument], (each) =>
         Effect.fromOption(
             Option.liftPredicate(each, (scope): scope is InDesignDOMObject<unknown> & Pick<Document, `${'find' | 'change'}${Mode}`> => InDesign.hasMember(methods.change)(scope)),
             () => SearchError.from({ _tag: 'Missing' }, `${mode} search target`, { query: each.toSpecifier() })(),
         ),
     );
     const results = yield* Effect.forEach(
-        searched,
+        scopes,
         Effect.fnUntraced(function* (scope) {
             yield* new InDesignObject({ object: scope }).document.pipe(
                 Option.filter(({ windows }) => windows.length > 0),
-                Option.map((document) => preserve(app, { activeDocument: document })),
+                Option.map((document) => preserveProperties(app, { activeDocument: document })),
                 Effect.transposeOption,
             );
             const refused = ObjectModelError.refused(`${mode} search of ${scope.toSpecifier()}`);
-            const [found, matches] = yield* Effect.try({
+            const [matchCount, matches] = yield* Effect.try({
                 try: () => {
                     const hits = scope[methods.find]();
                     return [countItems(hits), Predicate.isNumber(hits) ? [] : hits.map(describeMatch)] as const;
                 },
                 catch: refused,
             });
-            const settings = app[`findChange${mode}Options`];
-            const count = Effect.try({ try: () => countItems(scope[methods.find]()), catch: refused });
-            const changeable = settings.includeLockedLayersForFind || settings.includeLockedStoriesForFind ? Effect.andThen(preserve(settings, { includeLockedLayersForFind: false, includeLockedStoriesForFind: false }), count) : Effect.succeed(found);
-            const applyChange = Effect.tap(changeable, Effect.try({ try: () => scope[methods.change](), catch: refused }));
-            return { found, matches, changed: change === undefined ? 0 : yield* applyChange };
+            yield* change === undefined ? Effect.void : Effect.try({ try: () => scope[methods.change](), catch: refused });
+            return { matchCount, matches };
         }, Effect.scoped),
     );
-    return { found: Number.sumAll(Array.map(results, Struct.get('found'))), changed: change === undefined ? Option.none() : Option.some(Number.sumAll(Array.map(results, Struct.get('changed')))), matches: Array.flatMap(results, Struct.get('matches')) };
+    const matchCount = Number.sumAll(Array.map(results, Struct.get('matchCount')));
+    return { matchCount, changeCount: Option.as(Option.fromUndefinedOr(change), matchCount), matches: Array.flatMap(results, Struct.get('matches')) };
 }, Effect.scoped);
 const findChange = <const M extends Mode>(
     mode: M,

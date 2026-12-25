@@ -14,7 +14,7 @@ FakeInDesign.suite('PreflightProcess', (it) => {
             const profile = FakeInDesign.domObject('PreflightProfile', '/preflightProfile[0]', { name: 'Press' });
             const document = FakeInDesign.domObject('Document', '/document[@id=7]', { createTOC: () => undefined, preflightOptions: { preflightOff: false, preflightWorkingProfile: profile }, preflightProfiles: FakeInDesign.collection([]) });
             const remove = vi.fn<() => void>();
-            const add = vi.fn<(target: unknown, chosen: unknown) => unknown>(() => ({
+            const add = vi.fn<(target: unknown, profile: unknown) => unknown>(() => ({
                 aggregatedResults: [
                     'Draft',
                     'Press',

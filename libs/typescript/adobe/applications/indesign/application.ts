@@ -1,6 +1,6 @@
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { ObjectModel } from '@rasm/object-model/model';
-import { preserve } from '@rasm/object-model/preserve';
+import { preserveProperties } from '@rasm/object-model/preserve-properties';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { lookup } from '@rasm/search/lookup';
@@ -46,8 +46,7 @@ import type { File } from 'adobe:uxp';
 import { Array, ByteSize, Cause, Context, Effect, Equal, Fiber, FileSystem, flow, Layer, Match, MutableHashSet, Option, Predicate, PubSub, Record, Result, Schedule, Schema, Scope, Stream, Struct } from 'effect';
 import { Url } from 'effect/http';
 import { objectModel } from '#/dist/object-model';
-import { scriptPreferences } from '#/script-preferences';
-import { runInUndoStep } from '#/undo-step';
+import { UndoStep } from '#/undo-step';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -128,12 +127,6 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
         EventListener: InDesign.#hasMember<EventListener>('handler'),
         PreflightProcess: InDesign.#hasMember<PreflightProcess>('aggregatedResults'),
     };
-    static readonly has = {
-        parentStory: InDesign.#hasMember<InDesignDOMObject<unknown> & Pick<Text, 'parentStory'>>('parentStory'),
-        textHasOverrides: InDesign.#hasMember<InDesignDOMObject<unknown> & Pick<Text, 'textHasOverrides'>>('textHasOverrides'),
-        texts: InDesign.#hasMember<InDesignDOMObject<unknown> & Pick<Text, 'texts'>>('texts'),
-        textStyleRanges: InDesign.#hasMember<InDesignDOMObject<unknown> & Pick<Text, 'textStyleRanges'>>('textStyleRanges'),
-    };
     static readonly hasMember =
         <const K extends Extract<keyof Document | keyof Text, string>>(member: K) =>
         (value: unknown): value is InDesignDOMObject<unknown> & (K extends keyof Text ? Pick<Text, K> : Pick<Document, K & keyof Document>) =>
@@ -184,11 +177,13 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
         const resolvePath = (path: string, requested = readKind(path)) =>
             Option.liftThrowable((): unknown => app.doScript('resolve(arguments[0])', ScriptLanguage.JAVASCRIPT, [path]))().pipe(
                 Option.map(Array.ensure<unknown>),
-                Option.filter((found): found is InDesignDOMObject<unknown>[] => found.every((each) => InDesign.is.Object(each) && each.isValid && (Option.isNone(requested) || Equal.equals(readKind(each.toSpecifier()), requested)))),
+                Option.filter((objects): objects is InDesignDOMObject<unknown>[] => objects.every((each) => InDesign.is.Object(each) && each.isValid && (Option.isNone(requested) || Equal.equals(readKind(each.toSpecifier()), requested)))),
             );
         const listResolved = flow(resolvePath, Option.getOrElse(Array.empty));
-        const held = (holds: Predicate.Predicate<(typeof ObjectModel.Type)['fields'][string][string]>) =>
-            Effect.forEach(Array.take(listResolved(specifier.parent().path), 1), (at) => Effect.map(InDesign.declaration(at.constructorName), ({ fields }) => Array.flatMap(Record.keys(Record.filter(fields, holds)), (field) => Array.ensure<unknown>(Reflect.get(at, field))))).pipe(Effect.map(Array.flatten));
+        const parentFieldValues = (matches: Predicate.Predicate<(typeof ObjectModel.Type)['fields'][string][string]>) =>
+            Effect.forEach(Array.take(listResolved(specifier.parent().path), 1), (parent) => Effect.map(InDesign.declaration(parent.constructorName), ({ fields }) => Array.flatMap(Record.keys(Record.filter(fields, matches)), (field) => Array.ensure<unknown>(Reflect.get(parent, field))))).pipe(
+                Effect.map(Array.flatten),
+            );
         const refuseSelected = Specifier.Selector.match({
             Index: () => {
                 const siblings = listResolved(specifier.collection().path);
@@ -196,17 +191,17 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
             },
             Key: () => {
                 const siblings = listResolved(specifier.collection().path);
-                return held(({ array }) => Option.exists(Option.product(Array.head(siblings), array), ([{ constructorName }, classes]) => classes.includes(constructorName))).pipe(
-                    Effect.map((related) => related.filter(InDesign.is.Named).filter(({ name }) => Option.contains(specifier.key('name'), name))),
-                    Effect.flatMap((related) => SearchError.from({ _tag: 'Missing' }, 'object', { query, candidates: Array.dedupe(Array.map([...siblings, ...related], (each) => each.toSpecifier())) })()),
+                return parentFieldValues(({ array }) => Option.exists(Option.product(Array.head(siblings), array), ([{ constructorName }, classes]) => classes.includes(constructorName))).pipe(
+                    Effect.map((objects) => objects.filter(InDesign.is.Named).filter(({ name }) => Option.contains(specifier.key('name'), name))),
+                    Effect.flatMap((sameNamed) => SearchError.from({ _tag: 'Missing' }, 'object', { query, candidates: Array.dedupe(Array.map([...siblings, ...sameNamed], (each) => each.toSpecifier())) })()),
                 );
             },
         });
         const listCollection = Effect.gen(function* () {
-            const collections = Array.flatMapNullishOr((yield* held(({ collection }) => Option.isSome(collection))).filter(InDesign.is.Collection), (items) => items.everyItem());
-            const found = Array.findFirst(collections, (every) => every.toSpecifier() === specifier.path);
+            const collections = Array.flatMapNullishOr((yield* parentFieldValues(({ collection }) => Option.isSome(collection))).filter(InDesign.is.Collection), (items) => items.everyItem());
+            const collection = Array.findFirst(collections, (every) => every.toSpecifier() === specifier.path);
             return yield* Effect.fromOption(
-                Option.map(found, (every) => every.getElements()),
+                Option.map(collection, (every) => every.getElements()),
                 () => SearchError.from({ _tag: 'Missing' }, 'object', { query, candidates: Array.map(collections, (every) => every.toSpecifier()) })(),
             );
         });
@@ -222,7 +217,7 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
     });
     static readonly resolve = (specifier: Specifier) =>
         InDesign.resolveAll(specifier).pipe(
-            Effect.filterOrFail(Predicate.isTupleOf(1), (found) => SearchError.from({ _tag: found.length === 0 ? 'Missing' : 'Ambiguous' }, 'object', { query: specifier.path, candidates: Array.map(found, (each) => each.toSpecifier()) })()),
+            Effect.filterOrFail(Predicate.isTupleOf(1), (objects) => SearchError.from({ _tag: objects.length === 0 ? 'Missing' : 'Ambiguous' }, 'object', { query: specifier.path, candidates: Array.map(objects, (each) => each.toSpecifier()) })()),
             Effect.map(([only]) => only),
         );
     static readonly document = (specifier: Specifier) =>
@@ -234,12 +229,12 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
         Effect.flatMap((entry) => decodeEntry(entry)),
         Effect.map(({ url }) => Url.setPathname(url, url.pathname.replace(BUNDLE, '/'))),
     );
-    static readonly suppressDialogs = InDesign.use((host) => preserve(host.app.scriptPreferences, scriptPreferences(host)));
+    static readonly suppressDialogs = InDesign.use((host) => preserveProperties(host.app.scriptPreferences, UndoStep.preferences(host)));
     static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R>): Effect.Effect<A, E | ObjectModelError, R | InDesign> =>
         InDesign.use((host) => {
             const { app, SaveOptions } = host;
             const openIds = app.documents.everyItem().id;
-            const step = UxpApplication.commit(label, (run) => runInUndoStep(host, run, label), body).pipe(Effect.onError(() => Effect.forEach(Array.difference(app.documents.everyItem().id, openIds), (id) => Effect.sync(() => app.documents.itemByID(id).close(SaveOptions.NO)), { discard: true })));
+            const step = UxpApplication.commit(label, (run) => UndoStep.run(host, run, label), body).pipe(Effect.onError(() => Effect.forEach(Array.difference(app.documents.everyItem().id, openIds), (id) => Effect.sync(() => app.documents.itemByID(id).close(SaveOptions.NO)), { discard: true })));
             return Effect.acquireUseRelease(
                 Scope.make(),
                 (quiet) => Effect.andThen(Scope.provide(InDesign.suppressDialogs, quiet), step),
@@ -248,19 +243,19 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
         });
     static readonly render = Effect.fn('InDesign.render')(function* (target: Specifier, { nativePath }: Pick<File, 'nativePath'>, options: Partial<PNGExportPreference> = {}) {
         const [{ app, ExportFormat, PNGExportRangeEnum, PNGColorSpaceEnum, PNGQualityEnum }, files] = yield* Effect.all([InDesign, FileSystem.FileSystem]);
-        const found = yield* Effect.filterOrFail(
+        const object = yield* Effect.filterOrFail(
             InDesign.resolve(target),
             (value): value is Document | Page | Spread | PageItem => InDesign.is.Document(value) || (InDesign.is.Page(value) && InDesign.is.Spread(value.parent)) || InDesign.is.Spread(value) || InDesign.is.PageItem(value),
             () => SearchError.from({ _tag: 'Missing' }, 'document, document page, spread, or page item', { query: target.path })(),
         );
-        const { source, range } = Match.value(found).pipe(
+        const { source, range } = Match.value(object).pipe(
             Match.when(InDesign.is.Document, (each) => ({ source: each, range: { pageString: '+1', exportingSpread: true } })),
             Match.when(InDesign.is.Page, (each) => ({ source: each.parent.parent, range: { pageString: `+${each.documentOffset + 1}`, exportingSpread: false } })),
             Match.when(InDesign.is.Spread, (each) => ({ source: each.parent, range: { pageString: `+${each.pages.firstItem().documentOffset + 1}`, exportingSpread: true } })),
             Match.orElse((each) => ({ source: each, range: {} })),
         );
-        const refused = ObjectModelError.refused(`PNG export of ${found.toSpecifier()}`);
-        yield* preserve(app.pngExportPreferences, {
+        const refused = ObjectModelError.refused(`PNG export of ${object.toSpecifier()}`);
+        yield* preserveProperties(app.pngExportPreferences, {
             pngColorSpace: PNGColorSpaceEnum.RGB,
             pngQuality: PNGQualityEnum.MAXIMUM,
             transparentBackground: false,
@@ -294,14 +289,16 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
                 ] = yield* Effect.all([InDesign, InDesign.document(target)]);
                 const refused = ObjectModelError.refused(`export of ${target.path} to ${nativePath}`);
                 const ended = yield* InDesign.listen(document, [AFTER_EXPORT, FAILED_EXPORT]).pipe(Stream.runHead, Effect.forkScoped({ startImmediately: true }));
-                const task = yield* Effect.acquireRelease(Effect.try({ try: () => document.asynchronousExportFile(format, nativePath, false, preset, versionComments), catch: refused }), (held) => Effect.sync(() => held.cancelTask()).pipe(Effect.when(Effect.sync(() => !TaskState.COMPLETED.equals(held.status)))));
-                const written = Fiber.join(ended).pipe(
+                const task = yield* Effect.acquireRelease(Effect.try({ try: () => document.asynchronousExportFile(format, nativePath, false, preset, versionComments), catch: refused }), (running) =>
+                    Effect.sync(() => running.cancelTask()).pipe(Effect.when(Effect.sync(() => !TaskState.COMPLETED.equals(running.status)))),
+                );
+                const exported = Fiber.join(ended).pipe(
                     Effect.filterOrFail(
                         Option.exists(({ eventType }) => eventType === AFTER_EXPORT),
                         () => refused(new Cause.UnknownError(task.alerts, task.alerts.map(([, message]) => String(message)).join('\n'))),
                     ),
                 );
-                return Stream.fromEffectSchedule(Effect.try({ try: () => task.percentDone, catch: refused }), Schedule.spaced('250 millis')).pipe(Stream.changes, Stream.interruptWhen(written));
+                return Stream.fromEffectSchedule(Effect.try({ try: () => task.percentDone, catch: refused }), Schedule.spaced('250 millis')).pipe(Stream.changes, Stream.interruptWhen(exported));
             }),
         );
 

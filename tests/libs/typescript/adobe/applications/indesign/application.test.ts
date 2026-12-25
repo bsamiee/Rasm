@@ -120,7 +120,7 @@ FakeInDesign.suite('InDesign', (suite) => {
             const takeFirst = (types: Parameters<typeof InDesign.listen>[1]) => InDesign.listen(document, types).pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped({ startImmediately: true }));
             const opened = yield* takeFirst(['afterOpen']);
             const closed = yield* takeFirst(['afterOpen', 'afterClose']);
-            const fire = (at: number, event: string) => add.mock.calls[at]?.[1](event);
+            const fire = (call: number, event: string) => add.mock.calls[call]?.[1](event);
             fire(1, 'closed');
             fire(0, 'opened');
             assert.deepStrictEqual<readonly unknown[]>([yield* Fiber.join(opened), yield* Fiber.join(closed)], [['opened'], ['closed']]);
@@ -151,12 +151,12 @@ FakeInDesign.suite('InDesign', (suite) => {
     );
 
     suite.effect.each([
-        { written: 13, outcome: 'Exported', options: {}, during: { exportResolution: 72, transparentBackground: false, pageString: '+5', pngSuffix: '' } },
-        { written: 0, outcome: 'Refused', options: {}, during: {} },
-        { written: 13, outcome: 'Exported', options: { exportResolution: 144, transparentBackground: true, pageString: '9', pngSuffix: 'x' }, during: { exportResolution: 144, transparentBackground: true, pageString: '+5', pngSuffix: '' } },
+        { byteLength: 13, outcome: 'Exported', options: {}, during: { exportResolution: 72, transparentBackground: false, pageString: '+5', pngSuffix: '' } },
+        { byteLength: 0, outcome: 'Refused', options: {}, during: {} },
+        { byteLength: 13, outcome: 'Exported', options: { exportResolution: 144, transparentBackground: true, pageString: '9', pngSuffix: 'x' }, during: { exportResolution: 144, transparentBackground: true, pageString: '+5', pngSuffix: '' } },
     ])(
         'exports the fifth document page alone under $options and no setting of the person, ends on $written bytes as $outcome, and restores the PNG preferences',
-        Effect.fnUntraced(function* ({ written, outcome, options, during }) {
+        Effect.fnUntraced(function* ({ byteLength, outcome, options, during }) {
             const [{ app }, { ExportFormat, PNGExportRangeEnum }, path] = yield* Effect.all([FakeInDesign, InDesign, Path.Path]);
             const destination = path.join(yield* temporaryFolder({}), 'page.png');
             const pngExportPreferences: Record<string, unknown> = {
@@ -178,7 +178,7 @@ FakeInDesign.suite('InDesign', (suite) => {
                 assert.deepStrictEqual<readonly unknown[]>([pngExportPreferences['pageString'], pngExportPreferences['exportingSpread'], pngExportPreferences['pngExportRange']], ['+5', false, PNGExportRangeEnum.EXPORT_RANGE]);
                 assert.deepInclude(pngExportPreferences, during);
                 assert.isEmpty(Struct.keys(prior).filter((key) => pngExportPreferences[key] === prior[key] && !Record.has<string, unknown>(options, key)));
-                writeFileSync(file, new Uint8Array(written));
+                writeFileSync(file, new Uint8Array(byteLength));
             });
             const document = FakeInDesign.domObject('Document', '/document[0]', { createTOC: () => undefined, exportFile });
             const page = FakeInDesign.domObject('Page', '/document[0]/page[4]', { documentOffset: 4, parent: FakeInDesign.domObject('Spread', '/document[0]/spread[2]', { spreadHidden: false, parent: document }) });

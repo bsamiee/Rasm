@@ -5,8 +5,7 @@ import { UxpManifest } from '@rasm/uxp/manifest';
 import { Formatter } from 'effect';
 import type { InDesignDOMObject } from 'indesign-uxp-types/flat';
 import { inDesignDeclarations } from '#/declarations.node';
-import { scriptPreferences } from '#/script-preferences';
-import { runInUndoStep } from '#/undo-step';
+import { UndoStep } from '#/undo-step';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -20,10 +19,10 @@ const InDesignProduct = {
             wrap: (body, label) =>
                 [
                     `(() => { const { script } = require('uxp'); const answer = (reply) => script.setResult(encodeURIComponent(reply)); try {`,
-                    `const runInUndoStep = ${String(runInUndoStep)}; const scriptPreferences = ${String(scriptPreferences)}; const indesign = require('indesign'); const previous = Error.prepareStackTrace; const lines = [];`,
+                    `const undoStep = { preferences: ${String(UndoStep.preferences)}, run: ${String(UndoStep.run)} }; const indesign = require('indesign'); const previous = Error.prepareStackTrace; const lines = [];`,
                     scriptRuntime,
                     `Error.prepareStackTrace = (error, frames) => { lines.push(...frames.filter((frame) => frame.getScriptNameOrSourceURL() === 'body.js').map((frame) => frame.getLineNumber())); return String(error); };`,
-                    `try { answer(runtime.ScriptRuntime.reply(() => runtime.ScriptRuntime.preserve(indesign.app.scriptPreferences, scriptPreferences(indesign), () => runInUndoStep(indesign, () => { let value; try { value = new Function(${Formatter.formatJson(`return ${body}\n//# sourceURL=body.js`)})()(); } catch (error) { void error?.stack; throw { message: String(error?.message ?? error), number: error?.number, line: lines[0] }; }`,
+                    `try { answer(runtime.ScriptRuntime.reply(() => runtime.ScriptRuntime.preserve(indesign.app.scriptPreferences, undoStep.preferences(indesign), () => undoStep.run(indesign, () => { let value; try { value = new Function(${Formatter.formatJson(`return ${body}\n//# sourceURL=body.js`)})()(); } catch (error) { void error?.stack; throw { message: String(error?.message ?? error), number: error?.number, line: lines[0] }; }`,
                     `if (typeof value?.then === 'function') { value.then(undefined, () => undefined); throw { _tag: 'IllegalArgument', message: 'body returned a promise: do script runs synchronously' }; } return { result: value }; }, ${Formatter.formatJson(label)})), { describe: ${String(
                         (value: object): { readonly type: string; readonly specifier: string; readonly valid: boolean; readonly name?: string } | undefined => {
                             try {

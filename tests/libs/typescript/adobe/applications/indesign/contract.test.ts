@@ -24,7 +24,17 @@ class FakeDoScript extends Context.Service<FakeDoScript>()('@rasm/test-indesign/
             parent: spread,
             textFrames: {
                 add: (layer: { readonly locked: boolean }) => {
-                    const frame = { contents: '', layer };
+                    const frame = {
+                        layer,
+                        text: '',
+                        geometricBounds: [0, 0, 10, 10],
+                        get contents() {
+                            return this.geometricBounds.some((edge) => edge > 10) ? this.text : '';
+                        },
+                        set contents(text) {
+                            this.text = text;
+                        },
+                    };
                     frames.add(frame);
                     return frame;
                 },
@@ -39,7 +49,7 @@ class FakeDoScript extends Context.Service<FakeDoScript>()('@rasm/test-indesign/
             eventListeners: { add: (_type: string, _listener: unknown, _captures: boolean, { name }: { readonly name: string }) => listeners.add(name), itemByName: (name: string) => ({ isValid: listeners.has(name), remove: () => listeners.delete(name) }) },
             findGrep: () => search(preferences.findChangeGrepOptions.includeLockedLayersForFind),
             changeGrep: () => {
-                search(false).forEach((frame) => {
+                search(preferences.findChangeGrepOptions.includeLockedLayersForFind).forEach((frame) => {
                     Object.assign(frame, { contents: frame.contents.replaceAll(preferences.findGrepPreferences.findWhat, preferences.changeGrepPreferences.changeTo) });
                 });
             },
@@ -58,12 +68,12 @@ class FakeDoScript extends Context.Service<FakeDoScript>()('@rasm/test-indesign/
         Object.assign(app, { documents: { everyItem: () => ({ id: [7] }), itemByID: (id: number) => (id === 7 ? document : { isValid: false }) }, doScript: (body: unknown, _language: unknown, given: readonly string[] = []) => (Predicate.isFunction(body) ? runStep(body) : resolved[`${given[0]}`]) });
         Object.defineProperties(
             app,
-            Record.map(preferences, (held) => {
-                const cleared = { ...held };
+            Record.map(preferences, (values) => {
+                const cleared = { ...values };
                 return {
-                    get: () => held,
+                    get: () => values,
                     set: () => {
-                        Object.assign(held, cleared);
+                        Object.assign(values, cleared);
                     },
                 };
             }),
