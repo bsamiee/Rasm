@@ -20,15 +20,14 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
     private let fields: IdentifiedArrayOf<FilterField<Record, FieldID>>
     private let isSearchable: Bool
     private let prompt: LocalizedStringResource?
-    private let today: () -> Date
 
     @Environment(\.theme) private var theme
+    @Environment(\.today) private var today
     @Environment(\.locale) private var locale
     @State private var editing: FilterQuery<FieldID>.Criterion.ID?
 
-    public init(query: Binding<FilterQuery<FieldID>>, fields: [FilterField<Record, FieldID>], isSearchable: Bool = true, prompt: LocalizedStringResource? = nil, today: @escaping () -> Date = { .now })
-    {
-        (_query, self.isSearchable, self.prompt, self.today) = (query, isSearchable, prompt, today)
+    public init(query: Binding<FilterQuery<FieldID>>, fields: [FilterField<Record, FieldID>], isSearchable: Bool = true, prompt: LocalizedStringResource? = nil) {
+        (_query, self.isSearchable, self.prompt) = (query, isSearchable, prompt)
         self.fields = IdentifiedArray(fields, uniquingIDsWith: { first, _ in first })
     }
 
@@ -56,7 +55,7 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
             ForEach(fields) { field in
                 Button {
                     let held = query.criteria.first { $0.fieldID == field.id && $0.condition.choice != nil }
-                    let criterion = held ?? FilterQuery<FieldID>.Criterion(fieldID: field.id, condition: field.kind.condition(on: today()))
+                    let criterion = held ?? FilterQuery<FieldID>.Criterion(fieldID: field.id, condition: field.kind.condition(on: today ?? .now))
                     query.criteria.updateOrAppend(criterion)
                     editing = criterion.id
                 } label: {
@@ -89,7 +88,7 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
                 }
             }.imageScale(.small).foregroundStyle(.theme(.muted))
         }.popover(isPresented: $editing[equals: value.id], arrowEdge: .bottom) {
-            field.map { field in FilterEditor(criterion: criterion, title: field.title, kind: field.kind, today: today).frame(minWidth: theme.filterBar.editorMinWidth).padding(theme.spacing.sm) }
+            field.map { field in FilterEditor(criterion: criterion, title: field.title, kind: field.kind).frame(minWidth: theme.filterBar.editorMinWidth).padding(theme.spacing.sm) }
         }
     }
 }
@@ -98,9 +97,9 @@ private struct FilterEditor<FieldID: Hashable & Sendable>: View {
     @Binding var criterion: FilterQuery<FieldID>.Criterion
     let title: LocalizedStringResource
     let kind: FilterCondition.Kind
-    let today: () -> Date
 
     @Environment(\.theme) private var theme
+    @Environment(\.today) private var today
     @Environment(\.locale) private var locale
 
     var body: some View {
@@ -115,7 +114,7 @@ private struct FilterEditor<FieldID: Hashable & Sendable>: View {
         case .text: $criterion.condition[case: \.text].map { text($0) }
         case .number(let bounds): $criterion.condition[case: \.number].map { number($0, in: bounds) }
         case .date(let bounds):
-            Picker(selection: Binding(get: { criterion.condition.period != nil }, set: { criterion.condition = $0 ? .period(.trailing(7, .day)) : kind.condition(on: today()) })) {
+            Picker(selection: Binding(get: { criterion.condition.period != nil }, set: { criterion.condition = $0 ? .period(.trailing(7, .day)) : kind.condition(on: today ?? .now) })) {
                 Text("On a calendar", bundle: .module).tag(false)
                 Text("Relative to today", bundle: .module).tag(true)
             } label: {
