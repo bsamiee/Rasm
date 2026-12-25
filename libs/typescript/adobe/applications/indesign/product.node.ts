@@ -4,7 +4,7 @@ import { ShortcutNotation } from '@rasm/adobe-installation/shortcut-notation';
 import { host } from '@rasm/extendscript/host-script';
 import { ScriptEngine } from '@rasm/extendscript/script-engine';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { Array, Effect, FileSystem, Formatter, Path, PathFilter, Predicate, Record, Result, Schema, SchemaGetter, Stream } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Option, Path, PathFilter, Predicate, Record, Schema, SchemaGetter, Stream } from 'effect';
 import { Xml } from 'effect/encoding';
 import type { InDesignDOMObject } from 'indesign-uxp-types/flat';
 import { inDesignDeclarations } from '#/declarations.node';
@@ -21,10 +21,11 @@ const decodeShortcuts = Schema.decodeUnknownEffect(
                 }),
             }),
             context: Schema.Struct({ children: Schema.Tuple([Schema.String]) }),
-            string: Schema.Struct({ children: Schema.Tuple([ShortcutNotation]) }),
+            string: Schema.Struct({ children: Schema.Tuple([Schema.String]) }),
         }),
     ),
 );
+const decodeShortcut = Schema.decodeOption(ShortcutNotation);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -37,7 +38,8 @@ const InDesignProduct = {
         const sets = yield* files.glob(PathFilter.select('*/Default.indk', { dot: true }), { root });
         const listed = yield* Effect.forEach(sets, (file) => files.stream(path.join(root, file)).pipe(Stream.pipeThroughChannel(Xml.decode()), Stream.pipeThroughChannel(Xml.elements(['shortcut-set', 'shortcut'])), Stream.runCollect));
         const decoded = yield* decodeShortcuts(Array.map(Array.flatten(listed), ({ children }) => Record.fromEntries(children.flatMap((child) => (Predicate.isString(child) ? [] : [[child.name, child] as const])))));
-        return yield* tools(application, { stated: Array.filterMap(decoded, ({ 'action-id': { attributes }, context, string }) => (context.children[0] === 'DefaultContext' ? Result.succeed([attributes.value, { shortcut: string.children[0] }] as const) : Result.failVoid)) });
+        const bound = decoded.filter(({ context }) => context.children[0] === 'DefaultContext');
+        return yield* tools(application, { stated: Array.getSomes(bound.map(({ 'action-id': { attributes }, string }) => Option.map(decodeShortcut(string.children[0]), (shortcut) => [attributes.value, { shortcut }] as const))) });
     }),
     script: {
         engine: new ScriptEngine({

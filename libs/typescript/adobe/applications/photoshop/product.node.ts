@@ -5,7 +5,7 @@ import { uxpDeclarations } from '@rasm/uxp/declarations.node';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { readVersionAndDescriptor } from 'ag-psd/dist/descriptor.js';
 import { createReader, readSignature, readUint16 } from 'ag-psd/dist/psdReader.js';
-import { Array, Effect, FileSystem, Formatter, Record, Schema, SchemaGetter, SchemaIssue, Stream, Struct } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Option, Record, Schema, SchemaGetter, SchemaIssue, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,7 +32,8 @@ const Toolbar = Schema.Uint8Array.pipe(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeShortcuts = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ name: Schema.String, key: Schema.FiniteFromString.pipe(Schema.decodeTo(CharId)) }), children: Schema.Array(ShortcutNotation) })));
+const decodeShortcuts = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ name: Schema.String, key: Schema.FiniteFromString.pipe(Schema.decodeTo(CharId)) }), children: Schema.Array(Schema.String) })));
+const decodeShortcut = Schema.decodeOption(ShortcutNotation);
 const decodeToolbar = Schema.decodeEffect(Toolbar);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -47,7 +48,7 @@ const PhotoshopProduct = {
         const keyed = yield* decodeShortcuts(Array.filter(Array.flatten(listed), ({ attributes }) => Record.has(attributes, 'key')));
         const groups = yield* Effect.forEach(toolbars, (file) => Effect.flatMap(files.readFile(file), decodeToolbar));
         return {
-            ...(yield* tools(application, { stated: Array.map(keyed, ({ attributes: { name, key }, children }) => [key, { label: name, ...Record.getSomes({ shortcut: Array.head(children) }) }] as const) })),
+            ...(yield* tools(application, { stated: Array.map(keyed, ({ attributes: { name, key }, children }) => [key, { label: name, ...Record.getSomes({ shortcut: Option.flatMap(Array.head(children), decodeShortcut) }) }] as const) })),
             toolbar: Array.flatMap(groups, ({ descriptor }) => Array.map(descriptor.tlst, Array.map(Struct.get('toolKey')))),
         };
     }),

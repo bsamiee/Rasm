@@ -30,7 +30,7 @@ const toolbarFile = (signature: string, groups: readonly (readonly number[])[]) 
 
 it.layer(layer)('PhotoshopProduct', (suite) => {
     suite.effect(
-        'reads each keyed tool with its shortcut, keeps a tool without one, and leaves out commands, keyless tools, and taskspace tools',
+        'reads each keyed tool with its shortcut, keeps a tool without one or with one no Mac key matches, and leaves out commands, keyless tools, and taskspace tools',
         Effect.fnUntraced(function* () {
             const { tools } = yield* readInstalled({
                 'Adobe Photoshop (Beta) Settings/Keyboard Shortcuts.psp': `<?xml version="1.0" encoding="UTF-8"?>
@@ -38,6 +38,7 @@ it.layer(layer)('PhotoshopProduct', (suite) => {
 	<command kind="dynamic" name="Liquify"><shortcut>Shift+Cmd+X</shortcut></command>
 	<tool name="Move Tool" type="1" key="1819113074">V</tool>
 	<tool name="Single Row Marquee Tool" type="1" key="1936878964"></tool>
+	<tool name="Hand Tool" type="1" key="1751215716">F21</tool>
 	<tool name="Zoom Tool" type="1" key="2054123373">Shift+Z</tool>
 	<tool name="Default Foreground/Background Colors" type="2">D</tool>
 	<taskspace name="Select and Mask"><taskspace-tool name="Refine Edge Brush Tool" type="1" key="1397518949">R</taskspace-tool></taskspace>
@@ -48,6 +49,7 @@ it.layer(layer)('PhotoshopProduct', (suite) => {
                 [
                     ['$lmvr', { label: 'Move Tool', shortcut: { key: 'v', modifiers: [] } }],
                     ['$srmt', { label: 'Single Row Marquee Tool' }],
+                    ['$hand', { label: 'Hand Tool' }],
                     ['$zoom', { label: 'Zoom Tool', shortcut: { key: 'z', modifiers: ['shift'] } }],
                 ],
             );

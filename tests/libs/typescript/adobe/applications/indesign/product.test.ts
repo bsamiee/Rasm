@@ -132,7 +132,7 @@ it.layer(layer)('InDesignProduct', (suite) => {
     // --- [TOOLS]
 
     suite.effect(
-        'reads the default context bindings under their summed action id, the first where an action has two',
+        'reads the default context bindings under their summed action id, the first where an action has two, leaving out one no Mac key matches',
         Effect.fnUntraced(function* () {
             const tools = yield* readTools({
                 'Presets/InDesign Shortcut Sets/en_AE/Default.indk': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -142,6 +142,7 @@ it.layer(layer)('InDesignProduct', (suite) => {
 	<shortcut><action-id value="0x2b00 + 16" name="kClearFillStrokeToolActionID"></action-id><context>DefaultContext</context><string>/</string></shortcut>
 	<shortcut><action-id value="0x2b00 + 16" name="kClearFillStrokeToolActionID"></action-id><context>DefaultContext</context><string>#Keyboard_Num /</string></shortcut>
 	<shortcut><action-id value="0x100 + 16" name="kClearActionID"></action-id><context>DefaultContext</context><string>Cmd+#Keyboard_Del_Mac</string></shortcut>
+	<shortcut><action-id value="0x5f00 + 12" name="kShowRulersActionID"></action-id><context>DefaultContext</context><string>#Keyboard_F21</string></shortcut>
 	<shortcut><action-id value="0x5f00 + 11" name="kShowFrameEdgeActionID"></action-id><context>DefaultContext</context><string>Ctrl+Cmd+H</string></shortcut>
 </shortcut-set>`,
             });
