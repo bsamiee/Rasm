@@ -1,11 +1,9 @@
 public import CoreGraphics
-public import EffectsLayout
+internal import EffectsLayout
 internal import Foundation
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
-public import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import simd
@@ -34,11 +32,10 @@ internal enum WarpFunction: String, EffectFunction {
     case pixelSort = "pixel_sort"
 
     var usage: Shader.UsageType { .layerEffect }
-
     var moves: Bool { self != .emboss }
 }
 
-public enum WarpEffect: DrawnEffect {
+public enum WarpEffect {
     @MemberwiseInit(.public) public struct Octaves: Hashable, Sendable {
         public var detail: Float = 2
         public var roughness: Float = 0.5
@@ -115,10 +112,10 @@ public enum WarpEffect: DrawnEffect {
 
         public static var ripple: Self { Self() }
 
-        fileprivate func layout(scale: Float, elapsed: Double, rate: CGFloat) -> WaveParameters {
+        fileprivate func layout(elapsed: Double, rate: CGFloat) -> WaveParameters {
             WaveParameters(
                 profile: profile, count: min(count, Self.counts.upperBound), wavelength: SIMD2(wavelength.lowerBound, wavelength.upperBound),
-                amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount * scale, direction: Float(direction.radians), spread: Float(spread.radians),
+                amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount, direction: Float(direction.radians), spread: Float(spread.radians),
                 shift: phase - Float(elapsed * rate), decay: max(0, decay), turn: Float(turn.radians), radius: max(0, radius),
                 seed: SeedParameters(seed: seed, period: 0, stream: SeedStream.waveWarp.rawValue))
         }
@@ -191,215 +188,373 @@ public enum WarpEffect: DrawnEffect {
             }
         }
     }
+}
 
-    public enum BrushMode: CaseIterable, Sendable {
-        case push
-        case pinch
-        case twirl
-    }
+// --- [FIELDS]
 
-    public enum LensDirection: Equatable, Sendable {
-        case distort
-        case correct
-    }
+extension WarpEffect {
+    @MemberwiseInit(.public) public struct HeatVibration: DrawnEffect {
+        public var amplitude: Varying = 0.004
+        public var cell: CGSize = CGSize(width: 0.05, height: 0.022)
+        public var vertical: CGFloat = 0.35
+        public var rise: CGFloat = 0.35
+        public var evolution: CGFloat = 0.35
+        public var noise: Noise = Noise()
+        public var seed: Int32 = 0
 
-    public enum PolarConversion: Equatable, Sendable {
-        case polarToRectangular
-        case rectangularToPolar
-    }
+        public var drivers: EffectDriver { (amplitude.follows?.drivers ?? []).union(rise != 0 || evolution != 0 || noise.drift != .zero || noise.evolution != 0 ? .clock : []) }
 
-    case heatVibration(
-        amplitude: Varying = 0.004, cell: CGSize = CGSize(width: 0.05, height: 0.022), vertical: CGFloat = 0.35, rise: CGFloat = 0.35, evolution: CGFloat = 0.35, noise: Noise? = nil, seed: Int32 = 0)
-
-    case waveEquation(_ waves: Wave = .ripple, rate: CGFloat = 0.8, center: UnitPoint = .center)
-    case twirl(angle: Angle = .degrees(60), radius: CGFloat = 0.5, falloff: CGFloat = 1, arms: Int32 = 0, armOffset: Angle = .zero, center: UnitPoint = .center)
-    case bulge(amount: CGFloat = 0.35, axes: SIMD2<Float> = .one, radius: CGFloat = 0.5, center: UnitPoint = .center)
-    case kaleidoscope(mirrors: Int32 = 3, rotation: Angle = .degrees(90), zoom: CGFloat = 1, center: UnitPoint = .center)
-    case polar(_ conversion: PolarConversion = .rectangularToPolar, center: UnitPoint = .center, feather: Angle = .degrees(12))
-    case panorama(output: PanoramaProjection = .rectilinear(), input: PanoramaProjection = .rectilinear(), heading: Angle = .degrees(5), elevation: Angle = .zero, roll: Angle = .zero)
-
-    case affine(_ transform: CGAffineTransform = CGAffineTransform(a: 0.98, b: 0, c: 0, d: 0.98, tx: 0.01, ty: 0.01))
-    case cornerPin(
-        topLeft: UnitPoint = UnitPoint(x: 0.03, y: 0.02), topRight: UnitPoint = UnitPoint(x: 0.97, y: 0.02), bottomRight: UnitPoint = .bottomTrailing, bottomLeft: UnitPoint = .bottomLeading,
-        inverse: Bool = false)
-
-    case cameraShake(
-        travel: SIMD2<Float> = SIMD2(repeating: 0.003), turn: Angle = .degrees(0.15), sway: Float = 0.8, tremor: Float = 5, tremorMix: Float = 0.25, coupling: Float = 0.5, zoom: Float = 1,
-        octaves: Octaves = Octaves(), seed: Int32 = 0)
-
-    case parametricDisplacement(strength: CGFloat = 14, map: Coverage? = .clouds(scale: 0.15), sampleRadius: CGFloat = 1, axes: SIMD2<Float> = .one)
-    case lensWarp(k1: CGFloat = -0.18, k2: CGFloat = 0.04, p1: CGFloat = 0, p2: CGFloat = 0, k3: CGFloat = 0, zoom: CGFloat = 1, fit: CGFloat = 1, direction: LensDirection = .distort)
-    case projectionReproject(tiltX: CGFloat = 0, tiltY: CGFloat = 0.15, zoom: CGFloat = 1)
-    case curvedEdgeScroll(edgeBand: CGFloat = 0.18, curlPixels: CGFloat = 18, pinch: CGFloat = 0.015)
-    case embossRelief(strength: CGFloat = 1.25, angle: Angle = .degrees(-45), grayMix: CGFloat = 0, sampleRadius: CGFloat = 1, midpoint: CGFloat = 0.5)
-    case pixelSort(
-        lowThreshold: CGFloat = 0.2, highThreshold: CGFloat = 0.85, spanLength: CGFloat? = nil, axis: Axis = .horizontal, descending: Bool = false, jitter: CGFloat = 0, seed: Int32 = 0,
-        metric: SortMetric = .luma)
-    case liquify(center: UnitPoint = .center, radius: CGFloat = 64, strength: CGFloat = 0.85, mode: BrushMode = .push, falloff: CGFloat = 2, pressure: CGFloat = 0.03, turn: Angle = .degrees(27))
-    case meshDeform(offset: CGSize = .zero, bulge: CGFloat = 0.15, twist: Angle = .degrees(12))
-
-    public static var underwater: Self { .heatVibration(amplitude: 0.015, cell: CGSize(width: 0.23, height: 0.11), vertical: 0.85, rise: 0.045, evolution: 0.24) }
-
-    public static var oldGlass: Self { .heatVibration(amplitude: 0.009, cell: CGSize(width: 0.038, height: 0.21), vertical: 0.55, rise: 0, evolution: 0) }
-
-    public var drivers: EffectDriver {
-        switch self {
-        case .heatVibration(let amplitude, _, _, let rise, let evolution, let noise, _):
-            (amplitude.follows?.drivers ?? []).union(rise != 0 || evolution != 0 || (noise?.drift.width ?? 0) != 0 || (noise?.drift.height ?? 0) != 0 || (noise?.evolution ?? 0) != 0 ? .clock : [])
-        case .waveEquation(_, let rate, _): rate != 0 ? .clock : []
-        case .cameraShake(_, _, let sway, let tremor, _, _, _, _, _): sway != 0 || tremor != 0 ? .clock : []
-        case .parametricDisplacement(_, let map, _, _): map?.drivers ?? []
-        case .liquify: .drag
-        case .lensWarp, .projectionReproject, .curvedEdgeScroll, .embossRelief, .pixelSort, .meshDeform, .twirl, .bulge, .kaleidoscope, .polar, .panorama, .affine, .cornerPin: []
+        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let field = noise.layout(cell: cell, rise: rise, evolution: evolution, time: context.time)
+            let record = HeatHazeRecord(
+                amplitude: amplitude.record(at: context.time), source: field, seed: SeedParameters(seed: seed, period: 0, stream: SeedStream.turbulence.rawValue), vertical: Float(vertical))
+            let reach = abs(record.amplitude.value) * size.extent.min() * SIMD2(1, abs(record.vertical))
+            return EffectDraw(warp: .heatHaze, record, images: [amplitude.follows?.picture(in: size)?.image], reach: reach)
         }
     }
 
-    private static func sortRecord(
-        low: CGFloat, high: CGFloat, spanLength: CGFloat?, vertical: Bool, descending: Bool, jitter: CGFloat, seed: Int32, metric: SortMetric, scale: Float, pixel: Float
-    ) -> PixelSortRecord {
-        let clampedJitter = Float(min(max(0, jitter), 1))
-        let span: UInt32 =
-            spanLength.map { length in
-                let texels = (Float(length) * scale / pixel).rounded(.up)
-                return UInt32(min(max(1, texels), Float(Int32.max / 4)))
-            } ?? 0
-        return PixelSortRecord(
-            seed: Self.seed(seed, stream: 0), vertical: vertical ? 1 : 0, low: Float(low), high: Float(high), jitter: clampedJitter, span: span, descending: descending ? 1 : 0, metric: metric)
+    @MemberwiseInit(.public) public struct WaveEquation: DrawnEffect {
+        public var waves: Wave = .ripple
+        public var rate: CGFloat = 0.8
+        public var center: UnitPoint = .center
+
+        public var drivers: EffectDriver { rate != 0 ? .clock : [] }
+
+        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let wave = waves.layout(elapsed: context.time, rate: rate)
+            let reach = simd_abs(wave.amount) * max(abs(wave.amplitude.x), abs(wave.amplitude.y)) * size.extent.min()
+            return waves.count >= 1 && waves.wavelength.lowerBound > 0 ? EffectDraw(warp: .wave, wave, about: center, reach: reach) : .unchanged
+        }
     }
 
-    private static func seed(_ value: Int32, stream: UInt32) -> SeedParameters { SeedParameters(seed: value, period: 0, stream: stream) }
+    @MemberwiseInit(.public) public struct Twirl: DrawnEffect {
+        public var angle: Angle = .degrees(60)
+        public var radius: CGFloat = 0.5
+        public var falloff: CGFloat = 1
+        public var arms: Int32 = 0
+        public var armOffset: Angle = .zero
+        public var center: UnitPoint = .center
 
-    // --- [DRAWING]
+        public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let record = TwirlParameters(angle: Float(angle.radians), radius: Float(max(0, radius)), falloff: Float(falloff), arms: arms, armOffset: Float(armOffset.radians))
+            let extent = size.extent
+            return EffectDraw(warp: .twirl, record, about: center, reach: SIMD2(repeating: min(simd_length(extent), 2 * record.radius * extent.min())))
+        }
+    }
 
-    public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
-        let scale = Float(budget.sampleScale)
-        let extent = SIMD2(Float(size.width), Float(size.height))
-        let side = min(extent.x, extent.y)
-        let pixel = Float(context.pixelLength)
-        let diagonal = simd_length(extent)
-        switch self {
-        case .heatVibration(let amplitude, let cell, let vertical, let rise, let evolution, let noise, let seed):
-            let field = (noise ?? Noise()).layout(cell: cell, rise: rise, evolution: evolution, time: context.time)
-            let record = HeatHazeRecord(
-                amplitude: amplitude.record(at: context.time, scale: Double(scale)), source: field, seed: Self.seed(seed, stream: SeedStream.turbulence.rawValue), vertical: Float(vertical))
-            let reach = abs(record.amplitude.value) * side * SIMD2(1, abs(record.vertical))
-            return Self.drawn(.heatHaze, record, reach: reach, image: amplitude.follows?.picture?.image)
-        case .waveEquation(let waves, let rate, let center) where waves.count >= 1 && waves.wavelength.lowerBound > 0 && waves.wavelength.upperBound > 0:
-            let wave = waves.layout(scale: scale, elapsed: context.time, rate: rate)
-            let reach = simd_abs(wave.amount) * max(abs(wave.amplitude.x), abs(wave.amplitude.y)) * side
-            return Self.centered(.wave, wave, at: center, reach: reach)
-        case .waveEquation: return .unchanged
-        case .twirl(let angle, let radius, let falloff, let arms, let armOffset, let center):
-            let record = TwirlParameters(angle: Float(angle.radians) * scale, radius: Float(max(0, radius)), falloff: Float(falloff), arms: arms, armOffset: Float(armOffset.radians))
-            return Self.centered(.twirl, record, at: center, reach: SIMD2(repeating: min(diagonal, 2 * record.radius * side)))
-        case .bulge(let amount, let axes, let radius, let center):
-            let record = BulgeParameters(amount: Float(amount) * scale, axes: axes, radius: Float(max(0, radius)))
-            return Self.centered(.bulge, record, at: center, reach: SIMD2(repeating: min(diagonal, abs(record.amount) * record.radius * side)))
-        case .kaleidoscope(let mirrors, let rotation, let zoom, let center):
+    @MemberwiseInit(.public) public struct Bulge: DrawnEffect {
+        public var amount: CGFloat = 0.35
+        public var axes: SIMD2<Float> = .one
+        public var radius: CGFloat = 0.5
+        public var center: UnitPoint = .center
+
+        public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let record = BulgeParameters(amount: Float(amount), axes: axes, radius: Float(max(0, radius)))
+            let extent = size.extent
+            return EffectDraw(warp: .bulge, record, about: center, reach: SIMD2(repeating: min(simd_length(extent), abs(record.amount) * record.radius * extent.min())))
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Kaleidoscope: DrawnEffect {
+        public var mirrors: Int32 = 3
+        public var rotation: Angle = .degrees(90)
+        public var zoom: CGFloat = 1
+        public var center: UnitPoint = .center
+
+        public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let record = KaleidoscopeParameters(count: max(1, mirrors), rotation: Float(rotation.radians), zoom: Float(max(0.01, zoom)))
-            return Self.centered(.kaleidoscope, record, at: center, reach: extent)
-        case .polar(let conversion, let center, let feather):
-            let record = SIMD3(Self.vector(center), Float(feather.degrees / 360))
-            return Self.drawn(conversion == .rectangularToPolar ? .polarInverse : .polar, record, reach: extent)
-        case .panorama(let output, let input, let heading, let elevation, let roll):
+            return EffectDraw(warp: .kaleidoscope, record, about: center, reach: size.extent)
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Polar: DrawnEffect {
+        public enum Conversion: Equatable, Sendable {
+            case polarToRectangular
+            case rectangularToPolar
+        }
+
+        public var conversion: Conversion = .rectangularToPolar
+        public var center: UnitPoint = .center
+        public var feather: Angle = .degrees(12)
+
+        public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            EffectDraw(warp: conversion == .rectangularToPolar ? .polarInverse : .polar, SIMD3(center.vector, Float(feather.degrees / 360)), reach: size.extent)
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Displacement: DrawnEffect {
+        public var strength: CGFloat = 14
+        public var map: Coverage? = .clouds(scale: 0.15)
+        public var sampleRadius: CGFloat = 1
+        public var axes: SIMD2<Float> = .one
+
+        public var drivers: EffectDriver { map?.drivers ?? [] }
+
+        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let amount = axes * Float(strength)
+            let radius = Float(sampleRadius * context.pixelLength)
+            let record = DisplacementRecord(map: (map ?? .whole).record(at: context.time), strength: amount, radius: radius, photographic: map == nil ? 1 : 0)
+            let reach = simd_max(SIMD2(repeating: radius), simd_abs(amount))
+            return radius.isNormal && radius > 0 && amount.x.isFinite && amount.y.isFinite && amount != .zero
+                ? EffectDraw(warp: .displacement, record, images: [map?.picture(in: size)?.image], reach: reach) : .unchanged
+        }
+    }
+
+    @MemberwiseInit(.public) public struct EdgeCurl: DrawnEffect {
+        public var edgeBand: CGFloat = 0.18
+        public var curl: CGFloat = 18
+        public var pinch: CGFloat = 0.015
+
+        public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let record = EdgeCurlRecord(band: Float(min(max(edgeBand, .leastNormalMagnitude), 0.5)), curl: Float(curl), pinch: Float(pinch))
+            return EffectDraw(warp: .edgeCurl, record, reach: SIMD2(size.extent.x * 0.5 * abs(record.pinch), abs(record.curl)))
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Liquify: DrawnEffect {
+        public enum Mode: CaseIterable, Sendable {
+            case push
+            case pinch
+            case twirl
+        }
+
+        public var center: UnitPoint = .center
+        public var radius: CGFloat = 64
+        public var strength: CGFloat = 0.85
+        public var mode: Mode = .push
+        public var falloff: CGFloat = 2
+        public var pressure: CGFloat = 0.03
+        public var turn: Angle = .degrees(27)
+
+        public var drivers: EffectDriver { .drag }
+
+        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let velocity = context.interaction.velocity
+            let gain = Float(strength)
+            let translation = SIMD2(Float(velocity.dx), Float(velocity.dy)) * (Float(pressure) * gain)
+            let reach = Float(max(context.pixelLength, radius))
+            let record = LiquifyRecord(
+                center: context.interaction.location(resting: center).vector, travel: mode == .push ? translation : .zero, radius: reach, pressure: mode == .pinch ? -gain : 0,
+                turn: mode == .twirl ? -Float(turn.radians) * gain : 0, falloff: Float(max(1, falloff)))
+            let expansion = min(simd_length(size.extent), abs(1 - exp2(record.pressure)) * reach + min(2, abs(record.turn)) * reach)
+            return EffectDraw(warp: .liquify, record, reach: simd_abs(record.travel) + expansion)
+        }
+    }
+
+    @MemberwiseInit(.public) public struct MeshDeform: DrawnEffect {
+        public var offset: CGSize = .zero
+        public var bulge: CGFloat = 0.15
+        public var twist: Angle = .degrees(12)
+
+        public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let limit = 1 - CGFloat.ulpOfOne
+            let record = MeshWarpRecord(offset: offset.extent, bulge: Float(min(max(bulge, -limit), limit / 2)), twist: Float(twist.radians))
+            let expansion = (abs(record.bulge) + min(2, abs(record.twist))) * size.extent.min() * 0.5
+            return EffectDraw(warp: .mesh, record, reach: simd_abs(record.offset) * size.extent + expansion)
+        }
+    }
+
+    @MemberwiseInit(.public) public struct CameraShake: DrawnEffect {
+        public var travel: SIMD2<Float> = SIMD2(repeating: 0.003)
+        public var turn: Angle = .degrees(0.15)
+        public var sway: Float = 0.8
+        public var tremor: Float = 5
+        public var tremorMix: Float = 0.25
+        public var coupling: Float = 0.5
+        public var zoom: Float = 1
+        public var octaves: Octaves = Octaves()
+        public var seed: Int32 = 0
+
+        public var drivers: EffectDriver { sway != 0 || tremor != 0 ? .clock : [] }
+
+        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let gain = Float(turn.radians)
+            let pose = PoseShakeParameters(
+                rate: tremor, sway: sway, tremor: min(max(0, tremorMix), 1), coupling: min(max(0, coupling), 1), amplitude: travel, rotation: gain, zoom: max(zoom, 0.01), octaves: octaves.layout,
+                seed: SeedParameters(seed: seed, period: 0, stream: SeedStream.cameraShake.rawValue))
+            let expansion: Float = 0.5 * simd_length(size.extent) * (min(2, abs(gain)) + max(pose.zoom, 1 / pose.zoom) - 1)
+            return EffectDraw(warp: .shake, Float(context.time), payload: Data(elements: [pose]), reach: simd_abs(travel) * size.extent.min() + expansion)
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Emboss: DrawnEffect {
+        public var strength: CGFloat = 1.25
+        public var angle: Angle = .degrees(-45)
+        public var grayMix: CGFloat = 0
+        public var sampleRadius: CGFloat = 1
+        public var midpoint: CGFloat = 0.5
+
+        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let record = EmbossRecord(
+                facing: angle.direction, strength: Float(strength), gray: Float(min(max(grayMix, 0), 1)), radius: Float(sampleRadius * context.pixelLength), midpoint: Float(min(max(midpoint, 0), 1)))
+            return record.radius.isFinite && record.radius >= 0 && record.facing.x.isFinite && record.facing.y.isFinite && record.strength.isFinite
+                ? EffectDraw(warp: .emboss, record, reach: simd_abs(record.facing) * record.radius) : .unchanged
+        }
+    }
+}
+
+// --- [PROJECTIONS]
+
+extension WarpEffect {
+    @MemberwiseInit(.public) public struct Panorama: DrawnEffect {
+        public var output: PanoramaProjection = .rectilinear()
+        public var input: PanoramaProjection = .rectilinear()
+        public var heading: Angle = .degrees(5)
+        public var elevation: Angle = .zero
+        public var roll: Angle = .zero
+
+        public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let extent = size.extent
+            let about = { (angle: Angle, axis: SIMD3<Float>) in simd_quatf(angle: Float(angle.radians), axis: axis) }
+            let turn = about(roll, SIMD3(0, 0, 1)) * about(elevation, SIMD3(1, 0, 0)) * about(-heading, SIMD3(0, 1, 0))
             return switch (input.layout(extent: extent), output.layout(extent: extent)) {
             case (let source?, let destination?):
-                {
-                    let turn =
-                        simd_quatf(angle: Float(roll.radians), axis: SIMD3(0, 0, 1)) * simd_quatf(angle: Float(elevation.radians), axis: SIMD3(1, 0, 0))
-                        * simd_quatf(angle: Float(-heading.radians), axis: SIMD3(0, 1, 0))
-                    let record = PanoramaRecord(output: destination, input: source, turn: turn.inverse.vector)
-                    return Self.drawn(source.kind == .equirectangular ? .panoramaPeriodic : .panorama, record, reach: extent)
-                }()
+                EffectDraw(
+                    warp: source.kind == .equirectangular ? .panoramaPeriodic : .panorama, PanoramaRecord(output: destination, input: source, turn: turn.inverse.vector), reach: extent)
             case (nil, _), (_, nil): .unchanged
             }
-        case .affine(let transform):
-            let matrix = simd_float3x3(
-                columns: (SIMD3(Float(transform.a), Float(transform.b), 0), SIMD3(Float(transform.c), Float(transform.d), 0), SIMD3(Float(transform.tx), Float(transform.ty), 1)))
-            return Self.planar(matrix, extent: extent)
-        case .cornerPin(let topLeft, let topRight, let bottomRight, let bottomLeft, let inverse):
-            return Self.homography(Self.vector(topLeft), Self.vector(topRight), Self.vector(bottomRight), Self.vector(bottomLeft)).map { Self.planar(inverse ? $0 : $0.inverse, extent: extent) }
-                ?? .unchanged
-        case .cameraShake(let travel, let turn, let sway, let tremor, let tremorMix, let coupling, let zoom, let octaves, let seed):
-            let gain = Float(turn.radians) * scale
-            let pose = PoseShakeParameters(
-                rate: tremor, sway: sway, tremor: min(max(0, tremorMix), 1), coupling: min(max(0, coupling), 1), amplitude: travel * scale, rotation: gain, zoom: max(zoom, 0.01),
-                octaves: octaves.layout, seed: Self.seed(seed, stream: SeedStream.cameraShake.rawValue))
-            let expansion = 0.5 * diagonal * (min(2, abs(gain)) + max(pose.zoom, 1 / pose.zoom) - 1)
-            return Self.drawn(.shake, Float(context.time), reach: simd_abs(travel) * (scale * side) + expansion, payload: Data(elements: [pose]))
-        case .parametricDisplacement(let strength, let map, let sampleRadius, let axes):
-            let amount = axes * (Float(strength) * scale)
-            let radius = Float(sampleRadius) * pixel
-            let record = DisplacementRecord(map: (map ?? .whole).record(at: context.time), strength: amount, radius: radius, photographic: map == nil ? 1 : 0)
-            return radius.isNormal && radius > 0 && amount.x.isFinite && amount.y.isFinite && amount != .zero
-                ? Self.drawn(.displacement, record, reach: simd_max(SIMD2(repeating: radius), simd_abs(amount)), image: map?.picture?.image) : .unchanged
-        case .lensWarp(let k1, let k2, let p1, let p2, let k3, let zoom, let fit, let direction):
-            let lens = LensDistortionParameters(k1: Float(k1), k2: Float(k2), p1: Float(p1), p2: Float(p2), k3: Float(k3))
-            let window = Self.lensWindow(extent: extent, lens: lens, direction: direction, zoom: Float(max(0.01, zoom)), fit: Float(min(max(0, fit), 1)))
-            let record = LensWarpRecord(lens: lens, center: window.center, scale: window.scale, inverse: direction == .correct ? 1 : 0)
-            return Self.drawn(.lens, record, reach: extent)
-        case .projectionReproject(let tiltX, let tiltY, let zoom):
-            let tilt = SIMD2(Float(tiltX), Float(tiltY))
-            let bounds = max(1, (abs(tilt.x) + abs(tilt.y)) / 1.6)
-            let gradient = tilt / bounds * Float(max(0.25, zoom))
-            let origin = Float(max(0.25, zoom)) - 0.5 * (gradient.x + gradient.y)
-            let x = SIMD3<Float>(1 + 0.5 * gradient.x, 0.5 * gradient.x, gradient.x)
-            let y = SIMD3<Float>(0.5 * gradient.y, 1 + 0.5 * gradient.y, gradient.y)
-            let translation = (origin - 1) * SIMD2<Float>(repeating: 0.5)
-            return Self.planar(simd_float3x3(columns: (x, y, SIMD3(translation.x, translation.y, origin))), extent: extent)
-        case .curvedEdgeScroll(let edgeBand, let curlPixels, let pinch):
-            let record = EdgeCurlRecord(band: Float(min(max(edgeBand, .leastNormalMagnitude), 0.5)), curl: Float(curlPixels) * scale, pinch: Float(pinch) * scale)
-            return Self.drawn(.edgeCurl, record, reach: SIMD2(extent.x * 0.5 * abs(record.pinch), abs(record.curl)))
-        case .embossRelief(let strength, let angle, let grayMix, let sampleRadius, let midpoint):
-            let radius = Float(sampleRadius) * pixel
-            let record = EmbossRecord(
-                facing: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), strength: Float(strength), gray: Float(min(max(grayMix, 0), 1)), radius: radius,
-                midpoint: Float(min(max(midpoint, 0), 1)))
-            return radius.isFinite && radius >= 0 && record.facing.x.isFinite && record.facing.y.isFinite && record.strength.isFinite
-                ? Self.drawn(.emboss, record, reach: simd_abs(record.facing) * radius) : .unchanged
-        case .pixelSort(let lowThreshold, let highThreshold, let spanLength, let axis, let descending, let jitter, let seed, let metric)
-        where pixel.isFinite && pixel > 0 && jitter.isFinite && (spanLength.map { $0.isFinite && $0 > 0 } ?? true):
-            let vertical = axis == .vertical
-            let record = Self.sortRecord(
-                low: lowThreshold, high: highThreshold, spanLength: spanLength, vertical: vertical, descending: descending, jitter: jitter, seed: seed, metric: metric, scale: scale, pixel: pixel)
-            let reach: SIMD2<Float> =
-                switch record.span {
-                case 0: vertical ? SIMD2(0, extent.y) : SIMD2(extent.x, 0)
-                case let pitch: (vertical ? SIMD2(0, 1) : SIMD2(1, 0)) * (Float(pitch) * (1 + record.jitter) + 1) * pixel
-                }
-            return Self.drawn(.pixelSort, record, reach: reach)
-        case .pixelSort: return .unchanged
-        case .liquify(let center, let radius, let strength, let mode, let falloff, let pressure, let turn):
-            let pointer = context.interaction
-            let location = pointer.isActive ? SIMD2(Float(pointer.normalizedLocation.x), Float(pointer.normalizedLocation.y)) : Self.vector(center)
-            let gain = Float(strength) * scale
-            let translation = SIMD2(Float(pointer.velocity.dx), Float(pointer.velocity.dy)) * (Float(pressure) * gain)
-            let reach = Float(max(CGFloat(pixel), radius))
-            let record = LiquifyRecord(
-                center: location, travel: mode == .push ? translation : .zero, radius: reach, pressure: mode == .pinch ? -gain : 0, turn: mode == .twirl ? -Float(turn.radians) * gain : 0,
-                falloff: Float(max(1, falloff)))
-            let expansion = min(diagonal, abs(1 - exp2(record.pressure)) * reach + min(2, abs(record.turn)) * reach)
-            return Self.drawn(.liquify, record, reach: simd_abs(record.travel) + expansion)
-        case .meshDeform(let offset, let bulge, let twist):
-            let limit = 1 - CGFloat.ulpOfOne
-            let radial = Float(min(max(bulge, -limit), limit / 2)) * scale
-            let record = MeshWarpRecord(offset: SIMD2(Float(offset.width), Float(offset.height)), bulge: radial, twist: Float(twist.radians) * scale)
-            let expansion = (abs(record.bulge) + min(2, abs(record.twist))) * side * 0.5
-            return Self.drawn(.mesh, record, reach: simd_abs(record.offset) * extent + expansion)
         }
     }
 
-    private static func drawn(_ function: WarpFunction, _ record: some BitwiseCopyable, reach: SIMD2<Float>, image: Image? = nil, payload: Data = Data()) -> EffectDraw {
-        EffectDraw(function, record, payload: payload, images: [image], reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
+    @MemberwiseInit(.public) public struct Affine: DrawnEffect {
+        public var transform: CGAffineTransform = CGAffineTransform(a: 0.98, b: 0, c: 0, d: 0.98, tx: 0.01, ty: 0.01)
+
+        public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let across = SIMD3(Float(transform.a), Float(transform.b), 0)
+            let down = SIMD3(Float(transform.c), Float(transform.d), 0)
+            return EffectDraw(homography: simd_float3x3(across, down, SIMD3(Float(transform.tx), Float(transform.ty), 1)), extent: size.extent)
+        }
     }
 
-    private static func centered(_ function: WarpFunction, _ field: some BitwiseCopyable, at center: UnitPoint, reach: SIMD2<Float>) -> EffectDraw {
-        drawn(function, vector(center), reach: reach, payload: Data(elements: [field]))
+    @MemberwiseInit(.public) public struct CornerPin: DrawnEffect {
+        public var topLeft: UnitPoint = UnitPoint(x: 0.03, y: 0.02)
+        public var topRight: UnitPoint = UnitPoint(x: 0.97, y: 0.02)
+        public var bottomRight: UnitPoint = .bottomTrailing
+        public var bottomLeft: UnitPoint = .bottomLeading
+        public var inverse: Bool = false
+
+        private var homography: simd_float3x3? {
+            let (topLeft, topRight, bottomRight, bottomLeft) = (topLeft.vector, topRight.vector, bottomRight.vector, bottomLeft.vector)
+            let edges = simd_float2x2(topRight - bottomRight, bottomLeft - bottomRight)
+            let perspective = edges.inverse * (topLeft - topRight + bottomRight - bottomLeft)
+            let depths = SIMD2<Float>.one + perspective
+            let horizontal = topRight * depths.x - topLeft
+            let vertical = bottomLeft * depths.y - topLeft
+            let matrix = simd_float3x3(SIMD3(horizontal, perspective.x), SIMD3(vertical, perspective.y), SIMD3(topLeft, 1))
+            let determinant = matrix.determinant
+            return determinant.isFinite && determinant > 0 && depths.x > 0 && depths.y > 0 && 1 + perspective.x + perspective.y > 0 ? matrix : nil
+        }
+
+        public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            homography.map { matrix in EffectDraw(homography: inverse ? matrix : matrix.inverse, extent: size.extent) } ?? .unchanged
+        }
     }
 
-    private static func vector(_ point: UnitPoint) -> SIMD2<Float> { SIMD2(Float(point.x), Float(point.y)) }
+    @MemberwiseInit(.public) public struct Reprojection: DrawnEffect {
+        public var tiltX: CGFloat = 0
+        public var tiltY: CGFloat = 0.15
+        public var zoom: CGFloat = 1
 
-    private static func planar(_ matrix: simd_float3x3, extent: SIMD2<Float>) -> EffectDraw {
+        public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let tilt = SIMD2(Float(tiltX), Float(tiltY))
+            let near = Float(max(0.25, zoom))
+            let gradient = tilt / max(1, (abs(tilt.x) + abs(tilt.y)) / 1.6) * near
+            let origin = near - 0.5 * (gradient.x + gradient.y)
+            let x = SIMD3<Float>(1 + 0.5 * gradient.x, 0.5 * gradient.x, gradient.x)
+            let y = SIMD3<Float>(0.5 * gradient.y, 1 + 0.5 * gradient.y, gradient.y)
+            let shift: Float = 0.5 * (origin - 1)
+            return EffectDraw(homography: simd_float3x3(x, y, SIMD3(shift, shift, origin)), extent: size.extent)
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Lens: DrawnEffect {
+        public enum Direction: Equatable, Sendable {
+            case distort
+            case correct
+        }
+
+        public var k1: CGFloat = -0.18
+        public var k2: CGFloat = 0.04
+        public var p1: CGFloat = 0
+        public var p2: CGFloat = 0
+        public var k3: CGFloat = 0
+        public var zoom: CGFloat = 1
+        public var fit: CGFloat = 1
+        public var direction: Direction = .distort
+
+        public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let lens = LensDistortionParameters(k1: Float(k1), k2: Float(k2), p1: Float(p1), p2: Float(p2), k3: Float(k3))
+            let window = window(of: lens, extent: size.extent)
+            let record = LensWarpRecord(lens: lens, center: window.center, scale: window.scale, inverse: direction == .correct ? 1 : 0)
+            return EffectDraw(warp: .lens, record, reach: size.extent)
+        }
+
+        private func window(of lens: LensDistortionParameters, extent: SIMD2<Float>) -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
+            let zoom = Float(max(0.01, zoom))
+            let fit = Float(min(max(0, fit), 1))
+            let base: (center: SIMD2<Float>, scale: SIMD2<Float>) = (.zero, SIMD2(repeating: 1 / zoom))
+            func fitted() -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
+                let aspect = extent / simd_length(extent)
+                let steps = 32
+                let offsets = (0...steps).map { 2 * Float($0) / Float(steps) - 1 }
+                let map = direction == .distort ? lens.undistorted : lens.distorted
+                func edge(_ normal: SIMD2<Float>) -> Float? {
+                    let tangent = SIMD2(normal.y, normal.x)
+                    let samples = offsets.compactMap { offset in map((normal + offset * tangent) * aspect).map { simd_dot($0, normal) } }
+                    return samples.count == offsets.count ? samples.min() : nil
+                }
+                switch (edge(SIMD2(-1, 0)), edge(SIMD2(1, 0)), edge(SIMD2(0, -1)), edge(SIMD2(0, 1))) {
+                case (let left?, let right?, let top?, let bottom?) where left + right > 0 && top + bottom > 0:
+                    let center = 0.5 * SIMD2(right - left, bottom - top)
+                    let scale = min((left + right) / (2 * aspect.x), (top + bottom) / (2 * aspect.y))
+                    let corners = [SIMD2(-aspect.x, -aspect.y), SIMD2(aspect.x, -aspect.y), SIMD2(aspect.x, aspect.y), SIMD2(-aspect.x, aspect.y)]
+                    let usable = direction == .correct || corners.allSatisfy { simd_length_squared(center + $0 * scale) <= lens.fold }
+                    return scale.isFinite && usable ? (center * fit, SIMD2(repeating: (1 + (scale - 1) * fit) / zoom)) : base
+                default: return base
+                }
+            }
+            return fit > 0 && extent.x.isFinite && extent.y.isFinite && extent.x > 0 && extent.y > 0 ? fitted() : base
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SurfaceEffect where Self == WarpEffect.HeatVibration {
+    public static var heatVibration: Self { Self() }
+    public static var underwater: Self { Self(amplitude: 0.015, cell: CGSize(width: 0.23, height: 0.11), vertical: 0.85, rise: 0.045, evolution: 0.24) }
+    public static var oldGlass: Self { Self(amplitude: 0.009, cell: CGSize(width: 0.038, height: 0.21), vertical: 0.55, rise: 0, evolution: 0) }
+}
+extension SurfaceEffect where Self == WarpEffect.WaveEquation { public static var waveEquation: Self { Self() } }
+extension SurfaceEffect where Self == WarpEffect.Twirl { public static var twirl: Self { Self() } }
+extension SurfaceEffect where Self == WarpEffect.Bulge { public static var bulge: Self { Self() } }
+extension SurfaceEffect where Self == WarpEffect.Kaleidoscope { public static var kaleidoscope: Self { Self() } }
+extension SurfaceEffect where Self == WarpEffect.Polar { public static var polar: Self { Self() } }
+extension SurfaceEffect where Self == WarpEffect.Displacement { public static var displacement: Self { Self() } }
+extension SurfaceEffect where Self == WarpEffect.EdgeCurl { public static var edgeCurl: Self { Self() } }
+extension SurfaceEffect where Self == WarpEffect.Liquify { public static var liquify: Self { Self() } }
+extension SurfaceEffect where Self == WarpEffect.MeshDeform { public static var meshDeform: Self { Self() } }
+extension SurfaceEffect where Self == WarpEffect.CameraShake { public static var cameraShake: Self { Self() } }
+extension SurfaceEffect where Self == WarpEffect.Emboss { public static var emboss: Self { Self() } }
+extension SurfaceEffect where Self == WarpEffect.Panorama { public static var panorama: Self { Self() } }
+extension SurfaceEffect where Self == WarpEffect.CornerPin { public static var cornerPin: Self { Self() } }
+extension SurfaceEffect where Self == WarpEffect.Reprojection { public static var reprojection: Self { Self() } }
+extension SurfaceEffect where Self == WarpEffect.Lens { public static var lensWarp: Self { Self() } }
+
+extension CGSize { internal var extent: SIMD2<Float> { SIMD2(Float(width), Float(height)) } }
+
+extension UnitPoint { fileprivate var vector: SIMD2<Float> { SIMD2(Float(x), Float(y)) } }
+
+extension EffectDraw {
+    internal init(warp function: WarpFunction, _ record: some BitwiseCopyable, payload: Data = Data(), images: [Image?] = [], reach: SIMD2<Float>) {
+        self.init(function, record, payload: payload, images: images, reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
+    }
+
+    fileprivate init(warp function: WarpFunction, _ field: some BitwiseCopyable, about center: UnitPoint, reach: SIMD2<Float>) {
+        self.init(warp: function, center.vector, payload: Data(elements: [field]), reach: reach)
+    }
+
+    fileprivate init(homography matrix: simd_float3x3, extent: SIMD2<Float>) {
         let (x, y, z) = matrix.columns
         let record = PackedFloat4x4(rows: (SIMD4(x.x, x.y, 0, x.z), SIMD4(y.x, y.y, 0, y.z), SIMD4(0, 0, 1, 0), SIMD4(z.x, z.y, 0, z.z)))
         let corners = [SIMD2<Float>.zero, SIMD2(1, 0), SIMD2(1, 1), SIMD2(0, 1)]
@@ -409,84 +564,6 @@ public enum WarpEffect: DrawnEffect {
             return (min(bounds.nearest, point.z), simd_max(bounds.reach, simd_abs(offset)))
         }
         let remainder = simd_abs(SIMD2(x.z, y.z)) * 0.25
-        let reach = bounds.nearest > 0 ? extent * simd_min(.one, (bounds.reach + remainder) / bounds.nearest) : extent
-        return drawn(.planar, record, reach: reach)
-    }
-
-    private static func homography(_ topLeft: SIMD2<Float>, _ topRight: SIMD2<Float>, _ bottomRight: SIMD2<Float>, _ bottomLeft: SIMD2<Float>) -> simd_float3x3? {
-        let right = topRight - bottomRight
-        let bottom = bottomLeft - bottomRight
-        let edges = simd_float2x2(columns: (right, bottom))
-        let perspective = edges.inverse * (topLeft - topRight + bottomRight - bottomLeft)
-        let depths = SIMD2<Float>.one + perspective
-        let horizontal = topRight * depths.x - topLeft
-        let vertical = bottomLeft * depths.y - topLeft
-        let matrix = simd_float3x3(columns: (SIMD3(horizontal.x, horizontal.y, perspective.x), SIMD3(vertical.x, vertical.y, perspective.y), SIMD3(topLeft.x, topLeft.y, 1)))
-        let determinant = matrix.determinant
-        return determinant.isFinite && determinant > 0 && depths.x > 0 && depths.y > 0 && 1 + perspective.x + perspective.y > 0 ? matrix : nil
-    }
-
-    private static func lensWindow(extent: SIMD2<Float>, lens: LensDistortionParameters, direction: LensDirection, zoom: Float, fit: Float) -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
-        let baseScale = SIMD2<Float>(repeating: 1 / zoom)
-        func fitted() -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
-            let aspect = extent / simd_length(extent)
-            let steps = 32
-            let offsets = (0...steps).map { 2 * Float($0) / Float(steps) - 1 }
-            let map = direction == .distort ? lens.undistorted : lens.distorted
-            func edge(_ normal: SIMD2<Float>) -> Float? {
-                let tangent = SIMD2(normal.y, normal.x)
-                let samples = offsets.compactMap { offset in map((normal + offset * tangent) * aspect).map { simd_dot($0, normal) } }
-                return samples.count == offsets.count ? samples.min() : nil
-            }
-            switch (edge(SIMD2(-1, 0)), edge(SIMD2(1, 0)), edge(SIMD2(0, -1)), edge(SIMD2(0, 1))) {
-            case (let left?, let right?, let top?, let bottom?) where left + right > 0 && top + bottom > 0:
-                let center = 0.5 * SIMD2(right - left, bottom - top)
-                let scale = min((left + right) / (2 * aspect.x), (top + bottom) / (2 * aspect.y))
-                let corners = [SIMD2(-aspect.x, -aspect.y), SIMD2(aspect.x, -aspect.y), SIMD2(aspect.x, aspect.y), SIMD2(-aspect.x, aspect.y)]
-                let usable = direction == .correct || corners.allSatisfy { simd_length_squared(center + $0 * scale) <= lens.fold }
-                return scale.isFinite && usable ? (center * fit, SIMD2(repeating: (1 + (scale - 1) * fit) / zoom)) : (.zero, baseScale)
-            default: return (.zero, baseScale)
-            }
-        }
-        return fit > 0 && extent.x.isFinite && extent.y.isFinite && extent.x > 0 && extent.y > 0 ? fitted() : (.zero, baseScale)
-    }
-
-    // --- [ENCODING]
-
-    public func encode(
-        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
-        switch self {
-        case .pixelSort(let low, let high, let spanLength, let axis, let descending, let jitter, let seed, let metric)
-        where isEnabled(context: context, budget: budget) && jitter.isFinite && (spanLength.map { $0.isFinite && $0 > 0 } ?? true):
-            let device = graph.commandQueue.device
-            try destination.validateWrite(inputs: [source], device: device)
-            try RenderingError.require(session.device === device, .sameDevice)
-            let pixel = Float(context.pixelLength)
-            let vertical = axis == .vertical
-            let lineLength = vertical ? source.height : source.width
-            let lineCount = vertical ? source.width : source.height
-            try RenderingError.require(pixel.isFinite && pixel > 0 && 1...PixelSortRecord.maximumLineLength ~= lineLength && lineCount > 0, .parameters)
-            let record = Self.sortRecord(
-                low: low, high: high, spanLength: spanLength, vertical: vertical, descending: descending, jitter: jitter, seed: seed, metric: metric, scale: Float(budget.sampleScale), pixel: pixel)
-            let padded = DescendingKeySort.paddedLength(for: lineLength)
-            let keys = try session.resources(of: Self.self, for: (lineCount, padded), in: graph) { allocator throws(RenderingError) in
-                try allocator.buffer(of: SIMD2<UInt32>.self, count: lineCount * padded, label: "Warp.SortKeys")
-            }
-            graph.residency.retain(keys)
-            let pipeline = try EffectLibrary.computePipeline("pixel_sort_keys", device: device)
-            let encoding = context.destination.stored(in: source.pixelFormat).displayEncoding
-            let keyPass = Pass(
-                pipeline: pipeline, bindings: Pass.bindings([source], buffers: [.buffer(keys), .value(encoding), .value(record), .value(UInt32(padded))]),
-                grid: .threadgroups(MTLSize(width: lineCount, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: pipeline.threadExecutionWidth, height: 1, depth: 1)))
-            let sortPasses = DescendingKeySort.passes(keys, length: padded, runs: lineCount) { kernel, arguments, grid in EffectLibrary.pass(kernel.function, buffers: arguments, grid: grid) }
-            let output = context.destination.stored(in: destination.pixelFormat).displayEncoding
-            let gatherPass = EffectLibrary.pass(
-                "pixel_sort_gather", textures: [destination, source], buffers: [.buffer(keys), .value(record), .value(UInt32(padded)), .value(encoding), .value(output)])
-            try EffectLibrary.encode([keyPass] + sortPasses + [gatherPass], into: &graph, label: "Effects.pixel_sort")
-        default:
-            let effect = isEnabled(context: context, budget: budget) ? draw(in: context.size(of: destination), context: context, budget: budget) : .unchanged
-            try effect.encode(source: source, destination: destination, context: context, into: &graph, image: image)
-        }
+        self.init(warp: .planar, record, reach: bounds.nearest > 0 ? extent * simd_min(.one, (bounds.reach + remainder) / bounds.nearest) : extent)
     }
 }

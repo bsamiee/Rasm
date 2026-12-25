@@ -40,7 +40,8 @@ extension DrawnEffect {
     public func encode(
         source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try draw(in: context.size(of: destination), context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: image)
+        let drawn = isEnabled(context: context, budget: budget) ? draw(in: context.size(of: destination), context: context, budget: budget) : .unchanged
+        try drawn.encode(source: source, destination: destination, context: context, into: &graph, image: image)
     }
 }
 

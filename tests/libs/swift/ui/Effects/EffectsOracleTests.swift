@@ -18,7 +18,7 @@ struct EffectsOracleTests {
 
     @EffectChain private static func layeredBackdrop(withRelief: Bool) -> EffectChain {
         EffectChain(BlurEffect.backdrop(radius: 14), id: "background")
-        withRelief ? EffectChain.buildExpression(WarpEffect.embossRelief()) : EffectChain.buildBlock()
+        withRelief ? EffectChain.buildExpression(WarpEffect.Emboss()) : EffectChain.buildBlock()
         EffectChain(BlurEffect.backdrop(radius: 14), id: "foreground")
     }
 
@@ -57,7 +57,7 @@ struct EffectsOracleTests {
     }
 
     @Test func aCountOfACallerStaysWithinOneFrame() throws {
-        let wave = WarpEffect.waveEquation(WarpEffect.Wave(count: .max), rate: 1).draw(in: CGSize(width: 100, height: 100), context: .idle, budget: .full)
+        let wave = WarpEffect.WaveEquation(waves: WarpEffect.Wave(count: .max), rate: 1).draw(in: CGSize(width: 100, height: 100), context: .idle, budget: .full)
         let waves = unsafe wave.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: WaveParameters.self).count }
         let studio = unsafe MaterialLighting(samples: .max).studio(in: .idle).withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: FinishStudioRecord.self).samples }
         expectNoDifference(EffectBudget(maxBlurTaps: .max).maxBlurTaps, 256)
