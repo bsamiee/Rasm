@@ -30,7 +30,7 @@ const plugin = Plugin({
         const mediaSuites = yield* context.glob([options.mediaGlob]).pipe(
             Effect.map(([files = []]) => {
                 const folders = files.map((file) => NxWorkspace.ancestorsOrSelf(posix.dirname(file)));
-                const roots = Array.dedupe(folders.flatMap((held) => Option.toArray(Array.findFirst(held, isProject))));
+                const roots = Array.dedupe(folders.flatMap((ancestors) => Option.toArray(Array.findFirst(ancestors, isProject))));
                 return { suites: roots.map((root) => ({ root, names: NxWorkspace.dependencyNames(readProjectSettings(root)) })), folders: Array.dedupe(folders.flat()) };
             }),
             Effect.cached,
@@ -39,7 +39,7 @@ const plugin = Plugin({
             NxWorkspace.decodeFile(Marker, file, { root: workspaceRoot }).pipe(
                 Effect.flatMap((manifest) => {
                     const root = posix.dirname(file);
-                    const owners = isProject(root) ? [] : Array.takeWhile(NxWorkspace.ancestors(root), (at) => at !== '.');
+                    const owners = isProject(root) ? [] : Array.takeWhile(NxWorkspace.ancestors(root), (ancestor) => ancestor !== '.');
                     return isManifest(manifest) && !owners.some(isProject)
                         ? Effect.gen(function* () {
                               const listing = posix.join(root, WebStoreItem.file);
@@ -50,7 +50,7 @@ const plugin = Plugin({
                               const build = targetName('build');
                               const pack = targetName('pack');
                               const deploy = targetName('deploy');
-                              const media = matched.map(({ root: at }) => ({ projects: [readProjectName(at)], target: pack }));
+                              const media = matched.map(({ root: suiteRoot }) => ({ projects: [readProjectName(suiteRoot)], target: pack }));
                               const versionActionsOptions = Struct.pick(options, ['credential', 'publisher']);
                               return {
                                   projects: {

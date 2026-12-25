@@ -31,11 +31,11 @@ const ChromeVersionActions = versionActions({ manifests: [ExtensionManifest.file
     readRegistry: Effect.fnUntraced(
         function* ({ root, options, read, readText }) {
             const storePath = joinPathFragments(root, WebStoreItem.file);
-            const stated = yield* readText(storePath).pipe(
+            const item = yield* readText(storePath).pipe(
                 Effect.mapError(({ message }) => Cause.Done(message)),
                 Effect.flatMap(NxWorkspace.decode(WebStoreItem.Json, storePath, WebStoreItem.decodeOptions)),
             );
-            const itemId = yield* Effect.fromOption(Option.fromNullishOr(stated.itemId), () => Cause.Done(`${storePath} states no itemId`));
+            const itemId = yield* Effect.fromOption(Option.fromNullishOr(item.itemId), () => Cause.Done(`${storePath} states no itemId`));
             const store = yield* Config.option(options.config).pipe(Effect.flatMap(Effect.fromOption(() => Cause.Done(`${options.credential} or ${options.publisher} not set`))), Effect.flatMap(WebStoreClient.make));
             const local = yield* Effect.option(read());
             const status = yield* store.status(itemId);

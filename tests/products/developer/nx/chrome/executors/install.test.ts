@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import chrome from '@rasm/nx-chrome';
-import { install } from '@rasm/nx-chrome/executors/install/executor';
+import { installExecutor } from '@rasm/nx-chrome/executors/install/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { expect, vi } from 'vitest';
@@ -34,7 +34,7 @@ const test = Workspace.it.extend('installs', ({ workspace }) => async (build?: {
         },
         { path: '' },
     );
-    await workspace.execute(install, { graph, project: 'clipper', target: 'install' });
+    await workspace.execute(installExecutor, { graph, project: 'clipper', target: 'install' });
     return { loaded: readFileSync(join(workspace.root, 'loaded.txt'), 'utf-8').trimEnd().split('\n'), printed: log.mock.calls.flat() };
 });
 

@@ -11,13 +11,13 @@ import { StoreCredentials } from '#/store-credentials';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const publish = executor(
+const publishExecutor = executor(
     Schema.Struct({
         dryRun: executor.dryRun,
         ...StoreCredentials.fields,
-        staged: executor.defaulted(Schema.Boolean, false, 'Holds the approved version until the publisher releases it, in place of releasing it on approval'),
+        staged: executor.withDefault(Schema.Boolean, false, 'Holds the approved version until the publisher releases it, in place of releasing it on approval'),
         deployPercentage: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })).annotate({ description: 'Percentage of users the version reaches first, the value the dashboard holds where omitted' })),
-        blockOnWarnings: executor.defaulted(Schema.Boolean, false, 'Fails the submission on any warning of the Chrome Web Store'),
+        blockOnWarnings: executor.withDefault(Schema.Boolean, false, 'Fails the submission on any warning of the Chrome Web Store'),
     }).annotate({ description: 'Uploads the packed Chrome extension archive to the Chrome Web Store API after gating on HEAD tag and credentials, then submits it for review' }),
     function* ({ dryRun, credential, publisher, staged, deployPercentage, blockOnWarnings }, context) {
         const { files, project, root } = context;
@@ -35,7 +35,7 @@ const publish = executor(
             Effect.fromOption(() => Cause.Done(`skipped ${archive} for ${WebStoreClient.dashboardUrl}: ${storeFile} does not exist`)),
         );
         const id = yield* Effect.fromOption(Option.fromNullishOr(itemId), () => Cause.Done(`skipped ${archive} for ${WebStoreClient.dashboardUrl}: ${storeFile} states no itemId, which its first deploy creates`));
-        const { version } = yield* Effect.flatMap(ZipArchive.read(archive, ExtensionManifest.file), (bytes) => NxWorkspace.decode(ExtensionManifest.Json, `${archive}/${ExtensionManifest.file}`)(new TextDecoder().decode(bytes)));
+        const { version } = yield* ZipArchive.decode(ExtensionManifest.Json, archive, ExtensionManifest.file);
         const store = yield* Effect.flatMap(
             Effect.fromOption(credentials, () => Cause.Done(`would publish ${archive} to ${WebStoreClient.dashboardUrl}`)),
             WebStoreClient.make,
@@ -51,4 +51,4 @@ const publish = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { publish };
+export { publishExecutor };
