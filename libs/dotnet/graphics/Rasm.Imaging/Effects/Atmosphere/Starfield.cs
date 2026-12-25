@@ -112,7 +112,12 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
 
     public static Starfield Flythrough { get; } = Default with {
         Stars = Default.Stars with {
-            Spacing = ShortSideLength.Create(1f / 24f), Density = 0.6f, Brightness = -4f, Levels = 24, Lights = Distribution.PerLevel(2f, 24), Sizes = Distribution.PerLevel(0.15f, 24),
+            Spacing = ShortSideLength.Create(1f / 24f),
+            Density = 0.6f,
+            Brightness = -4f,
+            Levels = 24,
+            Lights = Distribution.PerLevel(2f, 24),
+            Sizes = Distribution.PerLevel(0.15f, 24),
         },
         Flight = 6f,
         SkyExposure = -8f,

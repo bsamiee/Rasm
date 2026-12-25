@@ -163,6 +163,7 @@
                 "persistence": 0.6,
                 "share": 0.05,
                 "patch": 0.12,
+                "fray": 0.3,
                 "roughness": 0.8,
                 "seed": 25
             }

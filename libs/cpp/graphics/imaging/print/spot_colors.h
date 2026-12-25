@@ -260,7 +260,7 @@ static inline auto solid_darkness(const Ink_layer ink) -> float {
     return 1.0F - metal::dot(ink.passed.mapped(ink.reflected, over_white).color(), float3(1.0F / 3.0F));
 }
 
-static inline auto dot_contrast(const Print_screen screen, const Paper_stock stock) -> float { return metal::exp(-math_tau * stock.scattering * screen.ruling / meters_per_inch); }
+static inline auto dot_contrast(const Print_screen screen, const Paper_stock stock) -> float { return screen.ruling > 0.0F ? metal::exp(-math_tau * stock.scattering * screen.ruling / meters_per_inch) : 0.0F; }
 
 static inline auto unresolved_contrast(const Print_screen screen, const Paper_stock stock, const float texel) -> float {
     return dot_contrast(screen, stock) * (1.0F - screen_resolved(screen.ruling / meters_per_inch * texel));

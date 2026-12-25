@@ -24,9 +24,8 @@ template <typename Store>
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void population_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-    const device Population_layer& layer [[buffer(0)]]) {
+[[kernel]] void population_layer(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> colors [[texture(1)]], const device Population_layer& layer [[buffer(0)]]) {
     const uint2 position = grid_position();
     const population_sprite sprite = layer.sprite;
     const Sprite stamp{sprite, step_after(layer), pixel_length(sprite.frame)};
@@ -35,7 +34,8 @@ template <typename Store>
     output.write(population_light(layer.population, stamp, at, Scatter_frame{transform(sprite.within)}, tint, colors.read(uint2(sprite.colors, 0U))), position);
 }
 
-[[kernel]] void population_count(device uint* const counts [[buffer(0)]], constant population_emission& emission [[buffer(1)]], const uint3 cell [[thread_position_in_grid]], const uint3 grid [[threads_per_grid]]) {
+[[kernel]] void population_count(
+    device uint* const counts [[buffer(0)]], constant population_emission& emission [[buffer(1)]], const uint3 cell [[thread_position_in_grid]], const uint3 grid [[threads_per_grid]]) {
     counts[(cell.z * grid.y + cell.y) * grid.x + cell.x] = emitted(emission, cell, [](const uint, const Scattered, const Scatter_lattice) {});
 }
 
@@ -49,11 +49,15 @@ template <typename Store>
     const Scatter_frame read{transform(emission.within)};
     const uint first = offsets[(cell.z * grid.y + cell.y) * grid.x + cell.x];
     emitted(emission, cell, [&](const uint rank, const Scattered element, const Scatter_lattice lattice) {
-        each(Steps<1>(uint(first + rank < draw.capacity)), [&](const uint) { elements[first + rank] = stored(element, scatter_attitude(scatter, element, scatter_stream(scatter, read, element.site)), lattice); });
+        each(Steps<1>(uint(first + rank < draw.capacity)),
+            [&](const uint) { elements[first + rank] = stored(element, scatter_attitude(scatter, element, scatter_stream(scatter, read, element.site)), lattice); });
     });
 }
 
-[[kernel]] void population_part(device population_element* const elements [[buffer(0)]], constant population_emission& emission [[buffer(1)]], constant population_draw& draw [[buffer(2)]], const uint index [[thread_position_in_grid]]) {
+[[kernel]] void population_part(device population_element* const elements [[buffer(0)]],
+    constant population_emission& emission [[buffer(1)]],
+    constant population_draw& draw [[buffer(2)]],
+    const uint index [[thread_position_in_grid]]) {
     const auto crowded = [&] { return population_crowded(emission.population, scattered(elements[index]), emission.clearance, emission.contact, Scatter_frame{transform(emission.within)}); };
     each(Steps<1>(uint(index < draw.capacity && crowded())), [&](const uint) { elements[index].share = 0.0F; });
 }
@@ -63,9 +67,8 @@ template <typename Store>
     draw.groups[0] = metal::hadd(metal::min(total, draw.capacity), uint(population_batch - 1)) / uint(population_batch / 2);
 }
 
-[[kernel]] void population_relax(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> sites [[texture(1)]],
-    constant population_relaxation& relaxation [[buffer(0)]]) {
+[[kernel]] void population_relax(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> sites [[texture(1)]], constant population_relaxation& relaxation [[buffer(0)]]) {
     const uint2 position = grid_position();
     constexpr int around = 2;
     constexpr uint span = 2U * uint(around) + 1U;

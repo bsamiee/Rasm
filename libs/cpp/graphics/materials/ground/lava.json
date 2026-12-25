@@ -52,7 +52,7 @@
                 "spread": 0.12,
                 "seed": 13
             },
-            "drag": 0.14,
+            "drag": 0.09,
             "lobe": 0.7,
             "core": 293.0,
             "skin": 293.0,
@@ -150,8 +150,8 @@
                 "spread": 0.06,
                 "wind": 1.5708
             },
-            "drag": 0.09,
-            "lobe": 0.45,
+            "drag": 0.035,
+            "lobe": 0.4,
             "skin": 700.0,
             "core": 1250.0,
             "stretching": 0.5,

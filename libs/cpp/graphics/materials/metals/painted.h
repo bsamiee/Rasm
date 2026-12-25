@@ -1,12 +1,12 @@
 #pragma once
 
+#include "../../shading/primitives.h"
 #include "../coatings/paint.h"
+#include "../stage.h"
+#include "../weathering/fronts.h"
 #include "../weathering/leaks.h"
 #include "alloys.h"
 #include "corrosion.h"
-#include "../../shading/primitives.h"
-#include "../stage.h"
-#include "../weathering/fronts.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,7 +28,9 @@ typedef struct ROLE(substance, 0.2F) material_painted_metal {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_painted_metal::operator()(const Surface_state held) const -> Surface_state {
-    const auto failing = [&](const material_coating coat, const float dose) { return with<&material_coating::loss>(coat, with<&material_loss::fronts, &material_loss::dose>(coat.loss, failure, dose)); };
+    const auto failing = [&](const material_coating coat, const float dose) {
+        return with<&material_coating::loss>(coat, with<&material_loss::fronts, &material_loss::dose>(coat.loss, failure, dose));
+    };
     const auto coats = with<&material_paint::primer, &material_paint::color>(paint, failing(paint.primer, age * primer), failing(paint.color, age));
     const auto rusting = with<&material_corrosion::system, &material_corrosion::age>(corrosion, with<&material_corrosion_system::attack>(corrosion.system, failure), age * bare);
     const auto running = with<&material_leaks::sources, &material_leaks::age>(leaks, failure, age * bare);

@@ -1,9 +1,9 @@
 #pragma once
 
-#include "growth.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
 #include "fronts.h"
+#include "growth.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -78,7 +78,9 @@ inline auto material_leaks::over(const Surface_state held, const Surface_state s
         const Dual<2> load = run(sources.drawn(source), held.site.footprint(), age);
         const Dual<2> depth = load * thickness;
         const Deposit layer{max(depth - held.surroundings.worn, 0.0F), age * load.value, {}, 0.0F};
-        return held.replaced(laid(held.surface, matter, layer), 1.0F, held.constituent).raised(depth).with<&Surface_state::deposit>(metal::max(held.deposit, 1.0F - metal::exp(-layer.depth.value * matter.scattering)));
+        return held.replaced(laid(held.surface, matter, layer), 1.0F, held.constituent)
+            .raised(depth)
+            .with<&Surface_state::deposit>(metal::max(held.deposit, 1.0F - metal::exp(-layer.depth.value * matter.scattering)));
     };
     return metal::min(metal::min(age, sources.sites.spacing), metal::min(thickness, run.length)) > 0.0F ? left() : held;
 }

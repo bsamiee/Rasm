@@ -36,7 +36,7 @@
     "material_molded/rubber": ["rubber/ambientcg-rubber-004", "rubber/ambientcg-rubber-004"],
     "material_molded/sponge": ["plastic/ambientcg-sponge-001", "plastic/ambientcg-sponge-001"],
     "material_paint/peeling_plaster": ["plaster/polyhaven-cracked-concrete-wall", "plaster/ambientcg-painted-plaster-017"],
-    "material_paint/peeling_steel": ["metal/ambientcg-painted-metal-004", "metal/ambientcg-painted-metal-004"],
+    "material_painted_metal/peeling_steel": ["metal/ambientcg-painted-metal-004", "metal/ambientcg-painted-metal-004"],
     "material_pile/boucle": ["fabric/polyhaven-wool-boucle", "fabric/polyhaven-wool-boucle"],
     "material_pile/carpet_loop": ["carpet/ambientcg-carpet-016", "carpet/ambientcg-carpet-016"],
     "material_pile/corduroy": ["fabric/corduroy", "fabric/polyhaven-wool-boucle"],

@@ -306,6 +306,7 @@ Enumerators:
 
     - { Name: metal_display_encoding_linear_srgb, SwiftName: linearSRGB }
     - { Name: metal_display_encoding_linear_display_p3, SwiftName: linearDisplayP3 }
+    - { Name: metal_display_encoding_linear_bt2020, SwiftName: linearBT2020 }
     - { Name: metal_display_encoding_display_p3, SwiftName: displayP3 }
     - { Name: blending_space_code_scene_linear, SwiftName: sceneLinear }
     - { Name: blending_space_code_logarithmic, SwiftName: logarithmic }

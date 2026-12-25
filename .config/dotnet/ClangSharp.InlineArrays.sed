@@ -8,3 +8,13 @@ s/struct ([A-Za-z0-9_]+)\n *\{\n *public ([A-Za-z0-9_.]+) e0;/&\
         public readonly override int GetHashCode() { System.HashCode hash = default; hash.AddBytes(Bytes); return hash.ToHashCode(); }/
 }
 s/^\[AttributeUsage\(AttributeTargets\.Struct \|/& AttributeTargets.Method |/
+/new [A-Za-z0-9_.]*Vector([234]|64<[a-z]+>|128<[a-z]+>)$/ {
+:row
+N
+/\n *\}[^\n]*$/!b row
+s/new ([A-Za-z0-9_.]*Vector(64|128))<[a-z]+>\n *\{/\1.Create(/
+s/new ([A-Za-z0-9_.]*Vector[234])\n *\{/new \1(/
+s/\n *[xyzw] = ([^,]*),/ \1,/g
+s/,\n *\}/)/
+s/(Vector128\.Create\([^,]*,[^,]*,[^,)]*)\)/\1, 0F)/
+}

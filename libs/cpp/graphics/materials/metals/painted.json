@@ -1,45 +1,35 @@
 {
     "material_painted_metal": {
         "peeling_steel": {
-            "metal": {"alloy": "carbon_steel", "finish": "rolled"},
-            "paint": {"primer": "red_oxide", "color": "enamel"},
-            "corrosion": {"system": "steel", "climate": "urban"},
+            "metal": { "alloy": "carbon_steel", "finish": "rolled" },
+            "paint": { "primer": "red_oxide", "color": "enamel" },
+            "corrosion": { "system": "steel", "climate": "urban" },
             "leaks": "rust",
-            "failure": {
-                "preference": {"edge": 1.0, "seam": 2.0, "runoff": 1.0, "reach": 0.01, "clustering": 1.0, "cluster": 0.3},
-                "sites": {"spacing": 0.2, "delay": 12.0, "speed": 0.003, "speed_spread": 1.5, "raggedness": 0.35, "generations": 5},
-                "seed": 61,
-                "wander": 0.003
-            },
+            "failure": { "preference": { "edge": 1.0, "seam": 2.0, "runoff": 1.0, "reach": 0.01, "clustering": 1.0, "cluster": 0.3 }, "sites": { "spacing": 0.2, "delay": 12.0, "speed": 0.003, "speed_spread": 1.5, "raggedness": 0.35, "generations": 5 }, "seed": 61, "wander": 0.003 },
             "age": 8.0,
             "primer": 0.9,
             "bare": 0.75
         },
         "chipped_enamel": {
-            "metal": {"alloy": "carbon_steel", "finish": "rolled"},
-            "paint": {"primer": "ground_enamel", "color": "white_enamel"},
-            "corrosion": {"system": "steel", "climate": "indoor"},
+            "metal": { "alloy": "carbon_steel", "finish": "rolled" },
+            "paint": { "primer": "ground_enamel", "color": "white_enamel" },
+            "corrosion": { "system": "steel", "climate": "indoor" },
             "leaks": "rust",
-            "failure": {
-                "preference": {"edge": 3.0, "seam": 2.0, "reach": 0.006, "clustering": 1.0, "cluster": 0.4},
-                "sites": {"spacing": 0.25, "delay": 60.0, "speed": 0.0012, "speed_spread": 1.5, "raggedness": 0.5, "generations": 4},
-                "grain": 0.012,
-                "seed": 67
-            },
+            "failure": { "preference": { "edge": 3.0, "seam": 2.0, "reach": 0.006, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.25, "delay": 60.0, "speed": 0.0012, "speed_spread": 1.5, "raggedness": 0.5, "generations": 4 }, "grain": 0.012, "seed": 67 },
             "age": 12.0,
             "primer": 0.75,
             "bare": 0.6
         },
         "distressed_black": {
-            "metal": {"alloy": "carbon_steel", "finish": "rolled"},
+            "metal": { "alloy": "carbon_steel", "finish": "rolled" },
             "paint": {
                 "primer": {
                     "film": {
                         "colorants": [
-                            {"name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.25},
-                            {"name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.03}
+                            { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.25 },
+                            { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.03 }
                         ],
-                        "thickness": 4e-05,
+                        "thickness": 4e-5,
                         "leveling": 0.001,
                         "cling": 0.4,
                         "roughness": 0.65,
@@ -50,10 +40,10 @@
                 "color": {
                     "film": {
                         "colorants": [
-                            {"name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.12},
-                            {"name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.004}
+                            { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.12 },
+                            { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.004 }
                         ],
-                        "thickness": 6e-05,
+                        "thickness": 6e-5,
                         "leveling": 0.0012,
                         "cling": 0.3,
                         "unevenness": 0.15,
@@ -66,13 +56,8 @@
                     "seed": 72
                 }
             },
-            "corrosion": {"system": "steel", "climate": "indoor"},
-            "failure": {
-                "preference": {"edge": 4.0, "seam": 3.0, "reach": 0.004, "clustering": 0.9, "cluster": 0.25},
-                "sites": {"spacing": 0.03, "delay": 90.0, "speed": 0.0003, "speed_spread": 2.0, "raggedness": 0.6, "generations": 5},
-                "grain": 0.01,
-                "seed": 73
-            },
+            "corrosion": { "system": "steel", "climate": "indoor" },
+            "failure": { "preference": { "edge": 4.0, "seam": 3.0, "reach": 0.004, "clustering": 0.9, "cluster": 0.25 }, "sites": { "spacing": 0.03, "delay": 90.0, "speed": 0.0003, "speed_spread": 2.0, "raggedness": 0.6, "generations": 5 }, "grain": 0.01, "seed": 73 },
             "age": 10.0,
             "primer": 0.6,
             "bare": 0.4

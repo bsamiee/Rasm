@@ -5,7 +5,7 @@ import { hashFile, hashObject } from '@nx/devkit/internal';
 import { ContentStore } from '@rasm/nx-cpp/content-store';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Effect, FileSystem, Option, Result } from 'effect';
+import { Array, Effect, FileSystem, Option, Result, String } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -16,7 +16,8 @@ const ANALYSIS = ['--analyze', '-D__metal_clamp(value,least,most,...)=__metal_##
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const located = (root: string, path: string) => relative(realpathSync(root), realpathSync(resolve(root, path)));
+const located = (root: string, path: string) =>
+    [relative(realpathSync(root), realpathSync(resolve(root, path))), relative(root, resolve(root, path))].find(NxWorkspace.isContained) ?? '';
 const dependencies = (root: string, rule: string) =>
     Array.dedupe(
         rule
@@ -25,7 +26,7 @@ const dependencies = (root: string, rule: string) =>
             .split(/(?<!\\) +/v)
             .slice(1)
             .map((path) => located(root, path.replaceAll(/\\(?=.)/gv, '')))
-            .filter(NxWorkspace.isContained),
+            .filter(String.isNonEmpty),
     );
 
 const MetalCompiler = Effect.fnUntraced(function* (root: string, stated?: string) {

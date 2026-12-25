@@ -1,9 +1,10 @@
+import { join } from 'node:path';
 import metal from '@rasm/nx-metal';
 import { analyze } from '@rasm/nx-metal/executors/analyze/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -31,6 +32,7 @@ struct Record { uint count; uint inner; };
 
 const it = Workspace.it.extend('analyzing', ({ workspace }) => {
     workspace.install(import.meta.resolve('@rasm/nx-metal/package.json'), import.meta.resolve('@rasm/nx/package.json'));
+    vi.stubEnv('XDG_CACHE_HOME', join(workspace.root, 'store'));
     return async (files: Readonly<Record<string, string>>, ...paths: readonly string[]) => {
         const graph = await workspace
             .write({ 'package.json': Formatter.formatJson({ name: 'shaders' }), '.config/metal.cfg': '-ffp-contract=off\n', 'shaders/kernel.metal': '#include <metal_stdlib>\n[[kernel]] void fill(device float* output [[buffer(0)]], uint index [[thread_position_in_grid]]) { output[index] = 1.0F; }\n', ...files })
@@ -47,12 +49,12 @@ describe('analyze executor', () => {
         const { success, printed } = await analyzing({});
 
         expect(success).toBe(true);
-        expect(printed).toMatch(/^1 of 1 shaders covered: 1 compiled, 0 unchanged, 0 refused, \d+ at a time\n$/v);
+        expect(printed).toMatch(/^1 of 1 shaders covered: 1 compiled, 0 unchanged, 0 refused\n$/v);
     });
 
     it.for([
         { case: 'the shader at a path', path: 'shaders/reader.metal', covered: 1 },
-        { case: 'the shaders that include a header', path: 'shaders/shared.h', covered: 1 },
+        { case: 'a header and the shaders that include it', path: 'shaders/shared.h', covered: 2 },
         { case: 'every shader below a folder', path: 'shaders', covered: 2 },
     ])('selects $case', async ({ path, covered }, { analyzing }) => {
         const files = { 'shaders/shared.h': 'static inline float shared() { return 1.0F; }\n', 'shaders/reader.metal': '#include "shared.h"\n' };
@@ -74,6 +76,15 @@ describe('analyze executor', () => {
         const { printed } = await analyzing({ 'shaders/shared.h': 'static inline float shared() { return 2.0F; }\n' });
 
         expect(printed).toContain('2 of 2 shaders covered: 1 compiled, 1 unchanged');
+    });
+
+    it('compiles once for two runs at once, and again for no content it has seen', async ({ analyzing }) => {
+        const runs = await Promise.all([analyzing({}), analyzing({})]);
+        await analyzing({ 'shaders/kernel.metal': '#include <metal_stdlib>\n' });
+        const returned = await analyzing({});
+
+        expect(runs.map(({ printed }) => /\d+ compiled/v.exec(printed)?.[0]).toSorted()).toStrictEqual(['0 compiled', '1 compiled']);
+        expect(returned.printed).toContain('0 compiled, 1 unchanged');
     });
 
     it.for([

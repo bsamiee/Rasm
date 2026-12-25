@@ -32,7 +32,8 @@ typedef struct population_emission {
     metal_population_parameters population;
     metal_packed_float3x2 within MEANING("Places of the field over the maps that vary density, size and gain");
     packed_float2 origin MEANING("Corner of the first tile");
-    float tile PARAMETER("field", 0.0F, __FLT_MAX__, "Side of the square whose elements one thread emits. Threads span the tiles across and down, and in depth each stratum with a last one for clusters");
+    float tile PARAMETER(
+        "field", 0.0F, __FLT_MAX__, "Side of the square whose elements one thread emits. Threads span the tiles across and down, and in depth each stratum with a last one for clusters");
     float clearance PARAMETER("field", 0.0F, __FLT_MAX__, "Least distance between any two elements. The larger one stays, and the pass that parts them takes the share of the other to 0");
     float contact PARAMETER("1", 0.0F, 1.0F, "Share of both radii kept apart, 1 for elements that never overlap");
     uint32_t reserved;
@@ -133,12 +134,32 @@ static inline auto unpacked_turn(const uint bits) -> float4 {
 }
 
 static inline auto stored(const Scattered element, const float4 attitude, const Scatter_lattice lattice) -> population_element {
-    return {{metal::pack_float_to_unorm2x16(element.draw.xy), metal::pack_float_to_unorm2x16(element.draw.zw)}, packed_turn(attitude), element.site, element.size, element.gain, element.magnitude, element.share, element.age,
-        lattice.depth, lattice.scale, element.key};
+    return {
+        {metal::pack_float_to_unorm2x16(element.draw.xy), metal::pack_float_to_unorm2x16(element.draw.zw)},
+        packed_turn(attitude),
+        element.site,
+        element.size,
+        element.gain,
+        element.magnitude,
+        element.share,
+        element.age,
+        lattice.depth,
+        lattice.scale,
+        element.key
+    };
 }
 
 static inline auto scattered(const population_element element) -> Scattered {
-    return {float4(metal::unpack_unorm2x16_to_float(element.draw[0]), metal::unpack_unorm2x16_to_float(element.draw[1])), float2(element.site), element.size, element.gain, element.magnitude, element.share, element.age, element.key};
+    return {
+        float4(metal::unpack_unorm2x16_to_float(element.draw[0]), metal::unpack_unorm2x16_to_float(element.draw[1])),
+        float2(element.site),
+        element.size,
+        element.gain,
+        element.magnitude,
+        element.share,
+        element.age,
+        element.key
+    };
 }
 
 // --- [SPRITES]
@@ -245,7 +266,8 @@ static inline auto element_bounds(const population_sprite sprite, const populati
 }
 
 template <typename Read, typename Tint>
-[[gnu::always_inline]] static inline auto population_light(const metal_population_parameters population, const Sprite stamp, const float2 at, const Read read, const Tint tint, const float4 ink) -> float4 {
+[[gnu::always_inline]] static inline auto population_light(const metal_population_parameters population, const Sprite stamp, const float2 at, const Read read, const Tint tint, const float4 ink)
+    -> float4 {
     const metal_scatter_parameters elements = population.elements;
     const auto reach = [&](const float size, const float, const Scatter_lattice lattice) { return stamp.reach(size, lattice.scale); };
     const auto painted = [&](const float4 held, const Scattered element, const float2 offset, const Scatter_lattice lattice) {

@@ -39,7 +39,7 @@ static_assert(sizeof(Film_burn) == 144U && alignof(Film_burn) == 4U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET Film_burn film_burn_stuck_frame = {.seconds = 6.0F, .heating = 0.42F, .cooling = 0.14F, .beam = 2300.0F, .spreading = 420.0F, .absorption = 0.3F, .unevenness = 0.17F, .tongues = 2600.0F, .failing = {0.2F, 0.45F, 1.0F}, .browning = 1.5F, .boiling = 0.42F, .blister = 270.0F, .blister_spread = 0.48F, .scattering = 1.7F, .swelling = 500.0F, .defocus = 0.3F, .slip = {60.0F, 380.0F}, .shards = 1100.0F, .lamp = {1.0F, 0.93F, 0.75F}, .falloff = 14000.0F};
+PRESET Film_burn film_burn_stuck_frame = {.seconds = 6.0F, .heating = 0.42F, .cooling = 0.14F, .beam = 2300.0F, .spreading = 420.0F, .absorption = 0.3F, .unevenness = 0.17F, .tongues = 2600.0F, .failing = {0.2F, 0.45F, 1.0F}, .browning = 1.5F, .boiling = 0.42F, .blister = 270.0F, .blister_spread = 0.48F, .scattering = 2.0F, .swelling = 500.0F, .defocus = 0.3F, .slip = {60.0F, 380.0F}, .shards = 1100.0F, .lamp = {1.0F, 0.93F, 0.75F}, .falloff = 14000.0F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -118,8 +118,10 @@ static inline auto foam(const Film_heat heat, const float2 at, const float reach
         const float share = field_coverage(-found.inside, pixel + focus) * (1.0F - held.covered);
         const float unsharp = 0.7F * focus / found.radius;
         const float steep = 1.0F - metal::smoothstep(0.1F + 0.25F * found.tone - unsharp, 0.42F + 0.45F * found.tone + unsharp, found.depth());
+        const float dome = metal::mix(0.22F, 0.6F, metal::saturate(found.radius / (0.5F * burn.blister)));
+        const float core = metal::smoothstep(dome + 0.2F + 0.1F * found.tone + unsharp, dome - unsharp, metal::length(safe_div(found.away, float2(found.radius)) + 0.06F));
         const float resolved = metal::saturate(found.radius / (pixel + 0.8F * focus));
-        return Foam{held.covered + share, held.walls + share * metal::mix(0.3F, metal::max(steep, 0.45F * metal::fract(5.0F * found.tone) * (1.0F - packed) + 0.3F * packed * found.tone), resolved), held.tone + share * metal::saturate(found.tone + 0.55F * safe_div(found.away.x + found.away.y, found.radius) - 0.7F * metal::exp(-9.0F * metal::length_squared(safe_div(found.away, float2(found.radius)) + 0.2F))), held.lift + share * resolved * steep * safe_div(found.away, float2(found.radius)) * (0.35F * size)};
+        return Foam{held.covered + share, held.walls + share * metal::mix(0.3F, metal::max(steep, (0.45F + 0.35F * found.tone) * (1.0F - core)) - 0.06F * core, resolved), held.tone + share * metal::saturate(found.tone + 0.4F * safe_div(found.away.x + found.away.y, found.radius) - 0.35F * core), held.lift + share * resolved * steep * safe_div(found.away, float2(found.radius)) * (0.35F * size)};
     });
 }
 
@@ -145,7 +147,7 @@ static inline auto burned(const Picture picture, const uint2 texel, const Film_b
     const float2 pieces = fold(Steps<9U>(), float2(0.0F, FLT_MIN), [&](const uint index, const float2 held) {
         const int2 near = cell + int2(uint2(index % 3U, index / 3U)) - 1;
         const float2 site = (float2(near) + unit_draws(int4(near, 0, 7), heat.field).xy) * pitch;
-        const float weight = metal::exp(-14.0F * metal::length(at - site) / pitch);
+        const float weight = metal::exp(-24.0F * metal::length(at - site) / pitch);
         return held + weight * float2(heat(site, even), 1.0F);
     });
     const float nicked = gradient_noise(at / (0.12F * pitch), branch(heat.field, 21U));
@@ -161,8 +163,8 @@ static inline auto burned(const Picture picture, const uint2 texel, const Film_b
     const float across = gradient_noise(around, branch(heat.field, 5U)) * reach / (1.5F * (16.0F + 60.0F * metal::max(buckle.y, 0.0F)));
     const float crease = metal::smoothstep(0.4F, 0.62F, reached) * metal::smoothstep(0.02F, 0.25F, gradient_noise(1.3F * around, branch(heat.field, 6U))) * (0.55F + 1.5F * across) * metal::exp(-across * across);
     const float2 pulled = at + 1.8F * pitch * buckle;
-    const float2 pull = metal::normalize(pulled + FLT_MIN) * metal::sqrt(0.55F * metal::smoothstep(0.78F, 0.96F, reached) * metal::saturate(0.5F + 1.6F * buckle.y) * metal::smoothstep(0.1F * burn.beam, 0.6F * burn.beam, metal::length(pulled)));
-    const float focus = 0.6F * burn.swelling * burn.defocus * soft * metal::abs(gradient_noise(at / (3.0F * pitch), branch(heat.field, 20U)));
+    const float2 pull = metal::normalize(pulled + FLT_MIN) * metal::sqrt(0.62F * metal::smoothstep(0.76F, 0.94F, reached) * metal::saturate(0.75F + 1.4F * buckle.y) * metal::smoothstep(0.1F * burn.beam, 0.6F * burn.beam, metal::length(pulled)));
+    const float focus = 0.32F * burn.swelling * burn.defocus * soft * metal::abs(gradient_noise(at / (3.0F * pitch), branch(heat.field, 20U)));
     const Foam froth = foam(heat, at, reached, packed, pull, focus);
     const float ripe = metal::saturate(reached);
     const float2 moved = place - (float2(burn.slip) * ripe * ripe + froth.lift + 0.45F * burn.swelling * soft * buckle) / pixel;
@@ -173,7 +175,7 @@ static inline auto burned(const Picture picture, const uint2 texel, const Film_b
     const auto crusted = [&](const float size, const uint stream) { return gradient_noise(at / size, branch(heat.field, stream)); };
     const float mottled = crusted(0.62F * burn.blister, 8U) + 0.7F * crusted(0.24F * burn.blister, 9U) + 0.6F * crusted(0.09F * burn.blister, 10U);
     const float grain = crusted(0.035F * burn.blister, 25U) + 0.8F * crusted(0.09F * burn.blister, 26U);
-    const float3 kept = float3(0.08F, 0.3F, 0.24F) + float3(0.92F, 0.7F, 0.76F) / (1.0F + metal::exp((reached * (1.0F + 0.3F * mottled * metal::smoothstep(0.35F, 1.1F, reached / burn.boiling)) - failing) / (0.13F * failing + FLT_MIN)));
+    const float3 kept = float3(0.08F, 0.3F, 0.24F) + float3(0.92F, 0.7F, 0.76F) / (1.0F + metal::exp((reached * (1.0F + 0.42F * mottled * metal::smoothstep(0.35F, 0.95F, reached / burn.boiling) * metal::smoothstep(1.6F, 1.1F, reached / burn.boiling)) - failing) / (0.09F * failing + FLT_MIN)));
     const float3 gelatin = float3(0.0F, 0.55F, 0.7F) * (packed * (0.15F + 1.9F * froth.tone)) + burn.browning * float3(0.0F, 0.29F, 1.35F) * metal::smoothstep(0.2F, 0.85F, reached) * (1.0F - 0.55F * froth.covered * (1.0F - froth.tone));
     const float walls = burn.scattering * froth.walls * (1.0F - membrane);
     const float window = metal::smoothstep(0.3F, 0.9F, froth.covered - froth.walls);
@@ -183,12 +185,10 @@ static inline auto burned(const Picture picture, const uint2 texel, const Film_b
     const float bead = metal::exp(-metal::powr(metal::abs(torn - 0.993F) / 0.006F, 2.0F));
     constexpr float3 scorched(0.75F, 1.7F, 2.2F);
     const float haze = soft * (0.12F + 0.2F * buckle.x) + 0.42F * metal::powr(metal::smoothstep(0.45F, 0.76F, reached), 2.0F);
-    const float3 film = metal::exp10(-(dyes * kept + gelatin + scorched * metal::max(haze + walls + band * (1.0F - 0.88F * lip) * (1.0F - thinned) + 0.28F * soft * grain + 0.9F * front + 0.7F * bead + 0.36F * burn.scattering * crease, 0.0F)));
+    const float3 film = metal::exp10(-(dyes * kept + gelatin + scorched * metal::max(haze + walls + band * (1.0F - 0.88F * lip) * (1.0F - thinned) + soft * metal::saturate(0.2F + 0.5F * mottled) * grain + 0.9F * front + 0.7F * bead + 0.36F * burn.scattering * crease, 0.0F)));
 
     const float slope = metal::max(apart, 0.4F * burn.beam) / heat.variance;
-    const float strand = metal::abs(gradient_noise(at / (1.3F * pitch), branch(heat.field, 23U))) * pitch / 11.0F;
-    const float drawn_out = metal::exp(-strand * strand) * metal::smoothstep(0.2F, 0.3F, gradient_noise(at / (2.0F * pitch), branch(heat.field, 24U))) * metal::smoothstep(1.35F, 1.1F, torn);
-    const float open = metal::smoothstep(0.0F, 1.0F, 0.5F + 0.4F * (torn - 1.0F) / (slope * pixel)) * (1.0F - 0.9F * drawn_out);
+    const float open = metal::smoothstep(0.0F, 1.0F, 0.5F + 0.4F * (torn - 1.0F) / (slope * pixel));
     const float3 bare = float3(burn.lamp) * metal::exp(-0.5F * metal::dot(at, at) / (burn.falloff * burn.falloff));
     const float curl = 14.0F + 420.0F * metal::max(gradient_noise(0.7F * at / pitch, branch(heat.field, 15U)), 0.0F);
     const float skin = metal::exp(-metal::max(torn - 1.0F, 0.0F) / (slope * curl));

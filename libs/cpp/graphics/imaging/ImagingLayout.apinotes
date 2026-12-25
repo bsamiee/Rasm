@@ -1075,7 +1075,6 @@ Enumerators:
     - { Name: fourier_samples_per_lane, SwiftName: FourierTiles.samplesPerLane }
     - { Name: fourier_lines_per_group, SwiftName: FourierTiles.linesPerGroup }
     - { Name: convolution_tap_limit, SwiftName: Convolution.tapLimit }
-    - { Name: convolution_filter_limit, SwiftName: ConvolutionEdgeParameters.filterLimit }
     - { Name: warp_sample_limit, SwiftName: WarpParameters.sampleLimit }
     - { Name: warp_map_limit, SwiftName: WarpParameters.mapLimit }
     - { Name: warp_axis_limit, SwiftName: WarpParameters.axisLimit }
@@ -1122,6 +1121,41 @@ Enumerators:
     - { Name: film_place_code_strip, SwiftName: strip }
     - { Name: film_place_code_gate, SwiftName: gate }
     - { Name: film_place_code_frame, SwiftName: frame }
+    - { Name: composited_limit_layers, SwiftName: layers }
+    - { Name: color_program_limit_steps, SwiftName: steps }
+    - { Name: grading_limit_zones, SwiftName: zones }
+    - { Name: color_planes_limit_ratio, SwiftName: ratio }
+    - { Name: palette_limit_mixture, SwiftName: mixture }
+    - { Name: palette_limit_clusters, SwiftName: clusters }
+    - { Name: palette_limit_cluster_samples, SwiftName: clusterSamples }
+    - { Name: palette_limit_cluster_passes, SwiftName: clusterPasses }
+    - { Name: palette_limit_weights, SwiftName: weights }
+    - { Name: palette_limit_cached, SwiftName: cached }
+    - { Name: palette_limit_entries, SwiftName: entries }
+    - { Name: code_curve_code_power, SwiftName: power }
+    - { Name: code_curve_code_logarithmic, SwiftName: logarithmic }
+    - { Name: code_curve_code_pq, SwiftName: pq }
+    - { Name: code_curve_code_hlg, SwiftName: hlg }
+    - { Name: threshold_code_screen, SwiftName: screen }
+    - { Name: threshold_code_masks, SwiftName: masks }
+    - { Name: threshold_code_dispersed, SwiftName: dispersed }
+    - { Name: threshold_code_sequence, SwiftName: sequence }
+    - { Name: threshold_code_white, SwiftName: white }
+    - { Name: film_damage_limit_populations, SwiftName: populations }
+    - { Name: film_damage_limit_crowd, SwiftName: crowd }
+    - { Name: noise_mask_domain_code_uniform, SwiftName: uniform }
+    - { Name: noise_mask_domain_code_triangular, SwiftName: triangular }
+    - { Name: noise_mask_domain_code_normal, SwiftName: normal }
+    - { Name: noise_mask_domain_code_disc, SwiftName: disc }
+    - { Name: noise_mask_domain_code_hemisphere, SwiftName: hemisphere }
+    - { Name: noise_mask_domain_code_sphere, SwiftName: sphere }
+    - { Name: noise_mask_limit_texels, SwiftName: texels }
+    - { Name: noise_mask_limit_visits, SwiftName: visits }
+    - { Name: noise_mask_limit_steps, SwiftName: steps }
+    - { Name: flame_limit_slices, SwiftName: slices }
+    - { Name: transport_code_average, SwiftName: average }
+    - { Name: transport_code_highest, SwiftName: highest }
+    - { Name: transport_code_lowest, SwiftName: lowest }
 
 Globals:
 

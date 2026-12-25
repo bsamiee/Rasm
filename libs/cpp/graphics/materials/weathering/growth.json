@@ -30,9 +30,9 @@
             "ior": 2.7
         },
         "chalcocite": {
-            "fresh": {"color": [0.09, 0.05, 0.05], "roughness": 0.35},
+            "fresh": {"color": [0.11, 0.055, 0.045], "roughness": 0.35},
             "aged": {"color": [0.022, 0.02, 0.024], "roughness": 0.3},
-            "turning": 2.0,
+            "turning": 2.5,
             "scattering": 400000.0,
             "porosity": 0.05,
             "ior": 2.7
