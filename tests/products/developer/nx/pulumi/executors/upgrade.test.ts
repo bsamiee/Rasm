@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import pulumi from '@rasm/nx-pulumi';
 import { upgrade } from '@rasm/nx-pulumi/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record, Schema } from 'effect';
+import { Array, Formatter, Number, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -137,5 +137,22 @@ describe('pulumi upgrade', () => {
         const { written } = await upgraded({ pinned: { project: project('{ "random": { "source": "random", "version": "4.16.0" } }') }, served: RANDOM, meanwhile: `printf '\\n' >> '${file}'` });
 
         expect(written.project).toBe(`${project('{ "random": { "source": "random", "version": "4.18.0" } }')}\n`);
+    });
+
+    test('starts no more release listings at once than the run has slots', async ({ upgraded, workspace }) => {
+        const sources = Array.makeBy(12, (index) => `source-${index}`);
+        const pinned = (version: string) => project(Formatter.formatJson(Record.fromIterableWith(sources, (source) => [source, { source, version }])));
+        const log = join(workspace.root, 'lookups.txt');
+        vi.stubEnv('NX_PARALLEL', '2');
+
+        const result = await upgraded({
+            pinned: { project: pinned('1.0.0') },
+            served: Record.fromIterableWith(sources, (source) => [`repos/pulumi/pulumi-${source}/releases`, [[release('v1.0.0', '2026-01-01T10:00:00Z'), release('v1.1.0', '2026-02-01T10:00:00Z')]]]),
+            meanwhile: `echo + >> '${log}'\nsleep 0.1\necho - >> '${log}'`,
+        });
+        const running = Array.scan(readFileSync(log, 'utf-8').trim().split('\n'), 0, (held, mark) => held + (mark === '+' ? 1 : -1));
+
+        expect(result).toMatchObject({ status: 'fulfilled', written: { project: pinned('1.1.0') } });
+        expect(Array.max(running, Number.Order)).toBeLessThanOrEqual(2);
     });
 });

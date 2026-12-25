@@ -26,7 +26,7 @@ const decodeReleases = Schema.decodeEffect(
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
+const upgrade = executor(Options, function* ({ dryRun }, { parallel, project, root }) {
     const [fs, http] = yield* Effect.all([FileSystem.FileSystem, Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk)]);
     const files = { project: posix.join(project.data.root, PulumiProject.file), manifest: posix.join(project.data.root, 'package.json') };
     const [{ packages }, { nx }] = yield* Effect.all([NxWorkspace.decodeFile(PulumiProject.Document, files.project, { root }), NxWorkspace.decodeFile(Manifest, files.manifest, { root })]);
@@ -64,7 +64,7 @@ const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
     );
     const pins = Array.filterMap([...github, ...terraform], (pin) => Result.map(SemVer.parse(pin.from), (current) => ({ ...pin, current })));
     const sources = Record.fromIterableWith(pins, ({ subject, listing }) => [subject, listing]);
-    const [listings, failures] = Record.separate(yield* Effect.all(sources, { mode: 'result', concurrency: 16 }));
+    const [listings, failures] = Record.separate(yield* Effect.all(sources, { mode: 'result', concurrency: parallel }));
     const moves = pins.flatMap(({ file, path, subject, from, current, edits }) => {
         const versions = listings[subject] ?? [];
         const releases = Array.filterMap(versions, (release) => Result.map(SemVer.parse(release.version), (version) => ({ version, published: release.discovered, edits: edits(release.version, release.assets) }))).filter((release) => release.edits.length > 0);
