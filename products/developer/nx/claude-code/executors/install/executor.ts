@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { install as deliver } from '@rasm/nx/delivery/install';
+import { install } from '@rasm/nx/delivery/install';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -24,7 +24,7 @@ const claude = (cwd: string, ...args: readonly string[]) => Effect.map(runProces
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const install = executor(
+const installExecutor = executor(
     Schema.Struct({ marketplace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative marketplace file listing the plugin' })) }).annotate({ description: 'Installs a Claude Code plugin through claude plugin install, then replaces the installed files with the build' }),
     function* ({ marketplace, __unparsed__ }, { host, project, root, sources, nxJsonConfiguration }) {
         const [fs, path, files] = yield* Effect.all([FileSystem.FileSystem, Path.Path, sources]);
@@ -35,9 +35,9 @@ const install = executor(
         const folder = ClaudeCodeManifest.root(manifest);
         const [{ name }, staged, catalog] = yield* Effect.all([
             NxWorkspace.decodeFile(ClaudeCodeManifest.Json, manifest, { root }),
-            deliver.stage(files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => NxWorkspace.isContained(entry))),
+            install.stage(files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => NxWorkspace.isContained(entry))),
             Option.fromUndefinedOr(marketplace).pipe(
-                Option.map((file) => Effect.map(NxWorkspace.decodeFile(ClaudeCodeManifest.Marketplace, file, { root }), (stated) => ({ name: stated.name, file: path.resolve(root, file) }))),
+                Option.map((file) => Effect.map(NxWorkspace.decodeFile(ClaudeCodeManifest.Marketplace, file, { root }), (catalogManifest) => ({ name: catalogManifest.name, file: path.resolve(root, file) }))),
                 Effect.transposeOption,
             ),
         ]);
@@ -45,36 +45,36 @@ const install = executor(
             Effect.gen(function* () {
                 const selection = yield* Option.match(catalog, {
                     onNone: () => Effect.succeed([name]),
-                    onSome: (held) =>
+                    onSome: (entry) =>
                         claude(root, 'marketplace', 'list').pipe(
                             Effect.flatMap(decodeMarketplaces),
-                            Effect.map((added) => (added.some((row) => row.name === held.name) ? [`${name}@${held.name}`] : [name, '--marketplace', held.file])),
+                            Effect.map((added) => (added.some((row) => row.name === entry.name) ? [`${name}@${entry.name}`] : [name, '--marketplace', entry.file])),
                         ),
                 });
                 const { pluginId, scope } = yield* Effect.flatMap(claude(root, 'install', ...selection, ...__unparsed__), (stdout) => decodeInstall(Array.lastNonEmpty(String.split(stdout.trimEnd(), '\n'))));
-                const held = (yield* Effect.flatMap(claude(root, 'list'), decodePlugins)).find((row) => row.id === pluginId && row.scope === scope && (row.projectPath === undefined || path.resolve(row.projectPath) === path.resolve(root)));
-                const target = yield* held?.readFromFolder === undefined
-                    ? Effect.fromNullishOr(held?.installPath).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'installPath' }, pluginId)))
-                    : NxError.of({ _tag: 'Refused', detail: `Claude Code loads this plugin in place from ${held.readFromFolder}` }, pluginId);
+                const plugin = (yield* Effect.flatMap(claude(root, 'list'), decodePlugins)).find((row) => row.id === pluginId && row.scope === scope && (row.projectPath === undefined || path.resolve(row.projectPath) === path.resolve(root)));
+                const target = yield* plugin?.readFromFolder === undefined
+                    ? Effect.fromNullishOr(plugin?.installPath).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'installPath' }, pluginId)))
+                    : NxError.of({ _tag: 'Refused', detail: `Claude Code loads this plugin in place from ${plugin.readFromFolder}` }, pluginId);
                 const sessions = path.join(target, SESSIONS);
-                yield* deliver([[staged, target]], (at) => Effect.when(fs.copy(sessions, path.join(at, path.relative(target, sessions))), fs.exists(sessions)));
+                yield* install([[staged, target]], (replacement) => Effect.when(fs.copy(sessions, path.join(replacement, path.relative(target, sessions))), fs.exists(sessions)));
                 yield* Console.log(`installed: ${folder} as ${pluginId} in ${target}`);
             }),
             Effect.gen(function* () {
-                const held = path.join(root, NxWorkspace.cacheRoot(root, nxJsonConfiguration), 'claude-code', name);
-                yield* deliver([[staged, held]]);
+                const stagedFolder = path.join(root, NxWorkspace.cacheRoot(root, nxJsonConfiguration), 'claude-code', name);
+                yield* install([[staged, stagedFolder]]);
                 return Option.match(catalog, {
-                    onNone: () => ({ command: ['sh', '-c', INSTALL_SCRIPT, 'sh', held, name, ...__unparsed__] }),
-                    onSome: (stated) => ({
+                    onNone: () => ({ command: ['sh', '-c', INSTALL_SCRIPT, 'sh', stagedFolder, name, ...__unparsed__] }),
+                    onSome: (entry) => ({
                         command: [
                             'sh',
                             '-c',
                             `stage=$1 name=$2 catalog=$3 marketplace=$4; shift 4; claude plugin marketplace list --json | jq -e --arg catalog "$catalog" 'any(.[]; .name == $catalog)' >/dev/null && set -- "$stage" "$name@$catalog" "$@" || set -- "$stage" "$name" --marketplace "$marketplace" "$@"; ${INSTALL_SCRIPT}`,
                             'sh',
-                            held,
+                            stagedFolder,
                             name,
-                            stated.name,
-                            stated.file,
+                            entry.name,
+                            entry.file,
                             ...__unparsed__,
                         ],
                     }),
@@ -86,4 +86,4 @@ const install = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { install };
+export { installExecutor };

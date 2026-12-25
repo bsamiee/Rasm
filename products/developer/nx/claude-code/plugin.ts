@@ -20,7 +20,7 @@ const plugin = Plugin({
             Effect.map(NxWorkspace.decodeFile(ClaudeCodeManifest.Json, file, { root: workspaceRoot }), ({ name, version }) => {
                 const root = ClaudeCodeManifest.root(file);
                 const registered = isProject(root);
-                const built = [targetName('build')];
+                const buildTargets = [targetName('build')];
                 return {
                     ...((version !== undefined || registered || existsSync(join(workspaceRoot, root, 'package.json'))) && {
                         projects: {
@@ -29,7 +29,7 @@ const plugin = Plugin({
                                 namedInputs: { default: ['{projectRoot}/**/*'] },
                                 ...(version !== undefined && { release: { version: { versionActionsOptions: { marketplace } } } }),
                                 targets: [
-                                    ...(version === undefined ? [] : [pack(root, { name: `${name}.zip`, outputPath, projectName: readProjectName(root, name), dependsOn: built, metadata: { description: `Packs ${name} into ${name}.zip`, help: Plugin.help('claude plugin validate --help') } })]),
+                                    ...(version === undefined ? [] : [pack(root, { name: `${name}.zip`, outputPath, projectName: readProjectName(root, name), dependsOn: buildTargets, metadata: { description: `Packs ${name} into ${name}.zip`, help: Plugin.help('claude plugin validate --help') } })]),
                                     ...(Plugin.hasConfig(join(workspaceRoot, root), 'vite')
                                         ? []
                                         : [
@@ -45,7 +45,7 @@ const plugin = Plugin({
                                                   },
                                               },
                                           ]),
-                                    install({ dependsOn: built, ...(existsSync(join(workspaceRoot, marketplace)) && { options: { marketplace } }), metadata: { description: `Installs the build of ${name} into Claude Code`, help: Plugin.help('claude plugin install --help', '--scope', 'project') } }),
+                                    install({ dependsOn: buildTargets, ...(existsSync(join(workspaceRoot, marketplace)) && { options: { marketplace } }), metadata: { description: `Installs the build of ${name} into Claude Code`, help: Plugin.help('claude plugin install --help', '--scope', 'project') } }),
                                 ],
                             },
                         },

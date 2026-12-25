@@ -21,12 +21,12 @@ const marketplace = (source: object, row: object = {}) =>
         { space: 4 },
     );
 
-const test = Workspace.it.extend('versioned', ({ workspace }) => async (held?: string) => {
+const test = Workspace.it.extend('versioned', ({ workspace }) => async (marketplaceText?: string) => {
     const root = 'plugins/delegate';
     const file = posix.join(root, '.claude-plugin', 'plugin.json');
     const project = '@acme/delegate';
     const options = { marketplace: 'catalog/marketplace.json' };
-    workspace.write({ [file]: manifest('1.0.0'), [posix.join(root, 'package.json')]: Formatter.formatJson({ name: project, private: true }), ...(held !== undefined && { [options.marketplace]: held }) });
+    workspace.write({ [file]: manifest('1.0.0'), [posix.join(root, 'package.json')]: Formatter.formatJson({ name: project, private: true }), ...(marketplaceText !== undefined && { [options.marketplace]: marketplaceText }) });
     workspace.committed()('remote', 'add', 'origin', 'https://github.com/acme/tools.git');
     vi.stubEnv('GIT_DIR', join(workspace.root, '.git'));
     const graph = await workspace.graph(plugin, options);
@@ -45,8 +45,8 @@ test('moves the manifest and the release archive its marketplace row downloads, 
     expect([file, catalog].map((path) => tree.read(path, 'utf-8'))).toStrictEqual([manifest('1.1.0'), marketplace({ source: 'archive', url: 'https://github.com/acme/tools/releases/download/%40acme/delegate%401.1.0/delegate.zip' })]);
 });
 
-test.for([{ listing: 'its folder in the marketplace', held: marketplace({ source: 'directory', path: './plugins/delegate' }) }, { listing: 'no marketplace' }])('moves the manifest alone for a plugin with $listing', async ({ held }, { versioned }) => {
-    const { tree, file, update } = await versioned(held);
+test.for([{ listing: 'its folder in the marketplace', marketplaceText: marketplace({ source: 'directory', path: './plugins/delegate' }) }, { listing: 'no marketplace' }])('moves the manifest alone for a plugin with $listing', async ({ marketplaceText }, { versioned }) => {
+    const { tree, file, update } = await versioned(marketplaceText);
 
     await update('1.1.0');
 
@@ -55,9 +55,9 @@ test.for([{ listing: 'its folder in the marketplace', held: marketplace({ source
 
 test.for([
     { input: 'a prerelease, which Claude Code plugins do not take', version: '1.1.0-beta.0', refusal: /plugin\.json: mismatch .*1\.1\.0-beta\.0/v },
-    { input: 'a marketplace cut short', version: '1.1.0', held: '{ "name": "acme"', refusal: /^catalog\/marketplace\.json: undecodable/v },
-])('refuses $input without writing any file', async ({ version, held, refusal }, { versioned }) => {
-    const { tree, update } = await versioned(held);
+    { input: 'a marketplace cut short', version: '1.1.0', marketplaceText: '{ "name": "acme"', refusal: /^catalog\/marketplace\.json: undecodable/v },
+])('refuses $input without writing any file', async ({ version, marketplaceText, refusal }, { versioned }) => {
+    const { tree, update } = await versioned(marketplaceText);
 
     await expect(update(version)).rejects.toThrow(refusal);
     expect(tree.listChanges()).toStrictEqual([]);
