@@ -98,9 +98,7 @@ public struct EdgeSnap: Hashable, Sendable {
                 areas.first { area in near(area.edge, policy.areaStripFraction) && area.triggerRange.contains(normalized.applying(area.edge.outward).y) }.map { area in (area.region, area.edge) }
             case .edgeAndCorner, .areas, .zones: nil
             }
-        switch detected.flatMap({ region, edge in
-            WindowPlacement(.region(rect: region), in: display.paddedBounds(using: padding), padding: padding).map { placement in (region, placement.frame, edge) }
-        }) {
+        switch detected.flatMap({ region, edge in WindowPlacement(.region(rect: region), on: display, padding: padding).map { placement in (region, placement.frame, edge) } }) {
         case (let region, let frame, let edge)?: (displayID, self.region, self.frame, self.edge) = (display.id, region, frame, edge)
         case nil: return nil
         }

@@ -217,6 +217,11 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable {
         }
     }
 
+    public init?(
+        _ action: WindowAction, on display: Display, current: CGRect? = nil, initial: CGRect? = nil, lastApplied: CGRect? = nil, padding: PaddingPolicy = PaddingPolicy(),
+        minimumSize: CGSize = CGSize(width: 100, height: 100)
+    ) { self.init(action, in: display.paddedBounds(using: padding), current: current, initial: initial, lastApplied: lastApplied, padding: padding, minimumSize: minimumSize) }
+
     private static func largestEmptyRect(in bounds: CGRect, avoiding obstacles: [CGRect], gap: Double, minimum: CGSize) -> CGRect? {
         let clipped = obstacles.filter(\.isFiniteNonEmpty).map { obstacle in obstacle.insetBy(dx: -gap, dy: -gap).intersection(bounds) }.filter(\.isFiniteNonEmpty)
         let xs = Set([bounds.minX, bounds.maxX] + clipped.flatMap { rect in [rect.minX, rect.maxX] }).sorted()

@@ -198,8 +198,8 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
     public func fitted(to size: CGSize, axis: LayoutAxis? = nil, gap: Double? = nil, columnGap: Double? = nil, policy: StripLayoutPolicy? = nil) -> Self {
         let next = Self(
-            columns: Array(columns), viewport: viewport, in: size, axis: axis ?? extent.chosenAxis, gap: gap ?? extent.gap, columnGap: columnGap ?? gap ?? extent.columnGap,
-            policy: policy ?? extent.policy)
+            columns: Array(columns), viewport: viewport, in: size, axis: axis ?? extent.chosenAxis, gap: gap ?? extent.gap,
+            columnGap: columnGap ?? (extent.columnGap == extent.gap ? gap : nil) ?? extent.columnGap, policy: policy ?? extent.policy)
         return next.extent == extent ? self : next.aligning(viewport.activeColumnIndex, with: self).focusingColumn()
     }
 

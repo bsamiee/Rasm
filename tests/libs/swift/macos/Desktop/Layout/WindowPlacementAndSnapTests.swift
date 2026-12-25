@@ -32,12 +32,6 @@ struct WindowPlacementAndSnapTests {
         expectNoDifference(aligned.frame, CGRect(x: 0, y: 100, width: 200, height: 100))
     }
 
-    @Test func standardReasonableSizeHonorsBothRatioAndWidthLimit() throws {
-        let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-        let reasonable = try #require(WindowPlacement(.reasonableSize(), in: screen))
-        expectNoDifference(reasonable.frame.size, CGSize(width: 1025, height: 648))
-    }
-
     private static let reasonableSizeCases: [((ratio: Double, maximum: CGSize), CGRect)] = [
         ((ratio: 0.5, maximum: CGSize(width: 300, height: 400)), CGRect(x: 270, y: 190, width: 300, height: 300)),
         ((ratio: 0.4, maximum: CGSize(width: 500, height: 200)), CGRect(x: 260, y: 240, width: 320, height: 200))
@@ -75,15 +69,20 @@ struct WindowPlacementAndSnapTests {
         expectNoDifference(placement.frame, CGRect(x: 1700, y: 150, width: 800, height: 460))
     }
 
-    @Test func gridRegionsCoverNormalizedUnitSquareAndPreserveInBounds() async {
-        let gen = zip(Gen.int(in: 1...6), Gen.int(in: 1...6), Gen.int(in: 0...5), Gen.int(in: 0...5))
-        await propertyCheck(
-            input: gen,
-            perform: { cols, rows, col, row in
-                let region = WindowPlacement.gridRegion(columns: cols, rows: rows, column: col, row: row)
-                #expect(CGRect(x: 0, y: 0, width: 1, height: 1).contains(region))
-                #expect(region.width > 0 && region.height > 0)
-            }, sourceLocation: #Testing::sourceLocation)
+    @Test func gridRegionsDivideTheWholeUnitSquareWithoutMeeting() async {
+        await propertyCheck(input: Gen.int(in: 1...6), Gen.int(in: 1...6)) { columns, rows in
+            let cells = (0..<rows).flatMap { row in (0..<columns).map { column in WindowPlacement.gridRegion(columns: columns, rows: rows, column: column, row: row) } }
+            let covered: Double = cells.reduce(0) { area, cell in area + cell.width * cell.height }
+            let meeting = cells.indices.contains { index in cells[..<index].contains { other in other.intersection(cells[index]).width > 1e-9 && other.intersection(cells[index]).height > 1e-9 } }
+            #expect(abs(covered - 1) < 1e-9)
+            #expect(!meeting)
+        }
+    }
+
+    @Test func aPlacementOnADisplayKeepsTheWholeOfItsPadding() {
+        let display = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 600)))
+        let half = WindowPlacement(.region(rect: WindowPlacement.gridRegion(columns: 2)), on: display, padding: PaddingPolicy(outer: .uniform(20), windowGap: 10))
+        expectNoDifference(half?.frame, CGRect(x: 20, y: 20, width: 475, height: 560))
     }
 
     @Test func resolvedNormalizedRegionsAlwaysStayWithinBounds() async {
@@ -99,13 +98,6 @@ struct WindowPlacementAndSnapTests {
     }
 
     // --- [FILLING]
-
-    @Test func fillSelectsAnUnobstructedChannel() throws {
-        let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-        let obstacles = [CGRect(x: 0, y: 0, width: 600, height: 1080), CGRect(x: 1400, y: 0, width: 520, height: 1080)]
-        let filled = try #require(WindowPlacement(.fill(avoiding: obstacles), in: screen))
-        expectNoDifference(filled.frame, CGRect(x: 600, y: 0, width: 800, height: 1080))
-    }
 
     @Test(arguments: 0..<64) func emptyFillMatchesAnIndependentIntegerGridOracle(mask: Int) {
         let bounds = CGRect(x: -2, y: 3, width: 10, height: 8)

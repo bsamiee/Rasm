@@ -140,8 +140,7 @@ extension DesktopState {
     func placement(of action: WindowAction, for window: WindowSnapshot, on display: Display) -> WindowPlacement? {
         let placed: WindowAction = action == .fill(avoiding: []) ? .fill(avoiding: neighbors(on: display, in: window.spaceID).filter { other in other.id != window.id }.map(\.frame)) : action
         return WindowPlacement(
-            placed, in: display.paddedBounds(using: policy.padding), current: window.frame, initial: histories[window.id]?.initialFrame(in: display.usableBounds), padding: policy.padding,
-            minimumSize: policy.minimumWindowSize)
+            placed, on: display, current: window.frame, initial: histories[window.id]?.initialFrame(in: display.usableBounds), padding: policy.padding, minimumSize: policy.minimumWindowSize)
     }
 
     mutating func place(_ id: WindowSnapshot.ID, at placement: WindowPlacement, on display: Display, history: FrameHistoryPolicy = .record) -> [DesktopEffect] {

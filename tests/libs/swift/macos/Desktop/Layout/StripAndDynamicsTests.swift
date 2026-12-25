@@ -81,6 +81,13 @@ struct StripAndDynamicsTests {
         expectNoDifference(strip.fitted(to: CGSize(width: 600, height: 900)).frames()[3], CGRect(x: 0, y: 120, width: 600, height: 300))
     }
 
+    @Test func aGapBetweenWindowsLeavesAColumnGapThatWasSetApart() {
+        let columns = (1...2).map { member in StripColumn(members: [member], width: .points(value: 300)) }
+        let size = CGSize(width: 800, height: 600)
+        expectNoDifference(StripWorkspace(columns: columns, in: size, gap: 8, columnGap: 40).fitted(to: size, gap: 10).tracks.map(\.start), [0, 340])
+        expectNoDifference(StripWorkspace(columns: columns, in: size, gap: 8).fitted(to: size, gap: 10).tracks.map(\.start), [0, 310])
+    }
+
     @Test func fullWidthCascadeWrapsOnlyAfterRunningOutOfVerticalSpace() {
         let bounds = CGRect(x: 10, y: 50, width: 300, height: 400)
         let windows: [(id: Int, frame: CGRect)] = (1...5).map { id in (id, .zero) }
