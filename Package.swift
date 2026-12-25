@@ -376,7 +376,7 @@ let internalTargets: [Target] = [
         linkerSettings: [
             .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("CoreServices"), .linkedFramework("IOKit"), .linkedFramework("QuartzCore"),
             .linkedFramework("CoreGraphics"),
-            .unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"] + ["SkyLight", "TCC", "MultitouchSupport", "WindowManagement"].flatMap { ["-Xlinker", "-weak_framework", "-Xlinker", $0] })
+            .unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"] + ["SkyLight", "TCC", "MultitouchSupport", "WindowManagement", "DisplayServices", "CoreBrightness"].flatMap { ["-Xlinker", "-weak_framework", "-Xlinker", $0] })
         ]), .systemLibrary(name: "OpenPBR", path: "libs/swift/graphics/OpenPBR", pkgConfig: "openpbr-bsdf"), .systemLibrary(name: "OverlayLayout", path: "libs/swift/macos/OverlayLayout"),
 
     // --- [TEST_SUPPORT]

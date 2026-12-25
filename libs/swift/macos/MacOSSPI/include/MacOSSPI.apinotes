@@ -142,6 +142,11 @@ Functions:
     - Name: ax_ui_element_get_actual_pid
       SwiftName: '_AXUIElementGetActualPid(_:_:)'
 
+    # --- [DISPLAY_SERVICES]
+
+    - Name: keyboard_brightness_client_is_available
+      SwiftName: 'isKeyboardBrightnessAvailable()'
+
     # --- [LAYERS]
 
     - Name: ca_layer_has_corner_radii
