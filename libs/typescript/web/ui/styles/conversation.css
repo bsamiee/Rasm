@@ -1,3 +1,5 @@
+@property --composer-level { inherits: true; initial-value: 0; syntax: '<number>'; }
+
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
@@ -70,4 +72,56 @@
     }
 
     [part~='Transcript-scrollButton'] { position: absolute; inset-block-end: var(--space-s); inset-inline: 0; justify-self: center; }
+
+    [part~='Composer'] { position: relative; display: grid; gap: var(--space-2xs); inline-size: 100%; max-inline-size: calc(var(--measure) * 1ch); margin-inline: auto; }
+
+    [part~='Composer'] > [part~='inputGroup'] { flex-direction: column; align-items: stretch; padding: var(--space-2xs); }
+
+    [part~='Composer-field'] {
+        min-block-size: 1lh;
+        max-block-size: 10lh;
+        padding-block: var(--space-3xs);
+        padding-inline: var(--space-2xs);
+        overflow-block: auto;
+        overscroll-behavior: contain;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+        outline: 0;
+
+        &[data-empty][aria-placeholder]::before { float: inline-start; block-size: 0; color: var(--color-muted); pointer-events: none; content: attr(aria-placeholder) / ''; }
+
+        &[data-suggestion]::after { color: var(--color-muted); pointer-events: none; content: attr(data-suggestion) / ''; }
+
+        > [part~='token'] {
+            padding-inline: 0.25em;
+            color: var(--color-accent-text);
+            background: var(--color-accent-tint);
+            border-radius: var(--radius-control);
+            box-decoration-break: clone;
+
+            &[data-selected] { color: var(--color-accent-on-fill); background: var(--color-accent-fill); }
+        }
+    }
+
+    [part~='Composer']:has([part~='Composer-field']:focus-visible) > [part~='inputGroup'] { outline: var(--focus-ring) solid var(--tone-border); outline-offset: calc(-1 * var(--border-width)); }
+
+    [part~='Composer-toolbar'] { display: flex; gap: var(--space-2xs); align-items: center; }
+
+    [part~='Composer-spacer'] { flex: 1; }
+
+    [part~='Composer-files'] { display: flex; flex-wrap: wrap; gap: var(--space-3xs); padding-inline: 0; list-style: ''; }
+
+    [part~='Composer-queue'] { padding-inline: var(--space-s); color: var(--color-muted); list-style: ''; }
+
+    [part~='Composer-attachButton'] {
+        position: relative;
+
+        > input { position: absolute; inset: 0; opacity: 0; }
+
+        &:has(> input:focus-visible) { outline: var(--focus-ring) solid var(--tone-border); }
+    }
+
+    [part~='Composer-list'] { position: absolute; inset-block-end: calc(100% + var(--space-2xs)); inset-inline: 0; z-index: var(--z-index-raised); max-block-size: 40svb; padding: var(--space-3xs); overflow-block: auto; overscroll-behavior: contain; list-style: ''; }
+
+    [part~='Composer-level'] { inline-size: 4em; block-size: 0.5em; background: var(--color-accent-fill); border-radius: var(--radius-pill); transform: scaleX(clamp(0.05, var(--composer-level), 1)); }
 }

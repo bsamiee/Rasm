@@ -39,6 +39,7 @@
         "./collections/pagination": "./collections/pagination.ts",
         "./commands/palette": "./commands/palette.ts",
         "./commands/registry": "./commands/registry.ts",
+        "./conversation/composer": "./conversation/composer.ts",
         "./conversation/transcript": "./conversation/transcript.ts",
         "./decorate": "./decorate.ts",
         "./display/avatar": "./display/avatar.ts",
