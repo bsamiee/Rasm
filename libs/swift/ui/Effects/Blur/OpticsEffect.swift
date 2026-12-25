@@ -202,14 +202,14 @@ public enum OpticsEffect: DrawnEffect {
                     let iris = aperture.record
                     let pupilScale = Double(iris.maximumRadius)
                     let matching = try ImageColorTable(Self.cieMatching(scale: 1.22 * pupilScale / core, spectralSpread: spectralSpread, displayP3: displayP3), on: device)
-                    let aperturePass = try ImagePointSpread.aperture(iris: iris, quadrature: quadrature).pass(into: pupil)
+                    let aperturePasses = try IrisDiffractionParameters(iris: iris).passes(quadrature: quadrature, into: pupil)
                     let pupilRowPass = EffectLibrary.pass("diffraction_pupil_rows", textures: [pupilRows, pupil], grid: grid(rows: tile))
                     let pupilEnergyPass = EffectLibrary.pass("diffraction_pupil_energy", textures: [energy, pupilRows], grid: grid(rows: energy.width))
                     let spectralPSF = try ImageDiffraction(matching: matching, spread: SpreadBlock(width: Int32(psfSide), height: Int32(psfSide), left: 0, top: 0)).passes(
                         spectrum: energy, into: psfSpatial)
                     let psfRowPass = EffectLibrary.pass("diffraction_psf_rows", textures: [psfRows, psfSpatial], grid: grid(rows: tile, slices: psfRows.arrayLength))
                     let psfColPass = EffectLibrary.pass("diffraction_psf_columns", textures: [spectrum.texture, psfRows], grid: grid(rows: tile, slices: spectrum.texture.arrayLength))
-                    try EffectLibrary.encode([aperturePass, pupilRowPass, pupilEnergyPass] + spectralPSF + [psfRowPass, psfColPass], into: &graph)
+                    try EffectLibrary.encode(aperturePasses + [pupilRowPass, pupilEnergyPass] + spectralPSF + [psfRowPass, psfColPass], into: &graph)
                 }
             }
 
