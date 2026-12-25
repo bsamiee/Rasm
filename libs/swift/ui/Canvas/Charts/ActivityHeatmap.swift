@@ -149,7 +149,7 @@ public struct ActivityHeatmap: View {
     private var title: LocalizedStringResource { description?.title ?? LocalizedStringResource("Activity Heatmap", bundle: .module) }
 
     public var body: some View {
-        let input = ActivityCalendar.Input(days: days, range: range, calendar: calendar ?? environmentCalendar)
+        let input = ActivityCalendar.Input(days: days, range: range, calendar: self.calendar ?? environmentCalendar)
         let calendar = model.flatMap { model -> ActivityCalendar?? in model.input == input ? .some(model.calendar) : nil } ?? ActivityCalendar(input)
         Group {
             switch calendar {

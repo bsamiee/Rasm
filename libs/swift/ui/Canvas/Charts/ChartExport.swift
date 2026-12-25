@@ -38,7 +38,7 @@ public struct ChartExport: Sendable {
         let data = NSMutableData()
         renderer.render { size, draw in
             var page = CGRect(origin: .zero, size: size)
-            switch CGDataConsumer(data: data).flatMap({ consumer in unsafe CGContext(consumer: consumer, mediaBox: &page, nil) }) {
+            switch CGDataConsumer(data: data as CFMutableData).flatMap({ consumer in unsafe CGContext(consumer: consumer, mediaBox: &page, nil) }) {
             case let context?:
                 context.beginPDFPage(nil)
                 draw(context)
