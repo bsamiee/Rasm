@@ -16,7 +16,6 @@ internal enum LightFunction: String, EffectFunction {
     case halation
     case lensFlare = "lens_flare"
     case godRays = "god_rays"
-    case rimLight = "rim_light"
     case layerStyles = "layer_styles"
     case backlitTile = "backlit_tile"
     case ambientWash = "ambient_wash"
@@ -26,7 +25,7 @@ internal enum LightFunction: String, EffectFunction {
     var usage: Shader.UsageType {
         switch self {
         case .lensFlare, .backlitTile, .ambientWash: .colorEffect
-        case .bloom, .halation, .godRays, .rimLight, .layerStyles, .radiance, .indirectLight: .layerEffect
+        case .bloom, .halation, .godRays, .layerStyles, .radiance, .indirectLight: .layerEffect
         }
     }
 
@@ -410,30 +409,6 @@ public enum LightingEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct RimLight: DrawnEffect {
-        public var width: CGFloat = 4
-        public var angle: Angle = .degrees(-45)
-        public var intensity: CGFloat = 0.85
-        public var color: Color? = nil
-
-        public var authoredColors: Set<Color> { .stated(color) }
-
-        private var facing: SIMD2<Float> { SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))) }
-
-        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = RimLightRecord(facing: facing, width: Float(min(max(width, 1), 16)), intensity: Float(max(0, intensity)))
-            return EffectDraw(LightFunction.rimLight, record, colors: [context.resolveColor(color, fallback: \.primaryInk)], reach: .square(record.width))
-        }
-
-        public func encode(
-            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
-            let bevel = LayerStyles.Bevel(depth: width, highlight: color, shade: .clear, opacity: intensity)
-            try LayerStyles(bevel: bevel, lighting: .init(lights: [.init(direction: SIMD3(facing, 0), intensity: 1)])).encode(
-                source: source, image: image, destination: destination, context: context, budget: budget, session: session, into: &graph)
-        }
-    }
-
     @MemberwiseInit(.public) public struct BacklitIconTile: DrawnEffect {
         public var cornerRadius: CGFloat = 14
         public var glowFalloff: CGFloat = 10
@@ -589,8 +564,14 @@ extension SurfaceEffect where Self == LightingEffect.Bloom { public static var b
 extension SurfaceEffect where Self == LightingEffect.Halation { public static var halation: Self { Self() } }
 extension SurfaceEffect where Self == LightingEffect.LensFlare { public static var lensFlare: Self { Self() } }
 extension SurfaceEffect where Self == LightingEffect.GodRays { public static var godRays: Self { Self() } }
-extension SurfaceEffect where Self == LightingEffect.RimLight { public static var rimLight: Self { Self() } }
-extension SurfaceEffect where Self == LightingEffect.LayerStyles { public static var glowing: Self { Self(outerGlow: .init(radius: 6, opacity: 0.65), innerGlow: .init(radius: 6, opacity: 0.25)) } }
+extension SurfaceEffect where Self == LightingEffect.LayerStyles {
+    public static var glowing: Self { Self(outerGlow: .init(radius: 6, opacity: 0.65), innerGlow: .init(radius: 6, opacity: 0.25)) }
+
+    public static func rimLight(width: CGFloat = 4, angle: Angle = .degrees(-45), intensity: CGFloat = 0.85, color: Color? = nil) -> Self {
+        let light = MaterialLighting.Light(direction: SIMD3(Float(cos(angle.radians)), Float(sin(angle.radians)), 0), intensity: 1)
+        return Self(bevel: .init(depth: width, highlight: color, shade: .clear, opacity: intensity), lighting: .init(lights: [light]))
+    }
+}
 extension SurfaceEffect where Self == LightingEffect.BacklitIconTile { public static var backlitIconTile: Self { Self() } }
 extension SurfaceEffect where Self == LightingEffect.AmbientWash { public static var ambientWash: Self { Self() } }
 extension SurfaceEffect where Self == LightingEffect.RadianceCascades { public static var radianceCascades: Self { Self() } }

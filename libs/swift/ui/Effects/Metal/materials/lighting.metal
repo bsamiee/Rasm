@@ -188,23 +188,6 @@ struct God_rays {
     }
 };
 
-struct Rim_light {
-    shader_rim_light record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const half4 center = at.center();
-        const auto rimmed = [&] {
-            const auto alpha = [&](const float2 offset) { return float(at.tap(offset).a); };
-            const float2 grad = -central_difference(alpha, float2(0.0F), record.width);
-            const float edge = metal::saturate(metal::fast::length(grad));
-            const float facing = metal::saturate(metal::dot(safe_normalize(grad), record.facing));
-            const float rim = metal::saturate(0.5F + 0.5F * erfinv(metal::clamp(metal::fma(edge, 1.9F, -0.95F), -0.98F, 0.98F))) * facing;
-            return screen_surface(center, half3(at.site.straight(0U).rgb) * half(rim * record.intensity));
-        };
-        return center.a < 1e-4H ? center : rimmed();
-    }
-};
-
 struct Layer_styles {
     shader_layer_styles record;
 
@@ -396,7 +379,6 @@ INSTANTIATE_IMAGE_EFFECT("halation", SwiftUI::Layer, Halation);
 INSTANTIATE_EFFECT("lens_flare", half4, Lens_flare<false>);
 INSTANTIATE_KERNEL("image_lens_flare", image_effect, Lens_flare<true>);
 INSTANTIATE_IMAGE_EFFECT("god_rays", SwiftUI::Layer, God_rays);
-INSTANTIATE_IMAGE_EFFECT("rim_light", SwiftUI::Layer, Rim_light);
 INSTANTIATE_EFFECT("layer_styles", SwiftUI::Layer, Layer_styles);
 INSTANTIATE_IMAGE_EFFECT("backlit_tile", half4, Backlit_tile);
 INSTANTIATE_IMAGE_EFFECT("ambient_wash", half4, Ambient_wash);

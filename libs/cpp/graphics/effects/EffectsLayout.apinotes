@@ -66,7 +66,6 @@ Tags:
           - { Name: ring_magnification, SwiftName: ringMagnification }
           - { Name: ghost_variation, SwiftName: ghostVariation }
     - { Name: shader_god_rays, SwiftName: GodRaysRecord }
-    - { Name: shader_rim_light, SwiftName: RimLightRecord }
     - Name: shader_layer_styles
       SwiftName: LayerStylesRecord
       Fields:

@@ -156,12 +156,6 @@ typedef struct shader_god_rays {
     uint32_t steps;
 } shader_god_rays;
 
-typedef struct shader_rim_light {
-    simd_float2 facing;
-    float width;
-    float intensity;
-} shader_rim_light;
-
 typedef struct shader_backlit_tile {
     simd_float2 facing;
     float radius;
@@ -207,7 +201,6 @@ static_assert(sizeof(shader_bloom) == 96U && alignof(shader_bloom) == 16U);
 static_assert(sizeof(shader_halation) == 96U && alignof(shader_halation) == 16U);
 static_assert(sizeof(shader_lens_flare) == 208U && alignof(shader_lens_flare) == 8U);
 static_assert(sizeof(shader_god_rays) == 96U && alignof(shader_god_rays) == 16U);
-static_assert(sizeof(shader_rim_light) == 16U && alignof(shader_rim_light) == 8U);
 static_assert(sizeof(shader_backlit_tile) == 32U && alignof(shader_backlit_tile) == 8U);
 static_assert(sizeof(shader_ambient_wash) == 24U && alignof(shader_ambient_wash) == 8U);
 static_assert(sizeof(shader_radiance) == 24U && alignof(shader_radiance) == 4U);
