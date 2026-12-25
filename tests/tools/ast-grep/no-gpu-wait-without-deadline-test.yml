@@ -1,0 +1,11 @@
+id: no-gpu-wait-without-deadline
+valid:
+    - 'func read() { _ = event.wait(untilSignaledValue: 3, timeoutMS: 2_000) }'
+    - 'func read() async { _ = await process.waitUntilExit() }'
+    - 'func read() async throws { try await renders.run(on: .global()) { try bridging { _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted() } } }'
+    - 'func read() async throws { let drawn = try await renders.run(on: .global(qos: .utility)) { [self] () throws(Refused) -> Image in _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted(); return image } }'
+invalid:
+    - 'func read() { command.waitUntilCompleted() }'
+    - 'func read() throws { _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted() }'
+    - 'func read() { _ = event.wait(untilSignaledValue: 3, timeoutMS: .max) }'
+    - 'func read() { DispatchQueue.global().async { command.waitUntilCompleted() } }'

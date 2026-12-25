@@ -11,9 +11,14 @@ public import SwiftUI
     public var eyeDistance: CGFloat = 1_000
 }
 
-@Animatable nonisolated struct LayerPlacement: GeometryEffect {
+nonisolated struct LayerPlacement: GeometryEffect {
     var spread: LayerSpread
     let level: CGFloat
+
+    var animatableData: LayerSpread.AnimatableData {
+        get { spread.animatableData }
+        set { spread.animatableData = newValue }
+    }
 
     func effectValue(size: CGSize) -> ProjectionTransform {
         var lens = CATransform3DIdentity

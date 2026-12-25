@@ -85,7 +85,14 @@ public struct ImageUpscaler: Sendable {
             let processor = VTFrameProcessor()
             try RenderingError.bridging(as: RenderingError.renderFailed) { try processor.startSession(configuration: configuration) }
             defer { processor.endSession() }
-            let tiles = try regions.map { region throws(RenderingError) in try feathered(enlarged(region, of: source, by: processor, configuration, context: context), of: region) }
+            let format = configuration.supportedPixelFormats.first ?? kCVPixelFormatType_64RGBAHalf
+            let tiles = try regions.map { region throws(RenderingError) in
+                let tile = try buffer(width: configuration.frameWidth, height: configuration.frameHeight, format: format, attributes: configuration.sourcePixelBufferAttributes)
+                let destination = CIRenderDestination(pixelBuffer: tile)
+                destination.colorSpace = CGColorSpace(name: CGColorSpace.displayP3)
+                _ = try RenderingError.bridging(as: RenderingError.renderFailed) { try context.startTask(toRender: source, from: region, to: destination, at: .zero).waitUntilCompleted() }
+                return try feathered(enlarged(tile, of: region, format: format, by: processor, configuration), of: region)
+            }
             return tiles.reduce(CIImage.empty()) { canvas, tile in tile.composited(over: canvas) }
         }
         return enlarged.transformed(by: CGAffineTransform(translationX: bounds.minX * CGFloat(factor), y: bounds.minY * CGFloat(factor)))
@@ -94,14 +101,9 @@ public struct ImageUpscaler: Sendable {
     private func starts(over length: Int, by side: Int) -> [Int] { length <= side ? [0] : Array(stride(from: 0, to: length - side, by: side - overlap)) + [length - side] }
 
     private func enlarged(
-        _ region: CGRect, of image: CIImage, by processor: VTFrameProcessor, _ configuration: VTSuperResolutionScalerConfiguration, context: CIContext
+        _ source: CVPixelBuffer, of region: CGRect, format: OSType, by processor: VTFrameProcessor, _ configuration: VTSuperResolutionScalerConfiguration
     ) throws(RenderingError) -> CIImage {
-        let format = configuration.supportedPixelFormats.first ?? kCVPixelFormatType_64RGBAHalf
-        let source = try buffer(width: configuration.frameWidth, height: configuration.frameHeight, format: format, attributes: configuration.sourcePixelBufferAttributes)
         let target = try buffer(width: configuration.frameWidth * factor, height: configuration.frameHeight * factor, format: format, attributes: configuration.destinationPixelBufferAttributes)
-        let destination = CIRenderDestination(pixelBuffer: source)
-        destination.colorSpace = CGColorSpace(name: CGColorSpace.displayP3)
-        _ = try RenderingError.bridging(as: RenderingError.renderFailed) { try context.startTask(toRender: image, from: region, to: destination, at: .zero).waitUntilCompleted() }
         switch (VTFrameProcessorFrame(buffer: source, presentationTimeStamp: .zero), VTFrameProcessorFrame(buffer: target, presentationTimeStamp: .zero)) {
         case (let input?, let output?):
             switch VTSuperResolutionScalerParameters(sourceFrame: input, previousFrame: nil, previousOutputFrame: nil, opticalFlow: nil, submissionMode: .random, destinationFrame: output) {
