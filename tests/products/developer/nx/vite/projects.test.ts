@@ -45,7 +45,7 @@ it('makes a project of an unlisted config once a project.json appears beside it'
 });
 
 it.for([
-    { config: 'a server block and nothing to build', files: { 'apps/web/vite.config.ts': 'export default { server: { port: 4300 } };\n' }, targets: [], type: 'lib' },
+    { config: 'a server block and nothing to build', files: { 'apps/web/vite.config.ts': 'export default { server: { port: 4300 } };\n' }, targets: ['serve'], type: 'lib' },
     { config: 'a Rolldown input alone', files: { 'apps/web/vite.config.ts': "export default { build: { rolldownOptions: { input: 'index.ts' } } };\n" }, targets: ['build'], type: 'app' },
     { config: 'a top-level input alone', files: { 'apps/web/vite.config.ts': "export default { input: 'index.ts' };\n" }, targets: ['build'], type: 'app' },
     { config: 'an SSR entry alone', files: { 'apps/web/vite.config.ts': "export default { build: { ssr: 'index.ts' } };\n" }, targets: ['build'], type: 'app' },
