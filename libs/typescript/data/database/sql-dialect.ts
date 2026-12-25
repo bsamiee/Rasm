@@ -88,6 +88,7 @@ class SqlDialect<out Capability extends keyof Capabilities = never> extends Cont
             readonly field: (column: Column) => Statement.Fragment;
             readonly valueSource: (body: string) => Statement.Fragment;
             readonly rowSource: (body: string) => Statement.Fragment;
+            readonly ranked?: (column: Column, operand: Statement.Fragment) => Statement.Fragment;
             readonly append?: (statement: Statement.Statement<SqlConnection.Row>, offered: readonly SqlConnection.Row[], columns: readonly Column[]) => Rows;
         };
         readonly plan: (sql: SqlClient.SqlClient, database: ReturnType<Database['define']>, runtime: Option.Option<string>) => Effect.Effect<Plan, SqlError.SqlError | DatabaseError>;

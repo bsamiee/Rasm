@@ -335,6 +335,7 @@ const Clickhouse = SqlDialect.driver(ClickhouseClient.ClickhouseClient, make, (c
                 },
                 valueSource: (body) => client`(SELECT arrayJoin(JSONExtract(${body}, 'Array(Nullable(String))')) AS value) AS e`,
                 rowSource: (body) => client`(SELECT arrayJoin(JSONExtractArrayRaw(${body})) AS value) AS e`,
+                ranked: ({ kind }, operand) => (kind === 'decimal' ? client`toFloat64(${operand})` : operand),
                 append: (statement, offered, columns) => {
                     const blobs = new Set(columns.filter(({ kind }) => kind === 'blob').map(Struct.get('name')));
                     return statement.pipe(

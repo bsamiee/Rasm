@@ -4,7 +4,7 @@ import { Database } from '@rasm/database/database';
 import { DatabaseError } from '@rasm/database/errors';
 import { Table } from '@rasm/database/schema/table';
 import type { SqlDialect } from '@rasm/database/sql-dialect';
-import { Array, BigDecimal, Cause, DateTime, Deferred, Effect, Equal, Fiber, Number, Option, Order, Predicate, Record, Ref, Result, Schema, SchemaTransformation, Stream, Struct } from 'effect';
+import { Array, BigDecimal, Cause, DateTime, Deferred, Effect, Equal, Fiber, Number, Option, Order, Predicate, Queue, Record, Ref, Result, Schema, SchemaTransformation, Stream, Struct } from 'effect';
 import { SqlClient, SqlResolver, Statement } from 'effect/sql';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -17,6 +17,7 @@ const marks = { open: '[', close: ']' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const amounts = Table.make('amounts', { id: Schema.String, amount: Schema.BigDecimalFromString });
 const Text = Schema.String.check(Schema.makeFilter((text) => text.isWellFormed() && !text.includes('\0'), { expected: 'well-formed text without U+0000' }));
 const parents = Table.make('parents', { id: Schema.String, label: Schema.String });
 const childReference = { references: [{ columns: ['parentId'], table: parents, onDelete: 'CASCADE' }] } as const;
@@ -443,6 +444,42 @@ const relationalCases = {
                         streamed: (yield* Stream.runCollect(events.stream({}, { order: ['id'], limit: 3 }))).map(Struct.get('id')),
                     },
                     { emptyRange: 'SchemaError', gt: ['d', 'e'], between: ['b', 'c', 'd'], bounded: ['c', 'd'], paged: ['b', 'c'], skipped: ['d', 'e'], streamed: ['a', 'b', 'c'] },
+                );
+            }),
+        );
+        it.effect.prop(
+            'compares and orders decimals by their value',
+            { units: Schema.NonEmptyArray(Schema.Int.check(Schema.isBetween({ minimum: -2000, maximum: 2000 }))).check(Schema.isMaxLength(6)), limit: Schema.Int.check(Schema.isBetween({ minimum: -200, maximum: 200 })) },
+            Effect.fnUntraced(function* ({ units, limit }) {
+                yield* Database.make({ tables: [amounts] }).reconcile();
+                yield* amounts.delete({});
+                const held = Array.map(Array.dedupe(units), (unit) => ({ id: `${unit}`, amount: BigDecimal.make(BigInt(unit), 2) }));
+                yield* amounts.insert(held);
+                const least = BigDecimal.make(BigInt(limit), 1);
+                const byAmount = Array.sort(Order.mapInput(BigDecimal.Order, ({ amount }: (typeof held)[number]) => amount));
+                const { above, ordered } = yield* Effect.all({ above: amounts.select({ amount: { gte: least } }, { order: ['amount'] }), ordered: amounts.select({}, { order: [{ descending: 'amount' }] }) });
+                assert.deepStrictEqual({ above: above.map(Struct.get('id')), ordered: ordered.map(Struct.get('id')) }, { above: byAmount(held.filter(({ amount }) => BigDecimal.isGreaterThanOrEqualTo(amount, least))).map(Struct.get('id')), ordered: byAmount(held).toReversed().map(Struct.get('id')) });
+            }),
+            { arbitrary: { runs: 20 } },
+        );
+        it.effect(
+            'states what an operation runs, and writes two tables as one or not at all',
+            Effect.fnUntraced(function* () {
+                yield* Database.make({ tables: [parents, children] }).reconcile();
+                yield* parents.insert([{ id: 'p', label: 'Parent' }]);
+                const child = { id: 'a', parentId: 'p', rank: 1 };
+                const seen = yield* Queue.unbounded<readonly (typeof child)[]>();
+                yield* children.watch().pipe(
+                    Stream.runForEach((rows) => Queue.offer(seen, rows)),
+                    Effect.forkScoped,
+                );
+                const before = yield* Queue.take(seen);
+                const returned = yield* Database.atomic([yield* children.statement.insert([child]), yield* parents.statement.update({ id: 'p' }, { label: 'Renamed' })], { written: [children, parents] });
+                const refused = yield* Database.atomic([yield* parents.statement.update({ id: 'p' }, { label: 'Lost' }), yield* children.statement.insert([{ id: 'b', parentId: 'missing', rank: 2 }])]).pipe(Effect.flip, Effect.map(dialect.fault));
+                const counted = yield* Effect.flatten(children.statement.count({ rank: 1 }));
+                assert.deepStrictEqual<unknown>(
+                    { before, returned, after: yield* Queue.take(seen), refused, stored: yield* parents.select(), counted: counted.map(({ count }) => Number.Number(count)) },
+                    { before: [], returned: [[child], [{ id: 'p', label: 'Renamed' }]], after: [child], refused: dialect.reference, stored: [{ id: 'p', label: 'Renamed' }], counted: [1] },
                 );
             }),
         );

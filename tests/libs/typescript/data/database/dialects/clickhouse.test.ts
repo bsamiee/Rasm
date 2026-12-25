@@ -75,6 +75,7 @@ const metrics = Table.make('metricEvents', {
     points: Schema.Struct({ name: Schema.String, score: Schema.Finite }).pipe(Schema.Array, Schema.fromJsonString),
     note: Schema.NullOr(Schema.String),
 });
+const amounts = Table.make('amounts', { id: Schema.String, amount: Schema.BigDecimalFromString });
 const plans = Table.make('plans', { id: Table.Uuid, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })), plan: Schema.String }, { generated: { plan: { from: 'body', path: ['plan'] } } });
 class Server extends Context.Service<Server, { readonly container: StartedClickHouseContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/dialects/clickhouse.test/Server') {}
 
@@ -376,6 +377,18 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                 const offered = Array.map(['pro', 'free'] as const, (plan, index) => ({ id: `01900000-0000-7000-8000-00000000000${index}`, body: { plan } }));
                 const inserted = offered.map((row) => ({ ...row, plan: row.body.plan }));
                 assert.deepStrictEqual({ inserted: yield* plans.insert(offered), stored: yield* plans.select({}, { order: ['id'] }) }, { inserted, stored: inserted });
+            }),
+        );
+
+        it.effect(
+            'compares and orders decimals by their value',
+            Effect.fnUntraced(function* () {
+                yield* Database.make({ tables: [amounts] }).reconcile();
+                yield* amounts.insert(Array.map(['9', '10', '-3', '-20.5', '9.25'] as const, (id) => ({ id, amount: BigDecimal.fromStringUnsafe(id) })));
+                assert.deepStrictEqual(yield* Effect.all({ above: amounts.select({ amount: { gt: BigDecimal.fromStringUnsafe('9') } }, { order: ['amount'] }), ordered: amounts.select({}, { order: [{ descending: 'amount' }] }) }).pipe(Effect.map(Record.map(Array.map(Struct.get('id'))))), {
+                    above: ['9.25', '10'],
+                    ordered: ['10', '9.25', '9', '-3', '-20.5'],
+                });
             }),
         );
 

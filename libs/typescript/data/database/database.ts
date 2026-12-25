@@ -1,4 +1,5 @@
 import { Array, Data, Duration, Effect, Equivalence, Formatter, Layer, Option, Order, Record, Struct } from 'effect';
+import { Reactivity } from 'effect/reactivity';
 import { SqlClient, type SqlError, type Statement } from 'effect/sql';
 import type { DatabaseError } from '#/errors';
 import { Reconciliation } from '#/schema/reconciliation';
@@ -14,11 +15,13 @@ class Database extends Data.Class<{ readonly tables: Array.NonEmptyReadonlyArray
     static readonly make = ({ tables, retired = [], reader, timeouts }: Pick<Database, 'tables'> & { readonly retired?: readonly string[] | undefined; readonly reader?: string | undefined; readonly timeouts?: { readonly lock: Duration.Input; readonly transaction: Duration.Input } | undefined }) =>
         new Database({ tables, retired, reader: Option.fromUndefinedOr(reader), timeouts: Option.map(Option.fromUndefinedOr(timeouts), Struct.evolve({ lock: Duration.fromInputUnsafe, transaction: Duration.fromInputUnsafe })) });
 
-    static readonly atomic = Effect.fnUntraced(function* <const S extends Array.NonEmptyReadonlyArray<Statement.Statement<unknown>>>(statements: S) {
+    static readonly atomic = Effect.fnUntraced(function* <const S extends Array.NonEmptyReadonlyArray<Statement.Statement<unknown>>>(statements: S, { written = [] }: { readonly written?: readonly Pick<Table, 'name'>[] } = {}) {
         const [sql, { writes }] = yield* Effect.all([SqlClient.SqlClient, SqlDialect.withCapabilities<'writes'>()]);
         const transaction = yield* Effect.serviceOption(sql.transactionService);
         const batch = sql.batch(statements);
-        return yield* statements.length === 1 || (writes.batched && Option.isNone(transaction)) ? batch : sql.withTransaction(batch);
+        const results = yield* statements.length === 1 || (writes.batched && Option.isNone(transaction)) ? batch : sql.withTransaction(batch);
+        yield* Effect.flatMap(Effect.serviceOption(Reactivity.Reactivity), Option.match({ onNone: () => Effect.void, onSome: (reactivity) => reactivity.invalidate(written.map(Struct.get('name'))) }));
+        return results;
     });
 
     layer<A, E, R, M = never, N = never>(driver: Layer.Layer<A, E, R>, { migrator }: { readonly migrator?: Layer.Layer<SqlClient.SqlClient, M, N> | undefined } = {}) {
