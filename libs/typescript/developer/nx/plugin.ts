@@ -481,7 +481,8 @@ const imports = (input: { readonly workspaceRoot: string; readonly file?: string
         });
         return { files: Array.dedupe([...scannedFiles, ...fallbackDirs]), edges, ...resolvePkgs(follow === false ? staticEdges : [...staticEdges, ...dynamicEdges]), dynamic };
     };
-    return Predicate.isFunction(input.follow) ? walk() : memory().imports.walks.getOrInsertComputed(hashObject(input), walk);
+    const held = () => (Predicate.isFunction(input.follow) ? walk() : memory().imports.walks.getOrInsertComputed(hashObject(input), walk));
+    return activeGraph.getStore() === undefined ? activeGraph.run(createGraphMemory(), held) : held();
 };
 
 const executors = ({ executor, options }: { readonly executor?: unknown; readonly options?: unknown }): readonly string[] => [

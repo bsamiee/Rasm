@@ -202,6 +202,16 @@ describe('Plugin.imports', () => {
 
         expect(files.map((at) => NxWorkspace.relativize(workspace.root, at)).filter((at) => at !== 'app/entry.ts')).toStrictEqual(reached);
     });
+
+    it('looks a package up once for each module importing it, in a walk of no graph', ({ workspace }) => {
+        workspace.write({ 'package.json': '{ "name": "repo" }', 'node_modules/dep/package.json': '{ "name": "dep", "version": "1.0.0" }', 'app/a.ts': "import 'dep';\nexport const live = 1;\n", 'app/entry.ts': "import 'dep';\nexport { live } from './a.ts';\n" });
+        const lookups = vi.spyOn(NxWorkspace, 'findManifest');
+
+        const { packages } = Plugin.imports({ workspaceRoot: workspace.root, file: 'app/entry.ts', follow: true });
+
+        expect(packages).toStrictEqual(['dep']);
+        expect(lookups.mock.calls.map(([name, from]) => `${name} from ${NxWorkspace.relativize(workspace.root, String(from))}`).toSorted()).toStrictEqual(['dep from app/a.ts', 'dep from app/entry.ts']);
+    });
 });
 
 describe('cached entries', () => {
