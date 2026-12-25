@@ -61,8 +61,8 @@ public enum WriteLane: Comparable, Sendable {
 }
 
 @MemberwiseInit(.public) public struct FrameWriteReport: Sendable {
-    public fileprivate(set) var outcomes: [CGWindowID: FrameWriteOutcome] = [:]
-    public fileprivate(set) var restorationFailures: [pid_t: WindowServerError] = [:]
+    @Init(.public) public fileprivate(set) var outcomes: [CGWindowID: FrameWriteOutcome] = [:]
+    @Init(.public) public fileprivate(set) var restorationFailures: [pid_t: WindowServerError] = [:]
 }
 
 @MemberwiseInit(.public) public struct FrameWritePolicy: Equatable, Sendable {
@@ -79,7 +79,7 @@ public enum WriteLane: Comparable, Sendable {
 
     private let latest = Mutex<[CGWindowID: UUID]>([:])
     @Init(.package) private let accessor: AXWindowAccess
-    @Init(.package, default: FrameWritePolicy()) private let policy: FrameWritePolicy
+    @Init(.package) private let policy: FrameWritePolicy
     @Init(.package, default: { await MainActor.run { NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled } }, escaping: true) private let isAssistiveTechnologyActive:
         @Sendable () async -> Bool
 

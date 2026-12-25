@@ -91,41 +91,32 @@ package final class ProcessAXWorker: Sendable {
         let id: UUID
         let priority: AXCallPriority
         let run: @Sendable () -> Void
+        let cancel: @Sendable () -> Void
     }
 
     private struct Live: Sendable {
-        var active = 0
-        var waiters: [Queued] = []
-        var inFlight: [UUID: @Sendable () -> Void] = [:]
+        var running: [UUID: @Sendable () -> Void] = [:]
+        var waiting: [Queued] = []
         var observers: [UUID: @Sendable () -> Void] = [:]
         var facts: BoundedCache<AXUIElement, AXElementFacts>
 
-        mutating func enqueue(_ item: Queued, cancel: @escaping @Sendable () -> Void, limit: Int) -> (@Sendable () -> Void)? {
-            inFlight[item.id] = cancel
-            let available = active < limit
-            active += available ? 1 : 0
-            _ = (available ? nil : item).map { held in
-                let index = waiters.firstIndex { queued in held.priority > queued.priority } ?? waiters.endIndex
-                waiters.insert(held, at: index)
-            }
-            return available ? item.run : nil
+        mutating func enqueue(_ call: Queued, limit: Int) -> (@Sendable () -> Void)? {
+            waiting.insert(call, at: waiting.firstIndex { queued in call.priority > queued.priority } ?? waiting.endIndex)
+            return admit(limit: limit)
         }
 
-        mutating func release() -> (@Sendable () -> Void)? {
-            switch waiters.isEmpty {
-            case true:
-                active = max(0, active - 1)
-                return nil
-            case false: return waiters.removeFirst().run
-            }
+        mutating func finish(_ id: UUID, limit: Int) -> (@Sendable () -> Void)? {
+            running[id] = nil
+            return admit(limit: limit)
         }
 
-        mutating func removeQueued(_ id: UUID) {
-            switch waiters.firstIndex(where: { queued in queued.id == id }) {
-            case let index?:
-                _ = waiters.remove(at: index)
-                _ = inFlight.removeValue(forKey: id)
-            case nil: ()
+        private mutating func admit(limit: Int) -> (@Sendable () -> Void)? {
+            switch waiting.first {
+            case let next? where running.count < limit:
+                waiting.removeFirst()
+                running[next.id] = next.cancel
+                return next.run
+            case .some, nil: return nil
             }
         }
     }
@@ -181,7 +172,8 @@ package final class ProcessAXWorker: Sendable {
 
     package func shutdown() {
         let ended = state.withLock { held in held.live.take() }
-        ended?.inFlight.values.forEach { cancel in cancel() }
+        ended?.waiting.forEach { call in call.cancel() }
+        ended?.running.values.forEach { cancel in cancel() }
         ended?.observers.values.forEach { finish in finish() }
         windows.invalidate()
     }
@@ -254,29 +246,21 @@ package final class ProcessAXWorker: Sendable {
         let id = UUID()
         let reply = Deferred<Value, WindowServerError>()
         let cancel: @Sendable () -> Void = { [cancellation] in reply.resolve(with: .failure(cancellation)) }
-        let run: @Sendable () -> Void = { [weak self, priority] in
+        let limit = policy.maxConcurrentRequests
+        let run: @Sendable () -> Void = { [weak self, cancellation] in
             priority.queue.async { [weak self] in
-                let outcome = reply.isResolved ? nil : work()
-                let next = self?.state.withLock { held -> (@Sendable () -> Void)? in
-                    _ = held.live?.inFlight.removeValue(forKey: id)
-                    return held.live?.release()
-                }
-                next?()
-                _ = outcome.map { outcome in reply.resolve(with: outcome) }
+                let outcome = reply.isResolved ? .failure(cancellation) : work()
+                self?.state.withLock { held in held.live?.finish(id, limit: limit) }?()
+                reply.resolve(with: outcome)
             }
         }
         let outcome = await withTaskCancellationHandler { () async -> Result<Value, WindowServerError>? in
-            let start = state.withLock { held in held.live == nil ? cancel : held.live?.enqueue(Queued(id: id, priority: priority, run: run), cancel: cancel, limit: policy.maxConcurrentRequests) }
-            (reply.isResolved ? nil : start)?()
+            state.withLock { held in held.live == nil ? cancel : held.live?.enqueue(Queued(id: id, priority: priority, run: run, cancel: cancel), limit: limit) }?()
             return await reply.outcome()
         } onCancel: {
-            state.withLock { held in held.live?.removeQueued(id) }
             cancel()
         }
-        state.withLock { held in
-            held.live?.removeQueued(id)
-            _ = held.live?.inFlight.removeValue(forKey: id)
-        }
+        state.withLock { held in held.live?.waiting.removeAll { queued in queued.id == id } }
         return outcome ?? .failure(cancellation)
     }
 

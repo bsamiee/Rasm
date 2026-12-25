@@ -218,6 +218,21 @@ struct AccessibilityTests {
         expectNoDifference(state.withLock(\.peak), limit)
     }
 
+    @Test(.timeLimit(.minutes(1))) func callersCancelledBeforeTheyStartGiveTheirPlaceBack() async {
+        let limit = 2
+        let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: AXWorkerPolicy(maxConcurrentRequests: limit), responsivenessProbe: { _, _ in nil }, startObserver: { _, _, _ in {} })
+        let cancelled = await Array(
+            (0..<limit).async.map { index in
+                await Task {
+                    withUnsafeCurrentTask { task in task?.cancel() }
+                    return await worker.outcome { index }
+                }.value
+            })
+        expectNoDifference(cancelled, Array(repeating: .failure(WindowServerError(.cancelled)), count: limit))
+        let later = await worker.outcome { 42 }
+        expectNoDifference(later, .success(42))
+    }
+
     @Test func performBatchDeduplicatesPreservesOrderAndTripsCircuitOnBatchSlowFailures() async {
         let clock = ScheduledClock()
         let policy = AXWorkerPolicy(messagingTimeout: .seconds(1), circuitBreakerFailureThreshold: 2, circuitBreakerCooldown: .seconds(5))

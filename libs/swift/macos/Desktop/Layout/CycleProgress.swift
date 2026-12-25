@@ -18,7 +18,7 @@ public enum CycleTransition: String, Codable, Sendable {
         @Init(default: nil) public let origin: Origin?
     }
 
-    public private(set) var cursors: [CycleID: Cursor] = [:]
+    @Init(.public) public private(set) var cursors: [CycleID: Cursor] = [:]
     @Init(.ignore) private var latestOrigin: Origin? = nil
 
     public consuming func stepping(_ id: CycleID, through steps: [Step], transition: CycleTransition = .advance, origin: Origin? = nil) -> (progress: Self, step: Step?) {
