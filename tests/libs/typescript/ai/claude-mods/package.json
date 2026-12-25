@@ -1,7 +1,7 @@
 {
-    "name": "@rasm/test-claude-harness",
+    "name": "@rasm/test-claude-mods",
     "private": true,
-    "description": "@rasm/claude-harness lifecycle, host adapters and session contracts against synthetic hosts",
+    "description": "@rasm/claude-mods suites in headless Claude Code sessions, under its own plugin test runner, and against plugins it builds",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
@@ -9,11 +9,12 @@
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
-        "@rasm/claude-harness": "workspace:*",
+        "@rasm/claude-mods": "workspace:*",
+        "@rasm/process": "workspace:*",
         "@rasm/shell": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "sh-syntax": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     }

@@ -1,6 +1,6 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, expect, it } from '@effect/vitest';
-import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
+import { modVite } from '@rasm/claude-mods/plugin/vite.node';
 import { Cause, Effect, FileSystem, Path, Record } from 'effect';
 import { build, type Plugin } from 'vite';
 
@@ -10,9 +10,9 @@ const LIMIT = 64 * 1024 * 1024;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const HOOKS = { 'hooks/hooks.json': '{"modules":["./alpha.ts","./nested/beta.ts"]}' };
+const HOOKS = { 'hooks/hooks.json': '{"modules":["./nested/register.ts"]}' };
 const vitePlugin = () => {
-    const plugin = claudeCodePlugin().plugins?.find((candidate): candidate is Plugin => typeof candidate === 'object' && candidate !== null && 'name' in candidate && candidate.name === '@rasm/claude-harness/plugin/vite.node');
+    const plugin = modVite().plugins?.find((candidate): candidate is Plugin => typeof candidate === 'object' && candidate !== null && 'name' in candidate && candidate.name === '@rasm/claude-mods/plugin/vite.node');
     assert(plugin);
     return plugin;
 };
@@ -63,12 +63,12 @@ const bundleManifests = Effect.fnUntraced(function* (files: Readonly<Record<stri
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Vite plugin manifests', () => {
-    it.live('names an output entry for each hook module of the manifest, folders kept', () =>
+    it.live('names the output of the hooks module after its source, folder kept', () =>
         Effect.gen(function* () {
             const path = yield* Path.Path;
             const root = yield* pluginRoot(HOOKS);
 
-            expect(yield* claudeCodePlugin.modules(root)).toStrictEqual({ alpha: path.join(root, 'hooks/alpha.ts'), 'nested/beta': path.join(root, 'hooks/nested/beta.ts') });
+            expect(yield* modVite.entry(root)).toStrictEqual({ 'nested/register': path.join(root, 'hooks/nested/register.ts') });
         }).pipe(Effect.provide(layer)),
     );
 
@@ -80,15 +80,15 @@ describe('Vite plugin manifests', () => {
         Effect.gen(function* () {
             const root = yield* pluginRoot(files);
 
-            expect(yield* claudeCodePlugin.files(root)).toStrictEqual(packed);
+            expect(yield* modVite.files(root)).toStrictEqual(packed);
         }).pipe(Effect.provide(layer)),
     );
 
-    it.live('emits the hooks manifest over built modules, and the types the plugin declares', () =>
+    it.live('emits the hooks manifest over the built module, and the types the plugin declares', () =>
         Effect.gen(function* () {
             const assets = yield* bundleManifests({ '.claude-plugin/plugin.json': '{"types":"./types.d.ts"}', 'types.d.ts': 'export type Sample = number;' });
 
-            expect(assets.get('hooks/hooks.json')).toBe('{"modules":["./alpha.js","./nested/beta.js"]}');
+            expect(assets.get('hooks/hooks.json')).toBe('{"modules":["./nested/register.js"]}');
             expect(assets.get('types.d.ts')).toBe('export type Sample = number;');
         }).pipe(Effect.provide(layer)),
     );
