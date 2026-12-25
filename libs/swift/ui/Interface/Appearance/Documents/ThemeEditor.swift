@@ -167,7 +167,7 @@ public struct ThemeEditor<Preview: View>: View {
                     } icon: {
                         Image(systemName: "arrow.uturn.backward")
                     }.labelStyle(.iconOnly)
-                }.buttonStyle(.borderless).disabled(selection.wrappedValue == nil)
+                }.buttonStyle(.borderless).disabled(selection.wrappedValue == nil).help(Text("Reset \(Text(title))", bundle: .module))
             }
         }
     }

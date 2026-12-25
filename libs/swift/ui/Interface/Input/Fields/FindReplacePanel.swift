@@ -384,10 +384,12 @@ public struct FindReplacePanel: View {
             case .readOnly, .editable: EmptyView()
             }
             Group {
-                Button(LocalizedStringResource("Previous match", bundle: .module), systemImage: "chevron.up") { query.step(by: -1) }.keyboardShortcut("g", modifiers: [.command, .shift])
-                Button(LocalizedStringResource("Next match", bundle: .module), systemImage: "chevron.down") { query.step(by: 1) }.keyboardShortcut("g")
+                Button(LocalizedStringResource("Previous match", bundle: .module), systemImage: "chevron.up") { query.step(by: -1) }.keyboardShortcut("g", modifiers: [.command, .shift]).help(
+                    Text("Previous match", bundle: .module))
+                Button(LocalizedStringResource("Next match", bundle: .module), systemImage: "chevron.down") { query.step(by: 1) }.keyboardShortcut("g").help(Text("Next match", bundle: .module))
             }.disabled(result?.matches.isEmpty != false)
-            Button(.dismiss, systemImage: "xmark", action: onDismiss).buttonStyle(.plain).focused($isDismissFocused).focusEffectDisabled().focusVisibleRing(isFocused: isDismissFocused)
+            Button(.dismiss, systemImage: "xmark", action: onDismiss).buttonStyle(.plain).help(Text(.dismiss)).focused($isDismissFocused).focusEffectDisabled().focusVisibleRing(
+                isFocused: isDismissFocused)
         }.labelStyle(.iconOnly)
     }
 
@@ -399,7 +401,8 @@ public struct FindReplacePanel: View {
             Label(title, systemImage: systemImage).font(theme.typography.caption).foregroundStyle(theme.colors[isOn ? .accent : .secondary]).frame(
                 width: metrics.optionButtonSize, height: metrics.optionButtonSize
             ).background(isOn ? theme.colors[.selected].swiftUIColor : .clear, in: theme.surfaceShape(.control))
-        }.buttonStyle(.plain).focused($focusedOption, equals: option).focusEffectDisabled().focusVisibleRing(isFocused: focusedOption == option).accessibilityAddTraits(isOn ? .isSelected : [])
+        }.buttonStyle(.plain).focused($focusedOption, equals: option).focusEffectDisabled().focusVisibleRing(isFocused: focusedOption == option).accessibilityAddTraits(isOn ? .isSelected : []).help(
+            Text(title))
     }
 }
 

@@ -103,15 +103,16 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
 
     private var playback: some View {
         let (title, symbol) = isPlaying ? (LocalizedStringResource.pause, "pause.fill") : (.play, "play.fill")
-        return Button(title, systemImage: symbol) { isPlaying.toggle() }.labelStyle(.iconOnly).buttonStyle(.borderless)
+        return Button(title, systemImage: symbol) { isPlaying.toggle() }.labelStyle(.iconOnly).buttonStyle(.borderless).help(Text(title))
     }
 
     private var arrows: some View {
         let isVisible = isEnabled && items.count > 1 && (isHovered || isFocused)
         return AnyLayout(along: axis, spacing: theme.spacing.sm) {
-            Button(LocalizedStringResource("Previous page", bundle: .module), systemImage: axis.paging.previous) { turn(by: -1) }.disabled(target(by: -1) == nil)
+            Button(LocalizedStringResource("Previous page", bundle: .module), systemImage: axis.paging.previous) { turn(by: -1) }.disabled(target(by: -1) == nil).help(
+                Text("Previous page", bundle: .module))
             Spacer(minLength: 0)
-            Button(LocalizedStringResource("Next page", bundle: .module), systemImage: axis.paging.next) { turn(by: 1) }.disabled(target(by: 1) == nil)
+            Button(LocalizedStringResource("Next page", bundle: .module), systemImage: axis.paging.next) { turn(by: 1) }.disabled(target(by: 1) == nil).help(Text("Next page", bundle: .module))
         }.labelStyle(.iconOnly).buttonStyle(.bordered).padding(theme.spacing.sm).opacity(isVisible ? 1 : 0).allowsHitTesting(isVisible).motionAnimation(.snappy, value: isVisible)
     }
 

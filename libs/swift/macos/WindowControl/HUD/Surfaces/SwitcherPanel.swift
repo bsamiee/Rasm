@@ -271,7 +271,7 @@ struct SwitcherPanelView: View {
                         SwitcherActions(candidate: candidate, session: state.id, send: send)
                     } label: {
                         Label(LocalizedStringResource("Window actions", bundle: .module), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
-                    }.menuStyle(.button).buttonStyle(.borderless)
+                    }.menuStyle(.button).buttonStyle(.borderless).help(Text("Window actions", bundle: .module))
                 }
             }
             Spacer(minLength: 0)

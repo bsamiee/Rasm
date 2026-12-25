@@ -84,8 +84,8 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
             Spacer(minLength: 0)
             let (title, symbol, toggle) = isSearching ? (LocalizedStringResource.dismiss, "xmark", closeSearch) : (.find, "magnifyingglass", openSearch)
             Group {
-                Button(title, systemImage: symbol, action: toggle)
-                position.isPositionedByUser ? Button(.followOutput, systemImage: "arrow.down.to.line") { position.scrollTo(edge: .bottom) } : nil
+                Button(title, systemImage: symbol, action: toggle).help(Text(title))
+                position.isPositionedByUser ? Button(.followOutput, systemImage: "arrow.down.to.line") { position.scrollTo(edge: .bottom) }.help(Text(.followOutput)) : nil
                 Button(LocalizedStringResource("Copy All", bundle: .module), systemImage: "doc.on.doc") {
                     let lines = output.lines
                     Task {
@@ -93,7 +93,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(transcript, forType: .string)
                     }
-                }.disabled(output.count == 0)
+                }.disabled(output.count == 0).help(Text("Copy All", bundle: .module))
             }.labelStyle(.iconOnly).buttonStyle(.borderless)
         }
     }

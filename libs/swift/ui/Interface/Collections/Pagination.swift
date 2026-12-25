@@ -56,7 +56,8 @@ public struct Pagination: View {
         let nearby = [1, max(1, current - 1), current, min(last, current + 1), last].uniqued()
         let shown = [1] + nearby.adjacentPairs().flatMap { before, after in after - before == 2 ? [before + 1, after] : [after] }
         return FlowLayout(spacing: theme.spacing.xs) {
-            Button(LocalizedStringResource("Previous page", bundle: .module), systemImage: "chevron.backward") { page.number = current - 1 }.disabled(current == 1)
+            Button(LocalizedStringResource("Previous page", bundle: .module), systemImage: "chevron.backward") { page.number = current - 1 }.disabled(current == 1).help(
+                Text("Previous page", bundle: .module))
             ForEach(shown, id: \.self) { number in
                 let (weight, traits) = number == current ? (Font.Weight.bold, AccessibilityTraits.isSelected) : (.regular, [])
                 number == 1 || shown.contains(number - 1) ? nil : Text(verbatim: "…").accessibilityHidden(true)
@@ -66,7 +67,8 @@ public struct Pagination: View {
                     Text(number, format: .number).fontWeight(weight).accessibilityLabel(Text("Page \(number)", bundle: .module))
                 }.accessibilityAddTraits(traits)
             }
-            Button(LocalizedStringResource("Next page", bundle: .module), systemImage: "chevron.forward") { page.number = current + 1 }.disabled(current == last)
+            Button(LocalizedStringResource("Next page", bundle: .module), systemImage: "chevron.forward") { page.number = current + 1 }.disabled(current == last).help(
+                Text("Next page", bundle: .module))
         }.labelStyle(.iconOnly).accessibilityElement(children: .contain)
     }
 }

@@ -886,7 +886,7 @@ public struct CanvasZoomControls: View {
     private func button(_ action: CanvasZoomAction) -> some View {
         let controls = action.controls
         let target = action.applying(to: viewport, in: bounds, content: contentBounds, limits: limits ?? inheritedLimits, fit: fit ?? inheritedFit, step: activeStepFactor)
-        return Button(controls.title, systemImage: controls.symbol) { viewport = target }.disabled(target == viewport)
+        return Button(controls.title, systemImage: controls.symbol) { viewport = target }.disabled(target == viewport).help(Text(controls.title))
     }
 
     private var level: Text {

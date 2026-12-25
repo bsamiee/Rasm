@@ -330,13 +330,13 @@ public struct DateControl: View {
     private func monthButton(month: CalendarMonth, direction: Int) -> some View {
         let target = month.stepping(byMonths: direction, in: calendar)
         let shape = theme.surfaceShape(.control)
+        let title = Text(direction < 0 ? .previousMonth : .nextMonth)
         return Button {
             displayedMonth = target
         } label: {
             Image(systemName: direction < 0 ? "chevron.backward" : "chevron.forward").font(theme.typography.callout).frame(width: metrics.navigationButtonSize, height: metrics.navigationButtonSize)
                 .focusVisibleRing(isFocused: focusedHeader == direction, in: shape)
-        }.buttonStyle(.plain).focused($focusedHeader, equals: direction).focusEffectDisabled().surface(.control(), in: shape).disabled(!canDisplay(target)).accessibilityLabel(
-            direction < 0 ? Text(.previousMonth) : Text(.nextMonth))
+        }.buttonStyle(.plain).focused($focusedHeader, equals: direction).focusEffectDisabled().surface(.control(), in: shape).disabled(!canDisplay(target)).accessibilityLabel(title).help(title)
     }
 
     private func canDisplay(_ month: CalendarMonth) -> Bool {

@@ -469,7 +469,7 @@ private struct WorkspaceLaunchTargetEditor: View {
                                             draft.arguments.remove(id: argument.id)
                                         } label: {
                                             Label(LocalizedStringResource("Remove Argument \(index + 1)", bundle: .module), systemImage: "minus.circle")
-                                        }.labelStyle(.iconOnly)
+                                        }.labelStyle(.iconOnly).help(Text("Remove Argument \(index + 1)", bundle: .module))
                                     }
                                 }
                             }
