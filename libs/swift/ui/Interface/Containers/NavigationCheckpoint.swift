@@ -26,21 +26,22 @@ public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
     let unwindChildren: @MainActor ([UUID]) -> [NavigationUnwind]
 
     @discardableResult public func returnTo<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, value: Value, ignoringLocks: Bool = false) -> NavigationReturnResult {
-        let target = isActive() ? registry.checkpoint(checkpoint, from: address) : nil
-        switch target {
-        case let matched?:
-            let (address, unwind, deliver) = matched
-            let children = unwindChildren(address)
-            let removed = unwind.removed + children.flatMap(\.removed)
-            switch ignoringLocks ? nil : registry.blockingLock(removing: removed) {
-            case nil:
-                unwind.apply()
-                children.forEach { child in child.apply() }
-                deliver(value)
-                return .returned
-            case _?: return .blockedByLock
-            }
+        switch plan(for: checkpoint) {
+        case let plan? where ignoringLocks || !plan.isLocked:
+            plan.unwinds.forEach { unwind in unwind.apply() }
+            plan.deliver(value)
+            return .returned
+        case .some: return .blockedByLock
         case nil: return .checkpointNotFound
+        }
+    }
+
+    public func canReturn<Value: Sendable>(to checkpoint: NavigationCheckpoint<Value>, ignoringLocks: Bool = false) -> Bool { plan(for: checkpoint).map { ignoringLocks || !$0.isLocked } ?? false }
+
+    private func plan<Value: Sendable>(for checkpoint: NavigationCheckpoint<Value>) -> (unwinds: [NavigationUnwind], isLocked: Bool, deliver: @MainActor (any Sendable) -> Void)? {
+        (isActive() ? registry.checkpoint(checkpoint, from: address) : nil).map { address, unwind, deliver in
+            let unwinds = [unwind] + unwindChildren(address)
+            return (unwinds, registry.blockingLock(removing: unwinds.flatMap(\.removed)) != nil, deliver)
         }
     }
 
@@ -63,7 +64,7 @@ public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
         let deliver: @MainActor (any Sendable) -> Void
     }
 
-    @ObservationIgnored private var claims: OrderedDictionary<UUID, Claim> = [:]
+    private var claims: OrderedDictionary<UUID, Claim> = [:]
     private var locks: [UUID: [UUID]] = [:]
 
     func register<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, token: UUID, context: NavigationContext, handler: @escaping @MainActor (Value) -> Void) {

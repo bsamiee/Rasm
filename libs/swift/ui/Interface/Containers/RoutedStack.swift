@@ -19,7 +19,33 @@ public struct NavigationPlan<Route: Hashable & Sendable>: Equatable, Sendable {
     }
 }
 
-extension NavigationPlan: Codable where Route: Codable {}
+extension NavigationPlan: Codable where Route: Codable {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let saved = try fields.decode([SavedRoute<Route>].self, forKey: .path)
+        let known = saved.prefix { $0.route != nil }.compactMap(\.route)
+        let sheet = try fields.decodeIfPresent(SavedRoute<Route>.self, forKey: .presentation)
+        self.init(path: known, presentation: known.count == saved.count ? sheet?.route : nil)
+    }
+}
+
+extension NavigationPlan {
+    func keeping(_ admitted: (Route) -> Bool) -> Self {
+        let kept = Array(path.prefix(while: admitted))
+        return Self(path: kept, presentation: kept.count == path.count ? presentation.flatMap { admitted($0) ? $0 : nil } : nil)
+    }
+}
+
+private struct SavedRoute<Route: Decodable>: Decodable {
+    let route: Route?
+
+    init(from decoder: any Decoder) throws(any Error) {
+        switch Result(catching: { try Route(from: decoder) }) {
+        case .success(let known): route = known
+        case .failure: route = nil
+        }
+    }
+}
 
 struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
     var path: [Value] = []
@@ -27,10 +53,11 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
 
     func replacingPath(_ updated: [Value]) -> Self { Self(path: updated, forward: path.starts(with: updated) ? Array(path.dropFirst(updated.count)) + forward : []) }
 
-    func stepping(_ direction: NavigationDirection) -> Self? {
+    func stepping(_ direction: NavigationDirection, by count: Int = 1) -> Self? {
         switch direction {
-        case .back: path.isEmpty ? nil : replacingPath(Array(path.dropLast()))
-        case .forward: forward.first.map { Self(path: path + [$0], forward: Array(forward.dropFirst())) }
+        case .back where (0...path.count).contains(count): replacingPath(Array(path.dropLast(count)))
+        case .forward where (0...forward.count).contains(count): Self(path: path + forward.prefix(count), forward: Array(forward.dropFirst(count)))
+        case .back, .forward: nil
         }
     }
 }
@@ -75,24 +102,21 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
 
     @discardableResult public func present(_ route: Route) -> Bool { commit(State(history: state.history, presentation: Entry(route: route))) }
 
-    public func canStep(_ direction: NavigationDirection) -> Bool { parent?.isActive() != false && successor(direction).map { registry.blockingLock(removing: removed(by: $0)) == nil } == true }
-
-    @discardableResult public func step(_ direction: NavigationDirection) -> Bool {
-        switch successor(direction) {
-        case let updated?: commit(updated)
-        case nil: false
-        }
+    public func canStep(_ direction: NavigationDirection, by count: Int = 1) -> Bool {
+        parent?.isActive() != false && successor(direction, by: count).map { registry.blockingLock(removing: removed(by: $0)) == nil } == true
     }
 
-    private func successor(_ direction: NavigationDirection) -> State? {
-        switch (direction, presented) {
-        case (.back, _?): State(history: state.history, presentation: nil)
-        case (.forward, _?): nil
-        case (_, nil):
-            state.history.stepping(direction).map { history in
-                let path = direction == .forward ? entries + history.path.suffix(1).map { entry in Entry(route: entry.route) } : history.path
+    @discardableResult public func step(_ direction: NavigationDirection, by count: Int = 1) -> Bool { successor(direction, by: count).map { commit($0) } ?? false }
+
+    private func successor(_ direction: NavigationDirection, by count: Int) -> State? {
+        switch direction {
+        case .back where count > 0: state.history.stepping(.back, by: presented == nil ? count : count - 1).map { State(history: $0, presentation: nil) }
+        case .forward where count > 0 && presented == nil:
+            state.history.stepping(.forward, by: count).map { history in
+                let path = entries + history.path.suffix(count).map { entry in Entry(route: entry.route) }
                 return State(history: NavigationHistory(path: path, forward: history.forward), presentation: nil)
             }
+        case .back, .forward: nil
         }
     }
 
@@ -250,30 +274,24 @@ public struct RoutedStack<Route: Hashable & Sendable, Root: View, Destination: V
 
 private struct NavigationRestoration<Route: Hashable & Codable & Sendable>: ViewModifier {
     let routes: NavigationRoutes<Route>
-    let validating: @MainActor (NavigationPlan<Route>) -> Bool
+    @Binding var saved: Data?
+    let admitting: @MainActor (Route) -> Bool
 
-    @SceneStorage private var saved: Data?
-    @State private var ready = false
-
-    init(routes: NavigationRoutes<Route>, key: String, validating: @escaping @MainActor (NavigationPlan<Route>) -> Bool) {
-        self.routes = routes
-        self.validating = validating
-        _saved = SceneStorage(key)
-    }
+    @State private var settled: NavigationPlan<Route>?
 
     func body(content: Content) -> some View {
         content.onChange(of: routes.plan, initial: true) { _, plan in
-            switch (ready, routes.hasNavigated) {
-            case (false, false):
+            switch settled {
+            case nil where !routes.hasNavigated:
                 switch saved.flatMap(decode) {
-                case let restored? where validating(restored): _ = routes.open(restored)
-                default: break
+                case let restored?: routes.open(restored.keeping(admitting))
+                case nil: break
                 }
-                ready = true
-                saved = encode(routes.plan)
-            case (_, true), (true, false):
-                ready = true
-                saved = encode(plan)
+                settled = routes.plan
+            case let kept? where kept == plan: break
+            case .some, nil:
+                settled = plan
+                saved = encode(plan) ?? saved
             }
         }
     }
@@ -296,7 +314,7 @@ private struct NavigationRestoration<Route: Hashable & Codable & Sendable>: View
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
-    public func restoringNavigation<Route: Codable>(_ routes: NavigationRoutes<Route>, key: String, validating: @escaping @MainActor (NavigationPlan<Route>) -> Bool = { _ in true }) -> some View {
-        modifier(NavigationRestoration(routes: routes, key: key, validating: validating))
+    public func restoringNavigation<Route: Codable>(_ routes: NavigationRoutes<Route>, from saved: Binding<Data?>, admitting: @escaping @MainActor (Route) -> Bool = { _ in true }) -> some View {
+        modifier(NavigationRestoration(routes: routes, saved: saved, admitting: admitting))
     }
 }
