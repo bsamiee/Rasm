@@ -138,7 +138,7 @@ Each check compiles the files one project owns under each runtime listing them:
 - Package manifests supply project names, and local Vitest or Vite configs own their suites
 - Shared Node projects load existing `global-setup.ts` and `setup.ts`, and each test file runs in a fork of its own
 - `provideScoped(key, start)` of `@rasm/testing/provide-scoped` is a `setup` that runs one scoped effect for a whole run (a container, a compiler server)
-- Files read its value by `inject(key)`, declared in `ProvidedContext` of `vitest`, and each opens its own database or bucket on it
+- Files read its value by `inject(key)`, typed `Effect.Success<typeof start>` in `ProvidedContext` of `vitest`, and open a database or bucket each
 - `isolate: false` stays unset, as a module mock (`vi.mock`) binds only modules loaded after it and stays bound in the files that follow
 - Browser and Worker projects select `*.browser.test.ts` and `*.workers.test.ts`. Nx loads Vitest beside each config
 - Each Adobe contract (`@rasm/testing-adobe/contracts/<application>`) holds cases its suite runs on the double (`onDouble`), and `tests/e2e/atelier` in the application (`inApplication`)
