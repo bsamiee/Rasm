@@ -62,6 +62,8 @@ public struct Overlay: Sendable {
     public static let hud = Self(Self(lane: .hud)) { ($0.placement, $0.interaction) = (.panel(.hud, at: .screen(.top, inset: CGSize(width: 0, height: 12))), .passive) }
     public static let floating = Self(Self(lane: .floating)) { $0.placement = .panel(.launcher, at: .screen()) }
     public static let notch = Self(Self(lane: .notch)) { $0.placement = .panel(.notch, at: .notch(geometry: NotchGeometry())) }
+    public static let peek = Self(Self(lane: .notch)) { ($0.placement, $0.timeout) = (.inline, .seconds(3)) }
+    public static let tooltip = Self(Self(lane: .tooltip)) { ($0.placement, $0.interaction) = (.panel(.tooltip, at: .cursor()), .passive) }
 }
 
 // --- [PLACEMENT]
@@ -70,13 +72,19 @@ extension Overlay {
     public enum Placement: Equatable, Sendable {
         case window(UnitPoint)
         case panel(PanelProfile, at: PanelPlacement, size: CGSize? = nil)
+        case inline
 
-        var isInWindow: Bool { point != nil }
+        var isInWindow: Bool {
+            switch self {
+            case .window, .inline: true
+            case .panel: false
+            }
+        }
 
         var point: UnitPoint? {
             switch self {
             case .window(let point): point
-            case .panel: nil
+            case .panel, .inline: nil
             }
         }
     }
@@ -121,6 +129,7 @@ extension Overlay {
         public static let hud = Self(id: "hud", band: .hud, arrival: .replacesOldest)
         public static let floating = Self(id: "floating", band: .floating, capacity: 2, order: .lifo)
         public static let notch = Self(id: "notch", band: .notch, arrival: .replacesWeaker)
+        public static let tooltip = Self(id: "tooltip", band: .tooltip, arrival: .replacesOldest)
 
         public let id: String
         public var band: Band = .modal

@@ -139,9 +139,11 @@ private struct OverlayCanvas: View {
                     }
                 }.zIndex(Double(group.band.rawValue))
             }
-        }
+        }.coordinateSpace(.named(OverlaySpace.canvas))
     }
 }
+
+private enum OverlaySpace: Hashable { case canvas }
 
 private struct OverlayGroup: Hashable {
     let band: Overlay.Band
@@ -238,7 +240,11 @@ private struct OverlayCard: View {
             ) { previous, current in
                 hasFocus = current.isFront && current.takesKeys
                 hasVoiceOver = current.isFront && (hasVoiceOver || !previous.isFront || previous == current)
-            }.onChange(of: hasFocus) { _, focused in (focused ? nil : controller)?.disarmEscape(card.id) }.transition(transition)
+            }.onChange(of: hasFocus) { _, focused in (focused ? nil : controller)?.disarmEscape(card.id) }.onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named(OverlaySpace.canvas))
+            } action: { frame in
+                controller.place(card.id, at: frame)
+            }.transition(transition)
     }
 }
 

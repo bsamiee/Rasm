@@ -91,6 +91,13 @@ internal import Testing
     expectNoDifference(presentation.phase, .finished(.dismissed(.programmatic)))
 }
 
+@MainActor @Test(.timeLimit(.minutes(1))) func cardDrawnByItsReaderIsPresentedAndOpensNoPanel() async {
+    let controller = attachedController(presenter: SurfacePanelPresenter(offscreen: .detached, present: { _, _ in Issue.record("A panel opened") }))
+    let presentation = controller.present(.peek, animated: false) { Text("Volume") }
+    await expectNoDifference(presentation.isPresented(), true)
+    expectNoDifference(controller.cards, [])
+}
+
 @MainActor @Test func droppedHoldFreesItsLane() async {
     let controller = attachedController()
     let events = controller.events()

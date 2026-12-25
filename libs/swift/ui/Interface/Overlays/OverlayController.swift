@@ -65,7 +65,9 @@ extension Overlay {
     @ObservationIgnored private var presentations: [UUID: Overlay.Presentation] = [:]
     @ObservationIgnored private var lanes: [Overlay.Lane.ID: LaneContents] = [:]
     @ObservationIgnored private var panels: [UUID: SurfacePanel<OverlayPanelContent>] = [:]
+    @ObservationIgnored private var standing: Set<UUID> = []
     @ObservationIgnored private var departing: Set<UUID> = []
+    @ObservationIgnored private(set) var cardFrames: [UUID: CGRect] = [:]
     @ObservationIgnored private var closing: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var inbox: ArraySlice<OverlaySchedule.Input> = []
     @ObservationIgnored private var isDraining = false
@@ -199,6 +201,8 @@ extension Overlay {
 
     func expose(_ exposure: OverlaySchedule.Exposure, panel id: UUID) { send(.exposed(id, exposure)) }
 
+    func place(_ id: UUID, at frame: CGRect) { cardFrames[id] = standing.contains(id) ? frame : nil }
+
     func renew(_ id: UUID) { send(.renewed(id)) }
 
     func holdReading(_ isHeld: Bool, of id: UUID) { send(.readingHeld(id, isHeld)) }
@@ -263,12 +267,16 @@ extension Overlay {
 
     private func draw(_ ordered: [OverlaySchedule.Entry]) {
         let next = schedule.modal?.id
-        let live = ordered.filter { schedule.host.isAttached && $0.isLive }.compactMap { entry in
+        let (away, present) = ordered.filter(\.request.isInWindow).partitioned(by: \.isLive)
+        let shown = present.filter { _ in schedule.host.isAttached }
+        let live = shown.compactMap { entry in
             entry.overlay.placement.point.map { Card(id: entry.id, slot: entry.slot, band: schedule.lane(entry.overlay.lane).band, placement: $0, isBlocked: schedule.isBlocked(entry.id, by: next)) }
         }
-        let leaving = ordered.filter { !$0.isLive && $0.request.isInWindow && !departing.contains($0.id) }
-        let arriving = ordered.filter { entry in entry.phase == .presenting && live.contains { $0.id == entry.id } && !cards.contains { $0.id == entry.id } }
+        let leaving = away.filter { !departing.contains($0.id) }
+        let arriving = shown.filter { $0.phase == .presenting && !standing.contains($0.id) }
         let changed = leaving + arriving
+        standing = Set(shown.map(\.id))
+        cardFrames = cardFrames.filter { standing.contains($0.key) }
         departing = departing.union(leaving.map(\.id)).filter { schedule.entries[id: $0] != nil }
         let animation = changed.contains(where: \.isAnimated) ? scope.animation(changed.lazy.compactMap(\.overlay.animation).first) : nil
         withAnimation(animation, completionCriteria: .removed) {
@@ -346,7 +354,7 @@ extension Overlay {
     private func show(_ panel: SurfacePanel<OverlayPanelContent>, _ entry: OverlaySchedule.Entry) {
         switch entry.overlay.placement {
         case .panel(_, let placement, let size): panel.show(at: placement, size: size)
-        case .window: break
+        case .window, .inline: break
         }
     }
 
@@ -371,7 +379,7 @@ extension Overlay {
             }
             panels[id] = panel
             return panel
-        case (.window, _), (.panel, nil): return nil
+        case (.window, _), (.inline, _), (.panel, nil): return nil
         }
     }
 }

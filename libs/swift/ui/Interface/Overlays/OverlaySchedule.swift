@@ -181,11 +181,18 @@ extension OverlaySchedule {
         }
 
         fileprivate var occupiesSlot: Bool { departure?.holdsSlot ?? true }
-        fileprivate var group: Group { overlay.placement.point.map { .window(overlay.lane.band, $0) } ?? .panel(id) }
+        fileprivate var group: Group {
+            switch overlay.placement {
+            case .window(let point): .window(overlay.lane.band, point)
+            case .inline: .inline(overlay.lane.id)
+            case .panel: .panel(id)
+            }
+        }
     }
 
     fileprivate enum Group: Hashable {
         case window(Overlay.Band, UnitPoint)
+        case inline(Overlay.Lane.ID)
         case panel(UUID)
     }
 }

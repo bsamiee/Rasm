@@ -1,5 +1,5 @@
 internal import AppKit
-internal import SwiftUI
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,6 +57,19 @@ private struct SwipeModifier: ViewModifier {
         case false: break
         }
         return step.isConsumed
+    }
+}
+
+public struct InlineOverlay: View {
+    private let presentation: Overlay.Presentation
+
+    public init(_ presentation: Overlay.Presentation) { self.presentation = presentation }
+
+    public var body: some View {
+        let acceptsInput = presentation.overlay.interaction.acceptsInput
+        let isInteractive = acceptsInput && presentation.phase.isLive
+        OverlayBody(presentation: presentation, isInteractive: isInteractive).disabled(acceptsInput && !presentation.phase.isLive).accessibilityElement(children: .contain).accessibilityAction(.escape)
+        { presentation.controller?.escape(presentation.id) }.onHoverIntent { presentation.controller?.hover($0 && isInteractive, over: presentation.id) }
     }
 }
 
