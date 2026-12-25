@@ -2,6 +2,7 @@
 public import CasePaths
 @unsafe @preconcurrency internal import CoreFoundation
 internal import CoreGraphics
+internal import Desktop
 public import Encoding
 public import Foundation
 public import Tagged
@@ -151,7 +152,7 @@ public import Tagged
     package static func decode(_ value: CFTypeRef, interning intern: (AXUIElement) -> AccessibilityElement.ID? = { _ in nil }) -> Self? {
         switch CFGetTypeID(value) {
         case CFBooleanGetTypeID(): .bool(value: CFBooleanGetValue(unsafe unsafeDowncast(value, to: CFBoolean.self)))
-        case CFNumberGetTypeID(): (value as? NSNumber).map { number in CFNumberIsFloatType(number as CFNumber) ? .real(value: number.doubleValue) : .integer(value: number.intValue) }
+        case CFNumberGetTypeID(): (value as? NSNumber).flatMap(numeric)
         case CFStringGetTypeID(): .text(value: unsafe unsafeDowncast(value, to: CFString.self) as String)
         case CFAttributedStringGetTypeID(): .text(value: CFAttributedStringGetString(unsafe unsafeDowncast(value, to: CFAttributedString.self)) as String)
         case CFDateGetTypeID(): .date(value: unsafe unsafeDowncast(value, to: CFDate.self) as Date)
@@ -160,7 +161,7 @@ public import Tagged
         case CFDictionaryGetTypeID(): (value as? [String: AnyObject]).map { fields in .record(fields: fields.compactMapValues { field in decode(field, interning: intern) }) }
         case CGColor.typeID:
             CGColorSpace(name: CGColorSpace.sRGB).flatMap { space in unsafe unsafeDowncast(value, to: CGColor.self).converted(to: space, intent: .defaultIntent, options: nil)?.components }.flatMap {
-                (parts: [CGFloat]) -> Self? in parts.count == 4 ? .color(red: parts[0], green: parts[1], blue: parts[2], alpha: parts[3]) : nil
+                (parts: [CGFloat]) -> Self? in parts.count == 4 && parts.allSatisfy(\.isFinite) ? .color(red: parts[0], green: parts[1], blue: parts[2], alpha: parts[3]) : nil
             }
         case AXUIElement.typeID: intern(unsafe unsafeDowncast(value, to: AXUIElement.self)).map(Self.element(id:))
         case AXValueGetTypeID(): unboxed(unsafe unsafeDowncast(value, to: AXValue.self))
@@ -168,11 +169,19 @@ public import Tagged
         }
     }
 
+    private static func numeric(_ number: NSNumber) -> Self? {
+        switch (CFNumberIsFloatType(number as CFNumber), number.doubleValue) {
+        case (false, _): .integer(value: number.intValue)
+        case (true, let real) where real.isFinite: .real(value: real)
+        case (true, _): nil
+        }
+    }
+
     private static func unboxed(_ boxed: AXValue) -> Self? {
         switch AXValueGetType(boxed) {
-        case .cgPoint: boxed.decode(CGPoint.zero).map(Self.point(value:))
-        case .cgSize: boxed.decode(CGSize.zero).map(Self.size(value:))
-        case .cgRect: boxed.decode(CGRect.zero).map(Self.rect(value:))
+        case .cgPoint: boxed.decode(CGPoint.zero).flatMap { point in point.isFinite ? .point(value: point) : nil }
+        case .cgSize: boxed.decode(CGSize.zero).flatMap { size in size.isFinite ? .size(value: size) : nil }
+        case .cgRect: boxed.decode(CGRect.zero).flatMap { frame in frame.origin.isFinite && frame.size.isFinite ? .rect(value: frame) : nil }
         case .cfRange:
             boxed.decode(CFRange()).flatMap { range in
                 range.location >= 0 && range.location != NSNotFound && range.length >= 0 && !range.location.addingReportingOverflow(range.length).overflow

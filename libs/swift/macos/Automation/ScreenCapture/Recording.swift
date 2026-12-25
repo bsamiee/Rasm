@@ -244,7 +244,8 @@ private struct RecordedFrame: Sendable {
             self.image = image
             at = sample.at
             bounds = sample.bounds
-            changed = sample.changed.intersection(sample.bounds)
+            let region = sample.changed.intersection(sample.bounds)
+            changed = region.isEmpty ? nil : region
         case nil: throw .init(.absent)
         }
     }

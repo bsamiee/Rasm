@@ -366,10 +366,10 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
     private func encodingDefect(_ failure: JSONRPCError) -> AggregateError<Reason> { AggregateError(first: .die(defect: EncodedError(error: failure))) }
 
     private func encodeResult(_ id: JSONValue, _ value: some Encodable & Sendable, delivery: ResultDelivery = .final) throws(JSONRPCError) -> Data {
-        try JSONRPCError.catching { try JSONLines.encode(FiniteFloatEncoder(Message<_, Never>(.result(id: id, value: value, delivery: delivery))), using: encoder) }
+        try JSONRPCError.catching { try JSONLines.encode(Message<_, Never>(.result(id: id, value: value, delivery: delivery)), using: encoder) }
     }
 
     private func encodeExit(_ id: JSONValue, _ error: any Error) throws(JSONRPCError) -> Data {
-        try JSONRPCError.catching { try JSONLines.encode(FiniteFloatEncoder(Message<Never, Cause>(.failure(id: id, error: Cause(error: error)))), using: encoder) }
+        try JSONRPCError.catching { try JSONLines.encode(Message<Never, Cause>(.failure(id: id, error: Cause(error: error))), using: encoder) }
     }
 }

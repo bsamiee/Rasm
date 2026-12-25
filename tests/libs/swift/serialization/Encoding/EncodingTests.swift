@@ -233,18 +233,6 @@ private struct Stamp: Encodable {
     let at: Date
 }
 
-private struct NonFiniteSample: Encodable {
-    let double: Double
-    let float: Float
-    let nested: [Double]
-    let at: Date
-}
-
-private struct WideIntSample: Codable, Equatable {
-    let signed: Int128
-    let unsigned: UInt128
-}
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct HexTests {
@@ -576,20 +564,6 @@ struct JSONLinesTests {
         let malformedUnreadUTF8 = Data(Array("{\"number\":1,\"unread\":\"".utf8) + [0xFF, 0xFE] + Array("\"}\n".utf8))
         let malformed = #expect(throws: CodingError.self) { try JSONLines.decode(Numbered.self, from: malformedUnreadUTF8) }
         expectNoDifference(malformed?.reason.is(\.invalidUTF8), true)
-    }
-
-    @Test func coercesNonFiniteFloatsAndDoublesToZeroAndForwardsWideIntegers() throws {
-        let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes], dateEncodingStrategy: .fractionalISO8601)
-        let line = try JSONLines.encode(FiniteFloatEncoder(NonFiniteSample(double: .infinity, float: .nan, nested: [-.infinity, 1.5], at: Date(timeIntervalSince1970: 0))), using: encoder)
-        expectNoDifference(String(data: line, encoding: .utf8), "{\"at\":\"1970-01-01T00:00:00.000Z\",\"double\":0,\"float\":0,\"nested\":[0,1.5]}\n")
-        expectNoDifference(String(data: try encoder.encode(FiniteFloatEncoder(Double.nan)), encoding: .utf8), "0")
-        expectNoDifference(String(data: try encoder.encode(FiniteFloatEncoder([Float.infinity, 2.5])), encoding: .utf8), "[0,2.5]")
-
-        let wide = WideIntSample(signed: Int128.max, unsigned: UInt128.max)
-        expectNoDifference(
-            String(data: try encoder.encode(FiniteFloatEncoder(wide)), encoding: .utf8), #"{"signed":170141183460469231731687303715884105727,"unsigned":340282366920938463463374607431768211455}"#)
-        expectNoDifference(String(data: try encoder.encode(FiniteFloatEncoder([Int128.min, 1])), encoding: .utf8), "[\(Int128.min),1]")
-        expectNoDifference(String(data: try encoder.encode(FiniteFloatEncoder(UInt128.max)), encoding: .utf8), "\(UInt128.max)")
     }
 
     @Test func loadsUnalignedBytesWithBoundsChecking() {

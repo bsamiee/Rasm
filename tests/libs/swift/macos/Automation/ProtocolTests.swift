@@ -64,14 +64,6 @@ private func assertDecodedRequest(_ method: String, _ request: AutomationRequest
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct NonFiniteSample: Encodable {
-    let nanDouble: Double
-    let posInf: Double
-    let negInf: Double
-    let nanFloat: Float
-    let zero: Double
-}
-
 private enum WireFixture {
     static let requests: [String] = [
         #"{"jsonrpc":"2.0","id":"req-01","method":"subscribe"}"#, #"{"jsonrpc":"2.0","id":"req-02","method":"subscribe","params":null}"#,
@@ -407,10 +399,5 @@ struct ProtocolTests {
 
         let logLine = LogLine(file: URL(string: WireFixture.logLineFile) ?? URL(filePath: "/tmp/app.log"), bytes: Data(WireFixture.logLineText.utf8))
         expectNoDifference(logLine.timestamp, parsedDate)
-
-        let nonFinite = NonFiniteSample(nanDouble: .nan, posInf: .infinity, negInf: -.infinity, nanFloat: .nan, zero: 0.0)
-        let sanitized = try decoder.decode(JSONValue.self, from: encoder.encode(FiniteFloatEncoder(nonFinite)))
-        let expectedSanitized: JSONValue = .object(["nanDouble": .integer(0), "nanFloat": .integer(0), "negInf": .integer(0), "posInf": .integer(0), "zero": .integer(0)])
-        expectNoDifference(sanitized, expectedSanitized)
     }
 }

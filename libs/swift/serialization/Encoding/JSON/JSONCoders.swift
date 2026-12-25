@@ -3,10 +3,11 @@ public import Foundation
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension JSONEncoder {
-    public convenience init(outputFormatting: OutputFormatting, dateEncodingStrategy: DateEncodingStrategy? = nil) {
+    public convenience init(outputFormatting: OutputFormatting, dateEncodingStrategy: DateEncodingStrategy? = nil, nonConformingFloatEncodingStrategy: NonConformingFloatEncodingStrategy? = nil) {
         self.init()
         self.outputFormatting = outputFormatting
         self.dateEncodingStrategy = dateEncodingStrategy ?? self.dateEncodingStrategy
+        self.nonConformingFloatEncodingStrategy = nonConformingFloatEncodingStrategy ?? self.nonConformingFloatEncodingStrategy
     }
 }
 

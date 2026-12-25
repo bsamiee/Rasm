@@ -191,9 +191,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     public func encoded() throws(InterfaceError) -> Data {
         let data = try InterfaceError.catching(
             as: { failure in .encoding(id, failure) },
-            { () throws(EncodingError) in
-                try EncodingError.converting(self, at: []) { try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(FiniteFloatEncoder(self)) }
-            })
+            { () throws(EncodingError) in try EncodingError.converting(self, at: []) { try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(self) } })
         return switch data.count {
         case ...Self.maximumDocumentBytes: data
         default: throw InterfaceError(.oversizedDocument(id, bytes: data.count))

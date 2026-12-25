@@ -105,7 +105,9 @@ package struct JSONLogHandler: LogHandler {
     private let resource: [String: LogRecord.Attribute]
     private let trace: OTel.Configuration.LoggingMetadataProviderConfiguration
     private let configuration: Configuration
-    private let encoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
+    private let encoder = JSONEncoder(
+        outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601,
+        nonConformingFloatEncodingStrategy: .convertToString(positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN"))
 
     package init(
         label: String, to sinks: (file: RotatingFile?, export: any LogHandler?, terminal: any LogHandler?), filter: LogFilter, resource: Logging.Logger.Metadata,
@@ -179,7 +181,7 @@ package struct JSONLogHandler: LogHandler {
         exportAction?()
         let reported = file?.failure != nil
         do {
-            let line = try JSONLines.encode(FiniteFloatEncoder(record), using: encoder)
+            let line = try JSONLines.encode(record, using: encoder)
             switch file {
             case let file?: try file.append(line, at: now)
             case nil: try FileDescriptor.standardError.writeAll(line)

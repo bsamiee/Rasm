@@ -58,14 +58,6 @@ private struct RequiredTagPayload: Decodable {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ContainerForwardingTests {
-    @Test(arguments: [
-        (WideScalars.signed, "-170141183460469231731687303715884105728"), (.unsigned, "340282366920938463463374607431768211455"),
-        (.unkeyed, "[-170141183460469231731687303715884105728,340282366920938463463374607431768211455]")
-    ]) private func encodesExplicitWideScalarWritesWithoutTruncation(value: WideScalars, expected: String) throws {
-        let encoded = try JSONEncoder().encode(FiniteFloatEncoder(value))
-        #expect(String(decoding: encoded, as: UTF8.self) == expected)
-    }
-
     @Test(arguments: [WideScalars.signed, .unsigned, .unkeyed]) private func rejectsWideScalarPayloads(value: WideScalars) {
         let failure = #expect(throws: EncodingError.self) { try JSONEncoder().encode(TaggedPayload(value: value)) }
         switch failure {

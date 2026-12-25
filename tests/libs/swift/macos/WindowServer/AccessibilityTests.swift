@@ -241,6 +241,15 @@ struct AccessibilityTests {
         expectNoDifference(blocked, .failure(WindowServerError(.circuitOpen(retryAfter: policy.circuitBreakerCooldown))))
     }
 
+    @Test func refusesValuesNoNumberCanState() {
+        let refused: [CFTypeRef?] = [
+            Double.nan as NSNumber, Float.infinity as NSNumber, AXValue.encode(CGPoint(x: .infinity, y: 4)), AXValue.encode(CGSize(width: 10, height: CGFloat.nan)), AXValue.encode(CGRect.null)
+        ]
+        expectNoDifference(refused.map { value in value.map { value in AttributeValue.decode(value) } }, [.some(nil), .some(nil), .some(nil), .some(nil), .some(nil)])
+        expectNoDifference(AXValue.encode(CGRect.zero).flatMap { value in AttributeValue.decode(value) }, .rect(value: .zero))
+        expectNoDifference(AttributeValue.decode([1.5, Double.nan, 2] as CFArray), .list(values: [.real(value: 1.5), .real(value: 2)]))
+    }
+
     // --- [FRAMES]
 
     struct WriteCase: Sendable {
