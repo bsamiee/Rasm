@@ -96,6 +96,13 @@ public struct ImageConvolution: Sendable {
         }
     }
 
+    public static func restoringDetail(
+        of source: any MTLTexture, from reference: any MTLTexture, to estimate: any MTLTexture, into target: any MTLTexture, isDenoised: Bool = false
+    ) throws(RenderingError) -> Pass {
+        try ImageGPU.match([source], target, sampling: [reference, estimate])
+        return ImageGPU.kernel(isDenoised ? "denoise_residual" : "apply_residual", into: target, reading: [source, reference, estimate], buffers: [nil, ImageGPU.origin])
+    }
+
     public static func adaptiveSharpen(
         _ source: any MTLTexture, into target: any MTLTexture, luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85
     ) throws(RenderingError) -> Pass {
