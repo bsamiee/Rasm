@@ -14,8 +14,6 @@ internal import WindowServer
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-private let additionalSynthesizedFnKeyCodes: Set<CGKeyCode> = [0xA0, 0xB0, 0xB1, 0xB2]
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum TapRouting: Sendable {
@@ -86,15 +84,15 @@ struct TapEventSample: Sendable {
     var data: Data?
     var dockSwipe: DockSwipe?
 
-    var modifierMask: ModifierMask { ModifierMask(flags: flags) }
+    var modifiers: Set<Modifier> { flags.modifiers }
 
     var isDisableNotice: Bool { kind == .tapDisabledByTimeout || kind == .tapDisabledByUserInput }
 
     var buttonChange: MouseButton.Change? { MouseButton.Change(kind, buttonNumber: buttonNumber) }
 
-    var synthesizesFunctionModifier: Bool { Key.Special.byCode[keyCode]?.synthesizesFunctionModifier == true || additionalSynthesizedFnKeyCodes.contains(keyCode) }
+    var synthesizesFunctionModifier: Bool { Key.Special.byCode[keyCode]?.synthesizesFunctionModifier == true }
 
-    func mouseTrigger(_ phase: InputTriggerPhase) -> InputEvent { .mouseTrigger(MouseTriggerEvent(phase: phase, location: location, delta: delta, modifiers: modifierMask.modifiers)) }
+    func mouseTrigger(_ phase: InputTriggerPhase) -> InputEvent { .mouseTrigger(MouseTriggerEvent(phase: phase, location: location, delta: delta, modifiers: modifiers)) }
 }
 
 extension TapEventSample {
@@ -433,11 +431,11 @@ struct TapRouterState: Sendable {
             case (.keyDown, _) where policy.bypassTriggerKey && modifier.is(\.pending): (enter(.blockedUntilRelease), unclaimed, [])
             case (.keyDown, _) where isEscape && isTriggered: (cancel(at: sample.location), .swallow, [])
             case (.keyDown, _) where policy.interceptKeyChordsWhileTriggered && isTriggered && sample.keyCode != Key.unmappedCode:
-                (sample.isAutoRepeat ? [] : [.keyChord(SystemShortcut(keyCode: sample.keyCode, modifierMask: sample.modifierMask))], .swallow, [])
+                (sample.isAutoRepeat ? [] : [.keyChord(SystemShortcut(keyCode: sample.keyCode, flags: sample.flags, functionHeld: functionHeld))], .swallow, [])
             default: ([], unclaimed, [])
             }
         switch (modifier, trigger, sample.kind) {
-        case (.blockedUntilRelease, let trigger?, .flagsChanged) where (trigger != .function || !sample.synthesizesFunctionModifier) && !sample.flags.contains(trigger.key.logicalFlag):
+        case (.blockedUntilRelease, let trigger?, .flagsChanged) where (trigger != .function || !sample.synthesizesFunctionModifier) && !sample.flags.contains(trigger.flag):
             modifier = .released(lastAt: nil)
         default: ()
         }
@@ -467,7 +465,7 @@ struct TapRouterState: Sendable {
     private mutating func routeSwitcher(
         _ sample: TapEventSample, in input: SwitcherState.Input?, acceptsPresses: Bool, binding: (SystemShortcut) -> BindingLink<SystemShortcut>?
     ) -> (events: [InputEvent], consumesKey: Bool) {
-        let modifiers = sample.modifierMask.modifiers
+        let modifiers = sample.modifiers
         switch sample.kind {
         case .flagsChanged where !sample.synthesizesFunctionModifier: functionHeld = modifiers.contains(.function)
         default: ()
@@ -489,9 +487,8 @@ struct TapRouterState: Sendable {
         let pressed: SwitcherKeyEvent?
         switch sample.kind {
         case .keyDown where acceptsPresses && sample.keyCode != Key.unmappedCode:
-            let mask = !functionHeld && additionalSynthesizedFnKeyCodes.contains(sample.keyCode) ? sample.modifierMask.subtracting(.function) : sample.modifierMask
-            let shortcut = SystemShortcut(nativeKeyCode: sample.keyCode, modifierMask: mask, functionHeld: functionHeld)
-            pressed = switcher != nil || !shortcut.modifierMask.isEmpty ? switcherPress(sample, shortcut: shortcut, in: input, binding: binding) : nil
+            let shortcut = SystemShortcut(keyCode: sample.keyCode, flags: sample.flags, functionHeld: functionHeld)
+            pressed = switcher != nil || !shortcut.flags.isEmpty ? switcherPress(sample, shortcut: shortcut, in: input, binding: binding) : nil
         default: pressed = nil
         }
         switch pressed {
@@ -571,16 +568,16 @@ struct TapRouterState: Sendable {
     }
 
     private mutating func trackModifier(_ trigger: Modifier, in sample: TapEventSample) -> [InputEvent] {
-        switch (modifier, sample.flags.contains(trigger.key.logicalFlag)) {
+        switch (modifier, sample.flags.contains(trigger.flag)) {
         case (.released(let last), true):
             enter(
                 .pending(
-                    trigger, isDoubleTap: last.map { last in sample.timestamp >= last && sample.timestamp - last <= policy.doubleTapInterval } ?? false, active: sample.modifierMask.modifiers,
+                    trigger, isDoubleTap: last.map { last in sample.timestamp >= last && sample.timestamp - last <= policy.doubleTapInterval } ?? false, active: sample.modifiers,
                     until: sample.timestamp + policy.triggerDelay)) + elapse(to: sample)
         case (.held, false):
             enter(
                 .released(lastAt: sample.timestamp),
-                emitting: [.modifierTrigger(ModifierTriggerEvent(modifier: trigger, phase: .ended, cursorLocation: sample.location, activeModifiers: sample.modifierMask.modifiers))])
+                emitting: [.modifierTrigger(ModifierTriggerEvent(modifier: trigger, phase: .ended, cursorLocation: sample.location, activeModifiers: sample.modifiers))])
         case (.pending, false): enter(.released(lastAt: sample.timestamp))
         case (.blockedUntilRelease, false): enter(.released(lastAt: nil))
         case (.released, false), (.held, true), (.pending, true), (.blockedUntilRelease, true): []
@@ -639,13 +636,13 @@ struct EventTapClient: Sendable {
         start: { location, mask, handler throws(WindowControlError) in
             let tap = try WindowControlError.catching {
                 try EventTap(location: location, eventsOfInterest: mask) { kind, event in
-                    event.getIntegerValueField(.eventSourceUserData) == replayMarker || !handler(kind, event) || isSecureInputEnabled() ? event : nil
+                    event.getIntegerValueField(.eventSourceUserData) == replayMarker || !handler(kind, event) || CGEventSource.isSecureInputEnabled ? event : nil
                 }
             }
             return (
-                stop: { tap.invalidate() }, reenable: { (isSecureInputEnabled() ? nil : tap)?.isEnabled = true },
+                stop: { tap.invalidate() }, reenable: { (CGEventSource.isSecureInputEnabled ? nil : tap)?.isEnabled = true },
                 replay: { data in
-                    switch isSecureInputEnabled() ? nil : CGEvent(withDataAllocator: nil, data: data as CFData) {
+                    switch CGEventSource.isSecureInputEnabled ? nil : CGEvent(withDataAllocator: nil, data: data as CFData) {
                     case let event?:
                         event.setIntegerValueField(.eventSourceUserData, value: replayMarker)
                         event.post(tap: location)
@@ -653,7 +650,7 @@ struct EventTapClient: Sendable {
                     }
                 }
             )
-        }, isSecureInputActive: isSecureInputEnabled, uptime: { .seconds(ProcessInfo.processInfo.systemUptime) })
+        }, isSecureInputActive: { CGEventSource.isSecureInputEnabled }, uptime: { .seconds(ProcessInfo.processInfo.systemUptime) })
 }
 
 final class EventTapRouter: Sendable {

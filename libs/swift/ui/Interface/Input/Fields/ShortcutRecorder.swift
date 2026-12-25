@@ -93,12 +93,12 @@ private enum ShortcutDestination {
 
     var preview: String? {
         capture.flatMap { state in
-            let preview = state.candidate.map(ShortcutDisplayFormatter.format) ?? ShortcutDisplayFormatter.modifierPrefix(for: state.keys.modifiers)
+            let preview = state.candidate.map(ShortcutDisplayFormatter.format) ?? CGEventFlags(state.keys.modifiers).modifiers.symbols
             return preview.isEmpty ? nil : preview
         }
     }
 
-    private var canMonitor: Bool { RunLoop.current.currentMode != .eventTracking && !isSecureInputEnabled() }
+    private var canMonitor: Bool { RunLoop.current.currentMode != .eventTracking && !CGEventSource.isSecureInputEnabled }
 
     func start(windowNumber: Int, destination: ShortcutDestination, requiresPrimaryModifier: Bool, commandCenter: CommandCenter?) {
         stop()
@@ -191,7 +191,7 @@ private enum ShortcutDestination {
         let primaryFlags: NSEvent.ModifierFlags = [.command, .control, .option]
         let needsModifier = requiresPrimaryModifier && candidate.modifiers.isDisjoint(with: primaryFlags) && !candidate.keyCodes.allSatisfy(ShortcutDisplayFormatter.isFunctionKey)
         let reserved: Set<SystemShortcut> =
-            switch Result(catching: { () throws(KeyboardError) in try KeyboardLayout.reservedShortcuts }) {
+            switch Result(catching: { () throws(KeyboardError) in try SystemShortcut.reserved }) {
             case .success(let shortcuts): shortcuts
             case .failure: []
             }
@@ -293,23 +293,8 @@ public struct ShortcutRecorder: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 enum ShortcutDisplayFormatter: Sendable {
-    private static let modifierOrder: [(layout: Keyboard::Modifier, event: NSEvent.ModifierFlags, swiftUI: EventModifiers?, symbol: String)] = [
-        (.control, .control, .control, "⌃"), (.option, .option, .option, "⌥"), (.shift, .shift, .shift, "⇧"), (.command, .command, .command, "⌘"), (.function, .function, nil, "fn")
-    ]
-
     private static let specialSymbols: [CGKeyCode: (label: String, isFunctionKey: Bool)] = Dictionary(
         uniqueKeysWithValues: Key.Special.allCases.map { special in (special.codes.key, specialDisplay(for: special)) })
-
-    static func modifierPrefix(for modifiers: Set<Keyboard::Modifier>) -> String { modifierOrder.compactMap { entry in modifiers.contains(entry.layout) ? entry.symbol : nil }.joined() }
-
-    static func modifierPrefix(for flags: NSEvent.ModifierFlags) -> String {
-        let normalized = PhysicalShortcut.normalizedModifiers(flags)
-        return modifierOrder.compactMap { entry in normalized.contains(entry.event) ? entry.symbol : nil }.joined()
-    }
-
-    static func modifierPrefix(for modifiers: EventModifiers) -> String {
-        modifierOrder.compactMap { entry in entry.swiftUI.flatMap { flag in modifiers.contains(flag) ? entry.symbol : nil } }.joined()
-    }
 
     @MainActor static func keyLabel(for keyCode: CGKeyCode, charactersIgnoringModifiers: String? = nil) -> String {
         specialSymbols[keyCode]?.label
@@ -329,15 +314,15 @@ enum ShortcutDisplayFormatter: Sendable {
             case .character(let character): String(character).uppercased()
             case .code(let code): keyLabel(for: code)
             }
-        return modifierPrefix(for: chord.modifiers) + key
+        return chord.modifiers.symbols + key
     }
 
     @MainActor static func format(_ shortcut: PhysicalShortcut) -> String {
         let keys = shortcut.keyCodes.sorted().map { code in keyLabel(for: CGKeyCode(code)) }.joined(separator: "+")
-        return modifierPrefix(for: shortcut.modifiers) + keys
+        return CGEventFlags(shortcut.modifiers).modifiers.symbols + keys
     }
 
-    static func format(_ shortcut: KeyboardShortcut) -> String { modifierPrefix(for: shortcut.modifiers) + String(shortcut.key.character).uppercased() }
+    static func format(_ shortcut: KeyboardShortcut) -> String { shortcut.modifiers.modifiers.symbols + String(shortcut.key.character).uppercased() }
 
     fileprivate static func isFunctionKey(_ keyCode: CGKeyCode) -> Bool { specialSymbols[keyCode]?.isFunctionKey == true }
 
@@ -364,6 +349,10 @@ enum ShortcutDisplayFormatter: Sendable {
         case .eisu: ("英数", false)
         case .kana: ("かな", false)
         case .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12, .f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20: (special.rawValue.uppercased(), true)
+        case .missionControl: (String(localized: "Mission Control", bundle: .module), false)
+        case .spotlight: (String(localized: "Spotlight", bundle: .module), false)
+        case .dictation: (String(localized: "Dictation", bundle: .module), false)
+        case .doNotDisturb: (String(localized: "Do Not Disturb", bundle: .module), false)
         case .globe: ("🌐", false)
         case .fn: ("fn", false)
         case .capsLock: ("⇪", false)

@@ -39,7 +39,7 @@ internal import MemberwiseInit
             }
         return Self(
             onConsole: session?[kCGSessionOnConsoleKey] as? Bool == true, locked: session?["CGSSessionScreenIsLocked"] as? Bool == true, asleep: !displays.isEmpty && displays.allSatisfy(\.isAsleep),
-            secureInput: isSecureInputEnabled())
+            secureInput: CGEventSource.isSecureInputEnabled)
     }
 
     public static func changes(read: @escaping @Sendable () -> Self = current) throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable { changes(on: try systemEvents(), read: read) }

@@ -36,21 +36,12 @@ extension ActionStep {
                 }
             }
             let points = inputs.contains { input in !input.path.isEmpty || input.contact.wheel != nil }
-            let host = try await MainActor.run {
-                Result { () throws(KeyboardError) in
-                    let keyboard = try (translates ? keyboardType : nil).flatMap { type throws(KeyboardError) -> KeyboardLayout? in
-                        switch Result(catching: { () throws(KeyboardError) in try KeyboardLayout.current(keyboardType: type) }) {
-                        case .success(let layout): layout
-                        case .failure(let failure) where failure.is(\.noInputSource): nil
-                        case .failure(let failure): throw failure
-                        }
-                    }
-                    return (
-                        displays: points ? Display.screens() : [], doubleClick: Duration.seconds(NSEvent.doubleClickInterval), delay: Duration.seconds(NSEvent.keyRepeatDelay),
-                        interval: Duration.seconds(NSEvent.keyRepeatInterval), keyboard: keyboard
-                    )
-                }
-            }.mapError(AutomationError.init).get()
+            let host = await MainActor.run {
+                (
+                    displays: points ? Display.screens() : [], doubleClick: Duration.seconds(NSEvent.doubleClickInterval), delay: Duration.seconds(NSEvent.keyRepeatDelay),
+                    interval: Duration.seconds(NSEvent.keyRepeatInterval), keyboard: translates ? KeyboardLayout.current(keyboardType: keyboardType) : nil
+                )
+            }
             let keyRepeat = host.delay > .zero && host.interval > .zero ? (host.delay, host.interval) : nil
             var generator = SystemRandomNumberGenerator()
             let chunks = try inputs.map { input throws(AutomationError) in

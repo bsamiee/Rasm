@@ -65,6 +65,14 @@ struct WindowControlReducerTests {
         expectNoDifference(state.windows[7]?.frame, CGRect(x: 0, y: 40, width: 960, height: 1_040))
     }
 
+    @Test func runsAChordPressedWithCapsLockOn() {
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 7)])
+        let left = BindingLink(trigger: SystemShortcut(keyCode: 4, modifiers: [.command]), command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))))
+        state.bindings = BindingStore(bindings: [left])
+        _ = state.reduce(.input(.keyChord(SystemShortcut(keyCode: 4, modifiers: [.command], capsLock: true))))
+        expectNoDifference(state.windows[7]?.frame, CGRect(x: 0, y: 40, width: 960, height: 1_040))
+    }
+
     @Test func pairedCommandSelectsOppositeWhenShiftHeld() {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 3)])
         let paired: WindowCommand = .paired(

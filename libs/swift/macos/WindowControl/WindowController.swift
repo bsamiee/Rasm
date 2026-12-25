@@ -31,7 +31,7 @@ private let ownPID = ProcessInfo.processInfo.processIdentifier
 public struct CommandExecutionSummary: Equatable, Codable, Sendable {
     public let command: WindowCommand
     public let target: WindowTarget
-    public let modifiers: ModifierMask
+    public let modifiers: Set<Modifier>
     public let resolvedWindowID: WindowSnapshot.ID?
     public let frames: [WindowFrameChange]
     public let spaceSwitch: NativeSpaceSwitch?
@@ -155,7 +155,7 @@ public actor WindowController: Service {
         let session = try liveSession()
         await Permission.request([.accessibility]).forEach { missing in logger.warning("\(missing)") }
         let hotkeys = await claimed.value
-        let host = merge(await WindowServerSession.workspaceEvents(excluding: ownPID), await KeyboardLayout.inputSourceChanges().map { _ in DesktopEvent.keyboardLayoutChanged })
+        let host = merge(await WindowServerSession.workspaceEvents(excluding: ownPID), KeyboardLayout.inputSourceChanges().map { _ in DesktopEvent.keyboardLayoutChanged })
         let local = merge(inputs.stream().map(DesktopEvent.input), feedback.stream(), host)
         let topology = Result { () throws(DesktopError) in try DisplayTopology.changes(on: session.connection) }
         let router = eventTap(for: state.settings.input.eventTap, broadcast: inputs, connection: session.connection, hotkeys: hotkeys)
@@ -435,7 +435,7 @@ public actor WindowController: Service {
                 return DragEnvironmentSnapshot(
                     displays: current.displays, zonesByDisplay: Dictionary(uniqueKeysWithValues: zones), windows: windows, dropZonesByDisplay: Dictionary(uniqueKeysWithValues: drops),
                     missionControlActive: connection.isMissionControlActive)
-            }, isModalLayerActive: { [latest] in latest.withLock { $0.interactionMode.isModal } }, switcherBinding: { [latest] shortcut in latest.withLock { $0.bindings.link(for: shortcut) } },
+            }, isModalLayerActive: { [latest] in latest.withLock { $0.interactionMode.isModal } }, switcherBinding: { [latest] shortcut in latest.withLock { $0.bindings.link(matching: shortcut) } },
             switcherInput: { [latest] in latest.withLock { $0.interactionMode[case: \.switcher]?.input } }, switcherInputEnabled: { GlobalHotKey.acceptsInput && hotkeys.acceptsInput },
             secureInputChanged: { [feedback] enabled in feedback.yield(.windowServer(.secureInputChanged(enabled: enabled))) }, clock: clock)
     }
@@ -480,7 +480,7 @@ public actor WindowController: Service {
                 switch Result(catching: { () throws(WindowControlError) in try tap.start(policy: state.settings.input.eventTap) }) {
                 case .success:
                     eventTapError = nil
-                    await registrar?.value.retryUnavailable()
+                    await GlobalHotKey.retryUnavailable()
                     logger.info("Restored desktop event tap")
                 case .failure(let error): eventTapError = error
                 }
@@ -667,7 +667,7 @@ public actor WindowController: Service {
         return try await handle(request)
     }
 
-    public func execute(_ command: WindowCommand, target: WindowTarget = .focused, modifiers: ModifierMask = []) async throws(WindowControlError) -> CommandExecutionSummary {
+    public func execute(_ command: WindowCommand, target: WindowTarget = .focused, modifiers: Set<Modifier> = []) async throws(WindowControlError) -> CommandExecutionSummary {
         try await lock.withLock(cancelled: WindowControlError.cancelled) { () async throws(WindowControlError) in
             let shiftHeld = modifiers.contains(.shift)
             let window = command.requiresTargetWindow(shiftHeld: shiftHeld) ? state.resolveWindow(for: target) : nil

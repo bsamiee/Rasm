@@ -141,7 +141,7 @@ struct EventTapAndDragTests {
             delivered,
             [
                 .modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .began, cursorLocation: anchor, activeModifiers: [.function])),
-                .keyChord(SystemShortcut(keyCode: 123, modifierMask: .function)), .modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .ended, cursorLocation: anchor)),
+                .keyChord(SystemShortcut(keyCode: 123, modifiers: [.function])), .modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .ended, cursorLocation: anchor)),
                 .modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .began, isDoubleTap: true, cursorLocation: anchor, activeModifiers: [.function])),
                 .modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .cancelled, cursorLocation: anchor)), .mouseTrigger(MouseTriggerEvent(phase: .began, location: origin)),
                 .mouseTrigger(MouseTriggerEvent(phase: .changed, location: end)), .mouseTrigger(MouseTriggerEvent(phase: .ended, location: end))
@@ -213,7 +213,7 @@ struct EventTapAndDragTests {
 
         var state = TapRouterState(policy: EventTapPolicy(drag: nil))
         let step = { (sample: TapEventSample) in state.step(sample, secureInputActive: false, modalLayerActive: false) { _ in DragEnvironmentSnapshot() } }
-        let synthetic = ([Key.Special.f4, .f17, .f18, .f19, .f20].map(\.codes.key) + [0xA0, 0xB0, 0xB1, 0xB2]).map { code in
+        let synthetic = [Key.Special.f4, .f17, .f18, .f19, .f20, .missionControl, .spotlight, .dictation, .doNotDisturb].map(\.codes.key).map { code in
             step(TapEventSample(kind: .flagsChanged, keyCode: code, flags: .maskSecondaryFn))
         }
         let ignored = synthetic.allSatisfy(\.events.isEmpty)

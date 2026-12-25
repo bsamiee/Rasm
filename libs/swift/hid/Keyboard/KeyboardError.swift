@@ -1,5 +1,5 @@
 public import CasePaths
-public import CoreGraphics
+public import CoreHID
 internal import CoreServices.CarbonCore
 public import Encoding
 
@@ -7,22 +7,15 @@ public import Encoding
 
 @CasePathable @DomainError public enum KeyboardError {
     case unmapped(KeyChord)
-    case noInputSource
-    case corruptLayout(String?, DecodingError)
-    case mismatchedDeadKey
-    case translation(CGKeyCode, OSStatus)
     case symbolicHotKeys(OSStatus)
-    case corruptSymbolicHotKeys(DecodingError)
     case eventHandler(OSStatus)
     case hotKeyRegistration(SystemShortcut, OSStatus)
-    case hotKeyRemoval(SystemShortcut, OSStatus)
     case sharingConflict(SystemShortcut)
-    case bufferCapacity(Int)
-    case keyboardServices
-    case keyboardService(UserKeyMappings.KeyboardService.ID)
-    case mappingConflict(HIDKeyUsage)
-    case malformedMapping(HIDKeyUsage?)
-    case mappingReplacement(OSStatus)
+    case keyboards
+    case keyboard(UInt64)
+    case mappingConflict(HIDUsage)
+    case malformedMapping(HIDUsage?)
+    case mappingRefused
 }
 
 extension KeyboardError {
@@ -31,7 +24,6 @@ extension KeyboardError {
         let status = call(&output)
         return switch (output, status) {
         case (let value?, noErr): value
-        case (nil, noErr): throw failure(OSStatus(paramErr))
         case (_, let status): throw failure(status)
         }
     }

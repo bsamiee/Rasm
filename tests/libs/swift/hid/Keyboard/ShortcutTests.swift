@@ -1,0 +1,53 @@
+internal import Carbon.HIToolbox
+internal import CoreGraphics
+internal import CustomDump
+internal import Foundation
+internal import IOKit.hidsystem
+internal import Testing
+
+@testable internal import Keyboard
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+struct ShortcutTests {
+    @Test(arguments: [
+        (Modifier.command, CGEventFlags.maskCommand, (kVK_Command, NX_DEVICELCMDKEYMASK), (kVK_RightCommand, NX_DEVICERCMDKEYMASK), [cmdKey]),
+        (.shift, .maskShift, (kVK_Shift, NX_DEVICELSHIFTKEYMASK), (kVK_RightShift, NX_DEVICERSHIFTKEYMASK), [shiftKey, rightShiftKey]),
+        (.option, .maskAlternate, (kVK_Option, NX_DEVICELALTKEYMASK), (kVK_RightOption, NX_DEVICERALTKEYMASK), [optionKey, rightOptionKey]),
+        (.control, .maskControl, (kVK_Control, NX_DEVICELCTLKEYMASK), (kVK_RightControl, NX_DEVICERCTLKEYMASK), [controlKey, rightControlKey])
+    ]) func tellsTheSidesOfAModifierApart(modifier: Modifier, flag: CGEventFlags, left: (Int, Int32), right: (Int, Int32), carbon: [Int]) throws {
+        let sided = { (key: (Int, Int32)) in (CGKeyCode(key.0), flag.union(CGEventFlags(rawValue: UInt64(key.1)))) }
+        #expect(modifier.key == sided(left))
+        #expect(try #require(modifier.rightKey) == sided(right))
+        expectNoDifference(carbon.map { bit in CGEventFlags(carbon: bit).modifiers }, carbon.map { _ in [modifier] })
+        expectNoDifference(CGEventFlags([modifier]).carbon, UInt32(carbon[0]))
+    }
+
+    @Test func readsAShortcutFromAKeyPressPastItsLockFlags() throws {
+        let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Space), keyDown: true))
+        event.flags = [.maskCommand, .maskShift, .maskAlphaShift, .maskNumericPad]
+        let pressed = try #require(SystemShortcut(event: event))
+        expectNoDifference(pressed, SystemShortcut(keyCode: CGKeyCode(kVK_Space), modifiers: [.command, .shift], capsLock: true))
+        #expect(SystemShortcut(keyCode: CGKeyCode(kVK_Space), modifiers: [.command, .shift]).matches(pressed))
+        #expect(!SystemShortcut(keyCode: CGKeyCode(kVK_Space), modifiers: [.command]).matches(pressed))
+    }
+
+    @Test(arguments: [(false, []), (true, [Modifier.function])]) func readsFunctionOnAnArrowKeyWhileFunctionIsHeld(held: Bool, modifiers: Set<Modifier>) {
+        let pressed = SystemShortcut(keyCode: CGKeyCode(kVK_LeftArrow), flags: [.maskSecondaryFn, .maskNumericPad], functionHeld: held)
+        expectNoDifference(pressed, SystemShortcut(keyCode: CGKeyCode(kVK_LeftArrow), modifiers: modifiers))
+    }
+
+    @Test(arguments: [(#"{"keyCode":4,"modifiers":["command","option"]}"#, false), (#"{"keyCode":4,"modifiers":["option","command"],"capsLock":true}"#, true)]) func readsAStoredShortcut(
+        stored: String, capsLock: Bool
+    ) throws { expectNoDifference(try JSONDecoder().decode(SystemShortcut.self, from: Data(stored.utf8)), SystemShortcut(keyCode: 4, modifiers: [.command, .option], capsLock: capsLock)) }
+
+    @Test @MainActor func hotKeysStaySuspendedUntilEverySuspensionEnds() {
+        withExtendedLifetime(GlobalHotKey.Suspension()) {
+            withExtendedLifetime(GlobalHotKey.Suspension()) { #expect(GlobalHotKey.isSuspended) }
+            #expect(GlobalHotKey.isSuspended)
+            #expect(!GlobalHotKey.acceptsInput)
+        }
+        #expect(!GlobalHotKey.isSuspended)
+        #expect(GlobalHotKey.acceptsInput)
+    }
+}

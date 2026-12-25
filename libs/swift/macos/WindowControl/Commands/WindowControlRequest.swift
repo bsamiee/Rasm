@@ -45,7 +45,7 @@ private enum Verb: String {
 }
 
 public enum WindowControlRequest: Codable, Hashable, Sendable {
-    case execute(command: WindowCommand, target: WindowTarget = .focused, modifiers: ModifierMask = [])
+    case execute(command: WindowCommand, target: WindowTarget = .focused, modifiers: Set<Modifier> = [])
     case query(kind: WindowQuery = .state)
     case observe(kind: WindowQuery = .state)
 }
@@ -141,7 +141,7 @@ extension WindowController {
 extension KeyedDecodingContainer {
     fileprivate func decode(_: WindowTarget.Type, forKey key: Key) throws(any Error) -> WindowTarget { try decodeIfPresent(WindowTarget.self, forKey: key) ?? .focused }
 
-    fileprivate func decode(_: ModifierMask.Type, forKey key: Key) throws(any Error) -> ModifierMask { try decodeIfPresent(ModifierMask.self, forKey: key) ?? [] }
+    fileprivate func decode(_: Set<Modifier>.Type, forKey key: Key) throws(any Error) -> Set<Modifier> { try decodeIfPresent(Set<Modifier>.self, forKey: key) ?? [] }
 
     fileprivate func decode(_: WindowQuery.Type, forKey key: Key) throws(any Error) -> WindowQuery { try decodeIfPresent(WindowQuery.self, forKey: key) ?? .state }
 }
@@ -157,12 +157,12 @@ extension [QueryParameter: String] {
         self.init(parameters.compactMap { name, value in QueryParameter(rawValue: name.lowercased()).map { parameter in (parameter, value) } }, uniquingKeysWith: { _, latest in latest })
     }
 
-    fileprivate var modifiers: ModifierMask {
+    fileprivate var modifiers: Set<Modifier> {
         get throws(WindowControlError) {
             try value(.modifiers, default: []) { text in
                 let names = text.split(separator: ",", omittingEmptySubsequences: false)
                 let values = names.compactMap { name in Modifier(rawValue: name.lowercased()) }
-                return values.count == names.count ? ModifierMask(modifiers: values) : nil
+                return values.count == names.count ? Set(values) : nil
             }
         }
     }

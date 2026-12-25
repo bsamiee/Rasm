@@ -100,7 +100,7 @@ extension DesktopState {
             } ?? []
         case (.hotKey(let id, let shortcut, .cancelled), .switcher(let current)): current.input.hold?.bindingID == id && current.input.hold?.shortcut == shortcut ? cancelSwitcher() : []
         case (.hotKey, _), (.hotKeyAvailabilityChanged, _): []
-        case (.keyChord(let shortcut), _): bindings.link(for: shortcut).map { link in executeKey(link) } ?? []
+        case (.keyChord(let shortcut), _): bindings.link(matching: shortcut).map { link in executeKey(link) } ?? []
         case (.switcherKey(let event), _): switcherKey(event)
         case (.modifierTrigger(let trigger), _): steerRadial(trigger.phase, at: trigger.cursorLocation, movement: nil, modifiers: trigger.activeModifiers)
         case (.radialCycleAdvance, _): advanceRadial()

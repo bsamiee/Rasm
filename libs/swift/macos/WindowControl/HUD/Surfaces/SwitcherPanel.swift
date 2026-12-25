@@ -536,13 +536,12 @@ struct SwitcherPanelView: View {
     private func actions(on candidate: SwitcherCandidate, showKeys: Bool = false) -> some View {
         ForEach(candidate.windowActions, id: \.self) { action in
             let (title, shortcut, role) = action.presentation
-            let glyphs = zip([EventModifiers.control, .option, .shift, .command], "⌃⌥⇧⌘").filter { flag, _ in shortcut.modifiers.contains(flag) }.map { _, glyph in String(glyph) }.joined()
             Button(role: role) {
                 dispatch(.perform(action, on: candidate.target))
             } label: {
                 HStack(spacing: theme.spacing.xxs) {
                     Text(title)
-                    (showKeys ? Text(verbatim: glyphs + shortcut.key.character.uppercased()) : nil)?.foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
+                    (showKeys ? Text(verbatim: shortcut.modifiers.modifiers.symbols + shortcut.key.character.uppercased()) : nil)?.foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
                 }
             }
         }
@@ -620,17 +619,7 @@ extension SystemWindowCommand {
             case .quit: "Quit App"
             }
         let binding = switcherShortcut
-        let flags = EventModifiers(
-            binding.modifiers.map { modifier in
-                switch modifier {
-                case .command: .command
-                case .control: .control
-                case .option: .option
-                case .shift: .shift
-                case .function: []
-                }
-            })
-        let shortcut = KeyboardShortcut(KeyEquivalent(binding.key), modifiers: flags)
+        let shortcut = KeyboardShortcut(KeyEquivalent(binding.key), modifiers: EventModifiers(binding.modifiers))
         return (name, shortcut, self == .quit ? .destructive : nil)
     }
 }

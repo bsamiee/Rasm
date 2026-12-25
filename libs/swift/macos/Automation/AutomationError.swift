@@ -190,11 +190,8 @@ extension AutomationError {
     public init(_ error: KeyboardError) {
         self =
             switch error {
-            case .unmapped, .noInputSource, .keyboardServices, .keyboardService: .absent
-            case .corruptLayout(_, let cause), .corruptSymbolicHotKeys(let cause): .decoding(cause)
-            case .mismatchedDeadKey, .translation, .symbolicHotKeys, .eventHandler, .hotKeyRegistration, .hotKeyRemoval, .sharingConflict, .bufferCapacity, .mappingConflict, .malformedMapping,
-                .mappingReplacement:
-                .foundation(error as NSError)
+            case .unmapped, .keyboards, .keyboard: .absent
+            case .symbolicHotKeys, .eventHandler, .hotKeyRegistration, .sharingConflict, .mappingConflict, .malformedMapping, .mappingRefused: .foundation(error as NSError)
             }
     }
 

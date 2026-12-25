@@ -98,7 +98,7 @@ struct DragHoverEvent: Hashable, Sendable {
 
 @CasePathable enum InputEvent: Hashable, Sendable {
     case hotKeyAvailabilityChanged
-    case hotKey(bindingID: UUID, shortcut: SystemShortcut, kind: GlobalHotKeyEventKind)
+    case hotKey(bindingID: UUID, shortcut: SystemShortcut, phase: GlobalHotKey.Phase)
     case switcherKey(SwitcherKeyEvent)
     case modifierTrigger(ModifierTriggerEvent)
     case mouseTrigger(MouseTriggerEvent)

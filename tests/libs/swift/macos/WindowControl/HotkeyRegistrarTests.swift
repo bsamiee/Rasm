@@ -2,6 +2,7 @@ internal import AppKit
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
+internal import CoreHID
 internal import CustomDump
 internal import Foundation
 internal import Keyboard
@@ -22,9 +23,9 @@ internal import Testing
     var enabledSymbolic: Set<UInt32> = [79]
     var failingSymbolic: Set<UInt32> = []
     var symbolicUpdates: [(id: UInt32, enabled: Bool)] = []
-    var keyMappings: [(source: UInt64, destination: UInt64?)] = []
-    private var mapped: [HIDKeyUsage: [HIDKeyUsage]] = [:]
-    var handlers: [SystemShortcut: @MainActor @Sendable (GlobalHotKeyEventKind) -> Void] = [:]
+    var keyMappings: [(source: HIDUsage, destination: HIDUsage?)] = []
+    private var mapped: [HIDUsage: [HIDUsage]] = [:]
+    var handlers: [SystemShortcut: @MainActor @Sendable (GlobalHotKey.Phase) -> Void] = [:]
 
     func makeClient() -> HotKeyClient {
         HotKeyClient(
@@ -41,7 +42,7 @@ internal import Testing
             }, keyMappings: { [self] sources in mapped.filter { entry in sources.contains(entry.key) } },
             replaceKeyMappings: { [self] changes in
                 changes.forEach { source, change in
-                    keyMappings.append((source.rawValue, change.replacement.first?.rawValue))
+                    keyMappings.append((source, change.replacement.first))
                     mapped[source] = change.replacement
                 }
             },
@@ -51,7 +52,7 @@ internal import Testing
             })
     }
 
-    func trigger(_ shortcut: SystemShortcut, kind: GlobalHotKeyEventKind = .pressed) { handlers[shortcut]?(kind) }
+    func trigger(_ shortcut: SystemShortcut, phase: GlobalHotKey.Phase = .pressed) { handlers[shortcut]?(phase) }
 }
 
 private func input(symbolicHotKeys: Set<UInt32> = []) -> WindowSettings.Input {
@@ -97,11 +98,11 @@ private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChor
         let binding = try #require(try registrar.configure(bindings: bindings(link), input: input()).bindings.first)
 
         let stream = events.stream()
-        double.trigger(binding.trigger, kind: .pressed)
-        double.trigger(binding.trigger, kind: .released)
+        double.trigger(binding.trigger, phase: .pressed)
+        double.trigger(binding.trigger, phase: .released)
 
         let delivered = await Array(stream.prefix(2))
-        expectNoDifference(delivered, [.hotKey(bindingID: binding.id, shortcut: binding.trigger, kind: .pressed), .hotKey(bindingID: binding.id, shortcut: binding.trigger, kind: .released)])
+        expectNoDifference(delivered, [.hotKey(bindingID: binding.id, shortcut: binding.trigger, phase: .pressed), .hotKey(bindingID: binding.id, shortcut: binding.trigger, phase: .released)])
     }
 
     @Test func remapsHyperKeyAndRemovesOnlyItsSourceUsageOnUnregister() throws {
@@ -109,8 +110,8 @@ private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChor
         let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
         try registrar.remap(.default)
         registrar.unregisterAll()
-        expectNoDifference(double.keyMappings.map(\.source), [HIDKeyUsage.capsLock.rawValue, HIDKeyUsage.capsLock.rawValue])
-        expectNoDifference(double.keyMappings.map(\.destination), [HIDKeyUsage.f18.rawValue, nil])
+        expectNoDifference(double.keyMappings.map(\.source), [HIDUsage.keyboardOrKeypad(.keyboardCapsLock), .keyboardOrKeypad(.keyboardCapsLock)])
+        expectNoDifference(double.keyMappings.map(\.destination), [HIDUsage.keyboardOrKeypad(.keyboardF18), nil])
     }
 
     @Test(.temporaryFolder, .timeLimit(.minutes(1))) func checksReservedShortcutsOncePerReconcileSuppressesMenuTrackingAndRecoversSymbolicHotKeyJournal() async throws {
@@ -132,13 +133,13 @@ private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChor
 
         let shortcut = try #require(registered.bindings.first { link in link.id == right.id }).trigger
         let stream = events.stream()
-        double.trigger(shortcut, kind: .pressed)
+        double.trigger(shortcut, phase: .pressed)
         double.runLoopMode = .eventTracking
-        double.trigger(shortcut, kind: .released)
+        double.trigger(shortcut, phase: .released)
         double.runLoopMode = .default
-        double.trigger(shortcut, kind: .released)
+        double.trigger(shortcut, phase: .released)
         let delivered = await Array(stream.prefix(2))
-        expectNoDifference(delivered, [.hotKey(bindingID: right.id, shortcut: shortcut, kind: .pressed), .hotKey(bindingID: right.id, shortcut: shortcut, kind: .cancelled)])
+        expectNoDifference(delivered, [.hotKey(bindingID: right.id, shortcut: shortcut, phase: .pressed), .hotKey(bindingID: right.id, shortcut: shortcut, phase: .cancelled)])
 
         double.enabledSymbolic = [79, 80]
         _ = try registrar.configure(bindings: bindings(left, right, up), input: input(symbolicHotKeys: [79, 81]))

@@ -213,12 +213,5 @@ struct InputValidationAndFilteringTests {
         #expect(!mismatched)
     }
 
-    @Test func shortcutDisplayFormatterFormatsSwiftUIAndModifierFlags() {
-        let shortcut = KeyboardShortcut("k", modifiers: [.command, .shift])
-        let flags: NSEvent.ModifierFlags = [.control, .option, .command]
-        let modifiers: EventModifiers = [.control, .option, .command]
-        expectNoDifference(ShortcutDisplayFormatter.format(shortcut), "⇧⌘K")
-        expectNoDifference(ShortcutDisplayFormatter.modifierPrefix(for: flags), "⌃⌥⌘")
-        expectNoDifference(ShortcutDisplayFormatter.modifierPrefix(for: modifiers), "⌃⌥⌘")
-    }
+    @Test func shortcutDisplayFormatterWritesModifiersInMenuOrder() { expectNoDifference(ShortcutDisplayFormatter.format(KeyboardShortcut("k", modifiers: [.command, .shift])), "⇧⌘K") }
 }

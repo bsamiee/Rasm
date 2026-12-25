@@ -32,9 +32,9 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
     public var titlebarHeight: CGFloat = 50
     public var resizeEdgeTolerance: CGFloat = 6
     public var dragThreshold: CGFloat = 6
-    public var moveModifiers: ModifierMask = .option
-    public var resizeModifiers: ModifierMask = .command
-    public var spanModifiers: ModifierMask = [.shift, .control]
+    public var moveModifiers: Set<Modifier> = [.option]
+    public var resizeModifiers: Set<Modifier> = [.command]
+    public var spanModifiers: Set<Modifier> = [.shift, .control]
     public var spanButton: MouseButton? = .center
 
     mutating func clamp() {
@@ -57,7 +57,7 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
             ]
             let edges = Set(distances.filter { near in near.distance <= reach }.map(\.edge))
             let grip: (kind: DragKind, isModifierDrag: Bool)? =
-                switch (!resizeModifiers.isDisjoint(with: tap.modifierMask), !moveModifiers.isDisjoint(with: tap.modifierMask), edges.isEmpty, cursor.y - frame.minY <= titlebarHeight) {
+                switch (!resizeModifiers.isDisjoint(with: tap.modifiers), !moveModifiers.isDisjoint(with: tap.modifiers), edges.isEmpty, cursor.y - frame.minY <= titlebarHeight) {
                 case (true, _, _, _): (.resize(edges: [horizontal, vertical]), true)
                 case (false, true, _, _): (.move, true)
                 case (false, false, false, _): (.resize(edges: edges), false)
@@ -66,8 +66,8 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
                 }
             return grip.map { grip in
                 DragSample(
-                    phase: .began, cursor: cursor, timestamp: tap.timestamp, environment: environment, windowID: WindowSnapshot.ID(rawValue: window.id), dragKind: grip.kind,
-                    modifierMask: tap.modifierMask, isModifierDrag: grip.isModifierDrag)
+                    phase: .began, cursor: cursor, timestamp: tap.timestamp, environment: environment, windowID: WindowSnapshot.ID(rawValue: window.id), dragKind: grip.kind, modifiers: tap.modifiers,
+                    isModifierDrag: grip.isModifierDrag)
             }
         }
     }
@@ -110,7 +110,7 @@ struct DragSample: Equatable, Sendable {
     var environment: DragEnvironmentSnapshot
     var windowID: WindowSnapshot.ID?
     var dragKind = DragKind.move
-    var modifierMask: ModifierMask = []
+    var modifiers: Set<Modifier> = []
     var multiZoneSpanningRequested = false
     var isModifierDrag = false
 
@@ -176,7 +176,7 @@ struct DragMonitor: Sendable {
             let cursor = sample.cursor
             let elapsed = CGFloat((sample.timestamp - latest.timestamp) / .seconds(1))
             let velocity = elapsed > 0 ? CGVector(dx: (cursor.x - latest.cursor.x) / elapsed, dy: (cursor.y - latest.cursor.y) / elapsed) : .zero
-            let spanning = policy.enableMultiZoneSpanning || sample.multiZoneSpanningRequested || !policy.spanModifiers.isDisjoint(with: sample.modifierMask)
+            let spanning = policy.enableMultiZoneSpanning || sample.multiZoneSpanningRequested || !policy.spanModifiers.isDisjoint(with: sample.modifiers)
             let desktop: DragEnvironmentSnapshot =
                 switch (sample.outcome, origin.dragKind) {
                 case (.began, .move), (.changed, .move), (.ended, .move): sample.environment
@@ -219,7 +219,7 @@ struct DragMonitor: Sendable {
                 default: nil
                 }
             let event = DragHoverEvent(
-                windowID: origin.windowID, cursor: cursor, phase: sample.outcome, velocity: velocity, modifiers: sample.modifierMask.modifiers, dragKind: origin.dragKind,
+                windowID: origin.windowID, cursor: cursor, phase: sample.outcome, velocity: velocity, modifiers: sample.modifiers, dragKind: origin.dragKind,
                 deltaFromOrigin: CGVector(dx: cursor.x - origin.cursor.x, dy: cursor.y - origin.cursor.y), isModifierDrag: origin.isModifierDrag, nativeResize: nativeResize,
                 multiZoneSpanningRequested: spanning, snapPreview: snap, zonePreview: zone, dropTarget: drop)
             return (event, Self(origin: origin, latest: sample, targets: (snap, drop?.zone, anchor)))
@@ -288,7 +288,7 @@ struct DragMonitor: Sendable {
                 let outcome = phase == .ended && drag.observesNativeMovement && !drag.verifiedNativeMovement(in: snapshot, toward: tap.location) ? .cancelled : phase
                 return drag.latest.with { sample in
                     (sample.phase, sample.cursor, sample.timestamp, sample.environment) = (outcome, tap.location, tap.timestamp, snapshot)
-                    (sample.modifierMask, sample.multiZoneSpanningRequested) = (tap.modifierMask, spanButtonHeld)
+                    (sample.modifiers, sample.multiZoneSpanningRequested) = (tap.modifiers, spanButtonHeld)
                 }
             }
         }

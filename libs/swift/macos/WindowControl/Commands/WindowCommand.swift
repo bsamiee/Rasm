@@ -3,6 +3,7 @@ internal import CoreGraphics
 public import Desktop
 internal import Encoding
 public import Foundation
+internal import Keyboard
 internal import Synchronization
 public import Tagged
 
@@ -338,6 +339,8 @@ public struct BindingStore<Trigger: Codable & Hashable & Sendable>: Codable, Has
 
     public func link(for trigger: Trigger) -> BindingLink<Trigger>? { bindings.first { link in link.trigger == trigger } }
 }
+
+extension BindingStore<SystemShortcut> { func link(matching pressed: SystemShortcut) -> BindingLink<SystemShortcut>? { bindings.first { link in link.trigger.matches(pressed) } } }
 
 // --- [RULES]
 
