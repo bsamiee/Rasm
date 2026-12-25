@@ -193,8 +193,8 @@ extension ApplicationSession {
         let remote: [InstanceState.Window] = read.windows.filter { row in row.remote != nil && !described.contains(row.number) && (row.container == nil || hosts[row.number] != nil) }
         let records: IdentifiedArrayOf<WindowRecord> = remote.isEmpty ? [] : connection.windows()
         let servedElements: [(handle: AXElementHandle, host: AccessibilityElement.ID?)] =
-            (try await remote.concurrentMap { [connection, accessibility] row async throws(AutomationError) -> (handle: AXElementHandle, host: AccessibilityElement.ID?)? in
-                let owner = row.remote.flatMap { number in InstanceState.Window.described(number, in: connection)?.owner }
+            (try await remote.concurrentMap { [accessibility] row async throws(AutomationError) -> (handle: AXElementHandle, host: AccessibilityElement.ID?)? in
+                let owner = row.remote.flatMap { number in records[id: number]?.ownerPID }
                 return switch owner {
                 case let owner?:
                     try await AutomationError.catching { () async throws(any Error) -> (handle: AXElementHandle, host: AccessibilityElement.ID?)? in
@@ -295,7 +295,7 @@ extension ApplicationSession {
         secured.merge(entered) { _, read in read }
         open.merge(fresh) { _, read in read }
         bars.merge(menuBars.map { bar in (bar.ref, bar) }) { _, read in read }
-        let blocking = state.running?.status.is(\.unresponsive) == true
+        let blocking = state.running?.status.unresponsive != nil
         let windowsChanged = !Set(fresh.values.compactMap(\.window)).isSubset(of: reconciliation.rows.map(\.number)) || windows(blocking: blocking) != state.running?.windows
         _ = windowsChanged ? refresh() : nil
         fresh.values.filter { container in opened.contains(container.ref) || entered[container.ref] != nil }.forEach { container in

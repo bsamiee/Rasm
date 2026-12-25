@@ -377,11 +377,11 @@ extension ApplicationSession {
     func refresh() {
         let process = instance.process.pid
         switch Result(catching: { () throws(AutomationError) in
-            let desktop = InstanceState.Window.listed(in: connection)
-            let listed = try InstanceState.Window.listed(among: desktop, responsibleFor: process)
+            let desktop = InstanceState.Window.listed(in: connection, reading: [])
+            let listed = try InstanceState.Window.listed(among: desktop, responsibleFor: process, in: connection)
             connection.addObservedWindows(listed.map(\.number))
             let ordered = exchange(&reconciliation.reordered, with: false)
-            let blocking = state.running?.status.is(\.unresponsive) == true
+            let blocking = state.running?.status.unresponsive != nil
             let before = windows(blocking: blocking).keyed(by: \.number)
             reconciliation.rows = listed
             let shown = windows(blocking: blocking)
@@ -437,7 +437,7 @@ extension ApplicationSession {
 
     // --- [STATUS]
 
-    private var reportedInputStall: Bool { state.running?.status[case: \.unresponsive]?.source == .windowServer }
+    private var reportedInputStall: Bool { state.running?.status.unresponsive?.source == .windowServer }
 
     func recordAccessibilityReply(_ answered: Bool, asked: ContinuousClock.Instant) {
         let stalled = reconciliation.accessibilityStalled(after: policy.messagingTimeout)
@@ -548,12 +548,12 @@ extension ApplicationSession {
         case nil: ()
         }
         sampling =
-            mode == .active && sampling == nil && next.running?.status.is(\.unresponsive) == true && state.running?.status.is(\.unresponsive) != true
+            mode == .active && sampling == nil && next.running?.status.unresponsive != nil && state.running?.status.unresponsive == nil
             ? (
                 began: ContinuousClock.now,
                 task: Task {
                     let report = await Result { () async throws(ProcessError) -> URL in try await instance.process.sample(for: policy.messagingTimeout) }
-                    switch state.running?.status[case: \.unresponsive] {
+                    switch state.running?.status.unresponsive {
                     case .some: emit(report.map(InstanceEvent.Change.sampled(report:)))
                     case nil: ()
                     }
@@ -590,7 +590,7 @@ extension ApplicationSession {
     }
 
     private func activity(_ status: InstanceState.Activity.Status, usage: Result<ResourceUsage.Interval, Errno>?) -> InstanceState.Activity {
-        InstanceState.Activity(status: status, active: activation.active, windows: windows(blocking: status.is(\.unresponsive)), usage: usage, statusItems: nil)
+        InstanceState.Activity(status: status, active: activation.active, windows: windows(blocking: status.unresponsive != nil), usage: usage, statusItems: nil)
     }
 
     // --- [ASSISTANCE]

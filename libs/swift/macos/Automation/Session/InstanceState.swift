@@ -28,7 +28,7 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
 
 @CasePathable @dynamicMemberLookup @TaggedEncodable public enum InstanceState: Equatable, Sendable {
     public struct Activity: Equatable, Sendable {
-        @CasePathable @TaggedEncodable public enum Status: Equatable, Sendable {
+        @CasePathable @dynamicMemberLookup @TaggedEncodable public enum Status: Equatable, Sendable {
             public enum StallSource: String, Encodable, Sendable {
                 case windowServer
                 case accessibility
@@ -204,16 +204,24 @@ extension InstanceState.Window {
         return projected(owner.map { owner in records.filter { record in record.ownerPID == owner } } ?? records, in: connection).filter(included)
     }
 
-    static func listed(among rows: [Self], responsibleFor owner: pid_t) throws(AutomationError) -> [Self] {
+    static func listed(among rows: [Self], responsibleFor owner: pid_t, in connection: ServerConnection) throws(AutomationError) -> [Self] {
         let (others, owned) = rows.partitioned { row in row.owner == owner }
         let hosts = Dictionary(grouping: owned, by: \.frame)
         let candidates = others.filter { row in hosts[row.frame] != nil }
         let serving = try servers(among: candidates, for: owner)
-        let served = Dictionary(grouping: candidates.filter { row in serving.contains(row.owner) }, by: \.frame)
+        let served = candidates.filter { row in serving.contains(row.owner) }
+        let records: IdentifiedArrayOf<WindowRecord> = owned.isEmpty ? [] : connection.windows((owned + served).map(\.number), reading: [.title])
+        let titled = { (row: Self) -> Self in
+            var read = row
+            read.title = records[id: row.number]?.title.flatMap { title in title.isEmpty ? nil : title }
+            return read
+        }
+        let offered = Dictionary(grouping: served.map(titled), by: \.frame)
+        let named = Dictionary(grouping: owned.map(titled), by: \.frame)
         return owned.map { row in
-            var matched = row
-            let compatible = served[row.frame]?.filter { candidate in row.title != nil && candidate.title == row.title } ?? []
-            let sameTitle = hosts[row.frame]?.count(where: { candidate in candidate.title == row.title })
+            var matched = titled(row)
+            let compatible = offered[row.frame]?.filter { candidate in matched.title != nil && candidate.title == matched.title } ?? []
+            let sameTitle = named[row.frame]?.count(where: { candidate in candidate.title == matched.title })
             matched.remote = compatible.count == 1 && sameTitle == 1 ? compatible.first?.number : nil
             return matched
         }

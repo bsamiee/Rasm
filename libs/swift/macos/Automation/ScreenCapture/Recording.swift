@@ -333,9 +333,9 @@ extension ApplicationSession {
             try requireOpen()
             try await LoginSession.require()
             return try await Capture.granted { () async throws(AutomationError) in
-                try await presenting(options.source[case: \.element].map { ref in [ref] } ?? [], foreground: nil) { _ async -> Result<Selection, AutomationError> in
+                try await presenting(options.source.element.map { ref in [ref] } ?? [], foreground: nil) { _ async -> Result<Selection, AutomationError> in
                     await Result { () async throws(AutomationError) -> Selection in
-                        let requested = options.source[case: \.windows].map { numbers in Array(numbers.uniqued()) }
+                        let requested = options.source.windows.map { numbers in Array(numbers.uniqued()) }
                         let content = try await CapturePlan.shareable(onScreenWindowsOnly: requested?.count != 1)
                         let plans: [CapturePlan] =
                             switch requested {

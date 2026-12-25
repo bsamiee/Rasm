@@ -7,7 +7,7 @@ internal import Concurrency
 internal import CoreServices.AE
 internal import Encoding
 public import Foundation
-internal import Processes
+public import Processes
 internal import Search
 internal import Synchronization
 internal import WindowServer
@@ -15,7 +15,7 @@ internal import WindowServer
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @CasePathable @TaggedEncodable public enum LaunchEvent: Sendable {
-    case launched(instance: ApplicationIdentity, identifier: String, created: Bool, replacedOnDisk: Bool)
+    case launched(instance: ProcessInstance, identifier: String, created: Bool, replacedOnDisk: Bool)
     case state(state: InstanceState)
     case opened(reply: AppleEventValue)
     case failed(failure: AutomationError)
@@ -81,7 +81,7 @@ extension SessionRegistry {
                     let attached = await Result { () async throws(AutomationError) -> ApplicationSession in
                         try AutomationError.checkCancellation()
                         let runsInstalledCode = created ? nil : await Result { () async throws(ApplicationError) in try await instance.process.runsInstalledCode() }[case: \.success]
-                        emit(.launched(instance: ApplicationIdentity(instance.process), identifier: installation.identifier, created: created, replacedOnDisk: runsInstalledCode == false))
+                        emit(.launched(instance: instance.process, identifier: installation.identifier, created: created, replacedOnDisk: runsInstalledCode == false))
                         return try await self.session(for: instance)
                     }
                     switch (attached, created && instance.isHidden) {
@@ -167,7 +167,7 @@ extension SessionRegistry {
                     case .success(.failure(let failures)): failures.errors.map { failure in .failed(failure: AutomationError.event(failure)) }
                     }
                 } against: { () async -> Result<[LaunchEvent], Never>? in
-                    await session.states().first { state in state.is(\.exited) || state.running?.prompting == true }.map { state in .success([.state(state: state)]) } ?? .success([])
+                    await session.states().first { state in state.exited != nil || state.running?.prompting == true }.map { state in .success([.state(state: state)]) } ?? .success([])
                 }
             case (.success(nil), _), (.success, nil): []
             }

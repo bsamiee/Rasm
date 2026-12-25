@@ -39,7 +39,7 @@ public struct Locator: Codable, Hashable, Sendable {
     }
 
     struct Step: Codable, Hashable, Sendable {
-        @CasePathable enum Key: Codable, Hashable, Sendable {
+        @CasePathable @dynamicMemberLookup enum Key: Codable, Hashable, Sendable {
             case attribute(name: String)
             case identifier(value: String)
             case document(type: String, url: URL?)
@@ -129,7 +129,7 @@ public struct Locator: Codable, Hashable, Sendable {
 
     public init(from decoder: any Decoder) throws(any Error) { try self.init(text: String(from: decoder)) }
 
-    var positional: Bool { steps.last?.key.is(\.offset) == true }
+    var positional: Bool { steps.last?.key.offset != nil }
 
     var stored: Self { Self(steps: steps.map(\.stored)) }
 

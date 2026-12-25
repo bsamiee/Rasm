@@ -14,31 +14,13 @@ internal import IdentifiedCollections
 internal import Logging
 internal import OrderedCollections
 internal import Privacy
-internal import Processes
+public import Processes
 internal import Search
 internal import Synchronization
 internal import System
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public struct ApplicationIdentity: Codable, Hashable, Sendable {
-    let process: ProcessInstance
-
-    init(_ process: ProcessInstance) { self.process = process }
-
-    public init(from decoder: any Decoder) throws(any Error) {
-        let process = try ProcessInstance(from: decoder)
-        switch process.pid {
-        case 1...: self.init(process)
-        default: throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "A process identity requires a positive PID"))
-        }
-    }
-
-    public var processIdentifier: Int32 { process.pid }
-
-    public func encode(to encoder: any Encoder) throws(any Error) { try process.encode(to: encoder) }
-}
 
 public actor SessionRegistry {
     struct Update: Sendable {
@@ -68,14 +50,14 @@ public actor SessionRegistry {
     private enum Change: Sendable {
         case recount
         case relist
+        case responded(pid_t, isResponsive: Bool)
         case refused(AutomationError)
         case watched(instance: RunningApplication, state: TrackedState)
         case released(RunningApplication)
     }
 
     public enum Target: Sendable {
-        case instance(ApplicationIdentity)
-        case processIdentifier(Int32)
+        case instance(ProcessInstance)
         case bundleIdentifier(String)
     }
 
@@ -89,6 +71,12 @@ public actor SessionRegistry {
     }
 
     private struct Inventory: Sendable {
+        struct Input: Sendable {
+            let serial: ProcessSerial?
+            var isPending: Result<Bool, AutomationError>
+        }
+
+        var inputs: [ProcessInstance: Input] = [:]
         var counts: Result<[pid_t: Int], AutomationError> = .success([:])
         var listed: Result<OrderedDictionary<RunningApplication, InstanceState>, AutomationError> = .success([:])
         var watched: OrderedDictionary<RunningApplication, TrackedState> = [:]
@@ -108,37 +96,51 @@ public actor SessionRegistry {
             }
         }
 
+        private func input(of process: ProcessInstance) -> Input {
+            switch inputs[process] {
+            case let known? where known.isPending == .success(false): return known
+            case let known:
+                let serial = known?.serial ?? ProcessSerial.of(process.pid)
+                return Input(serial: serial, isPending: Result { () throws(AutomationError) in try AutomationError.catching { try serial?.pendingEventAge() } != nil })
+            }
+        }
+
+        mutating func hear(_ pid: pid_t, isResponsive: Bool) {
+            switch inputs.keys.first(where: { process in process.pid == pid }) {
+            case let process?: inputs[process]?.isPending = .success(!isResponsive)
+            case nil: ()
+            }
+        }
+
         mutating func list(_ windows: Result<[InstanceState.Window], AutomationError>, matching: (NSRunningApplication) -> Bool) {
             listed = Result { () throws(AutomationError) in
                 let owned = Dictionary(grouping: try windows.get(), by: \.owner)
                 let instances = try AutomationError.catching { try RunningApplication.all { application in application.activationPolicy != .prohibited && matching(application) } }
+                let read: [(instance: RunningApplication, input: Input)] = instances.map { instance in (instance, input(of: instance.process)) }
+                inputs = Dictionary(uniqueKeysWithValues: read.map { entry in (entry.instance.process, entry.input) })
                 return OrderedDictionary(
                     uniqueKeys: instances,
-                    values: instances.map { instance -> InstanceState in
-                        switch Result(catching: { () throws(AutomationError) in
-                            try AutomationError.catching { try ProcessSerial.of(instance.process.pid)?.pendingEventAge() }.map { _ in
-                                Result { () throws(Errno) in try MainThread(of: instance.process).state }
-                            }
-                        }) {
-                        case .success(let thread):
+                    values: read.map { instance, input -> InstanceState in
+                        switch input.isPending {
+                        case .success(let isPending):
                             .running(
                                 InstanceState.Activity(
-                                    status: thread.map { .init(stall: .windowServer, thread: $0) } ?? .init(ready: instance.isFinishedLaunching), active: instance.isActive,
-                                    windows: owned[instance.process.pid] ?? [], usage: nil, statusItems: counts.map { counts in counts[instance.process.pid, default: 0] }))
+                                    status: isPending
+                                        ? .init(stall: .windowServer, thread: Result { () throws(Errno) in try MainThread(of: instance.process).state }) : .init(ready: instance.isFinishedLaunching),
+                                    active: instance.isActive, windows: owned[instance.process.pid] ?? [], usage: nil, statusItems: counts.map { counts in counts[instance.process.pid, default: 0] }))
                         case .failure(let failure): .failed(failure: failure)
                         }
                     })
             }
             switch listed {
-            case .success(let present): watched.removeAll { instance, tracked in tracked.state.is(\.exited) && present[instance] == nil }
+            case .success(let present): watched.removeAll { instance, tracked in tracked.state.exited != nil && present[instance] == nil }
             case .failure: ()
             }
         }
     }
 
-    private static let structural: Set<WindowServerNotification> = [
-        .windowCreated, .windowDestroyed, .windowShown, .windowHidden, .activeSpaceChanged, .applicationUnresponsive, .applicationResponsive
-    ]
+    private static let structural: Set<WindowServerNotification> = [.windowCreated, .windowDestroyed, .windowShown, .windowHidden, .activeSpaceChanged]
+    private static let responsiveness: Set<WindowServerNotification> = [.applicationUnresponsive, .applicationResponsive]
     private static let geometry: Set<WindowServerNotification> = [.windowMoved, .windowResized, .windowAddedToSpace, .windowRemovedFromSpace]
 
     private var held: [ProcessInstance: HeldSession]? = [:]
@@ -257,7 +259,7 @@ public actor SessionRegistry {
         }
         let owner = entry.session.instance.process.pid
         let receiving: @Sendable (@escaping @Sendable (WindowServerEvent) async -> Void) async throws(AutomationError) -> Void = { deliver throws(AutomationError) in
-            try await self.watch(Self.structural.union(Self.geometry).union([.windowReordered]), from: owner, delivering: deliver)
+            try await self.watch(Self.structural.union(Self.geometry).union(Self.responsiveness).union([.windowReordered]), from: owner, delivering: deliver)
         }
         await entry.session.observe(until: entry.stop.stream, receiving: receiving) { await self.ready(entry) }
         await remove(entry.session)
@@ -337,8 +339,7 @@ public actor SessionRegistry {
     public nonisolated func withSession<Value>(for target: Target, _ body: (ApplicationSession) async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
         let app: RunningApplication =
             switch target {
-            case .instance(let identity): try instance(identity.process, matching: { _ in true })
-            case .processIdentifier(let pid): try instance(AutomationError.catching { try ProcessInstance(of: pid) }, matching: { _ in true })
+            case .instance(let process): try instance(process, matching: { _ in true })
             case .bundleIdentifier(let identifier):
                 switch try matchingBundle(identifier) {
                 case let app?: app
@@ -559,18 +560,27 @@ public actor SessionRegistry {
             extendLifetime(observers)
         }
         let refusals = refused + hosts.compactMap { host in host[case: \.failure] }
+        let responses = events(of: Self.responsiveness).results().compactMap { event -> Change? in
+            switch event {
+            case .success(.application(let pid, let isResponsive)): .responded(pid, isResponsive: isResponsive)
+            case .success: nil
+            case .failure(let failure): .refused(failure)
+            }
+        }
         let changes = merge(
             chain((refusals.map(Change.refused) + [.recount]).async, recounts.map { _ in Change.recount }),
             merge(
                 relists.map { _ in AutomationError?.none }, events(of: Self.structural, bufferingPolicy: .bufferingNewest(1)).results().map { event in event[case: \.failure] },
                 events(of: Self.geometry, bufferingPolicy: .bufferingNewest(1)).results().debounce(for: policy.geometryDebounce).map { event in event[case: \.failure] }
             ).map { failure in failure.map(Change.refused) ?? .relist },
-            updates(for: matching).compactMap { update -> Change? in
-                switch update.message {
-                case nil: Change.released(update.instance)
-                case let message?: message.state.map { state in Change.watched(instance: update.instance, state: TrackedState(state: state, language: update.language)) }
-                }
-            })
+            merge(
+                responses,
+                updates(for: matching).compactMap { update -> Change? in
+                    switch update.message {
+                    case nil: Change.released(update.instance)
+                    case let message?: message.state.map { state in Change.watched(instance: update.instance, state: TrackedState(state: state, language: update.language)) }
+                    }
+                }))
         return changes.reductions(into: Inventory()) { [accessibility] inventory, change in
             switch change {
             case .recount:
@@ -582,9 +592,12 @@ public actor SessionRegistry {
                     }
                 inventory.list(windows, matching: matching)
             case .relist: inventory.list(listing(), matching: matching)
+            case .responded(let pid, let isResponsive):
+                inventory.hear(pid, isResponsive: isResponsive)
+                inventory.list(listing(), matching: matching)
             case .refused(let failure): inventory.listed = .failure(failure)
             case .watched(let instance, let state): inventory.watched[instance] = state
-            case .released(let instance): inventory.watched[instance] = inventory.watched[instance].flatMap { tracked in tracked.state.is(\.exited) ? tracked : nil }
+            case .released(let instance): inventory.watched[instance] = inventory.watched[instance].flatMap { tracked in tracked.state.exited != nil ? tracked : nil }
             }
         }.map(\.tracked).removeDuplicates().buffer(policy: .bufferingLatest(1))
     }

@@ -14,7 +14,7 @@ internal import WindowServer
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct Capture: Encodable, Sendable {
-    @CasePathable @TaggedDecodable public enum Source: Hashable, Sendable {
+    @CasePathable @dynamicMemberLookup @TaggedDecodable public enum Source: Hashable, Sendable {
         case windows(numbers: [CGWindowID])
         case element(ref: Int)
         case region(frame: CGRect, window: CGWindowID? = nil)
@@ -126,7 +126,7 @@ extension ApplicationSession {
         return try await Capture.granted { () async throws(AutomationError) in
             let reading: Locale.Language? = recognizeText ? language : nil
             let menus: Bool = hasOpenMenus()
-            let (shots, activation, restored) = try await presenting(source[case: \.element].map { ref in [ref] } ?? [], foreground: nil) { _ async in
+            let (shots, activation, restored) = try await presenting(source.element.map { ref in [ref] } ?? [], foreground: nil) { _ async in
                 await capturePlan(source, showing: menus).concurrentMap { entry in
                     await Result { () async throws(AutomationError) in
                         let plan = try entry.get()

@@ -261,8 +261,6 @@ public actor ApplicationSession {
         handleStore = HandleStore(table: tables.appending(component: instance.process.rawValue), limit: policy.handleLimit)
     }
 
-    public nonisolated var identity: ApplicationIdentity { ApplicationIdentity(instance.process) }
-
     public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
     func messages() -> AsyncStream<Message> {
