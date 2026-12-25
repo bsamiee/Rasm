@@ -61,7 +61,7 @@ public import UnixSignals
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-@MainActor public enum AppLifecycle {
+@MainActor public struct AppLifecycle {
     @MemberwiseInit(.public) public struct LoggingConfiguration: Equatable, Sendable {
         public var file: RotatingFile.Policy = .init()
         public var terminalLogLevel: Logger.Level = .warning
@@ -75,32 +75,36 @@ public import UnixSignals
         case inherited
     }
 
-    public static let defaultGracefulShutdownSignals: [UnixSignal] = [.sigterm, .sigint]
-
     private static var processObservabilityInstalled = false
 
-    public static func main(
-        scopes: [Any.Type], registering: @escaping @MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService] = { _ in [] }, observability: Observability = .process(),
-        updates: SoftwareUpdate? = .automatic, disclaimingResponsibility: Bool = false, gracefulShutdownSignals: [UnixSignal] = Self.defaultGracefulShutdownSignals,
-        maximumShutdownDuration: Duration? = nil, preparing prepare: @escaping @MainActor (NSApplication) -> Void = { _ in }, _ services: @escaping @MainActor () throws(any Error) -> [any Service]
-    ) -> Never {
-        switch Result(catching: { () throws(HostingError) in try disclaim(disclaimingResponsibility) }) {
+    public let scopes: [Any.Type]
+    public var loginItems: @MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService] = { _ in [] }
+    public var observability: Observability = .process()
+    public var updates: SoftwareUpdate? = .automatic
+    public var disclaimsResponsibility = false
+    public var shutdownSignals: [UnixSignal] = [.sigterm, .sigint]
+    public var shutdownLimit: Duration?
+    public var prepare: @MainActor (NSApplication) -> Void = { _ in }
+    private let services: @MainActor () throws(any Error) -> [any Service]
+
+    public init(scopes: [Any.Type], services: @escaping @MainActor () throws(any Error) -> [any Service]) { (self.scopes, self.services) = (scopes, services) }
+
+    private var logger: Logger { Logger(label: String(reflecting: scopes.first ?? Self.self)) }
+
+    // --- [RUNNING]
+
+    public func main() -> Never {
+        switch Result(catching: disclaim) {
         case .failure(let error):
             _ = Result { () throws(any Error) in try FileDescriptor.standardError.writeAll(Data("\(error)\n".utf8)) }
             exit(EXIT_FAILURE)
         case .success:
             let app = NSApplication.shared
             let delegate = Delegate(preparing: prepare) { delegate in
-                let loggerScope = scopes.first ?? Self.self
-                let hosted = await Result { () async throws(HostingError) in
-                    try await host(
-                        scopes: scopes, registering: registering, observability: observability, updates: updates, gracefulShutdownSignals: gracefulShutdownSignals,
-                        maximumShutdownDuration: maximumShutdownDuration, quitting: delegate.quitting, services)
-                }
-                switch hosted {
+                switch await Result(catching: { () async throws(HostingError) in try await host(quitting: delegate.quitting) }) {
                 case .success: delegate.finish(in: app)
                 case .failure(let failure):
-                    Logger(label: String(reflecting: loggerScope)).critical("Application service failed", error: failure)
+                    logger.critical("Application service failed", error: failure)
                     exit(EXIT_FAILURE)
                 }
             }
@@ -110,44 +114,44 @@ public import UnixSignals
         }
     }
 
-    public static func run(
-        scopes: [Any.Type], registering: @MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService] = { _ in [] }, observability: Observability = .process(),
-        updates: SoftwareUpdate? = .automatic, disclaimingResponsibility: Bool = false, gracefulShutdownSignals: [UnixSignal] = Self.defaultGracefulShutdownSignals,
-        maximumShutdownDuration: Duration? = nil, _ services: @MainActor () throws(any Error) -> [any Service]
-    ) async throws(HostingError) {
-        try disclaim(disclaimingResponsibility)
-        try await host(
-            scopes: scopes, registering: registering, observability: observability, updates: updates, gracefulShutdownSignals: gracefulShutdownSignals,
-            maximumShutdownDuration: maximumShutdownDuration, quitting: nil, services)
+    public func run() async throws(HostingError) {
+        try disclaim()
+        try await host(quitting: nil)
     }
 
-    private static func disclaim(_ required: Bool) throws(HostingError) { try HostingError.catching { try (required ? ProcessInstance.disclaimResponsibility : nil)?() } }
-
-    private static func host(
-        scopes: [Any.Type], registering: @MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService], observability: Observability, updates: SoftwareUpdate?,
-        gracefulShutdownSignals: [UnixSignal], maximumShutdownDuration: Duration?, quitting: AsyncStream<Void>?, _ services: @MainActor () throws(any Error) -> [any Service]
-    ) async throws(HostingError) {
-        let installed = try installTelemetry(observability: observability, scopes: scopes)
-        let logger = Logger(label: String(reflecting: scopes.first ?? Self.self))
-        let declared = try LaunchdService.declared()
-        let registration = try HostingError.catching { try registering(declared) }
-        let application = try HostingError.catching { try services() }
-        let updater: [any Service] = (application.isEmpty ? nil : updates).map { [$0] } ?? []
-        let activeDiagnostics = application.isEmpty ? nil : installed
-        let companions: [any Service] = activeDiagnostics.map { active in [MetricKitReports(to: logger), diagnostics(to: logger, watchdog: active.watchdog)] + updater } ?? updater
-        let installation = ClosureService { try await register(registration, to: logger) }
-        let stop = quitting.map { notifications in ClosureService { _ = await notifications.cancelOnGracefulShutdown().first { _ in true } } }
-        let terminate: [any Service] = application + [stop].compactMap(\.self)
-        let primary = application.isEmpty ? terminate + [installation] : terminate
-        let held = ([installed?.telemetry].compactMap(\.self) + companions).map { ServiceGroupConfiguration.ServiceConfiguration(service: $0) }
-        let background = application.isEmpty ? [] : [ServiceGroupConfiguration.ServiceConfiguration(service: installation, successTerminationBehavior: .ignore, failureTerminationBehavior: .ignore)]
-        let managed = primary.map { service in
-            ServiceGroupConfiguration.ServiceConfiguration(service: service, successTerminationBehavior: .gracefullyShutdownGroup, failureTerminationBehavior: .gracefullyShutdownGroup)
+    private func disclaim() throws(HostingError) {
+        switch disclaimsResponsibility {
+        case true: try HostingError.catching { try ProcessInstance.disclaimResponsibility() }
+        case false: ()
         }
-        var configuration = ServiceGroupConfiguration(services: held + background + managed, gracefulShutdownSignals: gracefulShutdownSignals, logger: logger)
+    }
+
+    private func host(quitting: AsyncStream<Void>?) async throws(HostingError) {
+        let installed = try Self.installTelemetry(observability: observability, scopes: scopes)
+        let logger = logger
+        let declared = try LaunchdService.declared()
+        let registration = try HostingError.catching { try loginItems(declared) }
+        let application = try HostingError.catching { try services() }
+        let installation = ClosureService { try await Self.register(registration, to: logger) }
+        let (companions, background, primary): ([any Service], [any Service], [any Service]) =
+            switch application.isEmpty {
+            case true: ([], [], [installation])
+            case false:
+                (
+                    (installed.map { installed in [MetricKitReports(to: logger), Self.diagnostics(to: logger, watchdog: installed.watchdog)] } ?? []) + [updates].compactMap(\.self), [installation],
+                    application
+                )
+            }
+        let stop = quitting.map { notifications in ClosureService { _ = await notifications.cancelOnGracefulShutdown().first { _ in true } } }
+        let held: [ServiceGroupConfiguration.ServiceConfiguration] = ([installed?.telemetry].compactMap(\.self) + companions).map { service in .init(service: service) }
+        let ignored: [ServiceGroupConfiguration.ServiceConfiguration] = background.map { service in .init(service: service, successTerminationBehavior: .ignore, failureTerminationBehavior: .ignore) }
+        let managed: [ServiceGroupConfiguration.ServiceConfiguration] = (primary + [stop].compactMap(\.self)).map { service in
+            .init(service: service, successTerminationBehavior: .gracefullyShutdownGroup, failureTerminationBehavior: .gracefullyShutdownGroup)
+        }
+        var configuration = ServiceGroupConfiguration(services: held + ignored + managed, gracefulShutdownSignals: shutdownSignals, logger: logger)
         let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().standardizedFileURL
-        let ownTimeouts = declared.filter { service in service.starts(executable) }.compactMap { service in service.declaration?.plist.exitTimeout }
-        configuration.maximumGracefulShutdownDuration = (ownTimeouts + [maximumShutdownDuration].compactMap(\.self)).min()
+        let ownLimits = declared.filter { service in service.starts(executable) }.compactMap { service in service.declaration?.plist.exitTimeout }
+        configuration.maximumGracefulShutdownDuration = (ownLimits + [shutdownLimit].compactMap(\.self)).min()
         let context: InstrumentationContext =
             InstrumentationContext.current
             ?? {

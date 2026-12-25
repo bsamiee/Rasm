@@ -104,7 +104,8 @@ nonisolated extension RefreshSchedule.Conditions {
 public func runRelay() -> Never {
     let keys = MenuBar.defaultsKeys
     let (opensAtLogin, limitAlert) = (UserDefaults.standard.object(forKey: keys.opensAtLogin) as? Bool ?? true, UserDefaults.standard.object(forKey: keys.limitAlert) as? Double ?? 0.95)
-    AppLifecycle.main(
-        scopes: [MenuBar.self], registering: { _ in opensAtLogin ? [.mainApp] : [] }, observability: .process(logging: .init(file: .init(age: .seconds(45 * 86_400)))),
-        { [MenuBar(store: AccountStore(state: AppIdentity.current.state), opensAtLogin: opensAtLogin, limitAlert: limitAlert)] })
+    var app = AppLifecycle(scopes: [MenuBar.self]) { [MenuBar(store: AccountStore(state: AppIdentity.current.state), opensAtLogin: opensAtLogin, limitAlert: limitAlert)] }
+    app.loginItems = { _ in opensAtLogin ? [.mainApp] : [] }
+    app.observability = .process(logging: .init(file: .init(age: .seconds(45 * 86_400))))
+    app.main()
 }

@@ -319,6 +319,9 @@ public enum AutomationServer: Sendable {
                 }
             }
         }
-        AppLifecycle.main(scopes: [AutomationRequest.self], registering: { serving ? [] : $0 }, disclaimingResponsibility: serving, { serving ? [service] : [] })
+        var app = AppLifecycle(scopes: [AutomationRequest.self]) { serving ? [service] : [] }
+        app.loginItems = { declared in serving ? [] : declared }
+        app.disclaimsResponsibility = serving
+        app.main()
     }
 }
