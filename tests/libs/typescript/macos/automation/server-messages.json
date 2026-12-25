@@ -503,6 +503,8 @@
         { "_tag": "changed", "read": { "$error": { "_tag": "AutomationError", "reason": "disabled", "values": [], "message": "events disabled" } } }
     ],
     "failures": [
+        { "_tag": "AutomationError", "reason": "unresponsive", "values": ["2.0 seconds"], "message": "application unresponsive 2.0 seconds" },
+        { "_tag": "AutomationError", "reason": "circuitOpen", "values": ["1.5 seconds"], "message": "application circuit open 1.5 seconds" },
         { "_tag": "AutomationError", "reason": "alreadyRunning", "values": [], "message": "app already running" },
         { "_tag": "SearchError", "reason": { "_tag": "Missing" }, "subject": "window", "query": "Prefs", "candidates": ["Document", "Inspector"], "message": "No window matching Prefs, candidates: Document and Inspector" },
         { "_tag": "SearchError", "reason": { "_tag": "Ambiguous" }, "subject": "button", "query": "Save", "candidates": ["Save", "Save As"], "message": "Multiple button matching Save, nearest: Save and Save As" },

@@ -55,7 +55,7 @@ const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, b
     const attempt = (event: ReadAfterEvent['event']) =>
         read(event).pipe(
             Effect.asSome,
-            Effect.catchIf(AutomationError.hasReason('unanswered'), () => Effect.succeedNone),
+            Effect.catchIf(AutomationError.hasReason('unanswered', 'unresponsive', 'circuitOpen'), () => Effect.succeedNone),
         );
     const wakes = yield* Queue.unbounded<ReadAfterEvent['event']>();
     yield* Stream.merge(
