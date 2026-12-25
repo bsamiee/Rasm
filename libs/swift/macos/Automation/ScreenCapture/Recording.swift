@@ -34,6 +34,25 @@ public enum Recording: Sendable {
         }
     }
 
+    enum Framing: Equatable, Sendable {
+        case application
+        case windows
+        case window(CGWindowID)
+
+        init(_ wanted: Set<CGWindowID>, over area: CGRect, on displays: [CGRect], among stack: [InstanceState.Window]) {
+            let shown = stack.filter(\.onScreen)
+            let ahead = wanted.count == 1 ? shown.prefix { row in !wanted.contains(row.number) } : shown[...]
+            let isMixed = ahead.contains { row in !wanted.contains(row.number) && row.frame.intersects(area) }
+            let isWhole = shown.contains { row in wanted.contains(row.number) } && displays.count(where: area.intersects) == 1
+            self =
+                switch (wanted.first, wanted.count == 1 && !isWhole, isMixed) {
+                case (let sole?, true, _): .window(sole)
+                case (_, _, true): .windows
+                case (_, _, false): .application
+                }
+        }
+    }
+
     public struct Options: Decodable, Sendable {
         public let source: Capture.Source
         public let longestSide: Capture.LongestSide?
@@ -323,8 +342,7 @@ extension ApplicationSession {
                 try await presenting(options.source[case: \.element].map { ref in [ref] } ?? [], foreground: nil) { _ async -> Result<Selection, AutomationError> in
                     await Result { () async throws(AutomationError) -> Selection in
                         let requested = options.source[case: \.windows].map { numbers in Array(numbers.uniqued()) }
-                        let independent = requested?.count == 1
-                        let content = try await CapturePlan.shareable(onScreenWindowsOnly: !independent)
+                        let content = try await CapturePlan.shareable(onScreenWindowsOnly: requested?.count != 1)
                         let plans: [CapturePlan] =
                             switch requested {
                             case .some: []
@@ -334,16 +352,25 @@ extension ApplicationSession {
                         let label = "\(SCStream.self) of \(windows.map { number in "window \(number)" }.formatted(.list(type: .and)))"
                         let wanted = Set(windows)
                         let owners = Dictionary(plans.flatMap { plan in plan.windows.map { number in (number, plan.ownerPID) } }) { first, _ in first }
+                        let recorded = Set(owners.values).union([pid])
                         let selected = content.windows.filter { window in wanted.contains(window.windowID) && window.owningApplication?.processID == (owners[window.windowID] ?? pid) }
                         let area = (requested == nil ? plans.map(\.frame) : selected.map(\.frame)).reduce(CGRect.null) { joint, frame in joint.union(frame) }
                         let displays = content.displays.filter { display in display.frame.intersects(area) }
-                        let (filter, scope, origin): (SCContentFilter, StreamedWindowFrame.Scope, CGPoint?) =
-                            switch (selected.first, selected.count == wanted.count, independent, displays.first, displays.count) {
+                        let framing = Recording.Framing(
+                            wanted, over: area, on: displays.map(\.frame), among: InstanceState.Window.listed(in: connection, reading: []) { row in recorded.contains(row.owner) })
+                        let region = { (display: SCDisplay) in (scope: StreamedWindowFrame.Scope.region(area.intersection(display.frame)), origin: Optional(display.frame.origin)) }
+                        let (filter, (scope, origin)): (SCContentFilter, (scope: StreamedWindowFrame.Scope, origin: CGPoint?)) =
+                            switch (selected.first, selected.count == wanted.count, framing, displays.first, displays.count) {
                             case (nil, _, _, _, _), (_, false, _, _, _): throw .absent
-                            case (let window?, true, true, _, _): (SCContentFilter(desktopIndependentWindow: window), .window(window.windowID, initialBounds: window.frame), nil)
-                            case (_, true, false, nil, _): throw .outsideDisplays
-                            case (_, true, false, let display?, 1): (SCContentFilter(display: display, including: selected), .region(area.intersection(display.frame)), display.frame.origin)
-                            case (_, true, false, .some, _): throw .spansDisplays
+                            case (let window?, true, .window, _, _): (SCContentFilter(desktopIndependentWindow: window), (.window(window.windowID, initialBounds: window.frame), nil))
+                            case (_, true, _, nil, _): throw .outsideDisplays
+                            case (_, true, .windows, let display?, 1): (SCContentFilter(display: display, including: selected), region(display))
+                            case (_, true, .application, let display?, 1):
+                                (
+                                    SCContentFilter(display: display, excludingApplications: content.applications.filter { running in !recorded.contains(running.processID) }, exceptingWindows: []),
+                                    region(display)
+                                )
+                            case (_, true, _, .some, _): throw .spansDisplays
                             }
                         let shown = scope.bounds(for: nil)
                         let size =
