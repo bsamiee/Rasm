@@ -91,7 +91,7 @@ enum ImageGPU {
 
     static func pass<Record: ShaderRecord & BitwiseCopyable>(
         _ record: Record, function: String = Record.function, into target: any MTLTexture, matching inputs: [any MTLTexture] = [], sampling tables: [any MTLTexture] = [],
-        attaching handles: [(WritableKeyPath<Record, TextureTableHandle>, (any MTLTexture)?)] = [], buffers: [Pass.Argument?] = [], grid: Pass.Grid? = nil
+        attaching handles: [(WritableKeyPath<Record, TextureTableHandle>, (any MTLTexture)?)]? = nil, buffers: [Pass.Argument?] = [], grid: Pass.Grid? = nil
     ) throws(RenderingError) -> Pass {
         try match(inputs, target, sampling: tables)
         return try Pass(record, function: function, into: target, reading: inputs + tables, attaching: handles, buffers: buffers, grid: grid)
