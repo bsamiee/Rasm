@@ -125,6 +125,7 @@ public struct WindowSnapshot: Identifiable, Hashable, Codable, Sendable {
     public internal(set) var isHidden = false
     public internal(set) var isFullscreen = false
     public internal(set) var isSticky = false
+    var stickyByRule: Bool?
     public internal(set) var opacity: Float = 1
     public internal(set) var mruRank = 0
     public internal(set) var stackingOrder = Int.max

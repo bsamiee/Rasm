@@ -632,6 +632,8 @@ extension DesktopState {
         let protected = layoutParkedWindows.contains(snapshot.id)
         let window = snapshot.with { next in
             next.creationRank = previous?.creationRank ?? nextCreationRank
+            next.stickyByRule = previous?.stickyByRule
+            next.isSticky = next.stickyByRule ?? next.isSticky
             switch (protected, nativeMembershipConfirmed, home, previous) {
             case (true, _, let home?, let prior?):
                 next.spaceID = home.surface.spaceID
@@ -657,7 +659,8 @@ extension DesktopState {
             let opacity = outcome.opacity.map { value in Float(min(max(policy.minimumRuleOpacity, value), 1)) }
             windows[window.id] = windows[window.id]?.with { next in
                 next.opacity = opacity ?? next.opacity
-                next.isSticky = outcome.stickyAcrossSpaces ?? next.isSticky
+                next.stickyByRule = outcome.stickyAcrossSpaces ?? next.stickyByRule
+                next.isSticky = next.stickyByRule ?? next.isSticky
             }
             let scratchName = outcome.scratchpadName.flatMap { name in name.isEmpty ? nil : name }
             scratchpads.merge(scratchName.map { name in [name: window.id] } ?? [:]) { _, next in next }

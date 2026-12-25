@@ -38,4 +38,12 @@ struct WindowObservationTests {
         let observed = observe(publicRecord(onscreen: true), after: prior)
         expectNoDifference([observed.isMinimized, observed.isHidden], [false, false])
     }
+    @Test(arguments: [true, false]) func aRuleDecidesStickinessForAsLongAsTheWindowStands(isSticky: Bool) {
+        var state = DesktopFixtures.makeState()
+        state.rules = RuleMatcher(rules: [WindowRule(outcome: WindowRuleOutcome(stickyAcrossSpaces: isSticky), appBundlePattern: RulePattern(rawValue: "Editor$"))])
+        let opened = DesktopFixtures.makeWindow(id: 1, isSticky: !isSticky)
+        _ = state.reduce(.windowObserved(opened))
+        _ = state.reduce(.windowObserved(opened.with { window in window.frame.origin.x += 40 }))
+        expectNoDifference(state.windows[1]?.isSticky, isSticky)
+    }
 }
