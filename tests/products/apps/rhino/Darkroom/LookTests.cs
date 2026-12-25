@@ -5,6 +5,7 @@ using Darkroom.Looks;
 using Rasm.Storage.Files;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Tone;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Effects;
 using Rhino;
@@ -90,7 +91,7 @@ public sealed class LookTests(Fixtures fixtures) {
         Effect<FilmGrain> grain = EffectSamples.Entry(FilmGrain.Default with { Intensity = 0.25f });
         Look.Stack next = new(Guid.NewGuid(), "Evening", LookPlace.Document, first.Effects.Applied(new EffectEdit.Insert(grain)).ThrowIfFail());
         const string Name = "Look Evening";
-        (Seq<EffectEntry> initialEffects, Seq<EffectEntry> seededEffects, int count, int total, string latest, string echoed, bool undone, EffectChain priorStack, Option<Guid> priorLook, bool redone,
+        (Seq<EffectEntry> initialEffects, Seq<EffectEntry> seededEffects, int count, int total, string latest, string echoed, EffectChain priorStack, Option<Guid> priorLook,
             EffectChain restoredStack, Option<Guid> activeLook) = await RhinoHost.RunAsync((
             from enabled in Scopes.Changed(() => doc.UndoRecordingEnabled, value => doc.UndoRecordingEnabled = value, value: true)
             from beforeSeeding in EffectList.Read(doc)
@@ -108,11 +109,11 @@ public sealed class LookTests(Fixtures fixtures) {
             from changed in IO.lift(band.Pick(room)).Flatten()
             let records = doc.GetUndoRecords()
             let echo = RhinoApp.CommandHistoryWindowText[offset..]
-            from undo in IO.lift(doc.Undo)
+            from undone in UndoRecords.Undo(doc)
             from prior in DarkroomSnapshot.Read(doc)
-            from redo in IO.lift(doc.Redo)
+            from redone in UndoRecords.Redo(doc)
             from restored in DarkroomSnapshot.Read(doc)
-            select (beforeSeeding, afterSeeding, before, records.Length, records[0].Description, echo, undo, prior.Stack, prior.ActiveLook, redo,
+            select (beforeSeeding, afterSeeding, before, records.Length, records[0].Description, echo, prior.Stack, prior.ActiveLook,
                 restored.Stack, restored.ActiveLook)).OnMainThread);
 
         Guid darkroom = typeof(DarkroomEffect).GUID;
@@ -121,10 +122,8 @@ public sealed class LookTests(Fixtures fixtures) {
         Assert.Equal(count + 1, total);
         Assert.Equal(Name, latest);
         Assert.Single(echoed.Split('\n', StringSplitOptions.TrimEntries), static line => string.Equals(line, Name, StringComparison.Ordinal));
-        Assert.True(undone);
         Assert.Equal(Some(first.Id), priorLook);
         Assert.Equal(first.Effects.Effects, priorStack.Effects);
-        Assert.True(redone);
         Assert.Equal(Some(next.Id), activeLook);
         Assert.Equal(next.Effects.Effects, restoredStack.Effects);
     }
