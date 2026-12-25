@@ -33,4 +33,14 @@ extension Raster { fileprivate var mirrored: Self { Self(width: width, height: h
             #expect(try Offscreen(layoutDirection: .rightToLeft).raster(of: row, size: size) == leftToRight.mirrored)
         }
     }
+
+    @Test(arguments: [LayoutDirection.leftToRight, .rightToLeft]) func theSecondOfFourRadialItemsStandsOnTheTrailingSide(direction: LayoutDirection) throws {
+        let item = RadialMenuItem(id: 1, title: "", systemImage: "circle.fill")
+        let stage = Offscreen(layoutDirection: direction)
+        let drawn = try stage.raster(of: RadialMenu(items: [nil, item, nil, nil]) { _, _ in })
+        let empty = try stage.raster(of: RadialMenu<Int>(items: [nil, nil, nil, nil]) { _, _ in })
+        let columns = drawn.values.indices.filter { drawn.values[$0] != empty.values[$0] }.map { $0 % drawn.width }
+        let (first, last) = try (#require(columns.min()), #require(columns.max()))
+        #expect((first < drawn.width / 2, last < drawn.width / 2) == (direction == .rightToLeft, direction == .rightToLeft), "\(first) to \(last) of \(drawn.width)")
+    }
 }

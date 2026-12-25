@@ -196,8 +196,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     private func offset(for index: Int) -> CGSize {
         let angle = angle(for: index) * (.pi / 180)
         let radius = (metrics.innerRadius + metrics.outerRadius) * appearance.slotRingFraction
-        let x = sin(angle) * radius
-        return CGSize(width: layoutDirection == .rightToLeft ? -x : x, height: -cos(angle) * radius)
+        return CGSize(width: sin(angle) * radius, height: -cos(angle) * radius)
     }
 
     // --- [SELECTION]
