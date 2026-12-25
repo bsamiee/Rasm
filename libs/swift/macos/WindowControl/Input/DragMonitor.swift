@@ -48,7 +48,7 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
         confirmationInterval = max(.zero, confirmationInterval)
     }
 
-    fileprivate func grip(at cursor: CGPoint, flags: CGEventFlags, among windows: [WindowRecord]) -> DragMonitor.Grip? {
+    fileprivate func grip(at cursor: CGPoint, flags: CGEventFlags, among windows: [WindowRecord]) -> DragGrip? {
         let reach = max(0, resizeEdgeTolerance)
         let window = windows.first { candidate in candidate.bounds.contains(cursor) } ?? windows.first { candidate in candidate.bounds.insetBy(dx: -reach, dy: -reach).contains(cursor) }
         return window.flatMap { window in
@@ -60,10 +60,10 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
             let chord = flags.modifiers
             let isHeld = { (modifiers: Set<Modifier>) in !chord.isEmpty && chord == modifiers }
             return switch (isHeld(resizeModifiers), isHeld(moveModifiers), edges.isEmpty, cursor.y - frame.minY <= titlebarHeight) {
-            case (true, _, _, _): DragMonitor.Grip(window: window, origin: cursor, kind: .resize(edges: [horizontal, vertical]), isModifierDrag: true)
-            case (false, true, _, _): DragMonitor.Grip(window: window, origin: cursor, kind: .move, isModifierDrag: true)
-            case (false, false, false, _): DragMonitor.Grip(window: window, origin: cursor, kind: .resize(edges: edges), isModifierDrag: false)
-            case (false, false, true, true): DragMonitor.Grip(window: window, origin: cursor, kind: .move, isModifierDrag: false)
+            case (true, _, _, _): DragGrip(window: window, origin: cursor, kind: .resize(edges: [horizontal, vertical]), isModifierDrag: true)
+            case (false, true, _, _): DragGrip(window: window, origin: cursor, kind: .move, isModifierDrag: true)
+            case (false, false, false, _): DragGrip(window: window, origin: cursor, kind: .resize(edges: edges), isModifierDrag: false)
+            case (false, false, true, true): DragGrip(window: window, origin: cursor, kind: .move, isModifierDrag: false)
             case (false, false, true, false): nil
             }
         }
@@ -101,13 +101,6 @@ struct DragDropTarget: Hashable, Sendable {
 }
 
 struct DragMonitor: Sendable {
-    fileprivate struct Grip: Sendable {
-        let window: WindowRecord
-        let origin: CGPoint
-        let kind: DragKind
-        let isModifierDrag: Bool
-    }
-
     private struct Sample: Sendable {
         var cursor: CGPoint
         var timestamp: Duration
@@ -116,7 +109,7 @@ struct DragMonitor: Sendable {
     }
 
     private struct Drag: Sendable {
-        let grip: Grip
+        let grip: DragGrip
         var latest: Sample
         var trail: [Sample] = []
         var press: Data?
@@ -179,10 +172,8 @@ struct DragMonitor: Sendable {
                 EdgeSnap(at: cursor, on: display, among: displays, velocity: velocity, previous: targets?.snap, mode: policy.snapMode, policy: policy.snapPolicy)
             }
             let event = DragHoverEvent(
-                windowID: WindowSnapshot.ID(rawValue: grip.window.id), cursor: cursor, phase: phase, velocity: velocity, modifiers: sample.flags.modifiers, dragKind: grip.kind,
-                travel: CGVector(dx: cursor.x - grip.origin.x, dy: cursor.y - grip.origin.y), isModifierDrag: grip.isModifierDrag, pressed: grip.window,
-                nativeResize: phase == .began && grip.kind != .move && !grip.isModifierDrag ? grip.window : nil, multiZoneSpanningRequested: spanning, snapPreview: snap, zonePreview: zone,
-                dropTarget: drop)
+                grip: grip, cursor: cursor, phase: phase, velocity: velocity, nativeResize: phase == .began && grip.kind != .move && !grip.isModifierDrag ? grip.window : nil,
+                multiZoneSpanningRequested: spanning, snapPreview: snap, zonePreview: zone, dropTarget: drop)
             return (event, Self(grip: grip, latest: sample, trail: trail, targets: (snap, anchor)))
         }
     }

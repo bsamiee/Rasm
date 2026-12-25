@@ -8,6 +8,7 @@ internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Pointer
 internal import System
+internal import Pointer
 internal import Tagged
 internal import TestSupport
 internal import Testing
@@ -92,7 +93,7 @@ struct TilingZoneStashWorkspaceTests {
         _ = state.reduce(.execute(command: .workspace(action: .setLayoutMode(on: .space(id: 10), mode: .bsp))))
         let bounds = try #require(state.windows[1]?.frame)
         let guide = DragDropTarget(WindowRecord(id: 1, ownerPID: 100, bounds: bounds), at: CGPoint(x: bounds.minX, y: bounds.midY), using: .default)
-        let hover = { (phase: InputTriggerPhase) in DesktopEvent.input(.dragHover(DragHoverEvent(windowID: 2, cursor: CGPoint(x: bounds.minX, y: bounds.midY), phase: phase, dropTarget: guide))) }
+        let hover = { (phase: GesturePhase) in DesktopEvent.input(.dragHover(DesktopFixtures.hover(2, at: CGPoint(x: bounds.minX, y: bounds.midY), phase: phase, dropTarget: guide))) }
         _ = [.began, .changed].map { phase in state.reduce(hover(phase)) }
         let key = try #require(state.workspaceKey(for: 10))
         let planned = try #require(state.interactionMode[case: \.dragging]?.target?.tile?.0)
@@ -215,15 +216,15 @@ struct TilingZoneStashWorkspaceTests {
         _ = state.reduce(.input(.pointerMoved(location: CGPoint(x: 900, y: 250), timestamp: .milliseconds(400))))
         expectNoDifference(state.stash[id: 40]?.isRevealed, false)
 
-        _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 41, cursor: CGPoint(x: 600, y: 250), phase: .began))))
-        _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 41, cursor: CGPoint(x: 4, y: 250), phase: .changed))))
+        _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(41, at: CGPoint(x: 600, y: 250), phase: .began))))
+        _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(41, at: CGPoint(x: 4, y: 250), phase: .changed))))
         expectNoDifference(state.stash[id: 40]?.isRevealed, true)
 
-        _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 41, cursor: CGPoint(x: 800, y: 250), phase: .changed))))
+        _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(41, at: CGPoint(x: 800, y: 250), phase: .changed))))
         expectNoDifference(state.stash[id: 40]?.isRevealed, false)
 
-        _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 41, cursor: CGPoint(x: 4, y: 250), phase: .changed))))
-        let dropEffects = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 41, cursor: CGPoint(x: 4, y: 250), phase: .ended))))
+        _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(41, at: CGPoint(x: 4, y: 250), phase: .changed))))
+        let dropEffects = state.reduce(.input(.dragHover(DesktopFixtures.hover(41, at: CGPoint(x: 4, y: 250), phase: .ended))))
         expectNoDifference(state.focusedWindowID, 40)
         expectNoDifference(dropEffects.focused, [40])
 

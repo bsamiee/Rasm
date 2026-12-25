@@ -153,13 +153,13 @@ struct WindowControlReducerTests {
         let lowerRight = DesktopFixtures.makeWindow(id: 4, frame: CGRect(x: 960, y: 560, width: 960, height: 520))
         state = DesktopFixtures.makeState(windows: [upperLeft, upperRight, lowerLeft, lowerRight])
         let edges: DragKind = .resize(edges: [.right, .down])
-        _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 1, cursor: CGPoint(x: 960, y: 560), phase: .began, dragKind: edges, isModifierDrag: true))))
-        _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 1, cursor: CGPoint(x: 1_100, y: 650), phase: .changed, dragKind: edges, isModifierDrag: true))))
+        _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(1, at: CGPoint(x: 960, y: 560), phase: .began, kind: edges, isModifierDrag: true))))
+        _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(1, at: CGPoint(x: 1_100, y: 650), phase: .changed, kind: edges, isModifierDrag: true))))
         expectNoDifference(state.windows[1]?.frame, CGRect(x: 0, y: 40, width: 1_100, height: 610))
         expectNoDifference(state.windows[4]?.frame, CGRect(x: 1_100, y: 650, width: 820, height: 430))
         #expect(state.histories.isEmpty)
 
-        _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 1, cursor: CGPoint(x: 1_020, y: 620), phase: .ended, dragKind: edges, isModifierDrag: true))))
+        _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(1, at: CGPoint(x: 1_020, y: 620), phase: .ended, kind: edges, isModifierDrag: true))))
         expectNoDifference(state.windows[1]?.frame, CGRect(x: 0, y: 40, width: 1_020, height: 580))
         expectNoDifference(state.windows[2]?.frame, CGRect(x: 1_020, y: 40, width: 900, height: 520))
         expectNoDifference(state.windows[3]?.frame, CGRect(x: 0, y: 620, width: 960, height: 460))
@@ -216,15 +216,15 @@ struct WindowControlReducerTests {
         state.histories[15]?.record(CGRect(x: 0, y: 40, width: 960, height: 1_040))
         state.zones = state.zones.registering(threeCols).assigning(threeCols.id, to: surface)
 
-        let beginEffects = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 15, cursor: CGPoint(x: 200, y: 300), phase: .began, multiZoneSpanningRequested: true))))
+        let beginEffects = state.reduce(.input(.dragHover(DesktopFixtures.hover(15, at: CGPoint(x: 200, y: 300), phase: .began, multiZoneSpanningRequested: true))))
         #expect(state.interactionMode.is(\.dragging))
         #expect(beginEffects.contains(.setWindowAlpha(windowID: 15, alpha: 0.6)))
         expectNoDifference(state.windows[15]?.frame.size, CGSize(width: 600, height: 500))
 
-        _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 15, cursor: CGPoint(x: 960, y: 300), phase: .changed, multiZoneSpanningRequested: true, zonePreview: span))))
+        _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(15, at: CGPoint(x: 960, y: 300), phase: .changed, multiZoneSpanningRequested: true, zonePreview: span))))
         expectNoDifference(state.overlays.preview?.target, span.frame)
 
-        let endEffects = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 15, cursor: CGPoint(x: 960, y: 300), phase: .ended, multiZoneSpanningRequested: true, zonePreview: span))))
+        let endEffects = state.reduce(.input(.dragHover(DesktopFixtures.hover(15, at: CGPoint(x: 960, y: 300), phase: .ended, multiZoneSpanningRequested: true, zonePreview: span))))
         expectNoDifference(state.interactionMode, .idle)
         #expect(endEffects.contains(.setWindowAlpha(windowID: 15, alpha: 0.85)))
         expectNoDifference(state.overlays.preview, nil)
@@ -303,7 +303,7 @@ struct WindowControlReducerTests {
     // --- [BACKLOG]
 
     @Test(.timeLimit(.minutes(1))) func aBusyReaderStillGetsTheEndOfEachDrag() async {
-        let drag = { (window: WindowSnapshot.ID, phase: GesturePhase, x: CGFloat) in DesktopEvent.input(.dragHover(DragHoverEvent(windowID: window, cursor: CGPoint(x: x, y: 0), phase: phase))) }
+        let drag = { (window: WindowSnapshot.ID, phase: GesturePhase, x: CGFloat) in DesktopEvent.input(.dragHover(DesktopFixtures.hover(window, at: CGPoint(x: x, y: 0), phase: phase))) }
         let events = [drag(1, .began, 0), drag(1, .changed, 1), drag(1, .ended, 2), drag(2, .began, 3), drag(2, .changed, 4), drag(2, .changed, 5), drag(2, .ended, 6)]
         let (source, continuation) = AsyncStream<DesktopEvent>.makeStream()
         let queued = Deferred<Void, Never>()

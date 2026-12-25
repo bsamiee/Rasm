@@ -74,16 +74,22 @@ struct ZonePreview: Hashable, Sendable {
     let frame: CGRect
 }
 
+struct DragGrip: Hashable, Sendable {
+    let window: WindowRecord
+    let origin: CGPoint
+    var kind = DragKind.move
+    var isModifierDrag = false
+
+    var windowID: WindowSnapshot.ID { WindowSnapshot.ID(rawValue: window.id) }
+
+    func travel(to cursor: CGPoint) -> CGVector { CGVector(dx: cursor.x - origin.x, dy: cursor.y - origin.y) }
+}
+
 struct DragHoverEvent: Hashable, Sendable {
-    let windowID: WindowSnapshot.ID?
+    let grip: DragGrip
     let cursor: CGPoint
     var phase: GesturePhase
     var velocity = CGVector.zero
-    var modifiers: Set<Modifier> = []
-    var dragKind = DragKind.move
-    var travel = CGVector.zero
-    var isModifierDrag = false
-    var pressed: WindowRecord?
     var nativeResize: WindowRecord?
     var multiZoneSpanningRequested = false
     var snapPreview: EdgeSnap?
@@ -91,15 +97,16 @@ struct DragHoverEvent: Hashable, Sendable {
     var dropTarget: DragDropTarget?
 
     func settled(by window: WindowRecord?) -> Self {
+        let travel = grip.travel(to: cursor)
         let isFollowed =
-            switch (pressed, window) {
-            case (let start?, let end?) where start.ownerPID == end.ownerPID && end.bounds.isFiniteNonEmpty:
-                dragKind != .move || (end.bounds.minX - start.bounds.minX) * travel.dx + (end.bounds.minY - start.bounds.minY) * travel.dy > 0
+            switch (grip.window.bounds, window) {
+            case (let start, let end?) where grip.window.ownerPID == end.ownerPID && end.bounds.isFiniteNonEmpty:
+                grip.kind != .move || (end.bounds.minX - start.minX) * travel.dx + (end.bounds.minY - start.minY) * travel.dy > 0
             default: false
             }
         var event = self
         event.phase = isFollowed ? phase : .cancelled
-        event.nativeResize = isFollowed && dragKind != .move ? window : nil
+        event.nativeResize = isFollowed && grip.kind != .move ? window : nil
         return event
     }
 }
@@ -114,7 +121,7 @@ struct DragConfirmation: Sendable {
 
     mutating func admit(_ hover: DragHoverEvent, at now: ContinuousClock.Instant, askingEvery interval: Duration, for window: () -> WindowRecord?) -> [DragHoverEvent] {
         switch (hover.phase, stage) {
-        case (.began, _) where hover.dragKind == .move:
+        case (.began, _) where hover.grip.kind == .move:
             stage = .waiting(began: hover, askedAt: nil)
             return []
         case (.changed, .waiting(_, let askedAt?)) where askedAt.advanced(by: interval) > now: return []

@@ -424,7 +424,7 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         events.finish()
         let hovers = await Array(stream).compactMap { event in event[case: \.dragHover] }
         expectNoDifference(hovers.map(\.phase), [.began, .changed, .ended])
-        expectNoDifference(Set(hovers.map(\.dragKind)), [.move])
+        expectNoDifference(Set(hovers.map(\.grip.kind)), [.move])
         expectNoDifference(double.replays.withLock { replays in replays }, [])
         #expect(router.isRunning)
     }
@@ -464,7 +464,7 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         events.finish()
         let hovers = await Array(stream).compactMap { event in event[case: \.dragHover] }
         expectNoDifference(hovers.map(\.phase), [.began, .changed, .changed, .cancelled])
-        expectNoDifference(Set(hovers.map(\.dragKind)), [.resize(edges: [.left, .up])])
+        expectNoDifference(Set(hovers.map(\.grip.kind)), [.resize(edges: [.left, .up])])
     }
 
     @Test func speedIsThatOfTheHandAndEndsWithItsMovement() async throws {
@@ -496,7 +496,7 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         (WindowRecord(id: 77, ownerPID: 1, bounds: CGRect(x: 60, y: 90, width: 500, height: 400)), .cancelled),
         (WindowRecord(id: 77, ownerPID: 2, bounds: CGRect(x: 140, y: 120, width: 500, height: 400)), .cancelled), (nil, .cancelled)
     ]) func aDragOfTheSystemEndsWhereItsWindowFollowed(window: WindowRecord?, phase: GesturePhase) {
-        let ended = DragHoverEvent(windowID: 77, cursor: CGPoint(x: 340, y: 130), phase: .ended, travel: CGVector(dx: 40, dy: 20), pressed: Self.window)
+        let ended = DragHoverEvent(grip: DragGrip(window: Self.window, origin: CGPoint(x: 300, y: 110)), cursor: CGPoint(x: 340, y: 130), phase: .ended)
         expectNoDifference(ended.settled(by: window).phase, phase)
     }
 
@@ -505,7 +505,7 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         let (start, moved) = (ContinuousClock.now, WindowRecord(id: 77, ownerPID: 1, bounds: Self.window.bounds.offsetBy(dx: 200, dy: 0)))
         let steps: [(phase: GesturePhase, milliseconds: Int)] = [(.began, 0), (.changed, 1), (.changed, 10), (.changed, 40), (.changed, 50), (.ended, 60)]
         let admitted = steps.flatMap { phase, milliseconds in
-            let hover = DragHoverEvent(windowID: 77, cursor: CGPoint(x: 500, y: 110), phase: phase, travel: CGVector(dx: 200, dy: 0), pressed: Self.window)
+            let hover = DragHoverEvent(grip: DragGrip(window: Self.window, origin: CGPoint(x: 300, y: 110)), cursor: CGPoint(x: 500, y: 110), phase: phase)
             return confirmation.admit(hover, at: start.advanced(by: .milliseconds(milliseconds)), askingEvery: .milliseconds(33)) {
                 reads += 1
                 return follows && milliseconds >= 30 ? moved : Self.window

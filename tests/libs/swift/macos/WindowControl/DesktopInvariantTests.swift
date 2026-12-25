@@ -48,7 +48,7 @@ private func window(_ id: Int, step: Int = 0) -> WindowSnapshot {
 }
 
 private func drag(_ phase: GesturePhase, _ id: Int, at x: Int, kind: DragKind) -> DesktopEvent {
-    .input(.dragHover(DragHoverEvent(windowID: WindowSnapshot.ID(rawValue: CGWindowID(id)), cursor: CGPoint(x: 100 * id + 20 + x, y: 120), phase: phase, dragKind: kind, isModifierDrag: true)))
+    .input(.dragHover(DesktopFixtures.hover(WindowSnapshot.ID(rawValue: CGWindowID(id)), at: CGPoint(x: 100 * id + 20 + x, y: 120), phase: phase, kind: kind, isModifierDrag: true)))
 }
 
 private func trigger(_ phase: GesturePhase, at x: Int) -> DesktopEvent {

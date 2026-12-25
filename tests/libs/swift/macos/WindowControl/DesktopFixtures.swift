@@ -32,6 +32,14 @@ enum DesktopFixtures {
             mruRank: mruRank)
     }
 
+    static func hover(
+        _ id: WindowSnapshot.ID, at cursor: CGPoint, phase: GesturePhase, kind: DragKind = .move, isModifierDrag: Bool = false, multiZoneSpanningRequested: Bool = false,
+        zonePreview: ZonePreview? = nil, dropTarget: DragDropTarget? = nil
+    ) -> DragHoverEvent {
+        let grip = DragGrip(window: WindowRecord(id: id.rawValue, ownerPID: 100, bounds: .zero), origin: cursor, kind: kind, isModifierDrag: isModifierDrag)
+        return DragHoverEvent(grip: grip, cursor: cursor, phase: phase, multiZoneSpanningRequested: multiZoneSpanningRequested, zonePreview: zonePreview, dropTarget: dropTarget)
+    }
+
     static func makeState(windows: [WindowSnapshot] = [], focusedWindowID: WindowSnapshot.ID? = nil, policy: DesktopPolicy = .standard) -> DesktopState {
         DesktopState(
             displays: displays, activeDisplayID: primaryDisplay.id, activeSpaceByDisplay: [primaryUUID: 10, secondaryUUID: 20],

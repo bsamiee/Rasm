@@ -621,9 +621,9 @@ public actor WindowController: Service {
             eventTapError = error
             logger.error("\(error)")
         case .input(.eventTapRestored): eventTapError = nil
-        case .input(.dragHover(let hover)) where !hover.isModifierDrag:
+        case .input(.dragHover(let hover)) where !hover.grip.isModifierDrag:
             let interval = state.settings.input.eventTap.drag?.confirmationInterval ?? .zero
-            let confirmed = dragConfirmation.admit(hover, at: .now, askingEvery: interval) { hover.windowID.flatMap { id in session.connection.window(id: id.rawValue, reading: []) } }
+            let confirmed = dragConfirmation.admit(hover, at: .now, askingEvery: interval) { session.connection.window(id: hover.grip.window.id, reading: []) }
             await apply(observations: confirmed.map { hover in .input(.dragHover(hover)) })
         case .windowServer(.secureInputChanged(let isActive)):
             tap?.update { context in context.secureInputActive = isActive }
