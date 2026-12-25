@@ -44,7 +44,7 @@ class InterfaceOutline extends Data.Class<{
     readonly filled: HashMap.HashMap<Ref, number>;
     readonly interned: HashMap.HashMap<Locator, Ref>;
 }> {
-    static readonly Kinds = { menus: Schema.is(ContainerKind.pick(['menuBar', 'menu'])), transient: Schema.is(ContainerKind.pick(['menuBar', 'menu', 'statusItem'])) };
+    static readonly Kinds = { windows: Schema.is(ContainerKind.pick(['window', 'dialog', 'panel', 'sheet', 'popover', 'drawer', 'prompt'])), menus: Schema.is(ContainerKind.pick(['menuBar', 'menu'])), transient: Schema.is(ContainerKind.pick(['menuBar', 'menu', 'statusItem'])) };
     static readonly make = ({ instance, tree = { sequence: 0, elements: [] }, map = InterfaceMap.empty }: { readonly instance: Instance['instance']; readonly tree?: InterfaceTree | undefined; readonly map?: InterfaceMap | undefined }) =>
         new InterfaceOutline({ instance, map, sequence: 0, pointer: undefined, containers: [], snapshots: HashMap.empty(), unvisited: HashMap.empty(), sourcePaths: HashMap.empty(), filled: HashMap.empty(), interned: HashMap.empty() }).merge(tree, { _tag: 'application' });
     static readonly isMenuOpener = (node: Node): node is Live & { readonly element: Control } => node.live && node.element._tag === 'control' && ((node.element.kind !== 'choice' && node.element.opens !== undefined) || (node.element.opensPopup === true && InterfaceOutline.Kinds.menus(ownerOf(node).kind)));

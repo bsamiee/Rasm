@@ -1,4 +1,6 @@
+import { matchesGlob } from 'node:path';
 import { assert, it } from '@effect/vitest';
+import type { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Array, Effect, Formatter, Ref, Result } from 'effect';
 import { FakeApplication } from '#/fake-application';
 
@@ -11,7 +13,7 @@ const noEntries = { reports: [], samples: [], logs: [], unified: Result.succeed(
 
 it.effect('parses structured diagnostic lines and preserves invalid JSON or invalid record data verbatim', () =>
     Effect.gen(function* () {
-        const structured = { timestamp: '2026-01-01T00:02:03.000Z', severity_text: 'INFO', body: 'brush created', attributes: { size: 17 } };
+        const structured = { timestamp: '2026-01-01T00:02:03.000Z', severity_text: 'INFO', body: 'brush created', trace_id: '0af7651916cd43dd8448eb211c80319c', span_id: 'b7ad6b7169203331', attributes: { size: 17 } };
         const wrongShape = '{"timestamp":17,"body":"not a diagnostic record"}';
         const raw = 'brush engine initialized';
         const requests = yield* Ref.make<readonly unknown[]>([]);
@@ -39,6 +41,19 @@ it.effect('parses structured diagnostic lines and preserves invalid JSON or inva
             { file: 'startup.log', entry: raw },
         ]);
         assert.deepStrictEqual(yield* Ref.get(requests), [{ limit: 17, find: 'brush', folders: serverLogFolders }]);
+    }),
+);
+
+it.effect('reads the log of the server with its rotated files, and no report beside them', () =>
+    Effect.gen(function* () {
+        const requests = yield* Ref.make<readonly (typeof AutomationRpcs.Diagnostics.payloadSchema.Type)[]>([]);
+        const { call } = yield* open({ toolkit: { serverLogFolders: [{ url: new URL('file:///synthetic/logs') }] }, client: { diagnostics: (query) => Ref.update(requests, Array.append(query)).pipe(Effect.as(noEntries)) } });
+        yield* call('diagnostics');
+        const globs = (yield* Ref.get(requests)).flatMap(({ folders }) => folders.map(({ glob = '*' }) => glob));
+        assert.deepStrictEqual(
+            ['server.log', 'server.log.1', 'server.log.7', 'server.report.json'].filter((file) => globs.some((glob) => matchesGlob(file, glob))),
+            ['server.log', 'server.log.1', 'server.log.7'],
+        );
     }),
 );
 

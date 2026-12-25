@@ -101,7 +101,7 @@ const AutomationToolkit = {
             Effect.gen(function* () {
                 const [{ logs, state }, path] = yield* Effect.all([Cli, Path.Path]);
                 const url = yield* Effect.orDie(path.toFileUrl(logs));
-                return layerNoDeps({ ...options, serverLogFolders: [{ url, glob: '*.log' }] }).pipe(Layer.provideMerge([ApplicationCatalog.layer({ identify }), InterfaceMaps.layer({ folder: state })]), Layer.provide(DarwinHost.layer));
+                return layerNoDeps({ ...options, serverLogFolders: [{ url }] }).pipe(Layer.provideMerge([ApplicationCatalog.layer({ identify }), InterfaceMaps.layer({ folder: state })]), Layer.provide(DarwinHost.layer));
             }),
         ),
     serve: Effect.fnUntraced(

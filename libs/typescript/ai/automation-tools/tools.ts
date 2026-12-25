@@ -15,6 +15,7 @@ import { omitDefault } from '@rasm/macos-automation/omit-default';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Annotations } from '@rasm/mcp/annotations';
 import { Handle } from '@rasm/mcp/handle';
+import { LogFile } from '@rasm/telemetry/logs/log-file';
 import { Array, Context, Option, Record, Schema, SchemaGetter, SchemaTransformation, Struct } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
 
@@ -133,7 +134,7 @@ const Pasteboard = Action.Pasteboard.mapFields(Struct.omit(['locator']));
 const ListedInstance = Instance.mapFields(Struct.omit(['usage', 'powerAssertions']));
 const tree = ShownTree.pipe(Schema.revealCodec, Schema.optionalKey);
 const RememberedItem = Schema.Struct({ ref: InterfaceElement.Ref, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), label: Schema.optionalKey(Schema.String), value: Schema.optionalKey(InterfaceElement.Scalar) });
-const LogRecord = Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, severity_text: Schema.String, scope: Schema.optionalKey(Schema.String), body: Schema.String, attributes: Schema.optionalKey(Schema.JsonObject) });
+const LogRecord = LogFile.Line.mapFields(Struct.omit(['severity_number', 'trace_flags', 'resource']));
 const decodeRecord = Schema.decodeOption(Schema.fromJsonString(LogRecord));
 const LogLine = Schema.Union([LogRecord, Schema.String]).pipe(Schema.decodeTo(Schema.String, { decode: encodeOnly, encode: SchemaGetter.transform((line: string) => Option.getOrElse(decodeRecord(line), () => line)) }));
 
