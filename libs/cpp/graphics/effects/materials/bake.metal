@@ -36,14 +36,14 @@ template <typename Pattern>
     const auto surface = material.surface;
     const float2 heights = field.meters_per_unit * material.heights;
     const float2 orientation = projected && metal::any(material.orientation != 0.0F) ? material_orientation(pattern, material.orientation, surface_chart(place.at)) : material.orientation;
-    base.write(float4(surface.base.rgb * surface.base.a, material.coverage * surface.opacity * material_source_coverage(pattern, under)), pixel);
-    properties.write(float4(heights.x, surface.roughness, surface.metalness, place.coverage), pixel);
-    direction.write(float4(orientation * float2(1.0F, -1.0F), surface.anisotropy, surface.diffuse_roughness), pixel);
+    base.write(float4(metal::mix(surface.base.rgb * surface.base.a, surface.conductor.rgb, surface.conductor.a), material.coverage * surface.opacity * material_source_coverage(pattern, under)), pixel);
+    properties.write(float4(heights.x, surface.roughness, surface.conductor.a, place.coverage), pixel);
+    direction.write(float4(orientation * float2(1.0F, -1.0F), metal::length(surface.anisotropy), surface.diffuse_roughness), pixel);
     features.write(material.features, pixel);
     const metal::array<metal::texture2d<float, metal::access::write>, 11> lobes{coating, coat_transmission, specular, refraction, transmission, scattering, subsurface, subsurface_radius, fuzz, film, emission};
     const metal::array<float4, lobes.size()> values{
         float4(surface.coat.a, surface.coat_roughness, heights.y, surface.coat_ior),
-        float4(surface.coat.rgb, field.meters_per_unit * material.coat_thickness),
+        float4(surface.coat.rgb, field.meters_per_unit * surface.coat_thickness),
         surface.specular,
         float4(surface.ior, surface.dispersion, surface.transmission_depth, surface.thickness),
         surface.transmission,

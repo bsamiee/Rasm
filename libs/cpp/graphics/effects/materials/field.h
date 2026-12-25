@@ -15,7 +15,6 @@ struct Surface_material {
     float2 heights;
     float2 orientation;
     float coverage;
-    float coat_thickness;
     uint element;
 
     auto color() const -> float4 { return float4(surface.base.rgb, coverage); }
@@ -41,19 +40,19 @@ struct Surface_material {
     auto oriented(const float2 moment, const float strength = 1.0F) const -> Surface_material {
         auto result = *this;
         result.orientation = moment;
-        result.surface.anisotropy *= strength;
+        result.surface.anisotropy = strength * metal::length(surface.anisotropy) * moment;
         return result;
     }
 
     auto conducting(const float share) const -> Surface_material {
         auto result = *this;
-        result.surface.metalness = metal::mix(surface.metalness, 1.0F, share);
+        result.surface.conductor.a = metal::mix(surface.conductor.a, 1.0F, share);
         return result;
     }
 
     auto alloyed(const float metalness) const -> Surface_material {
         auto result = *this;
-        result.surface.metalness = metalness;
+        result.surface.conductor.a = metalness;
         return result;
     }
 
@@ -62,7 +61,7 @@ struct Surface_material {
         result.surface.coat = surface.coat * float4(transmission.rgb, metal::saturate(share));
         result.surface.coat_roughness = metal::saturate(roughness);
         result.heights.y = height;
-        result.coat_thickness = transmission.a;
+        result.surface.coat_thickness = transmission.a;
         return result;
     }
 };
@@ -82,6 +81,7 @@ struct Material_field {
     auto untinted() const -> Material_field {
         auto result = *this;
         result.finish.surface.base.rgb = 1.0F;
+        result.finish.surface.conductor.rgb = 1.0F;
         result.finish.surface.subsurface.rgb = 1.0F;
         return result;
     }
@@ -89,9 +89,10 @@ struct Material_field {
     auto built(const float4 color, const float height, const float roughness) const -> Surface_material {
         auto surface = finish.surface;
         surface.base.rgb *= color.rgb;
+        surface.conductor.rgb *= color.rgb;
         surface.subsurface.rgb *= color.rgb;
         surface.roughness = metal::saturate(roughness);
-        return {surface, float4(0.0F), float3(0.0F), float2(height), float2(1.0F, 0.0F), color.a, 0.0F, 0U};
+        return {surface, float4(0.0F), float3(0.0F), float2(height), float2(1.0F, 0.0F), color.a, 0U};
     }
 };
 

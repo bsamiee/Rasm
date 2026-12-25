@@ -113,7 +113,7 @@ template <typename Pattern, Placement Mode>
                                               : premultiply(float4(display_encoded(lit, encoding), opacity));
         }
         case shader_material_channels_properties:
-            return float4(here.heights.x * material_field.meters_per_unit, here.surface.roughness, here.surface.metalness, opacity);
+            return float4(here.heights.x * material_field.meters_per_unit, here.surface.roughness, here.surface.conductor.a, opacity);
         case shader_material_channels_normal: {
             const auto fallback = [&] {
                 const float4 inverse = safe_normalize(field.finish.projection) * float4(-1.0F, -1.0F, -1.0F, 1.0F);

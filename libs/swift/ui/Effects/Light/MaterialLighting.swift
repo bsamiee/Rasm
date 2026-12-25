@@ -111,6 +111,9 @@ public struct MaterialLighting: Equatable, Sendable {
     public var whiteLuminance: Float
     public var diffuseRoughness: Float
     public var roughness: Float
+    public var haze: Float
+    public var hazeSpread: Float
+    public var retroreflection: Float
     public var metalness: Float?
     public var anisotropy: Float
     public var specularTint: Color
@@ -144,7 +147,8 @@ public struct MaterialLighting: Equatable, Sendable {
         horizon: Color = Color(.sRGBLinear, red: 0.56, green: 0.42, blue: 0.30), strip: Color = Color(.sRGBLinear, white: 0.85), roughnessFromSlope: Float = 1, refractiveIndex: Float = 1.5,
         diffuseRoughness: Float = 0, coatRefractiveIndex: Float = 1.5, coatDarkening: Float = 1, viewDirection: SIMD3<Float> = SIMD3(0, 0, 1), samples: UInt32 = 8, sampleOffset: UInt32 = 0,
         sampleSeed: UInt32 = 0, specularTint: Color = .white, coatTint: Color = .white, coatAnisotropy: Float = 0, coatRotation: Angle = .zero, sheenTint: Color = .white, sheenRoughness: Float = 0.5,
-        exteriorRefractiveIndex: Float = 1, interior: Interior = .init(), backdrop: Color = .white, backdropIntensity: Float = 0, whiteLuminance: Float = 203
+        exteriorRefractiveIndex: Float = 1, interior: Interior = .init(), backdrop: Color = .white, backdropIntensity: Float = 0, whiteLuminance: Float = 203, haze: Float = 0, hazeSpread: Float = 0,
+        retroreflection: Float = 0
     ) {
         self.interior = interior
         self.backdrop = backdrop
@@ -165,6 +169,9 @@ public struct MaterialLighting: Equatable, Sendable {
         self.sheenRoughness = sheenRoughness
         self.exteriorRefractiveIndex = exteriorRefractiveIndex
         self.roughness = roughness
+        self.haze = haze
+        self.hazeSpread = hazeSpread
+        self.retroreflection = retroreflection
         self.metalness = metalness
         self.anisotropy = anisotropy
         self.clearCoat = clearCoat
@@ -200,21 +207,29 @@ public struct MaterialLighting: Equatable, Sendable {
         let film = layers.film ?? film
         let index = layers.film?.substrateIndex ?? refractiveIndex
         let radius = pointwiseMax(interior.subsurfaceRadius, .zero)
+        let reflectance = Self.tint(.white, unit(metalness ?? layers.metalness), in: context)
         let surface = SurfaceProperties(
-            base: SIMD4(repeating: 1), specular: Self.tint(specularTint, 1, in: context), transmission: Self.tint(interior.transmissionColor, unit(interior.transmission), in: context),
-            scattering: Self.tint(interior.scattering, min(max(interior.scatteringAnisotropy, -1), 1), in: context),
+            base: SIMD4(repeating: 1), conductor: reflectance, edge: MTLPackedFloat3Make(1, 1, 1), diffuseRoughness: unit(diffuseRoughness),
+            specular: Self.tint(specularTint, 1, in: context), roughness: unit(roughness), ior: index.isFinite ? max(index, 1) : 1.5, anisotropy: Self.moment(anisotropy, .zero),
+            haze: unit(haze), hazeSpread: unit(hazeSpread), retroreflection: unit(retroreflection), opacity: unit(opacity),
+            transmission: Self.tint(interior.transmissionColor, unit(interior.transmission), in: context),
+            scattering: Self.tint(interior.scattering, min(max(interior.scatteringAnisotropy, -1), 1), in: context), transmissionDepth: max(interior.transmissionDepth, 0),
+            dispersion: interior.abbeNumber.map { 1 / max($0, 1) } ?? 0, thickness: max(interior.thickness, 0), thinWall: interior.isThinWalled ? 1 : 0,
             subsurface: Self.tint(interior.subsurfaceColor, unit(interior.subsurface), in: context), subsurfaceRadius: SIMD4(radius, min(max(interior.subsurfaceAnisotropy, -1), 1)),
-            coat: Self.tint(coatTint, unit(clearCoat ?? layers.coat), in: context), fuzz: Self.tint(sheenTint, unit(sheen), in: context),
-            emission: Self.tint(interior.emission, max(interior.luminance, 0), in: context), metalness: unit(metalness ?? layers.metalness), diffuseRoughness: unit(diffuseRoughness),
-            roughness: unit(roughness), anisotropy: min(max(anisotropy, -1), 1), ior: index.isFinite ? max(index, 1) : 1.5, dispersion: interior.abbeNumber.map { 1 / max($0, 1) } ?? 0,
-            transmissionDepth: max(interior.transmissionDepth, 0), thickness: max(interior.thickness, 0), coatRoughness: unit(coatRoughness), coatIOR: max(coatRefractiveIndex, 1),
-            coatAnisotropy: unit(coatAnisotropy), coatDarkening: unit(coatDarkening), coatRotation: SIMD2(Float(cos(coatRotation.radians)), Float(sin(coatRotation.radians))),
-            fuzzRoughness: unit(sheenRoughness), filmWeight: unit(film?.strength ?? 0), filmThickness: max(film?.thicknessMicrometers ?? 0, 0), filmIOR: max(film?.refractiveIndex ?? 1, 1),
-            opacity: unit(opacity), thinWalled: interior.isThinWalled ? 1 : 0)
+            coat: Self.tint(coatTint, unit(clearCoat ?? layers.coat), in: context), coatRoughness: unit(coatRoughness), coatIOR: max(coatRefractiveIndex, 1),
+            coatAnisotropy: Self.moment(coatAnisotropy, coatRotation), coatDarkening: unit(coatDarkening), coatThickness: 0, fuzzRoughness: unit(sheenRoughness),
+            filmWeight: unit(film?.strength ?? 0), fuzz: Self.tint(sheenTint, unit(sheen), in: context), filmThickness: max(film?.thicknessMicrometers ?? 0, 0),
+            filmIOR: max(film?.refractiveIndex ?? 1, 1), conductorWeight: 1, reserved: 0, emission: Self.tint(interior.emission, max(interior.luminance, 0), in: context))
         return SurfaceFinishRecord(
             surface: surface, origin: SIMD4(origin, 0), projection: projection, scale: scale.isFinite && scale > 0 ? scale : 0.000001,
             projectedScale: projectedScale.isFinite && projectedScale > 0 ? projectedScale : 1, reliefStrength: reliefStrength.isFinite ? max(reliefStrength, 0) : 1, time: Float(context.time),
             seed: seed, reserved: (0, 0, 0))
+    }
+
+    private static func moment(_ anisotropy: Float, _ rotation: Angle) -> SIMD2<Float> {
+        let narrowing = pow(1 - min(max(abs(anisotropy), 0), 1), 2)
+        let strength = (1 - narrowing) / (1 + narrowing) * (anisotropy < 0 ? -1 : 1)
+        return strength * SIMD2(Float(cos(2 * rotation.radians)), Float(sin(2 * rotation.radians)))
     }
 
     private static func tint(_ color: Color, _ weight: Float, in context: EffectContext) -> SIMD4<Float> {

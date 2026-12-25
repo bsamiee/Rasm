@@ -24,6 +24,7 @@ target_sources(
                 medium.h
                 noise.h
                 optics.h
+                parameter.h
                 primitives.h
                 projections.h
                 sampling.h
@@ -31,6 +32,6 @@ target_sources(
                 stars.h
                 surface_properties.h
                 varying.h
-        FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES blend.h distance_transform.h filter.h instantiation.h perceptual.h voronoi.h
+        FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES blend.h distance_transform.h dual.h filter.h instantiation.h perceptual.h voronoi.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap ShadingLayout.apinotes
 )
