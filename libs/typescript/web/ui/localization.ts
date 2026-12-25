@@ -33,6 +33,10 @@ const LocaleProvider = Object.assign(
                 noResults: 'No results',
                 results: (count: number, format: Format) => format.count(count, { one: 'result', other: 'results' }),
                 actions: 'Actions',
+                details: 'Details',
+                success: 'Success',
+                warning: 'Warning',
+                danger: 'Error',
             },
             {
                 ar: {
@@ -45,6 +49,10 @@ const LocaleProvider = Object.assign(
                     noResults: 'لا توجد نتائج',
                     results: (count, format) => format.plural(count, { zero: 'لا توجد نتائج', one: 'نتيجة واحدة', two: 'نتيجتان', few: `${format.number(count)} نتائج`, many: `${format.number(count)} نتيجة`, other: `${format.number(count)} نتيجة` }),
                     actions: 'إجراءات',
+                    details: 'التفاصيل',
+                    success: 'نجاح',
+                    warning: 'تحذير',
+                    danger: 'خطأ',
                 },
                 fa: {
                     close: 'بستن',
@@ -56,6 +64,10 @@ const LocaleProvider = Object.assign(
                     noResults: 'نتیجه‌ای یافت نشد',
                     results: (count, format) => format.count(count, { other: 'نتیجه' }),
                     actions: 'عملیات',
+                    details: 'جزئیات',
+                    success: 'موفق',
+                    warning: 'هشدار',
+                    danger: 'خطا',
                 },
             },
         ),

@@ -16,8 +16,6 @@
         :where(& form > .quiet-link) { margin-block-start: var(--space-l); }
 
         [data-overlay-anchor] > button { min-inline-size: 0; max-inline-size: 100%; text-align: start; overflow-wrap: anywhere; white-space: normal; }
-
-        [data-progress-indicator] { background: var(--accent-active); }
     }
 
     :is(.editor-failure, .placement-fields, .placement-poster, .library-detail) > .button { align-self: start; }

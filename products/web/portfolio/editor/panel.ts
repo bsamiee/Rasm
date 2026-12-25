@@ -2,6 +2,7 @@ import '#/editor/panel.css';
 import { Session } from '@rasm/web-hosting/auth/session';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { FormField } from '@rasm/web-ui/form/field';
+import { LocaleProvider } from '@rasm/web-ui/localization';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Overlay, OverlayConfirm } from '@rasm/web-ui/overlay/host';
 import { Array, Function, Layer, Match, Optic, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
@@ -177,7 +178,7 @@ const draftStatus = Match.type<{ readonly busy: (typeof EditorModel.Type)['busy'
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Panel = Html.component({ name: 'Editor', props: EditorProps, model: EditorModel, message: EditorMessage, events: EditorEvents }).make({
+const Panel = Html.component({ name: 'Editor', props: EditorProps, model: EditorModel, message: EditorMessage, events: EditorEvents, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
     init: ($) =>
         $.set({
             document: EditorState.DraftLoad.Loading(),

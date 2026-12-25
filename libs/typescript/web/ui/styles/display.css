@@ -202,7 +202,7 @@
 
     /* --- [READINGS] */
 
-    :is([data-progress], [role='progressbar'], [role='meter']) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3xs) var(--space-2xs); align-items: baseline; }
+    [data-progress] { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3xs) var(--space-2xs); align-items: baseline; }
 
     [data-progress-value] { font-variant-numeric: tabular-nums; color: var(--color-muted); }
 

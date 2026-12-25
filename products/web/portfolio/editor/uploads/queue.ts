@@ -1,9 +1,10 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
+import { FeedbackProgress } from '@rasm/web-ui/feedback/progress';
 import { Choice } from '@rasm/web-ui/form/choice';
+import type { Localized } from '@rasm/web-ui/localization';
 import { Array, ByteSize, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { Mime } from 'effect/http';
-import type { Html } from 'effect/ui/html';
-import { Button, FileDrop, type FileDropRejectReason, Progress } from 'effect/ui/kit';
+import { Button, FileDrop, type FileDropRejectReason } from 'effect/ui/kit';
 import { EditorState } from '#/editor/state';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
@@ -12,15 +13,15 @@ import { Portfolio } from '#/model/portfolio';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const uploadProgress = EditorState.UploadStatus.match({
-    Queued: () => ({ value: 0, valueText: 'Queued' }),
-    Reading: () => ({ value: null, valueText: 'Reading file…' }),
+    Queued: () => ({ value: 0, text: 'Queued' }),
+    Reading: () => ({ value: null, text: 'Reading file…' }),
     Uploading: ({ uploaded, total }) => {
         const value = ByteSize.isZero(total) ? null : Math.min(100, (ByteSize.toNumberUnsafe(uploaded) / ByteSize.toNumberUnsafe(total)) * 100);
-        return { value, valueText: value === null ? 'Uploading…' : `Uploading ${Math.round(value)}%` };
+        return { value, text: value === null ? 'Uploading…' : `Uploading ${Math.round(value)}%` };
     },
-    Saving: () => ({ value: null, valueText: 'Saving file…' }),
-    Done: () => ({ value: 100, valueText: 'Uploaded' }),
-    Failed: ({ message }) => ({ value: 0, valueText: message }),
+    Saving: () => ({ value: null, text: 'Saving file…' }),
+    Done: () => ({ value: 100, text: 'Uploaded' }),
+    Failed: ({ message }) => ({ value: 0, text: message, tone: 'danger' as const }),
 });
 
 const UploadMenu = ActionMenu.of(EditorState.UploadItem);
@@ -30,7 +31,7 @@ const SheetsMenu = ActionMenu.of(Schema.Struct({ entry: Portfolio.Entry.fields.i
 const DestinationChoice = Choice.of(EditorState.UploadDestination);
 
 const Uploads = <Msg>(
-    h: Html.H<Msg>,
+    h: Localized<Msg>,
     options: {
         readonly assets: typeof Asset.Library.Service;
         readonly entries: readonly (typeof Portfolio.Entry)['Type'][];
@@ -113,14 +114,7 @@ const Uploads = <Msg>(
                                       .attr('data-row', 'between')
                                       .children(
                                           h.div.class('upload-meta').children(h.span.class('asset-name', 'caption').children(item.file.name), h.span.class('meta', 'meta-line').children(Labels.joinDetails([Labels.format.bytes(ByteSize.bytes(item.file.size)), labelOf(item.destination)]))),
-                                          Progress(h, {
-                                              key: `progress-${item.id}`,
-                                              props: uploadProgress(item.status),
-                                              view: (progress) =>
-                                                  progress
-                                                      .root(h.div.class('upload-progress').attr('aria-label', `${item.file.name} upload progress`))
-                                                      .children(progress.value(h.span.class('meta', 'meta-line').attr('data-progress-value', '')), progress.track(h.div.attr('data-progress-track', '')).children(progress.indicator(h.div.attr('data-progress-indicator', '')))),
-                                          }),
+                                          h.div.class('upload-progress').children(FeedbackProgress(h, { key: `progress-${item.id}`, label: `${item.file.name} upload progress`, labels: 'value', maximum: 100, ...uploadProgress(item.status) })),
                                           h.div.attr('data-row', '').children(
                                               EditorState.UploadStatus.guards.Failed(item.status)
                                                   ? Button(h, { onPress: onRetry(item.id) })
