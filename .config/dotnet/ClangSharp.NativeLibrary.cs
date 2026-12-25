@@ -11,8 +11,9 @@ internal static class BundledNativeLibrary {
         Lazy<nint> bundled = new(() => assembly.Location switch {
             "" => 0,
             var location when OperatingSystem.IsMacOS()
-                && Path.Join(Path.GetDirectoryName(location.AsSpan()), $"lib{library}.dylib") is var beside
-                && File.Exists(beside) => NativeLibrary.Load(beside),
+                && $"lib{library}.dylib" is var file
+                && Path.Join(Path.GetDirectoryName(location.AsSpan()), file) is var beside
+                && File.Exists(beside) => NativeLibrary.TryLoad($"@rpath/{file}", out nint mapped) ? mapped : NativeLibrary.Load(beside),
             var location when AppContext.GetData("APP_CONTEXT_DEPS_FILES") is not null
                 && new AssemblyDependencyResolver(location).ResolveUnmanagedDllToPath(library) is { } component => NativeLibrary.Load(component),
             _ => 0,
