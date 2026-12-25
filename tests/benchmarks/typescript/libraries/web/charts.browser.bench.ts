@@ -67,9 +67,9 @@ const steppedFrames = Effect.acquireRelease(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rendered = Effect.promise(() => scheduler.postTask(Function.constVoid, { priority: 'background' }));
+const waitForRender = Effect.promise(() => scheduler.postTask(Function.constVoid, { priority: 'background' }));
 
-const measured = (node: HTMLElement, selector: string) =>
+const waitForPlot = (node: HTMLElement, selector: string) =>
     Effect.promise(() =>
         vi.waitFor(() => {
             assert.strictEqual(node.querySelector<SVGSVGElement>('[part~=Chart-plot] > svg')?.viewBox.baseVal.width, 720);
@@ -92,7 +92,7 @@ describe('@rasm/web-charts', () => {
                     const here = samples(count, 0);
                     const node = yield* container;
                     const root = yield* BrowserHost.mountEffect(ScatterPage, { rows: here, markBudget }, node, { head: false, key: `${drawing}-${count}` });
-                    yield* measured(node, selector);
+                    yield* waitForPlot(node, selector);
                     return [count, { node, root, here, there: samples(count, 7) }] as const;
                 }),
             );
@@ -104,7 +104,7 @@ describe('@rasm/web-charts', () => {
                                 Effect.sync(() => {
                                     root.setProps({ rows, markBudget });
                                 }).pipe(
-                                    Effect.andThen(rendered),
+                                    Effect.andThen(waitForRender),
                                     Effect.map(() => ({ circles: node.querySelectorAll('[part~=Chart-marks] svg > g:not([data-ending-style]) circle').length, painted: node.querySelector('canvas') !== null })),
                                 ),
                             ).pipe(run),
@@ -128,7 +128,7 @@ describe('@rasm/web-charts', () => {
                     const earlier = quotes(count, 0);
                     const node = yield* container;
                     const root = yield* BrowserHost.mountEffect(LinePage, { rows: earlier }, node, { head: false, key: `line-${count}` });
-                    yield* measured(node, 'path[data-series]');
+                    yield* waitForPlot(node, 'path[data-series]');
                     yield* Effect.sync(() => vi.advanceTimersByTime(60_000));
                     return [count, { node, root, earlier, later: quotes(count, 1000) }] as const;
                 }),
@@ -144,7 +144,7 @@ describe('@rasm/web-charts', () => {
                                     }),
                                     Effect.forEach(Array.range(1, 5), () =>
                                         Effect.sync(() => vi.advanceTimersToNextFrame()).pipe(
-                                            Effect.andThen(rendered),
+                                            Effect.andThen(waitForRender),
                                             Effect.map(() => node.querySelector('path[data-series]')?.getAttribute('d')),
                                         ),
                                     ),

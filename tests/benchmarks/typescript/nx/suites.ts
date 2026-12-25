@@ -71,8 +71,8 @@ const cloneWorkspace = Effect.fnUntraced(function* (workspace: string) {
     const fs = yield* FileSystem.FileSystem;
     const destination = yield* Effect.flatMap(fs.makeTempDirectoryScoped({ prefix: 'nx-bench-clone-' }), (folder) => fs.realPath(folder));
     const files = yield* (yield* fs.exists(join(workspace, '.git'))) ? Effect.map(runProcess(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: workspace }), ({ stdout }) => stdout.split('\0').filter(String.isNonEmpty)) : fs.glob(['**/*', ...CLONE_EXCLUDES], { root: workspace });
-    const kept = new Set(files.flatMap((file) => Array.unfold(join(workspace, file), (path) => (path === dirname(workspace) ? Option.none() : Option.some([path, dirname(path)] as const)))));
-    yield* Effect.tryPromise({ try: () => cp(workspace, destination, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE, filter: (source) => kept.has(source) }), catch: NxError.from({ _tag: 'Unavailable' }, workspace) });
+    const clonedPaths = new Set(files.flatMap((file) => Array.unfold(join(workspace, file), (path) => (path === dirname(workspace) ? Option.none() : Option.some([path, dirname(path)] as const)))));
+    yield* Effect.tryPromise({ try: () => cp(workspace, destination, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE, filter: (source) => clonedPaths.has(source) }), catch: NxError.from({ _tag: 'Unavailable' }, workspace) });
     yield* Effect.forEach(['.venv', 'infra/sdks'], (folder) => Effect.when(fs.symlink(join(workspace, folder), join(destination, folder)), fs.exists(join(workspace, folder))), { discard: true });
     yield* runProcess(['pnpm', 'install', '--offline', '--frozen-lockfile'], { cwd: destination });
     yield* Effect.forEach(
@@ -96,7 +96,7 @@ const suites = {
         const loaded = yield* live.graph;
         const expected = new Set(Record.keys(loaded.nodes));
         const leaf = yield* requireLeaf(loaded, 'graph');
-        const listed = ({ benchmark, output }: { readonly benchmark: { readonly name: string }; readonly output: string }) =>
+        const verifyProjects = ({ benchmark, output }: { readonly benchmark: { readonly name: string }; readonly output: string }) =>
             Schema.decodeEffect(Projects)(output).pipe(
                 Effect.map((projects) => new Set(projects).symmetricDifference(expected)),
                 Effect.filterOrFail(
@@ -104,8 +104,8 @@ const suites = {
                     (differing) => NxError.of({ _tag: 'Mismatch', field: 'project list', expected: `${expected.size} projects`, actual: `differs in ${[...differing].join(', ')}` }, benchmark.name),
                 ),
             );
-        const cold = yield* live.measure({ name: 'graph:cold', args: SHOW, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } }).pipe(Effect.tap(listed));
-        const warm = yield* live.measure({ name: 'graph:warm', args: SHOW }).pipe(Effect.tap(listed));
+        const cold = yield* live.measure({ name: 'graph:cold', args: SHOW, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } }).pipe(Effect.tap(verifyProjects));
+        const warm = yield* live.measure({ name: 'graph:warm', args: SHOW }).pipe(Effect.tap(verifyProjects));
         const plan = yield* live.measure({ name: 'graph:plan', args: ['run-many', TARGETS, '--graph=stdout'] }).pipe(
             Effect.tap(({ benchmark, output }) =>
                 Schema.decodeEffect(Plan)(output).pipe(
@@ -126,7 +126,7 @@ const suites = {
                 const source = join(context.workspace, file);
                 const name = `graph:edited:${ext}`;
                 const measured = yield* session.measure({ name, args: SHOW, prepare: [execPath, '--eval', 'fs.writeFileSync(process.argv[1], `${fs.readFileSync(process.argv[2], "utf8")}\n// ${Date.now()}-${process.pid}\n`)', target, source] }).pipe(
-                    Effect.tap(listed),
+                    Effect.tap(verifyProjects),
                     Effect.tap(() => verifyFileHash(session, clone, project, file, name)),
                 );
                 yield* fs.copyFile(source, target);

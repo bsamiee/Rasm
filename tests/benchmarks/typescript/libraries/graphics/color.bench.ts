@@ -34,15 +34,15 @@ const AFFINE_GRADE = [
 
 const dot = (left: readonly number[], right: readonly number[]) => Number.sumAll(Array.zipWith(left, right, Number.multiply));
 
-const linear = (value: number) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+const toLinear = (value: number) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
 
-const displayP3 = (rgb: readonly number[]) =>
+const toDisplayP3 = (rgb: readonly number[]) =>
     LINEAR_SRGB_TO_P3.map((row) => {
-        const light = dot(row, rgb.map(linear));
+        const light = dot(row, rgb.map(toLinear));
         return light <= 0.0031308 ? light * 12.92 : 1.055 * light ** (1 / 2.4) - 0.055;
     });
 
-const graded = (rgb: readonly number[]) => AFFINE_GRADE.map(({ weights, offset }) => dot(weights, rgb) + offset);
+const grade = (rgb: readonly number[]) => AFFINE_GRADE.map(({ weights, offset }) => dot(weights, rgb) + offset);
 
 const coordinates = ({ coords }: Color) => coords.map((coord) => coord ?? 0);
 
@@ -50,7 +50,7 @@ const affineLut = (size: number) =>
     Result.getOrThrow(
         Lut.of(
             (color) => {
-                const [r = 0, g = 0, b = 0] = graded(coordinates(color));
+                const [r = 0, g = 0, b = 0] = grade(coordinates(color));
                 return Color.of(spaces.P3, [r, g, b]);
             },
             { input: spaces.sRGB, output: spaces.P3, size },
@@ -58,8 +58,8 @@ const affineLut = (size: number) =>
     );
 
 const contrast = (left: readonly number[], right: readonly number[]) => {
-    const first = dot(WCAG_LUMINANCE, left.map(linear));
-    const second = dot(WCAG_LUMINANCE, right.map(linear));
+    const first = dot(WCAG_LUMINANCE, left.map(toLinear));
+    const second = dot(WCAG_LUMINANCE, right.map(toLinear));
     return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
 };
 
@@ -93,9 +93,9 @@ describe('@rasm/color', () => {
             bench,
             [16_384, 262_144].map((pixels) => [pixels, Raster.make({ width: Math.sqrt(pixels), height: Math.sqrt(pixels), space: spaces.sRGB, channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: random.fork(`raster ${pixels}`).bytes(pixels * 4) })] as const),
             (workload) => [
-                workload('raster.to pixels', { work: (raster) => raster.to(spaces.P3), verify: (output, raster) => assertPixels(output, raster, { expected: displayP3, tolerance: 1 }), digest: Struct.get('data') }),
-                workload('lut.apply pixels', { work: (raster) => lut.apply(raster), verify: (output, raster) => assertPixels(output, raster, { expected: graded, tolerance: 1 }), digest: Struct.get('data') }),
-                workload('transform.apply pixels', { work: (raster) => Result.getOrThrow(transform.apply(raster)), verify: (output, raster) => assertPixels(output, raster, { expected: displayP3, tolerance: 3 }), digest: Struct.get('data') }),
+                workload('raster.to pixels', { work: (raster) => raster.to(spaces.P3), verify: (output, raster) => assertPixels(output, raster, { expected: toDisplayP3, tolerance: 1 }), digest: Struct.get('data') }),
+                workload('lut.apply pixels', { work: (raster) => lut.apply(raster), verify: (output, raster) => assertPixels(output, raster, { expected: grade, tolerance: 1 }), digest: Struct.get('data') }),
+                workload('transform.apply pixels', { work: (raster) => Result.getOrThrow(transform.apply(raster)), verify: (output, raster) => assertPixels(output, raster, { expected: toDisplayP3, tolerance: 3 }), digest: Struct.get('data') }),
             ],
         );
     });
@@ -110,7 +110,7 @@ describe('@rasm/color', () => {
                     work: affineLut,
                     verify: (lut, side) => {
                         assert.strictEqual(lut.lattice.data.length, 3 * side ** 3);
-                        assert.isTrue(probes.every((rgb) => Array.zipWith(coordinates(lut.apply(Color.of(spaces.sRGB, rgb))), graded(rgb), (actual, expected) => Math.abs(actual - expected) < 1e-9).every(Boolean)));
+                        assert.isTrue(probes.every((rgb) => Array.zipWith(coordinates(lut.apply(Color.of(spaces.sRGB, rgb))), grade(rgb), (actual, expected) => Math.abs(actual - expected) < 1e-9).every(Boolean)));
                     },
                     digest: ({ lattice }) => lattice.data,
                 }),
