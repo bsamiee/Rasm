@@ -345,7 +345,9 @@ public final class ServerConnection: Sendable {
         var submitted: Result<Set<CGWindowID>, WindowServerError> = .success([])
         var missionControl: Bool?
         var missionControlRevision = 0
-        var subscribers: [UUID: (stop: @Sendable () -> Void, continuation: ThrowingStream<WindowServerEvent, WindowServerError>.Continuation)] = [:]
+        var subscribers: [UUID: (kinds: Set<WindowServerNotification>, stop: @Sendable () -> Void, continuation: ThrowingStream<WindowServerEvent, WindowServerError>.Continuation)] = [:]
+
+        var followsMissionControl: Bool { subscribers.values.contains { subscriber in subscriber.kinds.contains(.missionControlStateChanged) } }
     }
 
     @TaskLocal private static var activeTransactions: [ObjectIdentifier: ServerTransaction] = [:]
@@ -459,7 +461,10 @@ public final class ServerConnection: Sendable {
             let stop = try transport.subscribeNotifications(
                 kinds, eventConnection.id, { [weak self] in self?.deliver(to: continuation) { server in .missionControlChanged(active: server.exposeShieldVisible) } },
                 { [weak self] event in self?.deliver(to: continuation) { _ in event } })
-            state.withLock { held in held.subscribers[id] = (stop, continuation) }
+            state.withLock { held in
+                (held.missionControl, held.missionControlRevision) = held.followsMissionControl ? (held.missionControl, held.missionControlRevision) : (nil, held.missionControlRevision + 1)
+                held.subscribers[id] = (kinds, stop, continuation)
+            }
             continuation.onTermination = { [weak self] _ in self?.eventThread.runLoop.perform { [weak self] in self?.state.withLock { held in held.subscribers.removeValue(forKey: id) }?.stop() } }
             return stream
         }
@@ -510,7 +515,7 @@ public final class ServerConnection: Sendable {
     // --- [MISSION_CONTROL]
 
     public var isMissionControlActive: Bool {
-        let (known, revision) = state.withLock { held in (held.missionControl, held.missionControlRevision) }
+        let (known, revision) = state.withLock { held in (held.followsMissionControl ? held.missionControl : nil, held.missionControlRevision) }
         let active = known ?? exposeShieldVisible
         state.withLock { held in held.missionControl = held.missionControlRevision == revision ? active : held.missionControl }
         return active

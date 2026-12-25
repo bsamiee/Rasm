@@ -179,15 +179,18 @@ struct ServerAndSpaceTests {
         let batches = double.state.withLock(\.notificationBatches)
         expectNoDifference(Array(batches.suffix(2)), [[10, 20, 30], [10, 30]])
 
+        let changes = try connection.notifications(for: [.missionControlStateChanged])
         double.state.withLock { current in current.exposeShieldVisible = true }
         expectNoDifference(connection.isMissionControlActive, true)
         connection.recordNotificationState(.missionControlChanged(active: false))
         expectNoDifference(connection.isMissionControlActive, false)
+        withExtendedLifetime(changes) {}
     }
 
     @Test func windowEventsListNoWindowsUntilSomebodyAsksForMissionControl() throws {
         let double = TestServerTransport()
         let connection = try ServerConnection(transport: double.makeTransport())
+        let changes = try connection.notifications(for: [.missionControlStateChanged])
         (1...100).forEach { id in connection.recordNotificationState(.windowCreated(id)) }
         expectNoDifference(double.state.withLock(\.exposeShieldReads), 0)
 
@@ -200,6 +203,19 @@ struct ServerAndSpaceTests {
         expectNoDifference(connection.isMissionControlActive, true)
         connection.recordNotificationState(.activeSpaceChanged)
         expectNoDifference(connection.isMissionControlActive, false)
+        withExtendedLifetime(changes) {}
+    }
+
+    @Test(arguments: [[], [.windowMoved]] as [Set<WindowServerNotification>]) func asksAgainForMissionControlWhenNobodyHearsOfItsChanges(kinds: Set<WindowServerNotification>) throws {
+        let double = TestServerTransport()
+        let connection = try ServerConnection(transport: double.makeTransport())
+        let changes = try connection.notifications(for: kinds)
+        let answers = [true, false].map { visible in
+            double.state.withLock { current in current.exposeShieldVisible = visible }
+            return connection.isMissionControlActive
+        }
+        expectNoDifference(answers, [true, false])
+        withExtendedLifetime(changes) {}
     }
 
     @Test func filtersCatalogWindowsAndDedupesDisplayTopologySnapshots() async throws {
