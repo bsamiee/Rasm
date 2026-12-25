@@ -148,8 +148,8 @@ it.effect.each([
         ).message('Holder');
         const registry = createRegistry(DurationSchema);
         const codec = new ProtobufSchemaFormat(holder).json({ read: { registry }, write: { registry } });
-        const read = yield* Schema.decodeEffect(codec)({ held: packed });
-        assert.deepStrictEqual(yield* Schema.encodeEffect(codec)(read), { held: packed });
+        const holderMessage = yield* Schema.decodeEffect(codec)({ held: packed });
+        assert.deepStrictEqual(yield* Schema.encodeEffect(codec)(holderMessage), { held: packed });
     }),
 );
 
