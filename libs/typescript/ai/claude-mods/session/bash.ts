@@ -2,14 +2,15 @@ import { run } from '@rasm/process/child/run';
 import { Shell } from '@rasm/shell/shell';
 import type { Script } from '@rasm/shell/syntax/script';
 import { Tree } from '@rasm/shell/syntax/tree';
-import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, Filter, Glob, Option, Order, Path, PlatformError, Predicate, Record, Redacted, String } from 'effect';
+import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, Filter, Glob, Layer, Option, Order, Path, PlatformError, Predicate, Record, Redacted, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import 'sh-syntax/vendors/wasm_exec';
 import { getProcessor } from 'sh-syntax/sync';
-import { HarnessError } from '#/errors';
-import { Mod } from '#/plugin/mod';
+import { ModError } from '#/errors';
+import { ModLayout } from '#/plugin/layout';
 import { Engine } from '#/session/engine';
+import { ToolCalls } from '#/session/tool-calls';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -17,20 +18,18 @@ const COLLATOR = new Intl.Collator(undefined, { numeric: true });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', {
-    make: Effect.fnUntraced(function* (parser?: Pick<Shell['Service'], 'dialect' | 'parse'>) {
+class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
+    make: Effect.gen(function* () {
         const [engine, fs, processes, path, random] = yield* Effect.all([Engine, FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, Path.Path, SecureRandom.SecureRandom]);
         const [{ stdout }, plugin, sessionId, shell] = yield* Effect.all(
             [
                 run(['env', '-0'], { extendEnv: false }),
                 Config.all({ data: Config.String('CLAUDE_PLUGIN_DATA'), pid: Config.String('CLAUDE_PID') }),
-                engine.id,
-                parser === undefined
-                    ? fs.readFile(path.join(engine.plugin.root, Mod.parser)).pipe(
-                          Effect.flatMap(engine.compile),
-                          Effect.flatMap((module) => Shell.make({ processor: getProcessor(module) })),
-                      )
-                    : Effect.succeed(parser),
+                engine.session.id,
+                fs.readFile(path.join(engine.plugin.root, ModLayout.parser)).pipe(
+                    Effect.flatMap(engine.wasm.compile),
+                    Effect.flatMap((module) => Shell.make({ processor: getProcessor(module) })),
+                ),
             ],
             { concurrency: 'unbounded' },
         );
@@ -49,7 +48,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
         const binaryOption = Option.orElse(readVariable('CLAUDE_CODE_SHELL'), () => readVariable('SHELL'));
         const homeOption = Option.orElse(readVariable('CLAUDE_CONFIG_DIR'), () => Option.map(readVariable('HOME'), (folder) => path.join(folder, '.claude')));
         const missing = [...(Option.isNone(binaryOption) ? ['SHELL'] : []), ...(Option.isNone(homeOption) ? ['HOME'] : [])];
-        const { binary, home } = yield* Effect.fromOption(Option.all({ binary: binaryOption, home: homeOption }), () => HarnessError.of({ _tag: 'Unconfigured', ...(Array.isReadonlyArrayNonEmpty(missing) && { missing }) }, 'bash environment'));
+        const { binary, home } = yield* Effect.fromOption(Option.all({ binary: binaryOption, home: homeOption }), () => ModError.of({ _tag: 'Unconfigured', ...(Array.isReadonlyArrayNonEmpty(missing) && { missing }) }, 'bash environment'));
         const dialects = path.join(plugin.data, 'dialect', `${plugin.pid}-${sessionId}`, yield* random.uuidV7());
         yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(dialects, { recursive: true, force: true })));
         const probes = yield* Cache.makeWith(
@@ -82,38 +81,61 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
             );
             return yield* Cache.get(probes, [...(Array.isReadonlyArrayNonEmpty(snapshots) ? [Array.max(snapshots, BY_MTIME)] : []), ...Option.toArray(launched), ...hooks]);
         });
+        const shellOf = Effect.fnUntraced(function* (agentId?: string) {
+            const agents = agentId === undefined ? {} : yield* engine.agent.list;
+            const cwd = agents[agentId ?? '']?.cwd ?? (yield* engine.session.cwd);
+            const environment = Effect.map(probed, ({ dialect }) => ({ dialect, cwd }));
+            const command = Effect.fnUntraced(function* (script: Script) {
+                const { stmts } = script.tree.syntax;
+                const stmt = yield* Effect.fromOption(
+                    Option.liftPredicate(stmts, Predicate.isTupleOf(1)).pipe(
+                        Option.map(([first]) => first),
+                        Option.filter((first) => !Tree.isAsynchronous(first) && !first.negated && first.cmd?.type === 'CallExpr' && Array.isReadonlyArrayEmpty(first.cmd.assigns) && Array.isReadonlyArrayNonEmpty(first.cmd.args)),
+                    ),
+                    () => PlatformError.badArgument({ module: 'Bash', method: 'command', description: 'one simple command is taken, with no list, pipeline, &, negation, leading assignment or compound statement' }),
+                );
+                const { source } = yield* probed;
+                const prelude = yield* Option.match(source, { onNone: () => Effect.succeed(Array.empty<string>()), onSome: (file) => CommandLine.join(['.', file]).pipe(Effect.fromResult, Effect.map(Array.of)) });
+                const text = [...prelude, `exec ${script.source.slice(script.tree.start(stmt))}`].join('\n');
+                return ChildProcess.make(binary, ['-c', script.isRedacted ? Redacted.make(text) : text], { cwd, env: variables, extendEnv: false, stdin: 'ignore' });
+            });
+            return {
+                environment,
+                parse: (source: string) => Effect.flatMap(environment, (at) => shell.parse(source, at)),
+                path: Path.make({ ...path, resolve: (...segments) => path.resolve(cwd, ...segments), relative: (from, to) => path.relative(path.resolve(cwd, from), path.resolve(cwd, to)), toFileUrl: (file) => path.toFileUrl(path.isAbsolute(file) ? file : path.join(cwd, file)) }),
+                command,
+                exec: Effect.fnUntraced(function* (script: Script) {
+                    const child = yield* processes.spawn(yield* command(script));
+                    return yield* child.pid > 0 ? Effect.succeed(child) : child.kill({ killSignal: 'SIGKILL' }).pipe(Effect.ignore, Effect.andThen(PlatformError.systemError({ _tag: 'Unknown', module: 'Bash', method: 'exec', pathOrDescriptor: binary, description: 'missing child process id' })));
+                }),
+            };
+        });
+        const texts = (words: readonly { readonly text: Option.Option<string> }[]) => Array.getSomes(words.map(({ text }) => text));
         return {
-            shell: Effect.fnUntraced(function* (agent: Option.Option<string>) {
-                const cwd = yield* Option.match(agent, { onNone: () => engine.cwd, onSome: (id) => Effect.flatMap(engine.agents, (agents) => Option.match(Record.get(agents, id), { onNone: () => engine.cwd, onSome: (info) => Effect.succeed(info.cwd) })) });
-                const environment = Effect.map(probed, ({ dialect }) => ({ dialect, cwd }));
-                const command = Effect.fnUntraced(function* (script: Script) {
-                    const { stmts } = script.tree.syntax;
-                    const stmt = yield* Effect.fromOption(
-                        Option.liftPredicate(stmts, Predicate.isTupleOf(1)).pipe(
-                            Option.map(([first]) => first),
-                            Option.filter((first) => !Tree.isAsynchronous(first) && !first.negated && first.cmd?.type === 'CallExpr' && Array.isReadonlyArrayEmpty(first.cmd.assigns) && Array.isReadonlyArrayNonEmpty(first.cmd.args)),
-                        ),
-                        () => PlatformError.badArgument({ module: 'Bash', method: 'command', description: 'unsupported list, pipeline, assignment, or compound command' }),
-                    );
-                    const { source } = yield* probed;
-                    const prelude = yield* Option.match(source, { onNone: () => Effect.succeed(Array.empty<string>()), onSome: (file) => CommandLine.join(['.', file]).pipe(Effect.fromResult, Effect.map(Array.of)) });
-                    const text = [...prelude, `exec -- ${script.source.slice(script.tree.start(stmt))}`].join('\n');
-                    return ChildProcess.make(binary, ['-c', script.isRedacted ? Redacted.make(text) : text], { cwd, env: variables, extendEnv: false, stdin: 'ignore' });
-                });
+            shell: shellOf,
+            effects: Effect.fnUntraced(function* (command: string, agentId?: string) {
+                const invocations = yield* Effect.flatMap(
+                    Effect.flatMap(shellOf(agentId), ({ parse }) => parse(command)),
+                    (script) => script.invocations,
+                );
+                const leaves = invocations.flatMap((invocation) => invocation.leaves);
                 return {
-                    environment,
-                    read: (source: string) => Effect.flatMap(environment, (at) => shell.parse(source, at)),
-                    path: Path.make({ ...path, resolve: (...segments) => path.resolve(cwd, ...segments), relative: (from, to) => path.relative(path.resolve(cwd, from), path.resolve(cwd, to)), toFileUrl: (file) => path.toFileUrl(path.isAbsolute(file) ? file : path.join(cwd, file)) }),
-                    command,
-                    exec: Effect.fnUntraced(function* (script: Script) {
-                        const child = yield* processes.spawn(yield* command(script));
-                        return yield* child.pid > 0 ? Effect.succeed(child) : child.kill({ killSignal: 'SIGKILL' }).pipe(Effect.ignore, Effect.andThen(PlatformError.systemError({ _tag: 'Unknown', module: 'Bash', method: 'exec', pathOrDescriptor: binary, description: 'missing child process id' })));
-                    }),
+                    programs: leaves.flatMap(({ name, path: found, arguments: { operands }, cwd }) => Option.toArray(Option.map(name, (program) => ({ program, path: found, operands: texts(operands.map(({ word }) => word)), cwd })))),
+                    changes: leaves.flatMap(({ writes, deletes }) => [...texts(writes).map((file) => ({ path: file, removed: false })), ...texts(deletes).map((file) => ({ path: file, removed: true }))]),
                 };
             }),
         };
     }),
-}) {}
+}) {
+    static readonly layer = Layer.effect(
+        ToolCalls.Commands,
+        Bash.useSync(
+            ({ effects }) =>
+                (command, agentId) =>
+                    Effect.catchCause(effects(command, agentId), (cause) => Effect.as(Effect.logWarning('command unread', cause), { programs: [], changes: [] })),
+        ),
+    ).pipe(Layer.provideMerge(Layer.effect(this, this.make)));
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

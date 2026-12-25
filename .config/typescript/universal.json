@@ -11,7 +11,7 @@
         "../../libs/typescript/adobe/platform/uxp/plugin.ts",
         "../../libs/typescript/adobe/platform/uxp/spectrum.ts",
         "../../libs/typescript/ai/automation-tools",
-        "../../libs/typescript/ai/claude-harness",
+        "../../libs/typescript/ai/claude-mods",
         "../../libs/typescript/data/database/dialects/sqlite/bun.ts",
         "../../libs/typescript/data/database/dialects/sqlite/d1.ts",
         "../../libs/typescript/data/database/dialects/sqlite/durable-object.ts",

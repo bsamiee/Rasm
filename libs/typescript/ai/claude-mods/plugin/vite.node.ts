@@ -12,7 +12,7 @@ import { workspace } from '@rasm/vite/workspace';
 import { exactRegex } from '@rolldown/pluginutils';
 import { Array, ByteSize, Effect, FileSystem, Option, Path, Predicate, Record, Schema } from 'effect';
 import { normalizePath, type UserConfig } from 'vite';
-import { Mod } from '#/plugin/mod';
+import { ModLayout } from '#/plugin/layout';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -20,7 +20,7 @@ const SHELL: Record.ReadonlyRecord<string, { readonly file: string; readonly par
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const HooksManifestJson = Schema.StructWithRest(Schema.Struct({ modules: Schema.NonEmptyArray(Schema.NonEmptyString) }), [Schema.Record(Schema.String, Schema.Unknown)]);
+const HooksManifestJson = Schema.StructWithRest(Schema.Struct({ modules: Schema.Tuple([Schema.NonEmptyString]) }), [Schema.Record(Schema.String, Schema.Unknown)]);
 const HooksManifest = Schema.fromJsonString(HooksManifestJson);
 const HooksImport = Schema.Struct({ default: HooksManifestJson });
 const PluginManifest = Schema.fromJsonString(Schema.Struct({ types: Schema.optionalKey(Schema.NonEmptyString) }));
@@ -36,14 +36,14 @@ const decodePackageManifest = Schema.decodeEffect(PackageManifest);
 const decodePackageName = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString })));
 
 const stem = (module: string) => posix.join(posix.dirname(module), posix.parse(module).name);
-const modules = (root: string) => {
-    const file = join(root, Mod.hooks);
+const entry = (root: string) => {
+    const file = join(root, ModLayout.hooks);
     return Effect.tryPromise({
         try: (): Promise<unknown> => import(pathToFileURL(file).href, { with: { type: 'json' } }),
         catch: (cause) => systemError({ module: 'FileSystem', method: 'import', pathOrDescriptor: file, cause, ...(Predicate.hasProperty(cause, 'code') && (cause.code === 'ERR_MODULE_NOT_FOUND' || cause.code === 'MODULE_NOT_FOUND' || cause.code === 'ENOENT') && { code: 'ENOENT' as const }) }),
     }).pipe(
         Effect.flatMap(decodeHooksImport),
-        Effect.map(({ default: manifest }) => Record.fromIterableWith(manifest.modules, (module) => [stem(module), join(root, posix.dirname(Mod.hooks), module)])),
+        Effect.map(({ default: { modules } }) => ({ [stem(modules[0])]: join(root, posix.dirname(ModLayout.hooks), modules[0]) })),
     );
 };
 const files = (root: string) =>
@@ -55,7 +55,7 @@ const files = (root: string) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const claudeCodePlugin = Object.assign(
+const modVite = Object.assign(
     (): UserConfig => {
         const library = decodePackageName(readFileSync(Option.getOrThrow(Option.fromUndefinedOr(findPackageJSON('.', import.meta.url))), 'utf-8'));
         const name = `${library.name}/plugin/vite.node`;
@@ -69,16 +69,16 @@ const claudeCodePlugin = Object.assign(
                     name,
                     sharedDuringBuild: true,
                     config: ({ root = '.' }) =>
-                        modules(resolve(root)).pipe(
-                            Effect.map((entry): UserConfig => ({
+                        entry(resolve(root)).pipe(
+                            Effect.map((module): UserConfig => ({
                                 build: {
-                                    lib: { entry, formats: ['es'] },
+                                    lib: { entry: module, formats: ['es'] },
                                     target: 'esnext',
                                     rolldownOptions: {
-                                        external: [Mod.module],
+                                        external: [ModLayout.module],
                                         output: {
-                                            entryFileNames: posix.join(posix.dirname(Mod.hooks), '[name].js'),
-                                            chunkFileNames: posix.join(posix.dirname(Mod.hooks), '[name]-[hash].js'),
+                                            entryFileNames: posix.join(posix.dirname(ModLayout.hooks), '[name].js'),
+                                            chunkFileNames: posix.join(posix.dirname(ModLayout.hooks), '[name]-[hash].js'),
                                             codeSplitting: {
                                                 groups: [
                                                     { name: (id) => posix.basename(id.split('?', 1)[0] ?? id), test: /\.json(?:\?|$)/v, priority: 1 },
@@ -94,14 +94,14 @@ const claudeCodePlugin = Object.assign(
                             Effect.runPromise,
                         ),
                     configResolved({ root, configFileDependencies }) {
-                        configFileDependencies.push(normalizePath(join(root, Mod.hooks)));
+                        configFileDependencies.push(normalizePath(join(root, ModLayout.hooks)));
                     },
                     buildStart() {
                         const { root } = this.environment.config;
                         const read = (file: string) => Effect.sync(() => this.addWatchFile(file)).pipe(Effect.andThen(Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(file))));
                         return Effect.gen({ self: this }, function* () {
                             const path = yield* Path.Path;
-                            const [hooks, manifest] = yield* Effect.all([read(join(root, Mod.hooks)).pipe(Effect.flatMap(decodeHooksManifest)), read(join(root, Mod.manifest))], { concurrency: 'unbounded' });
+                            const [hooks, manifest] = yield* Effect.all([read(join(root, ModLayout.hooks)).pipe(Effect.flatMap(decodeHooksManifest)), read(join(root, ModLayout.manifest))], { concurrency: 'unbounded' });
                             const { types } = yield* decodePluginManifest(manifest);
                             const contract = yield* Effect.forEach(Option.fromUndefinedOr(types).pipe(Option.toArray), (declared) =>
                                 path.resolveWithin(root, declared).pipe(
@@ -110,7 +110,7 @@ const claudeCodePlugin = Object.assign(
                                     Effect.map((source) => [posix.normalize(declared), source] as const),
                                 ),
                             );
-                            const assets = { [Mod.hooks]: yield* encodeHooksManifest({ ...hooks, modules: Array.map(hooks.modules, (module) => `./${stem(module)}.js`) }), [Mod.manifest]: manifest, ...Record.fromEntries(contract) };
+                            const assets = { [ModLayout.hooks]: yield* encodeHooksManifest({ ...hooks, modules: [`./${stem(hooks.modules[0])}.js`] }), [ModLayout.manifest]: manifest, ...Record.fromEntries(contract) };
                             Record.toEntries(assets).forEach(([fileName, source]) => {
                                 this.emitFile({ type: 'asset', fileName, source });
                             });
@@ -137,10 +137,10 @@ const claudeCodePlugin = Object.assign(
                                 Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFile(file)).pipe(
                                     Effect.map((source) => ({ source, size: ByteSize.bytes(source.byteLength) })),
                                     Effect.filterOrElse(
-                                        ({ size }) => ByteSize.isLessThanOrEqualTo(size, Mod.limits.compile),
-                                        ({ size }) => Effect.sync(() => this.error(`${Mod.parser} is ${ByteSize.format(size)}, over the ${ByteSize.format(Mod.limits.compile)} limit`)),
+                                        ({ size }) => ByteSize.isLessThanOrEqualTo(size, ModLayout.limits.compile),
+                                        ({ size }) => Effect.sync(() => this.error(`${ModLayout.parser} is ${ByteSize.format(size)}, over the ${ByteSize.format(ModLayout.limits.compile)} limit`)),
                                     ),
-                                    Effect.map(({ source }) => this.emitFile({ type: 'asset', fileName: Mod.parser, source })),
+                                    Effect.map(({ source }) => this.emitFile({ type: 'asset', fileName: ModLayout.parser, source })),
                                 ),
                             { concurrency: 'unbounded', discard: true },
                         ).pipe(Effect.provide(layer), Effect.runPromise);
@@ -157,9 +157,9 @@ const claudeCodePlugin = Object.assign(
             ],
         };
     },
-    { modules, files },
+    { entry, files },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { claudeCodePlugin };
+export { modVite };

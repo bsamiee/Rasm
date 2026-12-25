@@ -6,12 +6,13 @@ import { Cookies, Headers, HttpClient, HttpClientError, HttpServerResponse } fro
 import { KeyValueStore } from 'effect/persistence';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { FormDataEncoder, isFormData } from 'form-data-encoder';
-import { HostCall } from '#/host/call';
-import { Mod } from '#/plugin/mod';
+import { systemCall } from '#/host/system-call';
+import { ModLayout } from '#/plugin/layout';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CHUNK_LIMIT = ByteSize.toNumberUnsafe(Mod.limits.transfer);
+const KEYS = 'key-value/';
+const CHUNK_LIMIT = ByteSize.toNumberUnsafe(ModLayout.limits.transfer);
 const EMPTY_FILE_INFO = { ...Struct.Record(['atime', 'birthtime', 'ino', 'nlink', 'uid', 'gid', 'rdev', 'blksize', 'blocks'], Option.none()), dev: 0n, mode: 0 };
 const ENCODER = new TextEncoder();
 const KINDS = { file: 'File', dir: 'Directory', other: 'Unknown' } as const satisfies Record<FsStat['kind'], FileSystem.File.Type>;
@@ -58,14 +59,17 @@ const resolveOutput = (output: ChildProcess.CommandOptions['stdout']): Effect.Ef
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
-    const stat = (path: string, options?: FsStatOptions) => HostCall.platform('fs.stat', path, () => $.fs.stat(path, options));
-    const list = (path: string) => HostCall.platform('fs.list', path, () => $.fs.list(path));
-    const readChunk = (path: string, range: Omit<FsReadBytesOptions, 'as'>) => HostCall.platform('fs.read', path, () => $.fs.read(path, { as: 'bytes', ...range })).pipe(Effect.map(decodeBytesPiece));
-    const storeCall = <A>({ method, operation = method, key, run }: { readonly method: keyof EngineInterface['store']; readonly operation?: string; readonly key?: string; readonly run: () => PromiseLike<A> }) =>
-        HostCall.platform(`store.${method}`, key ?? $.plugin.name, run).pipe(Effect.mapError((cause) => new KeyValueStore.KeyValueStoreError({ method: operation, ...UndefinedOr.map(key, (storeKey) => ({ key: storeKey })), message: cause.message, cause })));
-    const keys = storeCall({ method: 'keys', run: () => $.store.keys() });
-    const removeKey = (key: string) => storeCall({ method: 'delete', operation: 'remove', key, run: () => $.store.delete(key) });
+function hostServices($: EngineInterface, pluginOptions: PluginOptions) {
+    const stat = (path: string, options?: FsStatOptions) => systemCall('fs.stat', path, () => $.fs.stat(path, options));
+    const list = (path: string) => systemCall('fs.list', path, () => $.fs.list(path));
+    const readChunk = (path: string, range: Omit<FsReadBytesOptions, 'as'>) => systemCall('fs.read', path, () => $.fs.read(path, { as: 'bytes', ...range })).pipe(Effect.map(decodeBytesPiece));
+    const storeCall = <A>(method: 'get' | 'set' | 'delete' | 'keys', key: string | undefined, run: () => PromiseLike<A>) =>
+        Effect.mapError(systemCall(`store.${method}`, key ?? $.plugin.name, run), (cause) => new KeyValueStore.KeyValueStoreError({ method, ...(key !== undefined && { key }), message: cause.message, cause }));
+    const keys = Effect.map(
+        storeCall('keys', undefined, () => $.store.keys()),
+        Array.flatMap((key) => (key.startsWith(KEYS) ? [key.slice(KEYS.length)] : [])),
+    );
+    const removeKey = (key: string) => storeCall('delete', key, () => $.store.delete(`${KEYS}${key}`));
     const walkDirectory = (folder: string, prefix: string): Effect.Effect<string[], PlatformError.PlatformError> =>
         Effect.flatMap(list(folder), (entries) =>
             Effect.forEach(entries, ({ name, kind, isLink }) => {
@@ -75,15 +79,13 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
         );
     const writeData = (path: string, payload: string | FsBytes, options?: Parameters<FileSystem.FileSystem['writeFile']>[2]) =>
         Match.value({ flag: options?.flag ?? 'w', mode: options?.mode }).pipe(
-            Match.when({ flag: 'w', mode: undefined }, () => HostCall.platform('fs.write', path, () => $.fs.write(path, payload))),
-            Match.when({ flag: 'wx', mode: undefined }, () =>
-                HostCall.platform('fs.write', path, () => $.fs.write(path, payload, { ifVersion: 0 })).pipe(Effect.filterOrFail(Struct.get('isSet'), () => PlatformError.systemError({ _tag: 'AlreadyExists', module: 'FileSystem', method: 'writeFile', pathOrDescriptor: path }))),
-            ),
+            Match.when({ flag: 'w', mode: undefined }, () => systemCall('fs.write', path, () => $.fs.write(path, payload))),
+            Match.when({ flag: 'wx', mode: undefined }, () => systemCall('fs.write', path, () => $.fs.write(path, payload, { ifVersion: 0 })).pipe(Effect.filterOrFail(Struct.get('isSet'), () => PlatformError.systemError({ _tag: 'AlreadyExists', module: 'FileSystem', method: 'writeFile', pathOrDescriptor: path })))),
             Match.orElse(() => unsupportedOption('FileSystem', 'writeFile', 'flag or mode')),
         );
     const removeOne = (target: string, force: boolean) =>
         tolerate(
-            HostCall.platform('fs.remove', target, () => $.fs.remove(target)),
+            systemCall('fs.remove', target, () => $.fs.remove(target)),
             force,
         );
     const removeTree = (target: string, { isLink, kind }: Pick<FsStat, 'isLink' | 'kind'>, force: boolean): Effect.Effect<void, PlatformError.PlatformError> =>
@@ -92,9 +94,9 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
     const baseFs = FileSystem.make({
         ...Record.map(Struct.Record(['chmod', 'chown', 'link', 'makeDirectory', 'makeTempDirectory', 'makeTempDirectoryScoped', 'makeTempFile', 'makeTempFileScoped', 'readLink', 'symlink', 'truncate', 'utimes'], 'FileSystem'), (module, method) => () => unsupportedOption(module, method, method)),
         access: (path, options) =>
-            (options?.readable === true || options?.writable === true ? unsupportedOption('FileSystem', 'access', 'readable or writable check') : HostCall.platform('fs.exists', path, () => $.fs.exists(path)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => notFound('access', path)))).pipe(Effect.asVoid),
+            (options?.readable === true || options?.writable === true ? unsupportedOption('FileSystem', 'access', 'readable or writable check') : systemCall('fs.exists', path, () => $.fs.exists(path)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => notFound('access', path)))).pipe(Effect.asVoid),
         copy: () => unsupportedOption('FileSystem', 'copy', 'recursive copy'),
-        copyFile: (fromPath, toPath) => HostCall.platform('fs.copy', fromPath, () => $.fs.copy(fromPath, toPath)),
+        copyFile: (fromPath, toPath) => systemCall('fs.copy', fromPath, () => $.fs.copy(fromPath, toPath)),
         lstat: (path) => Effect.map(stat(path), (info) => toFileInfo(info, info.isLink)),
         open: () => unsupportedOption('FileSystem', 'open', 'file descriptor'),
         readDirectory: (path, options) => (options?.recursive === true ? walkDirectory(path, '') : Effect.map(list(path), Array.map(Struct.get('name')))),
@@ -106,7 +108,7 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
             const force = options?.force === true;
             return options?.recursive === true ? tolerate(stat(target).pipe(Effect.flatMap((info) => removeTree(target, info, force))), force) : removeOne(target, force);
         },
-        rename: (oldPath, newPath) => HostCall.platform('fs.rename', oldPath, () => $.fs.rename(oldPath, newPath)),
+        rename: (oldPath, newPath) => systemCall('fs.rename', oldPath, () => $.fs.rename(oldPath, newPath)),
         stat: (path) =>
             Effect.filterOrElse(
                 stat(path),
@@ -138,21 +140,19 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
                           )
                         : Effect.fail(encodeError(formData)),
             });
-            const feed = yield* Effect.acquireDisposable(
-                Effect.try({
-                    try: () => {
-                        const opened = $.http.stream(url.href, { method: request.method, headers: { ...stripped }, ...encoded }, { as: 'bytes', signal });
-                        opened.result.catch(Function.constVoid);
-                        return opened;
-                    },
-                    catch: transportError,
-                }),
-            );
-            const pieces = yield* Effect.tryPromise({ try: () => globalThis.Array.fromAsync(feed, decodeBytesPiece), catch: transportError });
+            const feed = yield* Effect.try({
+                try: () => {
+                    const opened = $.http.stream(url.href, { method: request.method, headers: { ...stripped }, ...encoded }, { as: 'bytes', signal });
+                    opened.result.catch(Function.constVoid);
+                    return opened;
+                },
+                catch: transportError,
+            });
+            const pieces = yield* Stream.runCollect(Stream.map(Stream.fromAsyncIterable(feed, transportError), decodeBytesPiece));
             const { status, headers } = yield* Effect.tryPromise({ try: () => feed.result, catch: transportError });
             const options = { status, headers, cookies: Cookies.fromSetCookie(headers['set-cookie'] ?? []) };
             return HttpServerResponse.toClientResponse(NULL_BODY_STATUSES.has(status) ? HttpServerResponse.empty(options) : HttpServerResponse.stream(Stream.fromIterable(pieces), options), { request });
-        }, Effect.scoped),
+        }),
     );
     const spawner = ChildProcessSpawner.make(
         Effect.fnUntraced(function* (spawned: ChildProcess.Command) {
@@ -179,7 +179,7 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
             const [set, unset] = Record.partition(options.env ?? {}, (value) => UndefinedOr.match(value, { onUndefined: () => Result.failVoid, onDefined: (word) => Result.succeed(revealWord(word)) }));
             const words = [command, ...args.map(revealWord)];
             const { token, pid } = yield* Effect.acquireRelease(
-                HostCall.platform('process.open', command, () =>
+                systemCall('process.open', command, () =>
                     $.process.open({
                         ...(options.env !== undefined && options.extendEnv !== true
                             ? { argv: ['env', '-i', '--', ...Record.collect(set, (name, value) => `${name}=${value}`), ...words] }
@@ -187,22 +187,22 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
                         ...UndefinedOr.map(options.cwd, (cwd) => ({ cwd })),
                     }),
                 ),
-                (opened) => Effect.ignore(HostCall.platform('process.close', command, () => $.process.close({ token: opened.token }))),
+                (opened) => Effect.ignore(systemCall('process.close', command, () => $.process.close({ token: opened.token }))),
             );
             const send = (bytes: Uint8Array) =>
                 bytes.byteLength > 0
                     ? Effect.forEach(
                           Array.makeBy(Math.ceil(bytes.byteLength / CHUNK_LIMIT), (index) => bytes.subarray(index * CHUNK_LIMIT, (index + 1) * CHUNK_LIMIT)),
-                          (slice) => HostCall.platform('process.send', command, () => $.process.send({ token, base64: slice.toBase64() })),
+                          (slice) => systemCall('process.send', command, () => $.process.send({ token, base64: slice.toBase64() })),
                           { discard: true },
                       )
                     : Effect.void;
-            const endInput = Effect.ignore(HostCall.platform('process.end', command, () => $.process.end({ token })));
+            const endInput = Effect.ignore(systemCall('process.end', command, () => $.process.end({ token })));
             const endOnDone = (config.endOnDone ?? true) ? endInput : Effect.void;
             const exit = yield* Deferred.make<ProcessSpawnResult, PlatformError.PlatformError>();
             const running = exit.pipe(Deferred.isDone, Effect.map(Boolean.not));
-            const signalChild = (signal: ChildSignal['signal']) => HostCall.platform('process.signal', command, () => $.process.signal({ token, signal, to: 'group' })).pipe(Effect.catch((error) => Effect.when(error, running)));
-            yield* HostCall.platform('process.read', command, () => $.process.read({ token, as: 'bytes' })).pipe(
+            const signalChild = (signal: ChildSignal['signal']) => systemCall('process.signal', command, () => $.process.signal({ token, signal, to: 'group' })).pipe(Effect.catch((error) => Effect.when(error, running)));
+            yield* systemCall('process.read', command, () => $.process.read({ token, as: 'bytes' })).pipe(
                 Effect.flatMap((piece) =>
                     Match.value(piece).pipe(
                         Match.when({ exit: Match.defined }, (ended) => exit.pipe(Deferred.succeed(ended.exit), Effect.as(true))),
@@ -253,6 +253,16 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
             });
         }),
     );
+    const config = Effect.map(
+        Effect.cached(
+            systemCall('process.hookEnv', $.plugin.name, () => $.process.hookEnv()).pipe(
+                Effect.tapError((error) => Effect.logDebug('process.hookEnv unavailable', Cause.fail(error))),
+                Effect.orElseSucceed(Record.empty<string, string>),
+                Effect.map((variables) => ConfigProvider.fromEnvRecord(variables)),
+            ),
+        ),
+        (hookEnv) => ConfigProvider.make((path) => Effect.flatMap(hookEnv, (provider) => provider.load(path))).pipe(ConfigProvider.orElse(ConfigProvider.fromUnknown(pluginOptions))),
+    );
     return Layer.mergeAll(
         Effect.succeed(httpClient).pipe(HttpClient.layerMergedContext),
         Layer.succeed(FileSystem.FileSystem)(
@@ -260,7 +270,7 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
                 ...baseFs,
                 readFileString: (path, encoding) =>
                     UndefinedOr.match(encoding, {
-                        onUndefined: () => Effect.flatMap(stat(path), ({ kind, size }) => (kind !== 'file' || size <= CHUNK_LIMIT ? HostCall.platform('fs.read', path, () => $.fs.read(path)) : Effect.map(readFileBytes(path), (bytes) => new TextDecoder().decode(bytes)))),
+                        onUndefined: () => Effect.flatMap(stat(path), ({ kind, size }) => (kind !== 'file' || size <= CHUNK_LIMIT ? systemCall('fs.read', path, () => $.fs.read(path)) : Effect.map(readFileBytes(path), (bytes) => new TextDecoder().decode(bytes)))),
                         onDefined: (label) => baseFs.readFileString(path, label),
                     }),
                 writeFileString: (path, data, options) => writeData(path, data, options),
@@ -269,21 +279,15 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)(spawner),
         Layer.succeed(KeyValueStore.KeyValueStore)(
             KeyValueStore.makeStringOnly({
-                get: (key) => storeCall({ method: 'get', key, run: () => $.store.get(key) }).pipe(Effect.filterOrElse(Predicate.isString, () => Effect.undefined)),
-                set: (key, value) => storeCall({ method: 'set', key, run: () => $.store.set(key, value) }),
+                get: (key) => storeCall('get', key, () => $.store.get(`${KEYS}${key}`)).pipe(Effect.filterOrElse(Predicate.isString, () => Effect.undefined)),
+                set: (key, value) => storeCall('set', key, () => $.store.set(`${KEYS}${key}`, value)),
                 remove: removeKey,
                 clear: Effect.flatMap(keys, Effect.forEach(removeKey, { discard: true })),
                 size: Effect.map(keys, Array.length),
                 keys,
             }),
         ),
-        HostCall.platform('process.hookEnv', $.plugin.name, () => $.process.hookEnv()).pipe(
-            Effect.map(ConfigProvider.fromEnvRecord),
-            Effect.catch((error) => Effect.logDebug('process.hookEnv unavailable', Cause.fail(error)).pipe(Effect.as(ConfigProvider.fromEnvRecord({})))),
-            Effect.cached,
-            Effect.map((getHookEnv) => ConfigProvider.make((path) => Effect.flatMap(getHookEnv, (provider) => provider.load(path))).pipe(ConfigProvider.orElse(ConfigProvider.fromUnknown(pluginOptions)))),
-            ConfigProvider.layer,
-        ),
+        ConfigProvider.layer(config),
         Path.layer,
         SecureRandom.layerWebCrypto,
         Layer.succeed(Scheduler.Scheduler)(new TimeSlicedScheduler()),
@@ -293,4 +297,4 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { makePlatform };
+export { hostServices };

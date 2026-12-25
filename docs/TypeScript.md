@@ -126,7 +126,7 @@ Each check compiles the files one project owns under each runtime listing them:
 - UXP plugins inherit `@adobe-uxp-types/uxp/with-protocol` from the published options
 - ExtendScript compiles with `lib: ["es5"]` over ES3 with `es5-shim` and `es5-sham`; Vite and swc targets derive from `UxpManifest.engine`
 - Worker configs import constructors from `@cloudflare/config/public`. Run `nx codegen <project>` to write `.cloudflare/types/index.d.ts`
-- `@rasm/claude-harness:codegen` writes `claude-code/`. Only the Mod program loads its globals. Vite and the generator run in Node
+- `@rasm/claude-mods:codegen` writes `claude-code/`. Only the Mod program loads its globals. Vite and the generator run in Node
 - Dependencies leaking a runtime's types through a reference directive are patched in `.config/patches/pnpm/`
 - Type packages an imported declaration needs and no runtime loads go in an ambient `*.d.ts` of the package importing it (`emscripten.d.ts`)
 

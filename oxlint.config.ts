@@ -347,9 +347,9 @@ export default defineConfig({
         },
         { files: ['**/*.worker.ts'], rules: { 'taraz/no-reexport': 'off', 'unicorn/prefer-blob-reading-methods': 'off', 'unicorn/require-post-message-target-origin': 'off' } },
         { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off', 'taraz/no-reexport': 'off' } },
-        { files: ['**/plugins/claude/*/hooks/**/*.ts', '**/plugins/claude/*/skills/*/templates/*.ts', '**/plugins/claude/*/skills/*/scripts/*/hooks/*.js', '**/libs/typescript/ai/claude-harness/**/*.ts'], rules: { 'func-style': 'off', 'node/callback-return': 'off', 'unicorn/catch-error-name': 'off' } },
+        { files: ['**/plugins/claude/*/hooks/**/*.ts', '**/plugins/claude/*/skills/*/templates/*.ts', '**/plugins/claude/*/skills/*/scripts/*/hooks/*.js', '**/libs/typescript/ai/claude-mods/**/*.ts'], rules: { 'func-style': 'off', 'node/callback-return': 'off', 'unicorn/catch-error-name': 'off' } },
         { files: ['**/adobe/platform/object-model/containment.ts'], rules: { 'typescript/no-implied-eval': 'off', 'typescript/no-unsafe-call': 'off' } },
-        { files: ['**/*.test.ts', '**/*.spec.ts', '**/tests/**/*.ts', '**/claude-harness/mount.ts'], rules: { 'effecttsgo/async-function': 'off' } },
+        { files: ['**/*.test.ts', '**/*.spec.ts', '**/tests/**/*.ts', '**/claude-mods/hooks/{stream,turn-step}.ts'], rules: { 'effecttsgo/async-function': 'off' } },
         { files: ['**/*.config.ts', '**/*.js', '**/*.test.ts', '**/*.spec.ts', '**/developer/**', '**/tests/**'], rules: { 'effecttsgo/process-env': 'off', 'effecttsgo/process-env-in-effect': 'off' } },
         {
             files: ['**/libs/typescript/{data,documents,graphics,typography,messaging,network,observability,web}/**/*.ts', '**/products/{apps/chrome,web}/**/*.ts'],

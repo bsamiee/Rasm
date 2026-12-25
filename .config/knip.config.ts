@@ -2,8 +2,8 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { readCachedProjectGraph, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, globWithWorkspaceContext, readNxJsonFromDisk } from '@nx/devkit/internal';
-import { Mod } from '@rasm/claude-harness/plugin/mod';
-import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
+import { ModLayout } from '@rasm/claude-mods/plugin/layout';
+import { modVite } from '@rasm/claude-mods/plugin/vite.node';
 import { Generator } from '@rasm/nx/generator';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { ExtensionManifest } from '@rasm/web-extension/manifest';
@@ -41,7 +41,7 @@ const configuration = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const workspaceRoot = dirname(import.meta.dirname);
     const [packageFile] = NxWorkspace.MANIFESTS;
-    const suffixes = { chromeManifests: ExtensionManifest.file, claudeManifests: Mod.manifest, generators: Generator.file, hostingConfigs: 'hosting.config.ts', packageDeclarations: 'package.d.json.ts', packageManifests: packageFile, vitestConfigs: 'vitest.config.ts' };
+    const suffixes = { chromeManifests: ExtensionManifest.file, claudeManifests: ModLayout.manifest, generators: Generator.file, hostingConfigs: 'hosting.config.ts', packageDeclarations: 'package.d.json.ts', packageManifests: packageFile, vitestConfigs: 'vitest.config.ts' };
     const [nxConfig, paths] = yield* Effect.all(
         [
             Effect.sync(() => readNxJsonFromDisk(workspaceRoot)),
@@ -62,12 +62,14 @@ const configuration = Effect.gen(function* () {
     // --- [SOURCES]
 
     const claudeEntries = yield* Effect.forEach(
-        claudeManifests.map((manifest) => join(manifest, relative(Mod.manifest, '.'))).filter((root) => workspaces.has(root)),
-        Effect.fnUntraced(function* (root) {
-            const directory = join(workspaceRoot, root);
-            const modules = yield* claudeCodePlugin.modules(directory).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Record.empty<string, string>())));
-            const entry = [...Record.values(modules).map((module) => NxWorkspace.relativize(directory, module)), ...(yield* claudeCodePlugin.files(directory))];
-            return [root, { entry }] as const;
+        claudeManifests,
+        Effect.fnUntraced(function* (manifest) {
+            const directory = join(workspaceRoot, manifest, relative(ModLayout.manifest, '.'));
+            const owner = workspaceOf(NxWorkspace.relativize(workspaceRoot, directory));
+            const modules = yield* modVite.entry(directory).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Record.empty<string, string>())));
+            const files = yield* modVite.files(directory);
+            const entry = [...Record.values(modules), ...files.map((file) => join(directory, file))].map((source) => NxWorkspace.relativize(join(workspaceRoot, owner), source));
+            return [owner, { entry }] as const;
         }),
         { concurrency: 'unbounded' },
     );
@@ -139,7 +141,7 @@ const configuration = Effect.gen(function* () {
         treatTagHintsAsErrors: true,
 
         ignoreBinaries: ['lsappinfo', 'osacompile', 'uv', 'xcode-select'],
-        ignoreDependencies: ['@effect/language-service', 'adobe', 'uxp', Mod.module],
+        ignoreDependencies: ['@effect/language-service', 'adobe', 'uxp', ModLayout.module],
         ignoreIssues: { 'products/apps/chrome/{mezrab,varaq}/package.json': ['subpaths'] },
 
         compilers: {

@@ -1,5 +1,5 @@
 import type { RasterProps } from 'claude-code';
-import { type Array, Context, Data, type Effect, type Record } from 'effect';
+import { Context, type Effect } from 'effect';
 import type { makeUi } from '#/host/ui';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -8,13 +8,7 @@ const UNSET = 0x01_00_00_00;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Asked = Effect.Success<ReturnType<makeUi['Service']['ask']>>;
-interface Answers extends Data.TaggedEnum.WithGenerics<1> {
-    readonly taggedEnum: Exclude<Asked, { readonly _tag: 'Picked' }> | (Omit<Extract<Asked, { readonly _tag: 'Picked' }>, 'labels'> & Record.ReadonlyRecord<'labels', Array.NonEmptyReadonlyArray<this['A']>>);
-}
-
-class Ui extends Context.Service<Ui, makeUi['Service']>()('@rasm/claude-harness/session/ui') {
-    static readonly Answer = Data.taggedEnum<Answers>();
+class Ui extends Context.Service<Ui, Effect.Success<ReturnType<typeof makeUi>>['service']>()('@rasm/claude-mods/session/ui') {
     static readonly paint = (props: Omit<RasterProps, 'cells'>, cell: (column: number, row: number) => { readonly glyph: string; readonly foreground?: number | undefined; readonly background?: number | undefined }): RasterProps => {
         const columns = Math.max(0, Math.trunc(props.columns));
         const rows = Math.max(0, Math.trunc(props.rows));

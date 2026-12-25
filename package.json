@@ -31,7 +31,7 @@
         "@playwright/test": "catalog:",
         "@projectwallace/stylelint-plugin": "catalog:",
         "@rasm/bench": "workspace:*",
-        "@rasm/claude-harness": "workspace:*",
+        "@rasm/claude-mods": "workspace:*",
         "@rasm/extendscript": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-blender": "workspace:*",
