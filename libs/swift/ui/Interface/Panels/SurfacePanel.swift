@@ -116,7 +116,7 @@ private struct SurfacePanelRootView<Content: View>: View {
 
     @ContentBuilder private var panelContent: some View {
         switch box.notchBehavior {
-        case let behavior?: NotchIsland(behavior: behavior, transition: box.transition, content: box.shown ?? box.standing).environment(behavior)
+        case let behavior?: NotchIsland(behavior: behavior, overlays: overlays, transition: box.transition, content: box.shown ?? box.standing).environment(behavior)
         case nil: box.shown ?? box.standing
         }
     }
@@ -209,6 +209,7 @@ private struct EditingRegionReader: ViewModifier {
     private var pendingFocusRestore: FocusTarget?
     private var previousActiveApplication: NSRunningApplication?
     private var notchKeyboardPin: NotchSurfacePin?
+    @ObservationIgnored private var notchLane: Overlay.Hold?
     private var activityTask: Task<Void, Never>?
     private var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
 
@@ -974,6 +975,11 @@ private struct EditingRegionReader: ViewModifier {
     }
 
     private func frameNotch() {
+        switch (foldingNotch?.stage, notchLane == nil) {
+        case (.open, true): notchLane = overlays.reserve(.notch, priority: .max)
+        case (.open, false): break
+        case (.closed, _), (.peeking, _), (nil, _): notchLane = nil
+        }
         switch (contentBox.notchBehavior, panelWindow?.attachedSheet) {
         case (let behavior?, nil):
             measure(within: behavior.geometry.screenFrame.size)
@@ -986,6 +992,7 @@ private struct EditingRegionReader: ViewModifier {
         contentBox.notchBehavior?.onChange = nil
         dragOverlayView?.finishDrag()
         notchKeyboardPin.take()?.invalidate()
+        notchLane = nil
         contentBox.notchBehavior?.stopMonitoring()
     }
 

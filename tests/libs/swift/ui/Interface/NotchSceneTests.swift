@@ -48,3 +48,11 @@ private let parts: [NotchSlot: CGSize] = [.leading: CGSize(width: 40, height: 20
     #expect(scene.contains(CGPoint(x: frame.midX - window.minX, y: 10), in: stage, of: window))
     #expect(!scene.contains(CGPoint(x: frame.maxX - window.minX + 2, y: 10), in: stage, of: window))
 }
+
+@Test func aPeekHangsBelowTheStripAndLeavesItWhereItIs() {
+    var scene = scene(parts)
+    let closed = scene.frame(in: .closed)
+    scene.peek = CGSize(width: 400, height: 60)
+    expectNoDifference(scene.frame(in: .closed), closed)
+    expectNoDifference(scene.frame(in: .peeking), CGRect(x: 574, y: 876, width: 424, height: 106))
+}

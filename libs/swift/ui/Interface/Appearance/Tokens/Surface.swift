@@ -55,6 +55,8 @@ public import SwiftUI
         public var concaveTopCornerRadius: CGFloat = -12
         public var bottomCornerRadius: CGFloat = 18
         public var floatingGap: CGFloat = 8
+        public var peekHeight: CGFloat = 120
+        public var peekCornerRadius: CGFloat = 22
         public var exteriorShadow: Elevation.Shadow = .init(radius: 14, yOffset: 4, opacity: 0.45)
     }
 

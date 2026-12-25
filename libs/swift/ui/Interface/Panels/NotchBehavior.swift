@@ -103,6 +103,8 @@ public import SwiftUI
         change { [fitted] in $0.sizes[slot] = fitted[slot]?.value }
     }
 
+    func peek(_ size: CGSize?) { change { $0.peek = size.flatMap { $0.isPositiveFinite ? $0 : nil } } }
+
     private func refreshDisplayGeometry() {
         let screen = attachment?.offscreen == nil ? attachment?.choice.screen(orElse: attachment?.reference) : nil
         let resolved = screen.map { NotchGeometry.resolve(for: $0, clearance: clearanceProvider($0)) }
@@ -138,7 +140,7 @@ public import SwiftUI
     // --- [POINTER]
 
     private var regions: [CGRect] {
-        let region = scene.frame(in: stage).insetBy(dx: -hoverSlop, dy: 0).intersection(geometry.screenFrame)
+        let region = scene.frame(in: isExpanded ? .open : .closed).insetBy(dx: -hoverSlop, dy: 0).intersection(geometry.screenFrame)
         return [region] + (isExpanded ? scene.companions(in: stage) : [])
     }
 

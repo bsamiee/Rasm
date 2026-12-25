@@ -130,9 +130,11 @@ struct NotchScene: Equatable, Sendable {
 
     func shape(in stage: NotchStage) -> NotchIslandShape {
         switch (geometry.hasHardwareNotch, stage) {
-        case (true, _): NotchIslandShape(topCornerRadius: style.concaveTopCornerRadius, bottomCornerRadius: style.bottomCornerRadius)
+        case (true, .peeking): NotchIslandShape(topCornerRadius: style.concaveTopCornerRadius, bottomCornerRadius: style.peekCornerRadius)
+        case (true, .closed), (true, .open): NotchIslandShape(topCornerRadius: style.concaveTopCornerRadius, bottomCornerRadius: style.bottomCornerRadius)
         case (false, .closed): NotchIslandShape(topCornerRadius: barHeight * 0.5, bottomCornerRadius: barHeight * 0.5)
-        case (false, .peeking), (false, .open): NotchIslandShape(topCornerRadius: style.bottomCornerRadius, bottomCornerRadius: style.bottomCornerRadius)
+        case (false, .peeking): NotchIslandShape(topCornerRadius: style.peekCornerRadius, bottomCornerRadius: style.peekCornerRadius)
+        case (false, .open): NotchIslandShape(topCornerRadius: style.bottomCornerRadius, bottomCornerRadius: style.bottomCornerRadius)
         }
     }
 

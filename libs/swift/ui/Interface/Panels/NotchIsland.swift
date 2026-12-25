@@ -1,5 +1,6 @@
 internal import Color
 internal import CoreGraphics
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,6 +11,7 @@ struct NotchIsland<Content: View>: View {
     @Environment(\.layoutDirection) private var direction
 
     let behavior: NotchBehavior
+    let overlays: OverlayController
     let transition: SurfaceTransitionConfiguration?
     let content: Content
 
@@ -19,8 +21,17 @@ struct NotchIsland<Content: View>: View {
         return motionPolicy == .system && duration > 0 ? .spring(response: min(1, duration / 0.9), dampingFraction: 0.96) : nil
     }
 
+    private var message: Overlay.Presentation? {
+        overlays.presentations(in: .notch).first { presentation in
+            switch (presentation.overlay.placement, presentation.phase.isLive) {
+            case (.inline, true): true
+            case (.inline, false), (.window, _), (.panel, _): false
+            }
+        }
+    }
+
     var body: some View {
-        let (scene, stage) = (behavior.scene, behavior.stage)
+        let (scene, stage, message) = (behavior.scene, behavior.stage, message)
         let (origin, shape) = (scene.origin, scene.shape(in: stage))
         let region = scene.frame(in: stage).below(origin)
         let outline = NotchOutline(region: region, shape: shape)
@@ -35,11 +46,12 @@ struct NotchIsland<Content: View>: View {
                 ZStack(alignment: .topLeading) {
                     ForEach([NotchSlot.leading, .trailing], id: \.self) { slot in part(slot, parts, scene, stage, top: region.minY, from: origin.x) }
                     openBody(parts, scene, stage, scene.frame(in: .open).below(origin))
+                    message.map { message in peek(message, scene, stage, scene.frame(in: .peeking).below(origin)) }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).clipShape(outline).contentShape(outline).gesture(
                     TapGesture().onEnded { behavior.click() }, isEnabled: stage != .open)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }.opacity(isHidden ? 0 : 1).animation(animation, value: stage).animation(animation, value: region).offset(x: origin.x - behavior.envelope.minX, y: behavior.envelope.maxY - origin.y)
-            .environment(\.layoutDirection, .leftToRight)
+            .environment(\.layoutDirection, .leftToRight).onChange(of: message == nil) { _, isOver in (isOver ? behavior : nil)?.peek(nil) }
     }
 
     private func views(_ slot: NotchSlot, _ parts: SubviewsCollection) -> some View { ForEach(parts.filter { $0.containerValues.notchSlot == slot }) { $0 } }
@@ -60,6 +72,13 @@ struct NotchIsland<Content: View>: View {
         }.frame(width: max(0, frame.width - 2 * inset), alignment: .top).offset(x: frame.minX + inset, y: frame.minY + scene.barHeight + scene.spacing).opacity(stage == .open ? 1 : 0).disabled(
             stage != .open
         ).allowsHitTesting(stage == .open).accessibilityHidden(stage != .open)
+    }
+
+    private func peek(_ message: Overlay.Presentation, _ scene: NotchScene, _ stage: NotchStage, _ frame: CGRect) -> some View {
+        InlineOverlay(message).environment(\.layoutDirection, direction).frame(maxWidth: scene.geometry.expandedSize.width).frame(maxHeight: scene.style.peekHeight, alignment: .top).fixedSize()
+            .onGeometryChange(for: CGSize.self, of: \.size) { behavior.peek($0) }.id(message.id).frame(width: frame.width).offset(x: frame.minX, y: frame.minY + scene.barHeight).opacity(
+                stage == .peeking ? 1 : 0
+            ).allowsHitTesting(stage == .peeking).transition(.opacity)
     }
 
     private func companion(_ slot: NotchSlot, _ parts: SubviewsCollection, _ frame: CGRect?) -> some View {
@@ -96,14 +115,9 @@ private struct NotchShadow: View {
     func path(in _: CGRect) -> Path { shape.path(in: region) }
 }
 
-@Animatable public struct NotchIslandShape: Shape, Equatable, Sendable {
-    public var topCornerRadius: CGFloat
-    public var bottomCornerRadius: CGFloat
-
-    public init(topCornerRadius: CGFloat = SurfaceStyle.Notch().concaveTopCornerRadius, bottomCornerRadius: CGFloat = SurfaceStyle.Notch().bottomCornerRadius) {
-        self.topCornerRadius = topCornerRadius
-        self.bottomCornerRadius = bottomCornerRadius
-    }
+@Animatable @MemberwiseInit(.public) public struct NotchIslandShape: Shape, Equatable, Sendable {
+    public var topCornerRadius: CGFloat = SurfaceStyle.Notch().concaveTopCornerRadius
+    public var bottomCornerRadius: CGFloat = SurfaceStyle.Notch().bottomCornerRadius
 
     public func path(in rect: CGRect) -> Path {
         let bottomRadius = min(max(0, bottomCornerRadius), rect.height * 0.5, rect.width * 0.5)
