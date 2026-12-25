@@ -10,7 +10,7 @@ describe(runBenchmarks, () => {
     it('writes its reports below the folder the environment names', async () => {
         expect.hasAssertions();
 
-        const written = Effect.gen(function* () {
+        const reportExists = Effect.gen(function* () {
             const files = yield* FileSystem.FileSystem;
             const folder = yield* files.makeTempDirectoryScoped();
             yield* runBenchmarks({ project: import.meta.dirname, ecosystem: 'sample', modes: ['profile'], suites: { hot: () => Effect.succeed([{ name: 'hot', metrics: { wall_ns: { samples: [5], unit: 'ns' } } }]) } }).pipe(
@@ -19,6 +19,6 @@ describe(runBenchmarks, () => {
             return yield* files.exists(join(folder, 'bench', 'sample', 'hot.json'));
         }).pipe(Effect.scoped, Effect.provide(layer));
 
-        await expect(Effect.runPromise(written)).resolves.toBe(true);
+        await expect(Effect.runPromise(reportExists)).resolves.toBe(true);
     });
 });

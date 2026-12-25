@@ -123,8 +123,8 @@ const sample = async <Cost extends string>(
         const isLong = ({ latency }: BenchResult, ops: number): boolean => latency.p50 * ops >= batchMs * 100;
         const calibrate = async (ops: number, wasLong: boolean): Promise<number> => {
             const { result } = await observe(ONCE, ops);
-            const settled = isLong(result, ops);
-            return settled && wasLong ? 10 ** Math.max(0, Math.ceil(Math.log10(batchMs / result.latency.p50))) : calibrate(settled ? ops : ops * 10, settled);
+            const isBatchLong = isLong(result, ops);
+            return isBatchLong && wasLong ? 10 ** Math.max(0, Math.ceil(Math.log10(batchMs / result.latency.p50))) : calibrate(isBatchLong ? ops : ops * 10, isBatchLong);
         };
         try {
             const first = await observe(ONCE, 1);
@@ -141,7 +141,7 @@ const sample = async <Cost extends string>(
                         await counters(),
                         (_, cost) =>
                             Chunk.getUnsafe(
-                                Chunk.sortWith(empty.costs, (spent) => spent[cost], Number.Order),
+                                Chunk.sortWith(empty.costs, (reading) => reading[cost], Number.Order),
                                 Math.floor(Chunk.size(empty.costs) / 2),
                             )[cost],
                     );

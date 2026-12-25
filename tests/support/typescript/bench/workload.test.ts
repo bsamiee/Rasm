@@ -3,17 +3,12 @@ import { hash } from 'node:crypto';
 import { mkdtempDisposableSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { platform } from 'node:process';
 import { queryObjects } from 'node:v8';
-import { Array, identity, Number, Schema } from 'effect';
+import { Array, identity, Number, Option, Schema } from 'effect';
 import { assert, type BenchFnOptions, type BenchRunOptions, describe, expect, it, type TestContext, vi } from 'vitest';
 import { nodeProvider } from '#/node-provider';
 import { openInstructionCounter } from '#/open-instruction-counter';
 import { Workload } from '#/workload';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const COUNTERS = platform === 'linux' ? ['perf'] : [];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -53,12 +48,12 @@ describe(Workload, { timeout: 120_000 }, () => {
 
     it('charges a workload the bytes of the array it copies in each call', async (context) => {
         const doubles = Array.replicate(0.5, 1000);
-        await Workload.measure(measuredBy(context), [[doubles.length, doubles]], (workload) => [workload('copy', { work: (held) => [...held], verify: (copy, held) => assert.deepStrictEqual(copy, held) })]);
+        await Workload.measure(measuredBy(context), [[doubles.length, doubles]], (workload) => [workload('copy', { work: (input) => [...input], verify: (copy, input) => assert.deepStrictEqual(copy, input) })]);
 
         expect(samplesOf(context, `copy ${doubles.length}`, 'alloc_bytes')).toStrictEqual([expect.closeTo(doubles.length * Float64Array.BYTES_PER_ELEMENT, -3)]);
     });
 
-    it.for(COUNTERS)('charges twice the work twice the instructions', async (_counter, context) => {
+    it.for(Option.toArray(instructions))('charges twice the work twice the instructions', async (_counter, context) => {
         const inputs = [1, 2].map((mebibytes) => [mebibytes, Buffer.alloc(mebibytes * 2 ** 20)] as const);
         await Workload.measure(measuredBy(context), inputs, (workload) => [workload('hash', { work: (bytes) => hash('sha256', bytes), verify: (digest) => assert.lengthOf(digest, 64) })]);
 
@@ -72,12 +67,12 @@ describe(Workload, { timeout: 120_000 }, () => {
 
     it('runs a hook with the input before each call and charges the call alone', async (context) => {
         const inputs = Array.makeBy(1_000_000, identity);
-        const kept = new Set<number>();
-        const refill = (held: readonly number[]) => {
-            kept.clear();
-            kept.add(Number.sumAll(held));
+        const totals = new Set<number>();
+        const refill = (input: readonly number[]) => {
+            totals.clear();
+            totals.add(Number.sumAll(input));
         };
-        await Workload.measure(measuredBy(context), [[1, inputs]], (workload) => [workload('kept', { beforeEach: refill, work: () => kept.size, verify: (size) => assert.strictEqual(size, 1) })]);
+        await Workload.measure(measuredBy(context), [[1, inputs]], (workload) => [workload('kept', { beforeEach: refill, work: () => totals.size, verify: (size) => assert.strictEqual(size, 1) })]);
 
         expect(Number.sumAll(samplesOf(context, 'kept 1', 'instructions'))).toBeLessThan(inputs.length);
         expect(samplesOf(context, 'kept 1', 'alloc_bytes')).toStrictEqual([]);
