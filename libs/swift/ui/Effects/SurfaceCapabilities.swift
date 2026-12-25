@@ -79,7 +79,7 @@ public struct SurfaceDisplayMetrics: Equatable, Hashable, Sendable {
 
     public var supportsExtendedDynamicRange: Bool { potentialEDRHeadroom > 1.0 }
 
-    public var supportsVariableRefreshRate: Bool { maximumRefreshInterval > minimumRefreshInterval || updateGranularity == 0 }
+    public var supportsVariableRefreshRate: Bool { maximumRefreshInterval > minimumRefreshInterval }
 }
 
 public struct SurfaceCapabilities: Equatable, Hashable, Sendable {
