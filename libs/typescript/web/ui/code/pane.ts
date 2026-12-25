@@ -53,7 +53,7 @@ const phrases = translate(
         'Fold line': 'Fold line',
         'Unfold line': 'Unfold line',
         'Control character': 'Control character',
-        'Tab indents': 'Tab indents. Press Escape, then Tab to setTabReleased.',
+        'Tab indents': 'Tab indents. Press Escape, then Tab to leave.',
     },
     {
         ar: {
