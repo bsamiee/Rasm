@@ -231,6 +231,16 @@ portfolio('fits a sheet in the viewer with its text under the pointer and nothin
     ).toStrictEqual([0, 0]);
 });
 
+portfolio('opens a link of a sheet in a page of its own, and keeps the sheet open', ENGINES, async ({ page, context }) => {
+    await context.route('https://example.com/harbour', (route) => route.fulfill({ body: 'Harbour' }));
+    await openSheet(page);
+
+    const [opened] = await Promise.all([context.waitForEvent('page'), sheet(page).locator('a[href="https://example.com/harbour"]').click()]);
+
+    await expect(opened).toHaveURL('https://example.com/harbour');
+    await expect(sheet(page)).toBeVisible();
+});
+
 portfolio('moves a zoomed sheet under a dragging pointer with Pan on, and leaves the page where it was', ENGINES, async ({ page }) => {
     await openSheet(page);
     const drawing = sheet(page).getByRole('region', { name: 'Document' });

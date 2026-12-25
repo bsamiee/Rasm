@@ -138,7 +138,7 @@ const Pdfjs = {
         const pageLabels = Array.makeBy(document.numPages, (index) => pageLabel(labels, index).pipe(Option.getOrElse(() => `${index + 1}`)));
         const panning = yield* SubscriptionRef.make(pan);
         const eventBus = new components.EventBus();
-        const linkService = new components.PDFLinkService({ eventBus });
+        const linkService = new components.PDFLinkService({ eventBus, externalLinkTarget: components.LinkTarget.BLANK });
         const signal = yield* Effect.abortSignal;
         const settings: PDFViewerOptions & { readonly abortSignal: AbortSignal } = { container, eventBus, linkService, findController: new components.PDFFindController({ eventBus, linkService }), ...viewerOptions, textLayerMode: UndefinedOr.map(text, (mode) => TEXT_LAYER[mode]), abortSignal: signal };
         const viewer = yield* Effect.acquireRelease(
