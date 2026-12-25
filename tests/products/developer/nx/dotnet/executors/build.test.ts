@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { execPath } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
@@ -193,17 +195,16 @@ describe('compiler server', () => {
     test('starts the compiler server of the selected SDK under the pipe its build names, where shared compilation is on', async ({ workspace, analyzer }) => {
         vi.stubEnv('SharedCompilationId', undefined);
         const calls = join(analyzer.folder, 'calls.log');
+        const started = join(analyzer.folder, 'started');
         const server = join(analyzer.folder, 'sdk/10.0.100/Roslyn/bincore/VBCSCompiler.dll');
-        analyzer.command(`case "$1" in --list-sdks) printf '%s\\n' '9.0.100 [${analyzer.folder}/sdk]' '10.0.100 [${analyzer.folder}/sdk]'; exit ;; esac\necho "$*" >> '${calls}'`);
+        analyzer.command(`case "$1" in --list-sdks) printf '%s\\n' '9.0.100 [${analyzer.folder}/sdk]' '10.0.100 [${analyzer.folder}/sdk]'; exit ;; '${server}') echo "$*" > '${started}'; exit ;; esac\necho "$*" >> '${calls}'`);
+        execFileSync('mkfifo', [started]);
         const graph = await workspace.write({ '.stub/dotnet/sdk/10.0.100/Roslyn/bincore/VBCSCompiler.dll': '', ...declared({ lib: [] }) }).graph({});
 
-        await expect(workspace.execute(build, { graph, project: 'lib', target: 'build' })).resolves.toMatchObject({ success: true });
-        await expect.poll(() => [...String.linesIterator(readFileSync(calls, 'utf-8'))]).toHaveLength(2);
+        const [{ success }, launch] = await Promise.all([workspace.execute(build, { graph, project: 'lib', target: 'build' }), readFile(started, 'utf-8')]);
+        const served = / -pipename:(?<pipe>\S+)\n$/v.exec(launch)?.groups?.['pipe'];
 
-        const said = readFileSync(calls, 'utf-8');
-        const served = new RegExp(`^${RegExp.escape(server)} -pipename:(?<pipe>\\S+)$`, 'mv').exec(said)?.groups?.['pipe'];
-
-        expect([served === undefined, said.includes(` -p:SharedCompilationId=${served} `)]).toStrictEqual([false, true]);
+        expect([success, served === undefined, readFileSync(calls, 'utf-8').includes(` -p:SharedCompilationId=${served} `)]).toStrictEqual([true, false, true]);
     });
 });
 
