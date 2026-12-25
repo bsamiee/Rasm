@@ -75,6 +75,7 @@ private actor SystemCursors {
 
     private let queue = DispatchSerialQueue(label: String(reflecting: SystemCursors.self))
     private var table: Task<[SHA256.Digest: String]?, Never>?
+    private var last: (seed: Int32, shape: DesktopCursor.Shape)?
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
@@ -87,10 +88,15 @@ private actor SystemCursors {
             (CGEvent(source: nil)?.location).map { location in
                 var scale: Float = 1
                 let scaled = unsafe SLSGetCursorScale?(id, &scale)
-                let shape: DesktopCursor.Shape? = CursorImage.global.read(connectionID: id).map { image in
-                    names?[image.digest].map(DesktopCursor.Shape.system(name:)) ?? .custom(digest: image.digest.hexEncodedString(), hotSpot: image.hotSpot, size: image.size)
-                }
-                return DesktopCursor(location: location, scale: scaled == .success && scale > 0 ? Double(scale) : 1, seed: SLSCurrentCursorSeed?() ?? 0, shape: shape, draggingFrame: draggingFrame)
+                let seed = SLSCurrentCursorSeed?()
+                let known = last.flatMap { last in last.seed == seed ? last.shape : nil }
+                let shape: DesktopCursor.Shape? =
+                    known
+                    ?? CursorImage.global.read(connectionID: id).map { image in
+                        names?[image.digest].map(DesktopCursor.Shape.system(name:)) ?? .custom(digest: image.digest.hexEncodedString(), hotSpot: image.hotSpot, size: image.size)
+                    }
+                last = names == nil ? nil : seed.flatMap { seed in shape.map { shape in (seed, shape) } }
+                return DesktopCursor(location: location, scale: scaled == .success && scale > 0 ? Double(scale) : 1, seed: seed ?? 0, shape: shape, draggingFrame: draggingFrame)
             }
         }
     }

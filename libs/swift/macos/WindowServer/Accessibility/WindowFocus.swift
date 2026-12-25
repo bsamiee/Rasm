@@ -138,7 +138,7 @@ extension ServerConnection {
         _ pid: pid_t, raisingAllWindows: Bool = false, verifying verification: FocusVerification = .standard, clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) {
         let options: ProcessSerial.FrontOptions = raisingAllWindows ? [.allWindows, .causedByUser] : .causedByUser
-        let isFronted = Result { () throws(WindowServerError) in try ProcessSerial.of(pid)?.setFront(options: options) }[case: \.success].flatMap(\.self) != nil
+        let isFronted = ProcessSerial.of(pid).map { serial in (try? serial.setFront(options: options)) != nil } ?? false
         try NSRunningApplication.request(pid) { application in application.isActive || isFronted || application.activate(options: raisingAllWindows ? .activateAllWindows : []) }
         try await verification.confirm(clock: clock) { _ in await Self.isFrontmost(pid) }
     }

@@ -279,9 +279,13 @@ extension ServerConnection {
         }
     }
 
-    public func window(at point: CGPoint, excluding excludedID: CGWindowID? = nil) -> WindowRecord? {
-        let hit = hit(at: point).flatMap { hit in hit.id == excludedID ? nil : window(id: hit.id) }
-        return hit ?? windows(reading: [.onscreen]).first { record in record.id != excludedID && record.bounds.contains(point) && record.acceptsPointerInput }
+    public func window(at point: CGPoint) -> WindowRecord? {
+        hit(at: point).flatMap { hit in window(id: hit.id) } ?? windows(reading: [.onscreen]).first { record in record.bounds.contains(point) && record.acceptsPointerInput }
+    }
+
+    @MainActor public func window(at point: CGPoint, below id: CGWindowID) -> WindowRecord? {
+        let number = NSWindow.windowNumber(at: point.applying(.quartzToAppKit), belowWindowWithWindowNumber: Int(id))
+        return CGWindowID(exactly: number).flatMap { id in window(id: id) }
     }
 
     public func hit(at point: CGPoint) -> WindowHit? { withQueryConnection { queryID in transport.windowAt(point, queryID) } }

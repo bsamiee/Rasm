@@ -616,7 +616,7 @@ enum SkyLightRegistry {
             switch (unsafe handlers[context], WindowServerNotification(rawValue: raw)) {
             case (let handler?, .missionControlStateChanged?): handler.missionControl
             case (let handler?, let notification?):
-                unsafe WindowServerEvent.decoded(notification, RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : max(0, length)))).map {
+                unsafe WindowServerEvent.decoded(notification, UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : max(0, length)).bytes).map {
                     (event: WindowServerEvent) -> @Sendable () -> Void in { handler.event(event) }
                 }
             case (nil, _), (_, nil): nil

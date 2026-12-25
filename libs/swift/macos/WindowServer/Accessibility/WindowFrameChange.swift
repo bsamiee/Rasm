@@ -50,6 +50,15 @@ extension ServerConnection {
         return await frameWriter.write(requests, from: frames, motion: motion, policy: policy, displays: displays, clock: clock, onSettled: onSettled)
     }
 
+    @discardableResult public func setFrames(
+        _ frames: [CGWindowID: CGRect], motion: FrameMotion = .instant, policy: FrameWritePolicy = .init(), in displays: [Display]? = nil
+    ) async -> FrameWriteReport {
+        let records = frames.isEmpty ? [] : windows(frames.keys.sorted(), reading: [])
+        let report = await setFrames(records.compactMap { window in frames[window.id].map { frame in FrameWriteRequest(window, to: frame) } }, motion: motion, policy: policy, in: displays)
+        let absent = frames.keys.filter { id in records[id: id] == nil }.map { id in (id, FrameWriteOutcome.failure(.absent)) }
+        return FrameWriteReport(outcomes: report.outcomes.merging(absent) { written, _ in written }, restorationFailures: report.restorationFailures)
+    }
+
     public func setFrame(
         _ requested: CGRect, for window: WindowRecord, motion: FrameMotion = .instant, policy: FrameWritePolicy = .init(), clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) -> (change: WindowFrameChange, restorationFailure: WindowServerError?) {
