@@ -195,7 +195,10 @@ private struct MarkdownNodesView<Picture: View>: View {
                     isHeader: line.kind == .tableHeaderRow)
             }
         }
-        let widest = columns.indices.compactMap { column in cells.filter { cell in cell.id % columns.count == column }.max { left, right in left.longestWord.count < right.longestWord.count } }
+        let widest = columns.indices.compactMap { column -> MarkdownTableCell? in
+            let words = stride(from: column, to: cells.count, by: columns.count).map { index in (cell: cells[index], length: cells[index].longestWord.count) }
+            return words.max { left, right in left.length < right.length }?.cell
+        }
         return ScrollView(.horizontal) {
             MarkdownTableLayout(columns: columns.count, room: room, spacing: CGSize(width: theme.spacing.md, height: theme.spacing.xs)) {
                 ForEach(widest) { cell in Text(verbatim: cell.longestWord).textRole(.headline).fixedSize().hidden().accessibilityHidden(true) }
