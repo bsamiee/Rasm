@@ -1,6 +1,6 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { Format } from '@rasm/format/format';
-import { Array, Effect, Function, Option, Schema, SchemaGetter, String, Struct } from 'effect';
+import { Effect, Function, Schema, SchemaGetter, Struct } from 'effect';
 import { SearchMatcher } from '#/matcher';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -11,20 +11,24 @@ const nearestTo = SearchMatcher.default.rank({ fields: { candidate: { value: Fun
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class SearchError extends ReasonError.tagged<SearchError>()('SearchError', { Missing: {}, Ambiguous: {} }, { severity: { Missing: 'Info', Ambiguous: 'Info' }, fields: { query: Schema.optional(Schema.String), candidates: Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeed([]))) } }) {
-    static override readonly format = ({ _tag }: SearchError['reason'], subject: string, _describe: unknown, { query = '', candidates = [] }: Partial<Pick<SearchError, 'query' | 'candidates'>> = {}) => {
-        const wanted = Option.liftPredicate(query.trim(), String.isNonEmpty);
-        const refused = `${{ Missing: 'No', Ambiguous: 'Multiple' }[_tag]} ${subject}${Option.match(wanted, { onNone: () => '', onSome: (text) => ` matching ${text}` })}`;
-        const nearest = Option.match(wanted, { onNone: Array.empty<string>, onSome: (text) => nearestTo(candidates, text).map(Struct.get('item')) });
-        const listing = (items: readonly string[], limit: number) => english.list([...items.slice(0, limit), ...(items.length > limit ? [english.count(items.length - limit, { other: 'more' })] : [])]);
-        return Array.match(candidates, {
-            onEmpty: () => refused,
-            onNonEmpty: (all) =>
-                Array.match(nearest, {
-                    onNonEmpty: (near) => `${refused}, nearest: ${listing(near, LIMITS.nearest)}`,
-                    onEmpty: () => (Option.isSome(wanted) && all.length > LIMITS.nearest ? `${refused}, none of ${english.count(all.length, { other: 'candidates' })} is near` : `${refused}, candidates: ${listing(all, LIMITS.candidates)}`),
-                }),
-        });
+class SearchError extends ReasonError.tagged<SearchError>()(
+    'SearchError',
+    { Missing: {}, Ambiguous: {} },
+    {
+        severity: { Missing: 'Info', Ambiguous: 'Info' },
+        fields: { query: Schema.optional(Schema.String), candidates: Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeed([]))), limits: Schema.optional(Schema.Struct({ nearest: Schema.optional(Schema.Natural), candidates: Schema.optional(Schema.Natural) })) },
+    },
+) {
+    static override readonly format = ({ _tag }: SearchError['reason'], subject: string, _describe: unknown, { query = '', candidates = [], limits }: Partial<Pick<SearchError, 'query' | 'candidates' | 'limits'>> = {}) => {
+        const wanted = query.trim();
+        const refused = `${{ Missing: 'No', Ambiguous: 'Multiple' }[_tag]} ${subject}${wanted && ` matching ${wanted}`}`;
+        const near = wanted === '' ? [] : nearestTo(candidates, wanted).map(Struct.get('item'));
+        const [kind, listed] = near.length === 0 ? (['candidates', candidates] as const) : (['nearest', near] as const);
+        const limit = limits?.[kind] ?? LIMITS[kind];
+        const unlisted = listed.length > limit ? [english.count(listed.length - limit, { other: 'more' })] : [];
+        const isFar = wanted !== '' && near.length === 0 && candidates.length > (limits?.nearest ?? LIMITS.nearest);
+        const listing = isFar ? `none of ${english.count(candidates.length, { other: 'candidates' })} is near` : `${kind}: ${english.list([...listed.slice(0, limit), ...unlisted])}`;
+        return candidates.length === 0 ? refused : `${refused}, ${listing}`;
     };
 
     static readonly Json = Schema.Struct(Struct.omit(SearchError.fields, ['message'])).pipe(Schema.decodeTo(Schema.toType(SearchError), { decode: SchemaGetter.transform(({ reason, subject, cause, ...fields }) => SearchError.of(reason, subject, cause, fields)), encode: SchemaGetter.passthroughSubtype() }));

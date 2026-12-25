@@ -27,8 +27,8 @@ const decodeLocation = Schema.decodeOption(Location);
 const isBackground = ({ activationPolicy }: Installation) => activationPolicy === 'prohibited';
 const hrefOf = (row: Pick<Installation, 'url'>) => row.url.href;
 const stemOf = ({ url }: Pick<Installation, 'url'>) => parse(fileURLToPath(url)).name;
-const rankByName = SearchMatcher.default.rank({ fields: { name: { value: ({ name }: Pick<Installation, 'name'>) => name, initials: false } } });
-const rankInstances = SearchMatcher.default.rank({ fields: { name: { value: (each: Pick<Instance, 'url' | 'identifier' | 'name'>) => [each.identifier, ...Array.fromNullishOr(each.name), stemOf(each)], initials: false } } });
+const rankByName = SearchMatcher.default.rank({ fields: { name: { value: ({ name }: Pick<Installation, 'name'>) => name, initials: false, typos: false } } });
+const rankInstances = SearchMatcher.default.rank({ fields: { name: { value: (each: Pick<Instance, 'url' | 'identifier' | 'name'>) => [each.identifier, ...Array.fromNullishOr(each.name), stemOf(each)], initials: false, typos: false } } });
 const sameBundle = Equivalence.mapInput(Equivalence.String, hrefOf);
 const sameProduct = Equivalence.mapInput(Equivalence.String, ({ product }: typeof Application.Type) => product);
 const snapshot = (listed: readonly (typeof Application.Type)[], kept: readonly (typeof Application.Type)[]) => {

@@ -1,96 +1,64 @@
-import { Array, Chunk, type Data, Filter, Function, Match, Option, Record, String, UndefinedOr } from 'effect';
+import { Array, Data, Record, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ESCAPED_CHAR = /\\(?<escaped>.)/gv;
-const ESCAPED_CLOSING_QUOTE = /(?<!\\)(?:\\\\)*\\"$/v;
-const TOKEN = /(?<![^\s"])-?(?:[^\s":]+:"(?:\\.|[^"\\])*(?:"|$)|"(?:\\.|[^"\\])*(?:"|$)|\S+)/gv;
+const TOKEN = /(?<![^\s"])(?<minus>-(?=[^\s\-]))?(?<body>(?:(?<name>[^\s":]+):)?(?:"(?<quoted>(?:\\.|[^"\\])*)(?:"|\\?$)|(?<bare>\S+)))/gv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Span<S extends string, K extends string> = { readonly span: readonly [start: number, end: number] } & Data.TaggedEnum<{ Scope: { readonly scope: S }; Filter: { readonly key: K; readonly value: string; readonly negated: boolean } } & Record<'Negated' | 'Phrase' | 'Term', { readonly value: string }>>;
+type Span<S extends string, K extends string> = { readonly span: readonly [start: number, end: number] } & (
+    | { readonly _tag: 'Scope'; readonly scope: S }
+    | { readonly _tag: 'Filter'; readonly key: K; readonly value: string; readonly negated: boolean }
+    | { readonly _tag: 'Negated' | 'Phrase' | 'Term'; readonly value: string }
+);
 
-class Grammar<in A = unknown, S extends string = never, F extends string = never, G extends string = never> {
-    static readonly empty = new Grammar();
-    readonly #scopes: ReadonlyMap<string, S>;
-    readonly #fields: ReadonlyMap<string, F>;
-    readonly #flags: ReadonlyMap<string, readonly { readonly name: G; readonly values: Option.Option<ReadonlySet<string>> }[]>;
-    readonly #scopeTests: ReadonlyMap<string, ((item: A) => boolean) | undefined>;
-    readonly #filterTests: ReadonlyMap<string, ((item: A, value: string) => boolean) | undefined>;
-    readonly #collect = Match.fn((_state: ReturnType<typeof emptyParsed<S, F | G>>, span: Span<S, F | G>) => span).pipe(
-        Match.tagsExhaustive({
-            Scope: ({ scope }, state) => ({ ...state, scopes: Chunk.append(state.scopes, scope) }),
-            Filter: ({ key, value, negated }, state) => ({ ...state, filters: Chunk.append(state.filters, { key, value, negated }) }),
-            Negated: ({ value }, state) => ({ ...state, negated: Chunk.append(state.negated, value) }),
-            Phrase: ({ value }, state) => ({ ...state, phrases: Chunk.append(state.phrases, value), free: Chunk.append(state.free, value) }),
-            Term: ({ value }, state) => ({ ...state, terms: Chunk.append(state.terms, value), free: Chunk.append(state.free, value) }),
-        }),
-    );
+class Grammar<in A = unknown, S extends string = never, F extends string = never, G extends string = never> extends Data.Class<{
+    readonly scopes?: Record.ReadonlyRecord<S, { readonly prefixes: readonly string[]; readonly matches?: (item: A) => boolean }>;
+    readonly fields?: Record.ReadonlyRecord<F, { readonly aliases?: readonly string[]; readonly matches?: (item: A, value: string) => boolean }>;
+    readonly flags?: Record.ReadonlyRecord<G, { readonly key: string; readonly values?: readonly string[]; readonly matches?: (item: A, value: string) => boolean }>;
+}> {
+    readonly #scopes = rowsOf(this.scopes).flatMap(([scope, { prefixes, matches }]) => prefixes.map((prefix) => ({ name: prefix.toLowerCase(), scope, matches })));
+    readonly #filters = [
+        ...rowsOf(this.flags).map(([key, { key: name, values, matches }]) => ({ name: name.toLowerCase(), key, matches, values: UndefinedOr.map(values, (listed) => new Set(listed.map((value) => value.toLowerCase()))) })),
+        ...rowsOf(this.fields).flatMap(([key, { aliases = [], matches }]) => [key, ...aliases].map((name) => ({ name: name.toLowerCase(), key, matches, values: undefined }))),
+    ];
 
-    constructor({
-        scopes,
-        fields,
-        flags,
-    }: {
-        readonly scopes?: Record.ReadonlyRecord<S, { readonly prefixes: readonly string[]; readonly matches?: (item: A) => boolean }>;
-        readonly fields?: Record.ReadonlyRecord<F, { readonly aliases?: readonly string[]; readonly matches?: (item: A, value: string) => boolean }>;
-        readonly flags?: Record.ReadonlyRecord<G, { readonly key: string; readonly values?: readonly string[]; readonly matches?: (item: A, value: string) => boolean }>;
-    } = {}) {
-        const scopeRows = UndefinedOr.match(scopes, { onUndefined: Array.empty, onDefined: Record.toEntries });
-        const fieldRows = UndefinedOr.match(fields, { onUndefined: Array.empty, onDefined: Record.toEntries });
-        const flagRows = UndefinedOr.match(flags, { onUndefined: Array.empty, onDefined: Record.toEntries });
-        this.#scopes = new Map(scopeRows.flatMap(([scope, { prefixes }]) => prefixes.map((prefix) => [prefix.toLowerCase(), scope] as const)));
-        this.#fields = new Map(fieldRows.flatMap(([field, { aliases = [] }]) => [field, ...aliases].map((name) => [name.toLowerCase(), field] as const)));
-        this.#flags = Map.groupBy(
-            flagRows.map(([name, { key, values }]) => ({ key: key.toLowerCase(), name, values: Option.map(Option.fromUndefinedOr(values), (list) => new Set(list.map((value) => value.toLowerCase()))) })),
-            ({ key }) => key,
-        );
-        this.#scopeTests = new Map(scopeRows.map(([scope, { matches }]) => [scope, matches] as const));
-        this.#filterTests = new Map([...fieldRows, ...flagRows].map(([key, { matches }]) => [key, matches] as const));
-    }
-
-    accepts(item: A, { scopes, filters }: Pick<ReturnType<Grammar<A, S, F, G>['parse']>, 'scopes' | 'filters'>, holds: (filter: { readonly key: F | G; readonly value: string; readonly negated: boolean }) => boolean | undefined = Function.constUndefined): boolean {
-        return scopes.every((scope) => this.#scopeTests.get(scope)?.(item) ?? true) && filters.every((filter) => (this.#filterTests.get(filter.key)?.(item, filter.value) ?? holds(filter) ?? !filter.negated) !== filter.negated);
+    accepts(item: A, { scopes, filters }: Pick<ReturnType<Grammar<A, S, F, G>['parse']>, 'scopes' | 'filters'>): boolean {
+        return scopes.every((wanted) => this.#scopes.find(({ scope }) => scope === wanted)?.matches?.(item) ?? true) && filters.every(({ key: wanted, value, negated }) => (this.#filters.find(({ key }) => key === wanted)?.matches?.(item, value) ?? !negated) !== negated);
     }
 
     parse(input: string) {
-        const sourceSpans = Array.filterMap(
-            input.matchAll(TOKEN),
-            Filter.fromPredicateOption((match): Option.Option<Span<S, F | G>> => {
-                const [token] = match;
-                const span = [match.index, match.index + token.length] as const;
-                const negated = token.length > 1 && token.startsWith('-') && !token.startsWith('--');
-                const body = negated ? token.slice(1) : token;
-                const quoted = body.startsWith('"');
-                const kind = quoted ? 'Phrase' : 'Term';
-                return (negated ? Option.none<Span<S, F | G>>() : Option.map(Option.fromUndefinedOr(this.#scopes.get(body.toLowerCase())), (value): Span<S, F | G> => ({ _tag: 'Scope', scope: value, span }))).pipe(
-                    Option.orElse(() =>
-                        Option.gen(this, function* () {
-                            const at = yield* Option.liftPredicate(quoted ? -1 : body.indexOf(':'), (index) => index > 0);
-                            const value = yield* Option.liftPredicate(unquote(body.slice(at + 1)), String.isNonEmpty);
-                            const prefix = body.slice(0, at).toLowerCase();
-                            const lower = value.toLowerCase();
-                            const key = yield* Array.findFirst(this.#flags.get(prefix) ?? [], ({ values }) => Option.match(values, { onNone: Function.constTrue, onSome: (set) => set.has(lower) })).pipe(
-                                Option.map(({ name }): F | G => name),
-                                Option.orElse(() => Option.fromUndefinedOr(this.#fields.get(prefix))),
-                            );
-                            return { _tag: 'Filter', key, value, negated, span } as const;
-                        }),
-                    ),
-                    Option.orElse(() => Option.map(Option.liftPredicate(unquote(body), String.isNonEmpty), (value): Span<S, F | G> => ({ _tag: negated ? 'Negated' : kind, value, span }))),
-                );
-            }),
-        );
-        const { scopes, filters, negated, phrases, terms, free } = Array.reduce(sourceSpans, emptyParsed<S, F | G>(), this.#collect);
-        return { scopes: scopes.pipe(Chunk.toReadonlyArray, Array.dedupe), filters: Chunk.toReadonlyArray(filters), negated: Chunk.toReadonlyArray(negated), phrases: Chunk.toReadonlyArray(phrases), terms: Chunk.toReadonlyArray(terms), freeText: Chunk.toReadonlyArray(free).join(' '), sourceSpans };
+        const sourceSpans = Array.fromIterable(input.matchAll(TOKEN)).flatMap(({ 0: token, index, groups }): readonly Span<S, F | G>[] => {
+            const { minus, body = '', name = '', quoted, bare = '' } = groups ?? {};
+            const span = [index, index + token.length] as const;
+            const negated = minus !== undefined;
+            const value = quoted?.replaceAll(ESCAPED_CHAR, '$<escaped>') ?? bare;
+            const [asked, given, held] = [body, name, value].map((text) => text.toLowerCase());
+            const scope = negated ? undefined : this.#scopes.find(({ name: prefix }) => prefix === asked);
+            const filter = value === '' ? undefined : this.#filters.find(({ name: known, values }) => known === given && (values?.has(held ?? '') ?? true));
+            const text = name === '' ? value : body;
+            const written = name === '' && quoted !== undefined ? 'Phrase' : 'Term';
+            return Array.fromNullishOr<Span<S, F | G> | undefined>(
+                UndefinedOr.map(scope, ({ scope: found }) => ({ _tag: 'Scope', scope: found, span }) as const) ?? UndefinedOr.map(filter, ({ key }) => ({ _tag: 'Filter', key, value, negated, span }) as const) ?? (text === '' ? undefined : { _tag: negated ? 'Negated' : written, value: text, span }),
+            );
+        });
+        const valuesOf = (...tags: readonly ('Negated' | 'Phrase' | 'Term')[]) => sourceSpans.flatMap((span) => (span._tag !== 'Scope' && tags.some((tag) => tag === span._tag) ? [span.value] : []));
+        return {
+            scopes: Array.dedupe(sourceSpans.filter((span) => span._tag === 'Scope').map(({ scope }) => scope)),
+            filters: sourceSpans.filter((span) => span._tag === 'Filter').map(({ key, value, negated }) => ({ key, value, negated })),
+            negated: valuesOf('Negated'),
+            phrases: valuesOf('Phrase'),
+            terms: valuesOf('Term'),
+            freeText: valuesOf('Phrase', 'Term').join(' '),
+            sourceSpans,
+        };
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const emptyParsed = <S extends string, K extends string>() => ({ scopes: Chunk.empty<S>(), filters: Chunk.empty<{ readonly key: K; readonly value: string; readonly negated: boolean }>(), negated: Chunk.empty<string>(), phrases: Chunk.empty<string>(), terms: Chunk.empty<string>(), free: Chunk.empty<string>() });
-
-const unquote = (text: string): string => (text.startsWith('"') ? text.slice(1, text.length > 1 && text.endsWith('"') && !ESCAPED_CLOSING_QUOTE.test(text) ? -1 : text.length).replaceAll(ESCAPED_CHAR, '$<escaped>') : text);
+const rowsOf = <K extends string, A>(record: Record.ReadonlyRecord<K, A> | undefined) => UndefinedOr.match(record, { onUndefined: Array.empty<[K, A]>, onDefined: Record.toEntries });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

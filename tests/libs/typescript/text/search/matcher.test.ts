@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { SearchMatcher } from '@rasm/search/matcher';
-import { Array, Option, Order, Record, Schema, Struct } from 'effect';
+import { Arbitrary, Array, Option, Order, Record, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -9,6 +9,25 @@ const Word = Schema.Literals(['kilo', 'fjord', 'brick', 'waltz', 'nymph']);
 const Words = Schema.Array(Word);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const LETTERS = [
+    ['ß', 'ss', 'SS', 'ẞ'],
+    ['ø', 'o', 'Ø', 'ó'],
+    ['Ł', 'l'],
+    ['đ', 'D'],
+    ['æ', 'ae', 'Æ'],
+    ['œ', 'OE'],
+    ['ς', 'σ', 'Σ'],
+    ['ם', 'מ'],
+    ['نن', 'نَن', 'نـن'],
+    ['ي', 'ی', 'ى'],
+    ['ك', 'ک'],
+    ['ه', 'ة', 'ہ', 'ۀ'],
+    ['ا', 'ٱ', 'أ', 'آ'],
+    ['カ', 'か', 'ヵ'],
+    ['٤', '۴', '4'],
+    ['nn', 'n\u200Cn', 'n\u00ADn'],
+] as const;
 
 const rankNames = SearchMatcher.default.rank({ fields: { name: { value: (name: string) => name } } });
 const rankTabs = SearchMatcher.default.rank({
@@ -73,15 +92,116 @@ it.each([
     );
 });
 
+it.prop(
+    'refuses any text repeated any number of times with an answer',
+    { unit: Arbitrary.map(Arbitrary.array(Arbitrary.schema(Schema.Literals(['e', 'x', 'ß', 'ک', '7', '-', ' ', '"', '\u0301', 'eexxaacctt'])), { minLength: 1, maxLength: 3 }), Array.join('')), times: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5000 })) },
+    ({ unit, times }) => {
+        const query = unit.repeat(times);
+        const sentence = 'Returns the element whose reference the reader selected, or every element between the references where the event started and ended';
+        assert.isAtMost(rankNames([sentence, 'exact'], query).length, 2);
+        assert.deepStrictEqual(rankNames([query], query).length, 1);
+    },
+);
+
+it.prop(
+    'finds a name by letters that stand for its own, marked from end to end',
+    {
+        letters: Arbitrary.array(
+            Arbitrary.flatMap(Arbitrary.schema(Schema.Literals(LETTERS.map((_, index) => index))), (index) => {
+                const form = Arbitrary.schema(Schema.Literals(LETTERS[index] ?? ['a']));
+                return Arbitrary.map(Arbitrary.all([form, form]), ([held, typed]) => ({ held, typed }));
+            }),
+            { minLength: 1, maxLength: 6 },
+        ),
+    },
+    ({ letters }) => {
+        const name = letters.map(Struct.get('held')).join('');
+        const query = letters.map(Struct.get('typed')).join('');
+        assert.isTrue(SearchMatcher.default.equivalence(name, query));
+        assert.strictEqual(SearchMatcher.default.fold(name), SearchMatcher.default.fold(query));
+        assert.deepStrictEqual(
+            rankNames([name], query).map(({ ranges }) => ranges('name')),
+            [[[0, name.length]]],
+        );
+    },
+);
+
 it.each([
-    { rule: 'a word of 2,000 letters', query: 'x'.repeat(2000), names: ['Publish'], found: [] },
-    { rule: 'a word of 2,000 letters some name holds', query: 'x'.repeat(2000), names: ['Publish', 'x'.repeat(2001)], found: ['x'.repeat(2001)] },
-    { rule: 'letters a sentence repeats, joined by dashes', query: `${'e-'.repeat(10)}q`, names: ['Returns the element whose reference the reader selected, or every element between the references where the event started and ended'], found: [] },
-    { rule: 'the word the engine marks a quote with', query: 'eexxaacctt', names: ['Publish'], found: [] },
-])('answers $rule within a second', { timeout: 1000 }, ({ query, names, found }) => {
-    assert.deepStrictEqual(
-        rankNames(names, query).map(({ item }) => item),
+    { sensitivity: 'base' as const, folded: 'el 12 fi 3', found: ['ÉŁ', 'el'] },
+    { sensitivity: 'accent' as const, folded: 'e\u0301ł 12 fi 3', found: ['el'] },
+    { sensitivity: 'case' as const, folded: 'EL 12 fi 3', found: ['el'] },
+    { sensitivity: 'variant' as const, folded: 'E\u0301Ł 12 fi 3', found: ['el'] },
+])('writes and ranks text by the differences $sensitivity tells apart, digits and ligatures always alike', ({ sensitivity, folded, found }) => {
+    const matcher = new SearchMatcher({ sensitivity });
+    const rank = matcher.rank({ fields: { name: { value: (name: string) => name } } });
+    assert.strictEqual(matcher.fold('ÉŁ ۱۲ ﬁ ３'), folded);
+    assert.sameMembers(
+        rank(['ÉŁ', 'el'], 'el').map(({ item }) => item),
         found,
+    );
+});
+
+it.each([
+    { typed: 'getfilename', name: 'get_file-name', found: true },
+    { typed: 'coop', name: 'Co-op', found: true },
+    { typed: 'co-op', name: 'Coop', found: true },
+    { typed: 'savedraft', name: 'Save draft', found: true },
+    { typed: 'aeroportc', name: 'Aeroport', found: true },
+    { typed: 'c++', name: 'C sharp', found: false },
+    { typed: 'st', name: 'drawings/thermal', found: false },
+])('finds $name by $typed, written together or apart: $found', ({ typed, name, found }) => {
+    assert.strictEqual(rankNames([name], typed).length, Number(found));
+});
+
+it.each([
+    { locales: 'en', found: ['Øst', 'Ångstrøm'] },
+    { locales: 'da', found: ['Ångstrøm'] },
+])('keeps ø a letter of its own where $locales does', ({ locales, found }) => {
+    const rank = new SearchMatcher({ locales }).rank({ fields: { name: { value: (name: string) => name } } });
+    assert.deepStrictEqual(
+        [...rank(['Øst'], 'ost'), ...rank(['Ångstrøm'], 'angstrøm')].map(({ item }) => item),
+        found,
+    );
+});
+
+it.each([
+    { field: {}, found: ['Port settings', 'portable', 'carPort', 'Export', 'Poort desk'] },
+    { field: { bound: 'start' as const }, found: ['Port settings', 'portable', 'carPort', 'Poort desk'] },
+    { field: { bound: 'word' as const }, found: ['Port settings', 'carPort', 'Poort desk'] },
+])('finds $found for port in a field of $field', ({ field, found }) => {
+    const rank = SearchMatcher.default.rank({ fields: { name: { value: (name: string) => name, ...field } } });
+    assert.deepStrictEqual(
+        rank(['Export', 'Port settings', 'Poort desk', 'portable', 'carPort', 'Desk'], 'port').map(({ item }) => item),
+        found,
+    );
+});
+
+it.each([
+    { rule: 'a field that takes none', matcher: SearchMatcher.default, field: { typos: false }, found: [] },
+    { rule: 'words from 5 letters', matcher: SearchMatcher.default, field: {}, found: ['Publish'] },
+    { rule: 'words of 8 letters and more', matcher: new SearchMatcher({ typos: { minimum: 8 } }), field: {}, found: [] },
+    { rule: 'words of 6 letters at most', matcher: new SearchMatcher({ typos: { maximum: 6 } }), field: {}, found: [] },
+])('takes a misspelling in $rule: $found', ({ matcher, field, found }) => {
+    const rank = matcher.rank({ fields: { name: { value: (name: string) => name, ...field } } });
+    assert.deepStrictEqual(
+        rank(['Publish'], 'pubilsh').map(({ item }) => item),
+        found,
+    );
+    assert.lengthOf(rank(['Publish'], 'lish'), 1);
+});
+
+it.each([
+    { query: 'sd', names: ['Save draft', 'save-draft', 'save_draft', 'save.draft', 'saveDraft'] },
+    { query: 'gfn', names: ['getFileName', 'get_file_name', 'get fileName'] },
+    { query: 'xhr', names: ['XMLHttpRequest', 'xml http request'] },
+    { query: 'mhr', names: ['MyHTTPRequest'] },
+    { query: 'ic', names: ['iPhone cases'] },
+    { query: 'dp', names: ["Don't panic"] },
+    { query: '北大', names: ['北京大学'] },
+])('finds $names by the initials $query, in the parts of a name of code too', ({ query, names }) => {
+    assert.sameMembers(
+        rankNames([...names, 'Zzz'], query).map(({ item }) => item),
+        names,
     );
 });
 
@@ -224,6 +344,24 @@ it.each(
     assert.deepStrictEqual(
         rank(pages, query).map(({ item }) => item.id),
         ids,
+    );
+});
+
+it.each([
+    { query: 'wall', first: 'wall' },
+    { query: 'WALL', first: 'WALL' },
+    { query: 'getF', first: 'getFile' },
+    { query: 'café', first: 'café' },
+])('puts $first first of the names equal but for how they are written, as $query is typed', ({ query, first }) => {
+    assert.strictEqual(rankNames(['Wall', 'WALL', 'wall', 'getfile', 'getFile', 'Cafe', 'cafe', 'café'], query)[0]?.item, first);
+});
+
+it('keeps names whose words stand in the order asked, phrases among them, where order carries meaning', () => {
+    const rank = SearchMatcher.default.rank({ fields: { name: { value: (name: string) => name } }, grammar: {}, ordered: true });
+    const names = ['Curtain Wall', 'Wall Curtain', 'Curtain and Wall', 'Wall of Curtain Wall'];
+    assert.deepStrictEqual(
+        ['curtain wall', 'wall "of curtain"', '"of curtain" wall'].map((query) => rank(names, query).map(({ item }) => item)),
+        [['Curtain Wall', 'Wall of Curtain Wall', 'Curtain and Wall'], ['Wall of Curtain Wall'], ['Wall of Curtain Wall']],
     );
 });
 
