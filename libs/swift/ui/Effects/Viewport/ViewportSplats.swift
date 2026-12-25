@@ -26,8 +26,8 @@ extension ViewportGaussian {
     }
 
     @MemberwiseInit(.public) public struct Crop: Sendable {
-        public var minimum = SIMD3<Float>(repeating: -.infinity)
-        public var maximum = SIMD3<Float>(repeating: .infinity)
+        public var minimum: SIMD3<Float> = SIMD3(repeating: -.infinity)
+        public var maximum: SIMD3<Float> = SIMD3(repeating: .infinity)
     }
 }
 

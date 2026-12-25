@@ -1,7 +1,7 @@
 internal import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
-public import Rendering
+internal import Rendering
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,7 +13,7 @@ internal import simd
     var textures: [any MTLTexture] { [worldPosition, worldNormal] }
 }
 
-public protocol ViewportRecord: BitwiseCopyable, Sendable {}
+public protocol ViewportRecord: Sendable {}
 
 extension ViewportRecord {
     public func with(_ edit: (inout Self) -> Void) -> Self {
@@ -21,7 +21,9 @@ extension ViewportRecord {
         edit(&record)
         return record
     }
+}
 
+extension ViewportRecord where Self: BitwiseCopyable {
     func pass(
         _ function: String, into target: any MTLTexture, reading screen: [any MTLTexture], tables: [any MTLTexture] = [], masks: [any MTLTexture] = [], constants: FunctionConstants = [:],
         arguments: [Pass.Argument] = []
