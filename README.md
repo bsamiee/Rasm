@@ -103,7 +103,7 @@ Folder layout fences in Markdown take this tree shape (`├──`, `│`, `└�
 
 [Development shells](.config/nix/shells.nix) compose locked Forge tools and native libraries for Apple silicon macOS, arm64 Linux, and x86-64 Linux. Rust and language dependencies retain their workspace locks. On macOS, select Xcode with the SDK the workspace uses.
 
-From the checkout root, prepare workspace dependencies and generated TypeScript sources with `flakenv exec -- dev-setup`. Shell activation links the editor tools at `.cache/editor-tools`.
+From the checkout root, prepare workspace dependencies with `flakenv exec -- dev-setup`. Shell activation links the editor tools at `.cache/editor-tools`.
 
 - `flakenv` enters the environment of each directory, `blender` for the Blender root and its members and `default` elsewhere
 - Run `flakenv exec -- <command>` in the directory’s environment without changing your shell, `--dev-shell <name>` for another shell
@@ -179,7 +179,8 @@ Suites under `tests/` separate unit and integration suites, end-to-end suites, b
 - Host suites bypass task caches and run through `test-host`
 
 Host prerequisites:
-- Blender suites install the built ZIP in an isolated profile. Sandboxes and shell `blender` hold the Linux host, and `BLENDER_BIN` names an installed one elsewhere
+- Blender suites install the built ZIP in an isolated profile
+- Sandboxes and shell `blender` hold the Linux Blender, and `BLENDER_BIN` names an installed one elsewhere
 - Pass `-c headless` for windowless Rhino cases
 - Use the same Rhino major and at least the build at the lower bound of `RhinoSdkLine` in [Directory.Build.props](Directory.Build.props)
 - Metal tests and benchmarks run on Apple silicon alone as `metal` host projects

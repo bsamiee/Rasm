@@ -114,7 +114,6 @@ Work only one system or machine can do reaches it inside the same call:
 T3 Code runs the worktree scripts of Forge's policy:
 - Creation runs `dev-setup` in the background on a machine with sandboxes, so an agent starts once its files are checked out
 - `dev-setup` is a linked name on a Linux agent host and runs in the worktree's sandbox, so creation installs nothing on that machine
-- Step `codegen` of `dev-setup` runs on Linux alone, as it compiles Rust, and a Mac generates a project's sources when a target needs them
 - `dev-setup` on a Mac is its real program and prepares dependency folders, and a Mac worktree takes a sandbox at its first linked command
 - `boatparty release` runs once a worktree's last thread finishes, and leaves its sandbox running for the next checkout
 
@@ -213,6 +212,7 @@ Files cross by Git's rules:
 - Service `sccache` starts one compiler server with a temp folder of its own, as a server a test started keeps that test's deleted folder
 - `boatparty` rounds modification times under `output_dirs` down to whole seconds after each command, as a restore truncates them
 - Outputs outside `output_dirs` can look older than their sources after a restore, and their tools rebuild
+- Step `codegen` generates the ignored sources `hk` reads, and its failure stops no command, as a broken Nx graph would otherwise end every one
 - Step `assets` clones the assets checkout sparse, with the files Linux suites read alone, as each file adds to a restore
 - Settings changing a verdict, a cache key or a test result sit in the repository, as a sandbox reads no home folder's configuration
 

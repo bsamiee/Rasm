@@ -436,12 +436,6 @@
             DERANG_DEV_SHELL = "debug";
           };
           links.".cache/editor-tools" = "${config.devShells.default.editorTools}";
-          setup = lib.optionalAttrs isLinux {
-            codegen = {
-              needs = [ "pnpm" ];
-              run = "nx run-many -t codegen -p 'tag:npm:*'";
-            };
-          };
         };
         debug.requires = [
           "default"
@@ -573,7 +567,6 @@
               name = "workspace";
               key_files = [
                 "flake.lock"
-                "infra/Pulumi.json"
                 "pnpm-lock.yaml"
                 "uv.lock"
               ];
@@ -586,6 +579,16 @@
                 [ "''${BOATPARTY_ENSURE_REPAIR:-0}" = 0 ] || git ls-files -z -- package.json '*/package.json' | xargs -0 dirname -z | xargs -0 -I{} rm -rf {}/node_modules
                 flakenv exec -- dev-setup
               '';
+            }
+            {
+              name = "codegen";
+              key_files = [
+                "flake.lock"
+                "infra/Pulumi.json"
+                "pnpm-lock.yaml"
+              ];
+              timeout_seconds = 1800;
+              run = "flakenv exec -- nx run-many -t codegen -p 'tag:npm:*' || echo 'codegen failed, so type-aware rules of `hk` read the sources generated before' >&2";
             }
             {
               name = "sysctl-file";
