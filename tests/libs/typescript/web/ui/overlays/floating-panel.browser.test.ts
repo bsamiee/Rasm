@@ -104,10 +104,27 @@ it.live(
         yield* expectStatus('Count', '1');
         yield* Effect.promise(() => expect.poll(() => findButton()?.textContent).toBe('Pressed 1'));
 
+        const inner = MutableRef.get(panelWindow)?.document;
+        const pressShortcut = () =>
+            ['keydown', 'keyup'].map((type) => {
+                const event = new KeyboardEvent(type, { key: 'k', code: 'KeyK', altKey: true, bubbles: true, cancelable: true, composed: true });
+                inner?.body.dispatchEvent(event);
+                return event.defaultPrevented;
+            })[0];
+        yield* Effect.promise(() => expect.poll(pressShortcut).toBe(true));
+        yield* expectStatus('Count', '2');
+        const findInner = (text: string) => [...(inner?.querySelectorAll('button') ?? [])].find(({ textContent }) => textContent === text);
+        findInner('Clear layers')?.dispatchEvent(new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true, composed: true }));
+        yield* Effect.promise(() => expect.poll(() => [...(inner?.querySelectorAll('[part~="Tooltip-popup"]') ?? [])].some((tooltip) => tooltip.checkVisibility() && tooltip.textContent === 'Asks before it clears')).toBe(true));
+        findInner('Clear layers')?.click();
+        yield* Effect.promise(() => expect.poll(() => findInner('Clear')).toBeDefined());
+        findInner('Clear')?.click();
+        yield* Effect.promise(() => expect.poll(() => findInner('cleared')).toBeDefined());
+
         expect(findButton()?.closest('main')?.lang).toBe('fa');
         expect(getComputedStyle(findButton()?.ownerDocument.documentElement ?? document.body).getPropertyValue('--radius-popup')).toBe(getComputedStyle(document.documentElement).getPropertyValue('--radius-popup'));
 
         yield* press('باز کردن در پنجرهٔ جدا');
-        yield* Effect.promise(() => expect.element(button('Pressed 1')).toBeVisible());
+        yield* Effect.promise(() => expect.element(button('Pressed 2')).toBeVisible());
     }),
 );

@@ -39,6 +39,8 @@ const DecoratedTooltip = decorate(Tooltip);
 
 const StatefulTooltip = decorate(popup(Tooltip, TooltipProps.mapFields(Struct.assign(popup.fields))));
 
+const isElement = (target: EventTarget | null): target is Element => target !== null && 'closest' in target;
+
 const isTruncated = (element: Element): boolean => {
     const { textOverflow, webkitLineClamp } = getComputedStyle(element);
     return (textOverflow !== 'clip' && element.scrollWidth > element.clientWidth) || (webkitLineClamp !== 'none' && element.scrollHeight > element.clientHeight);
@@ -60,7 +62,7 @@ const readHint = (element: Element): (typeof Hint)['Type'] | null => {
 };
 
 const findDescribedElement = (event: Event): Element | undefined => {
-    const path = event.composedPath().filter((node) => node instanceof Element);
+    const path = event.composedPath().filter(isElement);
     const element = path.find((candidate) => candidate.matches(controlSelector)) ?? path.find(isTruncated);
     return element?.closest("[part~='Tooltip-trigger'], [aria-expanded='true'], [data-popup-open]") === null ? element : undefined;
 };
@@ -98,7 +100,7 @@ const TrackHint = Mount.makeStream('TooltipTrackHint', { args: { delay: Schema.F
                         },
                         focusout: (current, _, { delay }) => (current.phase === 'open' ? close(current, delay) : undefined),
                         keydown: (current, { key }, { delay }) => (['Escape', 'Enter', ' '].includes(key) ? close(current, delay, { element: current.element, phase: 'dismissed' }) : undefined),
-                        scroll: (current, { target }, { delay }) => (target instanceof Node && current.element !== undefined && target.contains(current.element) ? close(current, delay) : undefined),
+                        scroll: (current, { target }, { delay }) => (current.element !== undefined && (!isElement(target) || target.contains(current.element)) ? close(current, delay) : undefined),
                     },
                     { capture: true },
                 ],

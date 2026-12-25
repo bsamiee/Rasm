@@ -142,4 +142,4 @@ const Question = Object.assign(drawQuestion, { ask, command, layer: AskQuestion.
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Question };
+export { Question, type QuestionOptions };
