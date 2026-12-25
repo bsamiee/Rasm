@@ -90,7 +90,7 @@ const PaintLayerCases = Case.make(Surface, {
                         }),
                     ],
                 }),
-                PaintLayer.make({ backdrop: { blur: 24, steps: 6 }, stack: 'over' }),
+                PaintLayer.make({ backdrop: { blur: 24, toward: 180 }, stack: 'over' }),
             ],
         },
     },

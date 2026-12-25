@@ -47,8 +47,10 @@ it.live.each([
     },
     { name: 'along an arc', marks: { count: 1, radius: 100, sweep: 90 }, signals: '--phase: 0.5', centers: [[231, 199]] },
     { name: 'slowed by drag', marks: { count: 1, travel: 100, drag: 2 }, signals: '--phase: 0.5', centers: [[192, 128]] },
-    { name: 'pulled down by gravity', marks: { count: 1, gravity: 80 }, signals: '--phase: 0.5', centers: [[160, 148]] },
-    { name: 'toward the pointer', marks: { count: 1, pull: 30 }, signals: '--pointer-x: 1; --pointer-y: -0.5', centers: [[190, 113]] },
+    { name: 'pulled down by gravity', marks: { count: 1, gravity: 160 }, signals: '--phase: 0.5', centers: [[160, 148]] },
+    { name: 'at a steady fall through what drags them', marks: { count: 1, gravity: 1000, drag: 20 }, signals: '--phase: 0.5', centers: [[160, 151]] },
+    { name: 'at a new place in a new life', marks: { count: 1, x: 0.25, cycles: 2, hop: 0.5 }, signals: '--phase: 0.75', centers: [[240, 128]] },
+    { name: 'toward the pointer', marks: { count: 1, pull: 30 }, signals: '--pointer-present: 1; --pointer-x: 1; --pointer-y: -0.5', centers: [[190, 113]] },
     { name: 'in the second of 2 lives', marks: { count: 1, travel: 100, cycles: 2, offset: 0.25 }, signals: '--phase: 0.5', centers: [[185, 128]] },
 ] satisfies readonly { readonly name: string; readonly marks: Parameters<typeof Scatter.make>[0]; readonly signals: string; readonly centers: readonly (readonly [number, number])[] }[])(
     'places marks $name',
@@ -83,5 +85,22 @@ it.live(
             return mark === null ? 1 : Number.round(globalThis.Number(getComputedStyle(mark).opacity), 2);
         });
         assert.deepStrictEqual(seen, [0, 0.5, 1, 0.5, 0]);
+    }, Effect.scoped),
+);
+
+it.live(
+    'shows a mark from its birth to the end of its life',
+    Effect.fnUntraced(function* () {
+        const { drawing, centers } = yield* scattered({ count: 1, travel: 100, birth: 0.25, life: 0.5 }, '');
+        const mark = drawing.querySelector('i');
+        const seen = [0.2, 0.5, 0.8].map((phase) => {
+            drawing.style.setProperty('--phase', `${phase}`);
+            return [mark === null ? 1 : globalThis.Number(getComputedStyle(mark).opacity), centers()[0]?.[0]];
+        });
+        assert.deepStrictEqual(seen, [
+            [0, 160],
+            [1, 210],
+            [0, 260],
+        ]);
     }, Effect.scoped),
 );

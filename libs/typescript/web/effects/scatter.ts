@@ -8,9 +8,7 @@ import { Quantity } from '#/quantity';
 
 const Spread = Schema.Union([Quantity, Schema.Struct({ least: Schema.Finite, most: Schema.Finite, step: Schema.optionalKey(Schema.Finite) }), Schema.Struct({ first: Schema.Finite, last: Schema.Finite })]);
 
-const Law = Struct.Record(['x', 'y', 'size', 'heading', 'sweep', 'radius', 'travel', 'drag', 'gravity', 'rotation', 'spin', 'offset', 'cycles', 'appear', 'fade', 'peak', 'shrink', 'pull'], Schema.optionalKey(Spread));
-
-const Options = Schema.Struct({ ...Decoration.fields, count: Schema.Int, ...Law });
+const Law = Struct.Record(['x', 'y', 'size', 'heading', 'sweep', 'radius', 'travel', 'drag', 'gravity', 'rotation', 'spin', 'sway', 'tumble', 'birth', 'life', 'offset', 'cycles', 'hop', 'appear', 'fade', 'peak', 'shrink', 'swell', 'pull'], Schema.optionalKey(Spread));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -20,13 +18,13 @@ const toCss = Match.fn((value: typeof Spread.Type, _name: string) => value).pipe
     Match.orElse(Quantity.toCss),
 );
 
-const Scatter = Object.assign(Options, {
-    view: <Msg, Mark extends View.Children<Msg>[number]>(h: Pick<Html.Tags<Msg>, 'span'>, options: (typeof Options)['~type.make.in'], mark: (index: number) => Mark) => {
-        const scattered = Options.make(options, { disableChecks: true });
+class Scatter extends Schema.Opaque<Scatter>()(Schema.Struct({ ...Decoration.fields, count: Schema.Int, ...Law })) {
+    static view<Msg, Mark extends View.Children<Msg>[number]>(h: Pick<Html.Tags<Msg>, 'span'>, options: (typeof Scatter)['~type.make.in'], mark: (index: number) => Mark) {
+        const scattered = Scatter.make(options, { disableChecks: true });
         const law = Record.fromEntries(Struct.keys(Law).flatMap((key) => Array.fromNullishOr(scattered[key]).map((value) => [`--scatter-${key}`, toCss(value, `--scatter-${key}`)] as const)));
         return Decoration.view(h, 'scatter', scattered, law, Array.makeBy(scattered.count, mark));
-    },
-});
+    }
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

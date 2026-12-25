@@ -4,8 +4,8 @@ import { pixelsOf } from '@rasm/testing/web/pixels-of';
 import { Paint } from '@rasm/web-effects/paint';
 import { PaintLayer } from '@rasm/web-effects/paint-layer';
 import { Pattern } from '@rasm/web-effects/pattern';
-import { Effect } from 'effect';
-import { BrowserHost } from 'effect/ui/html';
+import { Effect, Schema } from 'effect';
+import { BrowserHost, Html } from 'effect/ui/html';
 import { PaintLayerCases } from '#/paint-layer.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -23,6 +23,12 @@ const surface = Effect.fnUntraced(function* (layers: readonly Parameters<typeof 
         drawing.setAttribute('style', `${drawing.getAttribute('style')} ${signals}`);
     });
     return page;
+});
+
+const Word = Html.component({ name: 'Word', props: Schema.Struct({ layers: Schema.Array(PaintLayer), color: Schema.String }), model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) => h.p.style({ position: 'relative', margin: '0', inlineSize: '240px', font: 'bold 80px sans-serif', color: h.props.color }).children('HI', ...h.props.layers.map((layer) => PaintLayer.view(h, layer, 'HI'))),
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -99,6 +105,19 @@ it.live.each([
         ],
     },
     {
+        name: 'a fade toward two sides',
+        layer: { paint: [red], mask: Paint.edges({ x: 0.25 }) },
+        signals: '',
+        inked: [
+            [81, 4],
+            [238, 252],
+        ],
+        bare: [
+            [-1, 128],
+            [321, 128],
+        ],
+    },
+    {
         name: 'a glow that leaves the box',
         layer: { paint: [red], glow: { blur: 0.1 }, bleed: 20 },
         signals: '',
@@ -159,5 +178,25 @@ it.live(
         const { at } = yield* pixelsOf(page);
         const row = Array.from({ length: Math.floor(width) }, (_, step) => at(x - from.x + step, y - from.y + height / 2));
         assert.isTrue(row.some(([red_]) => red_ < 200));
+    }, Effect.scoped),
+);
+
+it.live(
+    'paints the letters it is given, exactly where its host would draw them, and glows around them',
+    Effect.fnUntraced(function* () {
+        yield* attachElement('style', { textContent: ':root { --color-accent-fill: rgb(255 0 0); }' });
+        const inked = Effect.fnUntraced(function* (color: string, layers: readonly Parameters<typeof PaintLayer.make>[0][]) {
+            const page = yield* attachElement('main');
+            yield* BrowserHost.mountEffect(Word, { color, layers: layers.map((layer) => PaintLayer.make(layer)) }, page, { head: false });
+            return (yield* pixelsOf(page)).every(1).map(([, green]) => green < 128);
+        });
+        const text = { area: PaintLayer.Area.Text(), paint: [red] } as const;
+        const own = yield* inked('rgb(255 0 0)', []);
+        const painted = yield* inked('transparent', [text]);
+        const lit = yield* inked('transparent', [{ ...text, glow: { blur: 4 } }]);
+        const count = (pixels: readonly boolean[]) => pixels.filter(Boolean).length;
+        assert.isAbove(count(own), 1000);
+        assert.isBelow(count(own.map((inside, index) => inside !== painted[index])), count(own) / 50);
+        assert.isAbove(count(lit), count(own) * 1.05);
     }, Effect.scoped),
 );

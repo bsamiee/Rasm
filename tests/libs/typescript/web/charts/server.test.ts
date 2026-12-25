@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { validateHtml } from '@rasm/testing/web/validate-html';
-import { Effect } from 'effect';
+import { Array, Effect } from 'effect';
 import { DonutCases } from '#/donut.cases';
 import { servedChart } from '#/fixtures/served-chart';
 import { HeatmapCases } from '#/heatmap.cases';
@@ -26,6 +26,16 @@ it.effect.each([
         assert.deepStrictEqual(failures, []);
         assert.strictEqual(html.split('data-series=').length - 1, marks);
         yield* validateHtml(`<!DOCTYPE html><html lang="en"><head><title>Chart</title></head><body>${html}</body></html>`);
+    }),
+);
+
+it.effect(
+    'turns the pattern of each series by an angle of its own',
+    Effect.fnUntraced(function* () {
+        const { html } = yield* servedChart(StackedBarCases.patterned).rendered;
+        const angles = Array.fromIterable(html.matchAll(/patternTransform="rotate\((?<angle>[^\)]*)\)"/gv)).map(({ groups }) => groups?.['angle']);
+
+        assert.deepStrictEqual(angles, ['45', '0', '135']);
     }),
 );
 
