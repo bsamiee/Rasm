@@ -29,6 +29,7 @@
         "./web/animations-of": "./web/animations-of.ts",
         "./web/attach-element": "./web/attach-element.ts",
         "./web/emulate-media": "./web/emulate-media.ts",
+        "./web/pixels-of": "./web/pixels-of.ts",
         "./web/start-app": "./web/start-app.ts",
         "./web/validate-html": "./web/validate-html.ts",
         "./package.json": "./package.json"

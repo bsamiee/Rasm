@@ -56,6 +56,7 @@
         "../../tests/support/typescript/testing/web/animations-of.ts",
         "../../tests/support/typescript/testing/web/attach-element.ts",
         "../../tests/support/typescript/testing/web/emulate-media.ts",
+        "../../tests/support/typescript/testing/web/pixels-of.ts",
         "../../tests/support/typescript/workbench/root-attributes.ts",
         "../../**/*.browser.bench.ts",
         "../../**/*.browser.test.ts",

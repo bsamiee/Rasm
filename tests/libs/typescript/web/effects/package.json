@@ -1,0 +1,13 @@
+{
+    "name": "@rasm/test-web-effects",
+    "private": true,
+    "description": "@rasm/web-effects suites for the drawing of patterns, fills, filters, scattered marks, connectors and shader fields",
+    "type": "module",
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@rasm/testing": "workspace:*",
+        "@rasm/web-effects": "workspace:*",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

@@ -1,0 +1,27 @@
+{
+    "name": "@rasm/web-effects",
+    "version": "0.1.0",
+    "description": "Decorative drawing for effect/ui in theme colors: fills, repeating patterns, SVG filters, scattered marks, connectors, and shader fields, with every quantity a parameter",
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts",
+        "styles/*.css"
+    ],
+    "type": "module",
+    "sideEffects": [
+        "./styles/*.css"
+    ],
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./pattern": "./pattern.ts",
+        "./package.json": "./package.json"
+    },
+    "devDependencies": {
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    }
+}
