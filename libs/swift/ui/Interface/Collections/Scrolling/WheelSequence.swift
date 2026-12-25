@@ -86,12 +86,12 @@ package enum WheelDelivery {
 }
 
 @MainActor private final class WindowWheels {
-    private final class Receiver {
+    fileprivate final class Receiver {
         weak var view: WheelReceiver?
         init(_ view: WheelReceiver) { self.view = view }
     }
 
-    @MainActor private final class NativeRoute {
+    @MainActor fileprivate final class NativeRoute {
         weak var responder: NSView?
         private var begin: NSEvent?
 
@@ -110,7 +110,7 @@ package enum WheelDelivery {
         }
     }
 
-    @CasePathable @dynamicMemberLookup private enum Destination {
+    @CasePathable @dynamicMemberLookup fileprivate enum Destination {
         case receiver(Receiver)
         case native(NativeRoute)
         case detached

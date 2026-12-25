@@ -83,7 +83,7 @@ public final class FilePromise: NSFilePromiseProvider {
 }
 
 final class FilePromiseDropReceiver: NSView {
-    @CasePathable @dynamicMemberLookup private enum Candidate {
+    @CasePathable @dynamicMemberLookup fileprivate enum Candidate {
         case file(URL)
         case promise(NSFilePromiseReceiver)
     }
