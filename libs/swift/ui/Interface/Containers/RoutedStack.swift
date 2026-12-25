@@ -242,9 +242,9 @@ public struct RoutedStack<Route: Hashable & Sendable, Root: View, Destination: V
             root.environment(\.navigationPage, routes.root).navigationDestination(for: NavigationRoutes<Route>.Entry.self) { entry in
                 destination(entry.route).environment(\.navigationPage, entry.page).navigationBarBackButtonHidden(!showsNativeBackButton || entry.page.isHeld)
             }
-        }.sheet(item: sheet) { entry in destination(entry.route).environment(\.navigationPage, entry.page).interactiveDismissDisabled(entry.page.isHeld) }.onChange(
-            of: parent.map(ObjectIdentifier.init), initial: true
-        ) {
+        }.swipeNavigation(canStep: { direction in isMounted() && routes.canStep(direction) }, step: { direction in routes.step(direction) }).sheet(item: sheet) { entry in
+            destination(entry.route).environment(\.navigationPage, entry.page).interactiveDismissDisabled(entry.page.isHeld)
+        }.onChange(of: parent.map(ObjectIdentifier.init), initial: true) {
             routes.attach(to: parent, by: mount.id)
             mount.stack = routes
         }
