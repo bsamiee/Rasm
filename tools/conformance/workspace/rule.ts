@@ -34,7 +34,7 @@ const rule = createConformanceRule({
         Effect.gen(function* () {
             const nxJson = Result.try({ try: (): NxJsonConfiguration => readNxJson(tree) ?? {}, catch: describeCause });
             const { release } = Result.getOrElse(nxJson, (): NxJsonConfiguration => ({}));
-            const selectors = new Set([release, ...Record.values(release?.groups ?? {})].flatMap((held) => Array.ensure(held?.projects ?? [])));
+            const selectors = new Set([release, ...Record.values(release?.groups ?? {})].flatMap((selection) => Array.ensure(selection?.projects ?? [])));
             const nodes = Record.values(projectGraph.nodes);
             const releaseProjects = nodes.filter(({ data }) => Record.values<string, unknown>(data.release ?? {}).some(Predicate.isNotUndefined));
             const releaseViolations =
@@ -59,7 +59,7 @@ const rule = createConformanceRule({
                 Record.values(projectGraph.externalNodes ?? {}),
                 Array.filter(({ type, data }) => type === 'npm' && ALIGNED_PACKAGES.has(data.packageName)),
                 Array.groupBy(({ data }) => data.version),
-                Record.collect((version, held) => `${version} (${Array.dedupe(held.map(({ data }) => data.packageName)).join(', ')})`),
+                Record.collect((version, packages) => `${version} (${Array.dedupe(packages.map(({ data }) => data.packageName)).join(', ')})`),
             );
             const violations: ConformanceViolation[] = [
                 ...Result.match(nxJson, { onFailure: (reason) => [{ file: 'nx.json', message: `does not parse as Nx configuration, ${reason}` }], onSuccess: (config) => Option.toArray(refuseNxJson(config)).map((message) => ({ file: 'nx.json', message })) }),
