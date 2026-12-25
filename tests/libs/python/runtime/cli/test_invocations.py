@@ -86,7 +86,7 @@ def test_output_dir_routes_media_and_log_but_leaves_per_user_defaults(
     kind: Folder, default: Callable[[PlatformDirsABC], Path], output: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Per-user folders default to platformdirs and only output folders reroute under an expanded output path."""
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(PlatformDirs, "user_runtime_dir", property(lambda platform: str(tmp_path / platform.appname)))
     tool, root = "probe-tool", Path("~/probe-out")
     expected = default(PlatformDirs(tool, appauthor=False))
     assert Settings().folder(kind, tool) == expected

@@ -13,6 +13,9 @@ def material_listing(target: Path, /) -> Path:
     folder = _ROOT / "libs/cpp/graphics/materials"
     subprocess.run(
         (
+            "env",
+            "-u",
+            "LD_LIBRARY_PATH",
             "flakenv",
             "exec",
             "--dev-shell",

@@ -77,7 +77,7 @@ def test_every_listed_setting_forms_a_record_within_its_limits(listing: Listing)
     for part in listing.parts.values():
         for setting in part.settings:
             assert msgspec.convert(msgspec.to_builtins(part.preset(setting.name)), part.record) == part.preset(setting.name)
-    laid = listing.stages["brick"].preset("handmade", pointing={"sand": {"seed": 7}})
+    laid = listing.stages["brick"].preset("handmade", pointing={"mortar": {"sand": {"seed": 7}}})
     assert msgspec.structs.asdict(laid) | {"pointing": None} == msgspec.structs.asdict(listing.stages["brick"].preset("handmade")) | {"pointing": None}
 
 

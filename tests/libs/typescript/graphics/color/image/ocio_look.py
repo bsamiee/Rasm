@@ -30,4 +30,4 @@ class Request(msgspec.Struct, frozen=True):
 if __name__ == "__main__":
     request = msgspec.json.decode(sys.stdin.buffer.read(), type=Request)
     graded = ImageBufAlgo.ociolook(ImageBuf(numpy.asarray([request.samples], dtype=numpy.float32)), request.look, request.space, request.space, colorconfig=request.config)
-    sys.stdout.buffer.write(msgspec.json.encode({"error": graded.geterror() or ColorConfig(request.config).geterror(), "samples": graded.get_pixels()[0].tolist()}))
+    sys.stdout.buffer.write(msgspec.json.encode({"error": graded.geterror() or ColorConfig(request.config).geterror(), "samples": numpy.asarray(graded.get_pixels())[0].tolist()}))
