@@ -1,0 +1,36 @@
+id: no-repeated-closure
+snapshots:
+  "func bounds() { let low = lowest.flatMap { value in value.isFinite ? value : nil }; let high = highest.flatMap { value in value.isFinite ? value : nil } }":
+    labels:
+    - source: "{ value in value.isFinite ? value : nil }"
+      style: primary
+      start: 111
+      end: 152
+    - source: value
+      style: secondary
+      start: 113
+      end: 118
+    - source: value
+      style: secondary
+      start: 113
+      end: 118
+    - source: "value.isFinite ? value : nil"
+      style: secondary
+      start: 122
+      end: 150
+    - source: "value.isFinite ? value : nil"
+      style: secondary
+      start: 122
+      end: 150
+    - source: "{ value in value.isFinite ? value : nil }"
+      style: secondary
+      start: 41
+      end: 82
+    - source: "let low = lowest.flatMap { value in value.isFinite ? value : nil }"
+      style: secondary
+      start: 16
+      end: 82
+    - source: "let high = highest.flatMap { value in value.isFinite ? value : nil }"
+      style: secondary
+      start: 84
+      end: 152

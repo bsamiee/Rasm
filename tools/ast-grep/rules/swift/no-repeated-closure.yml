@@ -1,0 +1,12 @@
+language: swift
+severity: error
+utils:
+    repeated: { any: [{ pattern: $CLOSURE }, { has: { stopBy: { matches: swift-declaration-scope }, pattern: $CLOSURE } }] }
+rule:
+    kind: lambda_literal
+    pattern: $CLOSURE
+    all:
+        - has: { field: type, has: { kind: lambda_function_type_parameters } }
+        - has: { kind: statements, not: { has: { nthChild: 2 } }, has: { kind: ternary_expression } }
+        - any: [{ follows: { stopBy: end, matches: repeated } }, { inside: { stopBy: { matches: swift-declaration-scope }, not: { matches: swift-declaration-scope }, follows: { stopBy: end, matches: repeated } } }]
+message: '`$CLOSURE` runs here over more than one value. The test belongs to the type of the value, whose initializer refuses or limits it once. Values that are read alike run through it as one collection'
