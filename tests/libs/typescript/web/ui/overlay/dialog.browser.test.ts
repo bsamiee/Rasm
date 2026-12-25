@@ -9,7 +9,7 @@ import { UiSchema } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { Ssr } from 'effect/ui/html/testing';
 import { TestHost } from 'effect/ui/testing';
-import { page, userEvent } from 'vitest/browser';
+import { type Locator, page, userEvent } from 'vitest/browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -26,6 +26,12 @@ const ExportDialog = Html.component({ name: 'ExportDialog', model: Schema.Struct
                 .children('Open export'),
             OverlayDialog(h, { props: { open: model.open, title: 'Export drawing', description: 'Choose output format' }, onEmit: { RequestedClose: () => Message.SetOpen({ open: false }), Settled: () => undefined }, slots: { body: h.p('PDF and SVG packages') } }),
         ),
+});
+
+const DraftEditor = Html.component({ name: 'DraftEditor', props: Schema.Struct({ presentation: OverlayDialog.Presentation, title: Schema.String, description: Schema.optional(Schema.String) }), model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) => OverlayDialog(h, { props: { ...h.props, open: true }, onEmit: { RequestedClose: () => undefined, Settled: () => undefined }, slots: { body: h.section.attr('aria-label', 'Draft') } }),
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -47,6 +53,29 @@ it.live(
         yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
         yield* Effect.promise(() => expect.element(dialog).not.toBeInTheDocument());
         yield* Effect.promise(() => expect.element(trigger).toHaveFocus());
+    }, Effect.scoped),
+);
+
+it.live.each([
+    { presentation: 'sheet', texts: { title: 'Editor' } },
+    { presentation: 'sheet', texts: { title: 'Editor', description: 'Loading draft' } },
+    { presentation: 'fullscreen', texts: { title: 'Editor' } },
+    { presentation: 'fullscreen', texts: { title: 'Editor', description: 'Loading draft' } },
+] as const)(
+    'gives the body of a $presentation all the height left by its close button and $texts',
+    Effect.fnUntraced(function* ({ presentation, texts }) {
+        const container = yield* attachElement('main');
+        yield* BrowserHost.mountEffect(DraftEditor, { presentation, ...texts }, container, { head: false });
+        const boxOf = (locator: Locator) => Effect.promise(() => locator.findElement()).pipe(Effect.map((element) => element.getBoundingClientRect()));
+        const popup = yield* boxOf(page.getByRole('dialog', { name: texts.title }));
+        const body = yield* boxOf(page.getByRole('region', { name: 'Draft' }));
+        const close = yield* boxOf(page.getByRole('button', { name: 'Close' }));
+        const lines = yield* Effect.forEach(Object.values(texts), (text) => boxOf(page.getByText(text, { exact: true })));
+
+        lines.forEach(({ height }) => expect(height).toBeLessThan(close.height * 2));
+
+        expect(body.height).toBeGreaterThan(popup.height / 2);
+        expect(close.bottom).toBeLessThanOrEqual(popup.bottom);
     }, Effect.scoped),
 );
 

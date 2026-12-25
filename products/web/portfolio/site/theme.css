@@ -508,12 +508,6 @@
 
         @media (--phone), (--short-landscape) { border: 0; }
 
-        &:has(> [data-overlay-description]) {
-            grid-template-rows: auto auto minmax(0, 1fr) auto;
-
-            @media (--short-landscape) { grid-template-rows: auto minmax(0, 1fr) auto; }
-        }
-
         > [data-overlay-description] { @media (--short-landscape) { display: none; } }
     }
 
