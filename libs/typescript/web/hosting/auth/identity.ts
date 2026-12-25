@@ -7,11 +7,13 @@ import { Array, type Cause, Config, Context, Duration, Effect, Function, Layer, 
 import { Signature } from 'effect/crypto';
 import { Headers, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
 import { HttpApiError } from 'effect/http-api';
-import { Jwks, type JoseError, Jwt } from 'effect/jose';
+import type { JoseError } from 'effect/jose';
 import { Head } from 'effect/ui';
 import { Html, HtmlHead, HtmlServer } from 'effect/ui/html';
-import { App } from '#/app';
-import { CurrentUser, RequireAllowed, RequireSignedIn } from '#/auth/current-user';
+import { Reserved } from '#/app/reserved';
+import { CurrentUser } from '#/auth/current-user';
+import { RequireAllowed } from '#/auth/require-allowed';
+import { RequireSignedIn } from '#/auth/require-signed-in';
 import { Session } from '#/auth/session';
 import { HostingError } from '#/errors';
 
@@ -48,8 +50,8 @@ const Provider = Schema.TaggedUnion({ CloudflareAccess: { teamDomain: Origin, au
 const ProviderJson = Schema.fromJsonString(Provider);
 
 class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/identity', {
-    make: Effect.fnUntraced(function* ({ allowedEmails }: NonNullable<App['access']>, options?: { readonly development?: boolean }) {
-        const [configured, emails] = yield* Effect.all([Config.option(Config.schema(ProviderJson, App.variables.identityProvider)), Config.schema(Emails, App.variables.allowedEmails).pipe(Config.withDefault(allowedEmails))]);
+    make: Effect.fnUntraced(function* ({ allowedEmails }: { readonly allowedEmails: readonly string[] }, options?: { readonly development?: boolean }) {
+        const [configured, emails] = yield* Effect.all([Config.option(Config.schema(ProviderJson, Reserved.variables.identityProvider)), Config.schema(Emails, Reserved.variables.allowedEmails).pipe(Config.withDefault(allowedEmails))]);
         const allowed = new Set(emails.map(String.toLowerCase));
         const htmlResponse = (status?: number) =>
             HtmlServer.renderToHtml(SignInPage, { emails }).pipe(
@@ -77,7 +79,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
             onSome: (provider) =>
                 Provider.match(provider, {
                     CloudflareAccess: Effect.fnUntraced(function* ({ teamDomain, audience }) {
-                        const signature = yield* Signature.Signature;
+                        const [{ Jwks, Jwt }, signature] = yield* Effect.all([Effect.promise(() => import('effect/jose')), Signature.Signature]);
                         const jwks = yield* Jwks.makeRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Effect.provide(Egress.layer({ hosts: [teamDomain.hostname] })));
                         const verified = Effect.gen(function* () {
                             const { headers, cookies } = yield* HttpServerRequest.HttpServerRequest;
@@ -99,10 +101,13 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         return { user, allowed, routes };
     }),
 }) {
-    static readonly provide = (...input: Parameters<typeof Identity.make>) => {
-        const services = Layer.mergeAll(Layer.effect(RequireSignedIn, Identity.#middleware(Identity.requireSignedIn)), Layer.effect(RequireAllowed, Identity.#middleware(Identity.requireAllowed))).pipe(Layer.provideMerge(Layer.effect(Identity, Identity.make(...input))));
-        return <A, E, R>(app: Layer.Layer<A, E, R>) => app.pipe(Layer.merge(Identity.pipe(Effect.map(Struct.get('routes')), Layer.unwrap)), HttpRouter.provideRequest(services), Layer.provide(services));
-    };
+    static readonly layer = (...input: Parameters<typeof Identity.make>) =>
+        Identity.pipe(
+            Effect.map(Struct.get('routes')),
+            Layer.unwrap,
+            Layer.provideMerge(Layer.merge(Layer.effect(RequireSignedIn, Identity.#middleware(Identity.requireSignedIn)), Layer.effect(RequireAllowed, Identity.#middleware(Identity.requireAllowed)))),
+            Layer.provideMerge(Layer.effect(Identity, Identity.make(...input))),
+        );
 
     static readonly user = Identity.use(Struct.get('user'));
     static readonly session: Effect.Effect<State, HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.use(({ user, allowed }) =>
@@ -133,7 +138,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         });
 
     static readonly encodeEnv = Effect.fnUntraced(function* (provider: typeof Provider.Encoded, allowedEmails?: readonly string[]) {
-        return { [App.variables.identityProvider]: yield* decodeProvider(provider).pipe(Effect.flatMap(encodeProvider)), ...(allowedEmails !== undefined && { [App.variables.allowedEmails]: yield* encodeEmails(allowedEmails) }) };
+        return { [Reserved.variables.identityProvider]: yield* decodeProvider(provider).pipe(Effect.flatMap(encodeProvider)), ...(allowedEmails !== undefined && { [Reserved.variables.allowedEmails]: yield* encodeEmails(allowedEmails) }) };
     });
 }
 

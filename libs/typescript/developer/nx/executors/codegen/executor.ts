@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getOutputs, interpolate } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
-import { Array, Boolean, Cause, Effect, Exit, FileSystem, Match, Predicate, Record, Schema, Stream } from 'effect';
+import { Array, Boolean, Cause, Effect, Exit, FileSystem, Match, Predicate, Record, Schema, Semaphore, Stream } from 'effect';
 import { ExecutorCommand } from '#/command';
 import { install } from '#/delivery/install';
 import { NxError } from '#/errors';
@@ -43,8 +43,9 @@ const codegen = executor.batch(
     Schema.Struct({ generators: Schema.NonEmptyArray(Generator.Module).annotate({ description: 'Modules whose default export maps each output to its producer, or takes the options beside it and returns that map' }) }).annotate({
         description: 'Produces every output of the generator modules in private folders, building the flake packages of a batch in one evaluation, and publishes the outputs of a task together',
     }),
-    (tasks, { root, projectGraph, taskGraph }) =>
+    (tasks, { root, parallel, projectGraph, taskGraph }) =>
         Effect.gen(function* () {
+            const slots = Semaphore.makeUnsafe(parallel);
             const loaded = yield* Effect.forEach(
                 tasks,
                 ({ id, project, options: { generators } }) =>
@@ -108,7 +109,7 @@ const codegen = executor.batch(
                                       return join(workspace, at);
                                   });
                             return [made, resolve(root, at)] as const;
-                        }),
+                        }).pipe(slots.withPermit),
                     { concurrency: 'unbounded' },
                 );
                 yield* install(placed);

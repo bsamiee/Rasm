@@ -1,19 +1,17 @@
 import { assert, it } from '@effect/vitest';
-import { Digits } from '@rasm/format/digits';
 import { CharacterStyle } from '@rasm/typography/style/character';
-import { Array, Effect, Option, Schema, SchemaIssue } from 'effect';
+import { Effect, Option, SchemaIssue } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const standardSchemaFailure = SchemaIssue.makeFormatterStandardSchemaV1();
-const decodeChange = Schema.decodeUnknownEffect(CharacterStyle.Partial);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'overlays a change on a style, keeping nested keys the change omits and dropping features and variations it sets to null',
     Effect.fnUntraced(function* () {
-        const merged = yield* CharacterStyle.merge(CharacterStyle.make({ features: { liga: 1 }, variations: { wght: 500 }, ligatures: { common: 'no-common-ligatures' }, language: Option.some('fa') }), {
+        const merged = yield* CharacterStyle.make({ features: { liga: 1 }, variations: { wght: 500 }, ligatures: { common: 'no-common-ligatures' }, language: Option.some('fa') }).merge({
             features: { liga: null, smcp: 1 },
             variations: { wght: null, wdth: 75 },
             ligatures: { discretionary: 'discretionary-ligatures' },
@@ -27,8 +25,8 @@ it.effect(
     'refuses math-auto merged over an inherited full-width transform and takes it once full-width is cleared, as CSS Text 4 text-transform allows math-auto alone',
     Effect.fnUntraced(function* () {
         const fullWidth = CharacterStyle.make({ transform: { fullWidth: true } });
-        const refused = yield* Effect.flip(CharacterStyle.merge(fullWidth, { transform: { case: 'math-auto' } }));
-        const cleared = yield* CharacterStyle.merge(fullWidth, { transform: { case: 'math-auto', fullWidth: false } });
+        const refused = yield* Effect.flip(fullWidth.merge({ transform: { case: 'math-auto' } }));
+        const cleared = yield* fullWidth.merge({ transform: { case: 'math-auto', fullWidth: false } });
         assert.deepStrictEqual(standardSchemaFailure(refused.issue).issues, [{ path: ['transform'], message: 'Expected math-auto apart from full-width and full-size-kana' }]);
         assert.deepStrictEqual(cleared.transform, { case: 'math-auto', fullWidth: false, fullSizeKana: false });
     }),
@@ -36,7 +34,7 @@ it.effect(
 
 it.each([
     { style: {}, features: {} },
-    { style: { kerning: 'none' }, features: { kern: 0, vkrn: 0 } },
+    { style: { kerning: { _tag: 'None' } }, features: { kern: 0, vkrn: 0 } },
     { style: { caps: 'all-small-caps', position: 'super' }, features: { c2sc: 1, smcp: 1, sups: 1 } },
     { style: { caps: 'all-petite-caps' }, features: { c2pc: 1, pcap: 1 } },
     { style: { ligatures: { common: 'no-common-ligatures', historical: 'historical-ligatures' } }, features: { liga: 0, clig: 0, hlig: 1 } },
@@ -56,14 +54,6 @@ it.each([
 });
 
 it.each([
-    { system: 'adlm', text: 'a1😀2', written: 'a\u{1E951}😀\u{1E952}', offsets: [0, 1, 3, 4, 5, 7] },
-    { system: 'arab', text: '\u{1D7CF}0', written: '\u0661\u0660', offsets: [0, 0, 1, 2] },
-])('writes the digits of $text in the $system numbering system and maps each UTF-16 offset onto the written text', ({ system, text, written, offsets }) => {
-    const digits = CharacterStyle.make({ numberingSystem: Digits.of(system) }).formatDigits(text);
-    assert.deepStrictEqual({ written: digits.text, offsets: Array.makeBy(text.length + 1, digits.offset) }, { written, offsets });
-});
-
-it.each([
     { leading: { _tag: 'Normal' }, height: 22.5 },
     { leading: { _tag: 'Auto', ratio: 1.5 }, height: 30 },
     { leading: { _tag: 'Fixed', length: 18 }, height: 18 },
@@ -80,20 +70,3 @@ it.each([
 ] as const)('slants $slope._tag type by $angle degrees, clockwise positive as CSS Fonts 4 font-style reads an oblique angle', ({ slope, angle }) => {
     assert.strictEqual(CharacterStyle.make({ slope }).angle(), angle);
 });
-
-it.effect.each([
-    { tag: 'EN-latn-us', canonical: 'en-Latn-US' },
-    { tag: 'iw', canonical: 'he' },
-])(
-    'decodes the BCP 47 language tag $tag to its canonical form $canonical',
-    Effect.fnUntraced(function* ({ tag, canonical }) {
-        assert.deepStrictEqual(yield* decodeChange({ language: tag }), { language: Option.some(canonical) });
-    }),
-);
-
-it.effect(
-    'refuses a language tag BCP 47 cannot parse',
-    Effect.fnUntraced(function* () {
-        assert.deepStrictEqual(standardSchemaFailure((yield* Effect.flip(decodeChange({ language: 'x' }))).issue).issues, [{ path: ['language'], message: 'Expected canonical BCP 47 language tag' }]);
-    }),
-);

@@ -55,14 +55,13 @@ const bdnReport = ({
 
 describe('BDN full JSON decoder', () => {
     it('decodes Workload Actual measurements, Memory, and custom diagnoser metrics while refusing Debug or attached debugger runs', async () => {
-        const suite = await Effect.runPromise(decodeBdnFullJson([{ file: 'a-report-full.json', text: bdnReport() }], { ecosystem: 'dotnet', suiteName: 'Rasm.Core.Benchmarks' }));
-        const debugErr = await Effect.runPromise(decodeBdnFullJson([{ file: 'd.json', text: bdnReport({ configuration: 'Debug' }) }], { ecosystem: 'dotnet', suiteName: 'S' }).pipe(Effect.flip));
-        const debuggerErr = await Effect.runPromise(decodeBdnFullJson([{ file: 'a.json', text: bdnReport({ debuggerAttached: true }) }], { ecosystem: 'dotnet', suiteName: 'S' }).pipe(Effect.flip));
+        const suite = await Effect.runPromise(decodeBdnFullJson([{ file: 'a-report-full.json', text: bdnReport() }]));
+        const debugErr = await Effect.runPromise(decodeBdnFullJson([{ file: 'd.json', text: bdnReport({ configuration: 'Debug' }) }]).pipe(Effect.flip));
+        const debuggerErr = await Effect.runPromise(decodeBdnFullJson([{ file: 'a.json', text: bdnReport({ debuggerAttached: true }) }]).pipe(Effect.flip));
 
         expect({
             identity: suite.benchmarks[0]?.name,
-            wallCount: suite.benchmarks[0]?.metrics['wall_ns']?.samples.length,
-            wallFirst: suite.benchmarks[0]?.metrics['wall_ns']?.samples[0],
+            wall: suite.benchmarks[0]?.metrics['wall_ns'],
             alloc: suite.benchmarks[0]?.metrics['alloc_bytes'],
             managedLive: suite.benchmarks[0]?.metrics['live_bytes'],
             footprintGrowth: suite.benchmarks[0]?.metrics['footprint_growth_bytes'],
@@ -74,9 +73,8 @@ describe('BDN full JSON decoder', () => {
             debuggerTag: debuggerErr.reason._tag,
         }).toStrictEqual({
             identity: KERNEL,
-            wallCount: 10,
-            wallFirst: 1000,
-            alloc: { samples: [0], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
+            wall: { rounds: [[1000, 1001, 1002, 1000, 1001, 1002, 1000, 1001, 1002, 1000]], unit: 'ns' },
+            alloc: { samples: [0], unit: 'bytes', budget: 'ceiling', sampling: 'sampled' },
             managedLive: { samples: [32], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
             footprintGrowth: { samples: [-64], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
             footprintPeak: { samples: [128], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
@@ -91,7 +89,7 @@ describe('BDN full JSON decoder', () => {
     it('joins iteration files and keeps companions aligned across interleaved launches', async () => {
         const series = { instructions: Array.makeBy(10, (index) => 100 + index), cycles: Array.makeBy(10, (index) => 260 + index) };
         const samples = { file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson({ [KERNEL]: { series, host: { p_core_ratio: 0.975 } } }) };
-        const decoded = await Effect.runPromise(decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport({ launchCount: 2 }), companions: [samples] }], { ecosystem: 'rhino', suiteName: 'Rhino' }));
+        const decoded = await Effect.runPromise(decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport({ launchCount: 2 }), companions: [samples] }]));
 
         expect(decoded).toMatchObject({
             host: { pCoreRatio: 0.975 },
@@ -106,7 +104,6 @@ describe('BDN full JSON decoder', () => {
                             ],
                         },
                         instructions: {
-                            samples: [100, 102, 104, 106, 108, 101, 103, 105, 107, 109],
                             rounds: [
                                 [100, 102, 104, 106, 108],
                                 [101, 103, 105, 107, 109],
@@ -129,10 +126,10 @@ describe('BDN full JSON decoder', () => {
     it('keeps package energy samples when CPU counts are unavailable', async () => {
         const energy = [250, 0, 125, 60, 35, 120, 30, 0, 110, 190];
         const companions = [{ file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson({ [KERNEL]: { series: { energy_nj: energy }, host: {} } }) }];
-        const suite = await Effect.runPromise(decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport(), companions }], { ecosystem: 'dotnet', suiteName: 'S' }));
+        const suite = await Effect.runPromise(decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport(), companions }]));
 
         expect(suite.host?.pCoreRatio).toBeUndefined();
-        expect(suite.benchmarks[0]?.metrics['energy_nj']).toStrictEqual({ samples: energy, rounds: [energy], unit: 'nJ', budget: 'latency', polarity: 'lower', sampling: 'sampled' });
+        expect(suite.benchmarks[0]?.metrics['energy_nj']).toStrictEqual({ rounds: [energy], unit: 'nJ', budget: 'latency', sampling: 'sampled' });
         expect(suite.benchmarks[0]?.metrics['cycles']).toBeUndefined();
         expect(suite.benchmarks[0]?.metrics['instructions']).toBeUndefined();
     });
@@ -158,9 +155,9 @@ describe('BDN full JSON decoder', () => {
         const cycles = [261, 263, 265, 267, 269];
         const instructions = [101, 103, 105, 107, 109];
         const companions = [{ file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson({ [KERNEL]: { launches: [5, 5], series: { cycles, instructions }, host: { p_core_ratio: 0.975 } } }) }];
-        const suite = await Effect.runPromise(decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport({ launchCount: 2, unlabelledLaunches }), companions }], { ecosystem: 'rhino', suiteName: 'Rhino' }));
+        const suite = await Effect.runPromise(decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport({ launchCount: 2, unlabelledLaunches }), companions }]));
 
-        expect(suite).toMatchObject({ host: { pCoreRatio: 0.975 }, benchmarks: [{ name: KERNEL, metrics: { wall_ns: { rounds: wall }, cycles: { samples: cycles, rounds: [cycles] }, instructions: { samples: instructions, rounds: [instructions] } } }] });
+        expect(suite).toMatchObject({ host: { pCoreRatio: 0.975 }, benchmarks: [{ name: KERNEL, metrics: { wall_ns: { rounds: wall }, cycles: { samples: cycles }, instructions: { samples: instructions } } }] });
     });
 
     it.each([
@@ -172,7 +169,7 @@ describe('BDN full JSON decoder', () => {
         ['colliding metric', { [KERNEL]: { series: { wall_ns: Array.replicate(42, 10) }, host: {} } }, /metric ids repeat: wall_ns/v],
     ] as const)('refuses a companion with %s', async (_, raw, detail) => {
         const companions = [{ file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson(raw) }];
-        const decoded = decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport(), companions }], { ecosystem: 'rhino', suiteName: 'Rhino' });
+        const decoded = decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport(), companions }]);
 
         await expect(Effect.runPromise(decoded)).rejects.toSatisfy(matchError(detail));
     });

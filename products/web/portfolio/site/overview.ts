@@ -37,7 +37,7 @@ const Overview = Html.component({ name: 'Overview', props: OverviewProps, model:
                             .attrs({ role: 'listbox', 'aria-label': `Compositions in ${props.title}` })
                             .children(
                                 props.compositions.map((composition, slide) => {
-                                    const ordinal = `Composition ${Labels.format.numeral(slide + 1, props.compositions.length)}`;
+                                    const ordinal = `Composition ${Labels.format.paddedNumber(slide + 1, props.compositions.length)}`;
                                     const caption = Labels.compositionCaption(composition);
                                     return navigation
                                         .item(h.div.key(composition.id).class('overview-tile'), slide)

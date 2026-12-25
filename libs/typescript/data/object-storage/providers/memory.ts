@@ -1,52 +1,53 @@
-import { ByteSize, Context, DateTime, Effect, Layer, Option, Record, Stream, Struct } from 'effect';
+import { DateTime, Effect, Function, HashMap, Record, Stream, Struct, SynchronizedRef } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
-import { type MemoryObject, memoryStore } from 'partial-content/memory';
-import { ObjectStorageError } from '#/errors';
-import { Provider } from '#/providers/provider';
+import { ObjectInfo } from '#/object-info';
 import { ObjectStorage } from '#/storage';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Memory = {
-    layer: (initial: Record.ReadonlyRecord<string, Uint8Array | string> = {}) =>
-        Layer.effect(
-            ObjectStorage,
-            Effect.gen(function* () {
-                const digester = yield* Digest.Digest;
-                const objects: Record<string, Omit<MemoryObject, 'body'> & { readonly body: Uint8Array<ArrayBuffer>; readonly info: Effect.Success<ReturnType<ObjectStorage['Service']['put']>> }> = {};
-                return yield* ObjectStorage.make({
-                    objects: memoryStore({ objects }),
-                    head: (key) => Effect.sync(() => Option.map(Record.get(objects, key), Struct.get('info'))),
-                    get: Effect.fnUntraced(function* (key, options) {
-                        const entry = yield* Effect.fromOption(Record.get(objects, key), ObjectStorageError.of({ _tag: 'NotFound' }, 'get', key));
-                        const { info, range } = yield* Provider.resolveRead(entry.info, options);
-                        return { info, stream: Stream.sync(() => Option.match(range, { onNone: () => new Uint8Array(entry.body), onSome: ({ start, end }) => entry.body.slice(start, end + 1) })) };
-                    }),
-                    put: Effect.fnUntraced(function* (key, stream, options) {
-                        const bytes = yield* Stream.mkUint8Array(stream);
-                        const [hash, lastModified] = yield* Effect.all([digester.digest(Digest.sha256, bytes), DateTime.now]);
-                        yield* Provider.precondition(Option.map(Record.get(objects, key), Struct.get('info')), { ...options, operation: 'put', key });
-                        const digest = Base64.encode(hash);
-                        const info = { key, size: ByteSize.bytes(bytes.byteLength), contentType: options.contentType, etag: `"${digest}"`, lastModified, contentEncoding: options.contentEncoding, digest, metadata: options.metadata };
-                        Reflect.defineProperty(objects, key, {
-                            value: { ...Record.getSomes({ contentType: Option.fromUndefinedOr(options.contentType), contentEncoding: Option.fromUndefinedOr(options.contentEncoding) }), body: bytes, etag: info.etag, lastModified: DateTime.formatIso(lastModified), digest, info },
-                            writable: true,
-                            enumerable: true,
-                            configurable: true,
-                        });
-                        return info;
-                    }),
-                    delete: (key) =>
-                        Effect.sync(() => {
-                            Reflect.deleteProperty(objects, key);
-                        }),
-                    list: (options) => Stream.suspend(() => Stream.fromIterable(Provider.groupEntries(Record.values(objects).map(Struct.get('info')), options))),
-                });
+const MemoryProvider = ObjectStorage.driver(
+    Effect.fnUntraced(function* ({ objects: initial = {} }: { readonly objects?: Record.ReadonlyRecord<string, Uint8Array | string> | undefined }) {
+        const digester = yield* Digest.Digest;
+        const hold = (key: string, body: Uint8Array, attributes: typeof ObjectInfo.Attributes.Type = {}) =>
+            Effect.zipWith(digester.digest(Digest.sha256, body), DateTime.nowAsDate, (hash, lastModified) => {
+                const digest = Base64.encode(hash);
+                return { body, info: { ...attributes, key, size: body.byteLength, digest, etag: `"${digest}"`, lastModified } };
+            });
+        const encoder = new TextEncoder();
+        const objects = yield* Effect.forEach(Record.toEntries(initial), ([key, body]) => Effect.map(hold(key, body instanceof Uint8Array ? body : encoder.encode(body)), (held) => [key, held] as const)).pipe(Effect.flatMap(Function.flow(HashMap.fromIterable, SynchronizedRef.make)));
+        const find = <A>(held: HashMap.HashMap<string, A>, key: string) => Effect.fromOption(HashMap.get(held, key), () => ({ _tag: 'NotFound' as const }));
+        return {
+            head: (key) =>
+                SynchronizedRef.get(objects).pipe(
+                    Effect.flatMap((held) => find(held, key)),
+                    Effect.map(Struct.get('info')),
+                ),
+            get: Effect.fnUntraced(function* (key, options) {
+                const { body, info } = yield* find(yield* SynchronizedRef.get(objects), key);
+                const range = yield* ObjectInfo.resolveRead(info, options);
+                return { info, range, stream: Stream.sync(() => (range === undefined ? body.slice() : body.slice(range.start, range.end + 1))) };
             }),
-        ).pipe(Layer.tap((context) => Effect.forEach(Record.toEntries(initial), ([key, body]) => Context.get(context, ObjectStorage).put(key, body), { discard: true }))),
-} as const;
+            list: {
+                keys: () =>
+                    objects.pipe(
+                        SynchronizedRef.get,
+                        Effect.map((held) => [...HashMap.keys(held)]),
+                    ),
+            },
+            put: Effect.fnUntraced(function* (key, stream, { attributes, condition }) {
+                const held = yield* stream.pipe(
+                    Stream.mkUint8Array,
+                    Effect.flatMap((body) => hold(key, body, attributes)),
+                );
+                yield* SynchronizedRef.updateEffect(objects, (current) => Effect.as(ObjectInfo.rejectChanged(Effect.map(find(current, key), Struct.get('info')), condition), HashMap.set(current, key, held)));
+                return held.info;
+            }),
+            delete: { limit: 1, run: ([key]) => SynchronizedRef.update(objects, HashMap.remove(key)) },
+        };
+    }),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Memory };
+export { MemoryProvider };

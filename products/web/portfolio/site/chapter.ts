@@ -9,8 +9,7 @@ import { CompositionGrid } from '#/media/composition-grid';
 import { MediaFigure } from '#/media/figure';
 import { Labels } from '#/model/labels';
 import { Portfolio, PortfolioComposition } from '#/model/portfolio';
-import { SiteNavigation } from '#/site/navigation';
-import { SiteState } from '#/site/state';
+import { SiteRoute } from '#/site/route';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,44 +17,43 @@ const entrySchema: Schema.Codec<typeof Portfolio.Entry.Type> = Schema.toType(Por
 
 const ChapterProps = Schema.Struct({ entry: entrySchema, selected: Schema.optional(PortfolioComposition.fields.id) });
 
-const ChapterModel = Schema.Struct({ selectedSnap: Schema.Int, near: Schema.Boolean, visible: Schema.Boolean, overview: SiteState.DialogPhase });
+const ChapterModel = Schema.Struct({ near: Schema.Boolean, visible: Schema.Boolean, overview: Schema.Literals(['idle', 'open', 'closed']) });
 
-const ChapterMessage = UiSchema.TaggedEnum({ ChangedNear: { near: Schema.Boolean }, ChangedVisible: { visible: Schema.Boolean }, SyncedSelection: { target: Schema.Int }, MovedSlide: { slide: Schema.Int }, OpenedOverview: {}, ClosedOverview: {}, PickedOverviewSlide: { slide: Schema.Int } });
+const ChapterMessage = UiSchema.TaggedEnum({ ChangedNear: { near: Schema.Boolean }, ChangedVisible: { visible: Schema.Boolean }, MovedSlide: { slide: Schema.Int }, OpenedOverview: {}, ClosedOverview: {}, PickedOverviewSlide: { slide: Schema.Int } });
 
-const ChapterEvents = UiSchema.TaggedEnum({ SelectedComposition: SiteNavigation.Position.fields });
+const ChapterEvents = UiSchema.TaggedEnum({ SelectedComposition: { project: Portfolio.Entry.fields.id, composition: Schema.optional(PortfolioComposition.fields.id) } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const LazyOverview = Component.lazy('Overview', () => import('#/site/overview').then((module) => module.Overview));
 
-const slideOf = (entry: (typeof Portfolio.Entry)['Type'], selected: PortfolioComposition['id'] | undefined) => Array.findFirstIndex(entry.compositions, ({ id }) => id === selected).pipe(Option.getOrElse(() => 0));
+const slideOf = ({ entry, selected }: typeof ChapterProps.Type) => Array.findFirstIndex(entry.compositions, ({ id }) => id === selected).pipe(Option.getOrElse(() => 0));
 
-const selection = ({ entry }: typeof ChapterProps.Type, from: number, to: number) => (from === to ? [] : [ChapterEvents.SelectedComposition({ project: entry.id, composition: entry.compositions[to]?.id })]);
+const selection = (props: typeof ChapterProps.Type, slide: number) => (slide === slideOf(props) ? [] : [ChapterEvents.SelectedComposition({ project: props.entry.id, composition: props.entry.compositions[slide]?.id })]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Chapter = Html.component({ name: 'Chapter', props: ChapterProps, model: ChapterModel, message: ChapterMessage, events: ChapterEvents }).make({
-    init: ($) => ({ selectedSnap: slideOf($.props.entry, $.props.selected), near: false, visible: false, overview: 'idle' as const }),
-    onPropsChange: (props, prev) => (props.selected === prev.selected && props.entry.compositions.length === prev.entry.compositions.length ? undefined : ChapterMessage.SyncedSelection({ target: slideOf(props.entry, props.selected) })),
+    init: () => ({ near: false, visible: false, overview: 'idle' as const }),
     update: {
         ChangedNear: ($, { near }) => $.evolve({ near }),
         ChangedVisible: ($, { visible }) => $.evolve({ visible }),
-        SyncedSelection: ($, { target }) => $.evolve({ selectedSnap: target }),
-        MovedSlide: ($, { slide }) => $.evolve({ selectedSnap: slide }).emit(...selection($.props, $.model.selectedSnap, slide)),
+        MovedSlide: ($, { slide }) => $.set($.model).emit(...selection($.props, slide)),
         OpenedOverview: ($) => $.evolve({ overview: 'open' as const }),
         ClosedOverview: ($) => $.evolve({ overview: 'closed' as const }),
-        PickedOverviewSlide: ($, { slide }) => $.evolve({ overview: 'closed' as const, selectedSnap: slide }).emit(...selection($.props, $.model.selectedSnap, slide)),
+        PickedOverviewSlide: ($, { slide }) => $.evolve({ overview: 'closed' as const }).emit(...selection($.props, slide)),
     },
     view: (h, model) => {
         const { entry } = h.props;
-        const headingId = `chapter-${entry.id}`;
+        const selected = slideOf(h.props);
+        const headingId = SiteRoute.heading(entry);
         const overviewId = `overview-${entry.id}`;
         const title = Labels.entryTitle(entry);
         const details = Record.getSomes({ Role: Option.fromUndefinedOr(entry.role), Credits: Option.fromUndefinedOr(entry.credits) });
         const meta = [entry.year, entry.location].filter(Predicate.isNotUndefined).join(' / ');
         return h.section
             .class('chapter')
-            .attrs({ id: SiteNavigation.encodeAnchor(entry.id), 'aria-labelledby': headingId })
+            .attrs({ id: SiteRoute.anchor(entry), 'aria-labelledby': headingId })
             .onMount(HtmlMount.OnScreen({ rootMargin: '700px 0px' }).pipe(Mount.map((near) => ChapterMessage.ChangedNear({ near }))))
             .children(
                 h.div.class('chapter-heading').children(
@@ -72,7 +70,7 @@ const Chapter = Html.component({ name: 'Chapter', props: ChapterProps, model: Ch
                     onNonEmpty: (compositions) =>
                         Carousel(h, {
                             key: 'carousel',
-                            props: { count: compositions.length, selected: model.selectedSnap },
+                            props: { count: compositions.length, selected },
                             onEmit: { Moved: ({ index }) => ChapterMessage.MovedSlide({ slide: index }) },
                             view: (carousel) =>
                                 carousel
@@ -106,7 +104,7 @@ const Chapter = Html.component({ name: 'Chapter', props: ChapterProps, model: Ch
                                                       ? undefined
                                                       : LazyOverview(h, {
                                                             key: 'overview',
-                                                            props: { open: model.overview === 'open', popupId: overviewId, title, compositions, selected: model.selectedSnap },
+                                                            props: { open: model.overview === 'open', popupId: overviewId, title, compositions, selected },
                                                             onEmit: { RequestedClose: () => ChapterMessage.ClosedOverview(), Selected: ({ slide }) => ChapterMessage.PickedOverviewSlide({ slide }) },
                                                             fallback: (result) => (result._tag === 'Failure' ? h.p.attr('role', 'alert').children('Contact sheet failed to load') : h.output.attr('data-visually-hidden', '').children('Opening contact sheet…')),
                                                         }),
@@ -116,9 +114,7 @@ const Chapter = Html.component({ name: 'Chapter', props: ChapterProps, model: Ch
                                         carousel
                                             .viewport(h.div.class('carousel-viewport'))
                                             .children(
-                                                compositions.map((composition, slide) =>
-                                                    carousel.slide(h.div.key(composition.id), slide).children(CompositionGrid(h, { active: model.visible && slide === model.selectedSnap, composition, presentation: 'expandable', renderMedia: model.near && Math.abs(slide - model.selectedSnap) <= 1 })),
-                                                ),
+                                                compositions.map((composition, slide) => carousel.slide(h.div.key(composition.id), slide).children(CompositionGrid(h, { active: model.visible && slide === selected, composition, presentation: 'expandable', renderMedia: model.near && Math.abs(slide - selected) <= 1 }))),
                                             ),
                                     ),
                         }),

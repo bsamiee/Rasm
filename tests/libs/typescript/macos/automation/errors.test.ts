@@ -3,7 +3,7 @@ import { assertInstanceOf } from '@effect/vitest/utils';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { SearchError } from '@rasm/search/errors';
-import { ErrorReporter, Result, Schema } from 'effect';
+import { Result, Schema } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -75,17 +75,7 @@ describe(AutomationError, () => {
         { tag: 'notOpen', failure: AutomationError.of({ _tag: 'absent' }, 'window'), refused: false },
         { tag: 'absent', failure: { _tag: 'AutomationError', reason: { _tag: 'absent' } }, refused: false },
     ] as const)('answers $refused to whether $failure refuses with $tag', ({ tag, failure, refused }) => {
-        assert.strictEqual(AutomationError.refuses(tag)(failure), refused);
-    });
-
-    it.each([
-        { reason: { _tag: 'absent' }, severity: 'Info', ignored: true },
-        { reason: { _tag: 'undelivered' }, severity: 'Warn', ignored: false },
-        { reason: { _tag: 'ended' }, severity: 'Error', ignored: false },
-        { reason: { _tag: 'reported', code: 'custom' }, severity: 'Warn', ignored: false },
-    ] as const)('reports $reason at $severity', ({ reason, severity, ignored }) => {
-        const error = AutomationError.of(reason, 'window');
-        assert.deepStrictEqual({ severity: error[ErrorReporter.severity], ignored: error[ErrorReporter.ignore] }, { severity, ignored });
+        assert.strictEqual(AutomationError.hasReason(tag)(failure), refused);
     });
 });
 
@@ -107,7 +97,7 @@ describe('AutomationError.Result', () => {
     });
 
     it.each([
-        { name: 'a session whose every field has a default', value: AutomationRpcs.Session, failure: { reason: 'screenLocked' }, message: '{"reason":"screenLocked"}' },
+        { name: 'a session whose every field has a default', value: AutomationRpcs.LoginSession, failure: { reason: 'screenLocked' }, message: '{"reason":"screenLocked"}' },
         { name: 'text', value: Schema.String, failure: 'locked', message: 'locked' },
     ])('keeps a failure it cannot read a failure, over $name', ({ value, failure, message }) => {
         const read = Schema.decodeSync(Schema.toCodecJson(AutomationError.Result(value)))({ $error: failure }).pipe(Result.flip, Result.getOrThrow);

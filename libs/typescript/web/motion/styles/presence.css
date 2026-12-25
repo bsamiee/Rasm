@@ -2,16 +2,18 @@
 
 @layer motion {
     :where(:root, [dir]) {
-        --motion-direction: 1;
+        --inline-direction: 1;
 
-        &:dir(rtl) { --motion-direction: -1; }
+        &:dir(rtl) { --inline-direction: -1; }
     }
 
     :where([data-presence]) {
-        transition: opacity var(--motion-effects), filter var(--motion-effects), translate var(--motion-spatial), scale var(--motion-spatial), rotate var(--motion-spatial), block-size var(--motion-spatial), display var(--motion-effects) allow-discrete, overlay var(--motion-effects) allow-discrete;
-        transition-delay: calc(var(--stagger, 0s) * var(--unit, calc(sibling-index() - 1)));
+        transition: opacity var(--motion-effects), filter var(--motion-effects), translate var(--motion-spatial), scale var(--motion-spatial), rotate var(--motion-spatial), display var(--motion-effects) allow-discrete, overlay var(--motion-effects) allow-discrete;
+        transition-delay: var(--stagger-delay, 0s);
 
         &[data-instant] { transition: none; }
+
+        &[data-ending-style] { transition-delay: 0s; }
 
         &[data-side='top'] { --enter-y: var(--enter-distance, 0px); }
 
@@ -22,37 +24,45 @@
         &:is([data-side='right'], [data-side='inline-end']) { --enter-x: calc(-1 * var(--enter-distance, 0px)); }
     }
 
-    :where([data-presence]:is([data-starting-style], [data-ending-style], [popover]:not(:popover-open))) {
+    :where([data-presence][data-rest]) { translate: var(--rest-x, 0) var(--rest-y, 0); }
+
+    :where([data-presence]:is([data-starting-style], [data-ending-style], [popover]:not(:popover-open), dialog:not(:open))) {
         opacity: var(--enter-opacity, 0);
         filter: var(--enter-filter, none);
         rotate: calc(var(--enter-rotate, 0deg) * var(--motion-travel));
         scale: calc(1 + (var(--enter-scale, 1) - 1) * var(--motion-travel));
-        translate: calc(var(--enter-x, 0px) * var(--motion-direction, 1) * var(--motion-travel)) calc(var(--enter-y, 0px) * var(--motion-travel));
+        translate: calc(var(--rest-x, 0px) + var(--enter-x, 0px) * var(--inline-direction, 1) * var(--motion-travel)) calc(var(--rest-y, 0px) + var(--enter-y, 0px) * var(--motion-travel));
     }
 
-    :where([data-presence]:is([data-ending-style], [popover]:not(:popover-open))) {
+    :where([data-presence]:is([data-ending-style], [popover]:not(:popover-open), dialog:not(:open))) {
         opacity: var(--exit-opacity, var(--enter-opacity, 0));
         filter: var(--exit-filter, var(--enter-filter, none));
         rotate: calc(var(--exit-rotate, var(--enter-rotate, 0deg)) * var(--motion-travel));
         scale: calc(1 + (var(--exit-scale, var(--enter-scale, 1)) - 1) * var(--motion-travel));
-        translate: calc(var(--exit-x, var(--enter-x, 0px)) * var(--motion-direction, 1) * var(--motion-travel)) calc(var(--exit-y, var(--enter-y, 0px)) * var(--motion-travel));
+        translate: calc(var(--rest-x, 0px) + var(--exit-x, var(--enter-x, 0px)) * var(--inline-direction, 1) * var(--motion-travel)) calc(var(--rest-y, 0px) + var(--exit-y, var(--enter-y, 0px)) * var(--motion-travel));
     }
 
-    :where([data-presence='added'], [data-presence][popover]:popover-open) {
+    :where([data-presence='added'], [data-presence]:is([popover]:popover-open, dialog:open)) {
         @starting-style {
             opacity: var(--enter-opacity, 0);
             filter: var(--enter-filter, none);
             rotate: calc(var(--enter-rotate, 0deg) * var(--motion-travel));
             scale: calc(1 + (var(--enter-scale, 1) - 1) * var(--motion-travel));
-            translate: calc(var(--enter-x, 0px) * var(--motion-direction, 1) * var(--motion-travel)) calc(var(--enter-y, 0px) * var(--motion-travel));
+            translate: calc(var(--rest-x, 0px) + var(--enter-x, 0px) * var(--inline-direction, 1) * var(--motion-travel)) calc(var(--rest-y, 0px) + var(--enter-y, 0px) * var(--motion-travel));
         }
     }
 
-    :where([data-presence='size']) {
-        block-size: var(--presence-size, auto);
-        overflow: clip;
-        interpolate-size: allow-keywords;
+    :where([data-presence])::backdrop {
+        transition: opacity var(--motion-effects), display var(--motion-effects) allow-discrete, overlay var(--motion-effects) allow-discrete;
 
-        &:is([data-starting-style], [data-ending-style]) { block-size: 0; opacity: var(--enter-opacity, 1); }
+        @starting-style { opacity: 0; }
     }
+
+    :where([data-presence]:is([popover]:not(:popover-open), dialog:not(:open)))::backdrop { opacity: 0; }
+
+    :where(details[data-presence])::details-content { transition: opacity var(--motion-effects), translate var(--motion-spatial), content-visibility var(--motion-effects) allow-discrete; }
+
+    :where(details[data-presence]:not(:open))::details-content { opacity: var(--enter-opacity, 0); translate: calc(var(--rest-x, 0px) + var(--enter-x, 0px) * var(--inline-direction, 1) * var(--motion-travel)) calc(var(--rest-y, 0px) + var(--enter-y, 0px) * var(--motion-travel)); }
+
+    :where([data-presence][data-collapse]:is([data-starting-style], [data-ending-style])) { opacity: var(--enter-opacity, 1); }
 }

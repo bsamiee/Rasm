@@ -2,9 +2,9 @@ import { basename, join, posix } from 'node:path';
 import type { TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Listing } from '@rasm/web-extension/listing';
-import { Manifest } from '@rasm/web-extension/manifest';
-import { WebStore } from '@rasm/web-extension/web-store';
+import { ExtensionManifest } from '@rasm/web-extension/manifest';
+import { WebStoreClient } from '@rasm/web-extension/web-store/client';
+import { WebStoreItem } from '@rasm/web-extension/web-store/item';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -13,16 +13,16 @@ const VISIBLE = { dependentTasksOutputFiles: '**/[!.]*' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Inspected = Schema.fromJsonString(Schema.Union([Manifest, Schema.Struct({ manifest_version: Schema.optionalKey(Schema.Unknown.check(Schema.makeFilter((version) => version !== 3))) })]));
-const isManifest = Schema.is(Manifest);
-const Named = Schema.Struct({ name: Schema.NonEmptyString });
+const Marker = Schema.fromJsonString(Schema.Union([ExtensionManifest, Schema.Struct({ manifest_version: Schema.optionalKey(Schema.Unknown.check(Schema.makeFilter((version) => version !== 3))) })]));
+const isManifest = Schema.is(ExtensionManifest);
+const PackageJson = Schema.Struct({ name: Schema.NonEmptyString });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,
-    glob: `**/${Manifest.file}`,
-    options: Schema.Struct({ outputPath: Plugin.outputPath, mediaGlob: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('**/*.media.{ts,mts,js,mjs}'))), ...WebStore.Names.fields }),
+    glob: `**/${ExtensionManifest.file}`,
+    options: Schema.Struct({ outputPath: Plugin.outputPath, mediaGlob: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('**/*.media.{ts,mts,js,mjs}'))), ...WebStoreClient.Variables.fields }),
     technology: 'chrome',
     versionActions: true,
     nodes: Effect.fnUntraced(function* (_missed, context) {
@@ -36,14 +36,14 @@ const plugin = Plugin({
             Effect.cached,
         );
         return (file: string) =>
-            NxWorkspace.decodeFile(Inspected, file, { root: workspaceRoot }).pipe(
+            NxWorkspace.decodeFile(Marker, file, { root: workspaceRoot }).pipe(
                 Effect.flatMap((manifest) => {
                     const root = posix.dirname(file);
                     const owners = isProject(root) ? [] : Array.takeWhile(NxWorkspace.ancestors(root), (at) => at !== '.');
                     return isManifest(manifest) && !owners.some(isProject)
                         ? Effect.gen(function* () {
-                              const listing = posix.join(root, Listing.file);
-                              const packageName = Option.map(readJson(posix.join(root, 'package.json'), Named), Struct.get('name'));
+                              const listing = posix.join(root, WebStoreItem.file);
+                              const packageName = Option.map(readJson(posix.join(root, 'package.json'), PackageJson), Struct.get('name'));
                               const { suites, folders } = Option.isSome(packageName) ? yield* mediaSuites : { suites: [], folders: [] };
                               const matched = suites.filter(({ names }) => Option.exists(packageName, (name) => names.includes(name)));
                               const folderName = basename(join(workspaceRoot, root));

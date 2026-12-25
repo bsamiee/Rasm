@@ -11,6 +11,7 @@
     <PropertyGroup Label="Rhino Test Host" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' == 'true'">
         <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --xunit-diagnostics on --long-running 60 --show-slowest-tests 10</TestingPlatformCommandLineArguments>
         <TestingPlatformCommandLineArguments Condition="'$(RhinoMode)' == 'Headless'">$(TestingPlatformCommandLineArguments) --filter-not-trait RhinoMode=Interface</TestingPlatformCommandLineArguments>
+        <TestingPlatformCommandLineArguments Condition="$([MSBuild]::IsOSPlatform(`Linux`))">$(TestingPlatformCommandLineArguments) --filter-not-trait UnsupportedOSPlatformAttribute=Linux</TestingPlatformCommandLineArguments>
     </PropertyGroup>
 
     <PropertyGroup Label="Test Selection" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true' and '$(IsTestApplication)' == 'true' and '$(_IsHostTargetFramework)' != 'true'">
@@ -78,12 +79,21 @@
             Link="Host/%(Filename)%(Extension)" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino for Mac" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true' and '$(TargetPlatformIdentifier)' == ''">
-        <SupportedPlatform Remove="@(SupportedPlatform->WithoutMetadataValue('Identity', 'macOS'))" />
+    <ItemGroup Label="Rhino for Unix" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true' and '$(TargetPlatformIdentifier)' == ''">
+        <SupportedPlatform Remove="@(SupportedPlatform->WithoutMetadataValue('Identity', 'macOS')->WithoutMetadataValue('Identity', 'Linux'))" />
+        <SupportedPlatform Remove="Linux" Condition="!$([MSBuild]::IsOSPlatform(`Linux`)) or '$(RhinoInProcess)' != 'true' or '$(IsTestApplication)' != 'true' or @(ProjectReference->AnyHaveMetadataValue('OutputItemType', 'RhinoPlugIn'))" /> <!-- A build on Linux holds the Linux host, where Rhino has no desktop for installed-app drivers and supports no outside plug-in, and benchmark times compare on one Mac -->
+        <Compile Include="$(MSBuildThisFileDirectory)Unix.cs" Link="Host/Unix.cs" Condition="'$(RhinoInProcess)' == 'true'" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino for Mac" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true' and '$(TargetPlatformIdentifier)' == '' and ('$(RhinoInProcess)' != 'true' or !$([MSBuild]::IsOSPlatform(`Linux`)))">
         <Compile Include="$(MSBuildThisFileDirectory)RhinoProfile.cs" Link="Host/RhinoProfile.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Darwin.cs;$(MSBuildThisFileDirectory)../MacOSHost/MainRunLoop.cs"
             Link="Host/%(Filename)%(Extension)" Condition="'$(RhinoInProcess)' == 'true'" />
         <NxRuntimeInput Include="xcrun clang --version" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true'" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino for Linux" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == '' and $([MSBuild]::IsOSPlatform(`Linux`))">
+        <Compile Include="$(MSBuildThisFileDirectory)Linux.cs" Link="Host/Linux.cs" />
     </ItemGroup>
 
     <ItemGroup Label="Address Sanitizer" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(TargetPlatformIdentifier)' == '' and '$(Configuration)' == 'xcode-asan'">
@@ -129,12 +139,13 @@
         </PropertyGroup>
     </Target>
 
-    <Target Name="ResolveRhinoSuppliedFiles" DependsOnTargets="ResolveTargetingPackAssets"
+    <Target Name="ResolveRhinoSuppliedFiles" DependsOnTargets="ResolveTargetingPackAssets;ResolvePackageAssets"
             Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoResources)' != '' and Exists('$(_RhinoResources)')">
         <ItemGroup>
             <_RhinoFrameworkFile Include="@(Reference->HasMetadata('FrameworkReferenceName'))" />
             <_RhinoSuppliedFile Include="$(_RhinoResources)*.dll" AssetType="runtime" />
             <_RhinoSuppliedFile Remove="@(_RhinoFrameworkFile)" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" />
+            <_RhinoSuppliedFile Remove="@(RuntimeCopyLocalItems->WithMetadataValue('NuGetPackageId', 'Rhino.Inside'))" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" /> <!-- Its resolver loads before any file of Rhino's folder resolves -->
         </ItemGroup>
     </Target>
 
@@ -233,8 +244,14 @@
     <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" DependsOnTargets="ResolveRhinoSuppliedFiles;ResolveRhinoAddressSanitizerRuntime" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true' and '$(_IsHostTargetFramework)' == 'true'">
         <Error Condition="'$(_RhinoApplicationPath)' == ''" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor). Install Rhino or set RhinoApplication to its path." />
         <Error Condition="!Exists('$(_RhinoApplicationPath)')" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor) at '$(_RhinoApplicationPath)'" />
-        <PropertyGroup Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
+        <PropertyGroup Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">
             <RunCommand>$(_RhinoResources)dotnet/$(PlatformTarget)/dotnet</RunCommand>
+        </PropertyGroup>
+        <ReadLinesFromFile File="/etc/dotnet/install_location" Condition="'$(RhinoInProcess)' == 'true' and $([MSBuild]::IsOSPlatform(`Linux`))">
+            <Output TaskParameter="Lines" PropertyName="_DotNetInstall" />
+        </ReadLinesFromFile>
+        <PropertyGroup Condition="'$(RhinoInProcess)' == 'true' and $([MSBuild]::IsOSPlatform(`Linux`))">
+            <RunCommand>$([MSBuild]::NormalizePath('$(_DotNetInstall)', 'dotnet'))</RunCommand>
         </PropertyGroup>
         <Exec Command="xcode-select --print-path" ConsoleToMSBuild="true" StandardOutputImportance="low" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == '' and '$(Configuration)' == 'xcode-asan'">
             <Output TaskParameter="ConsoleOutput" PropertyName="_XcodeDeveloperDirectory" />
@@ -242,7 +259,7 @@
         <ItemGroup Condition="'$(_XcodeDeveloperDirectory)' != ''">
             <_CheckerLibrary Include="$(_XcodeDeveloperDirectory)/usr/lib/libMainThreadChecker.dylib" />
         </ItemGroup>
-        <ItemGroup Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
+        <ItemGroup Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">
             <_InsertedLibrary Include="@(_RhinoAddressSanitizerRuntime);@(_CheckerLibrary);@(NativeAsset->WithMetadataValue('Inserted', 'true')->'$(TargetDir)%(Filename)%(Extension)'->Distinct())" />
             <RuntimeEnvironmentVariable Include="DYLD_INSERT_LIBRARIES" Value="@(_InsertedLibrary, ':')" Condition="'@(_InsertedLibrary)' != ''" />
             <RuntimeEnvironmentVariable Include="DYLD_FALLBACK_LIBRARY_PATH;DYLD_FALLBACK_FRAMEWORK_PATH" Value="$(_RhinoFrameworks)" />

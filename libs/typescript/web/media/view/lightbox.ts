@@ -1,5 +1,5 @@
 import { translate } from '@rasm/format/translate';
-import { ViewTransition } from '@rasm/web-motion/view-transition';
+import { TransitionPattern } from '@rasm/web-motion/transition-pattern';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
@@ -14,7 +14,7 @@ import { Picture } from '#/view/picture';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const zoom = Viewport.Options.make({ step: Math.exp(0.3), wheel: 0.01, bounds: { minimum: 1, maximum: 4 }, keys: true });
+const zoom = Viewport.Options.make({ step: Math.exp(0.3), bounds: { minimum: 1, maximum: 4 }, keys: true });
 
 const filmstripLayout = FocusStrip.Layout.make({ heroWidth: 72, neighborScale: 0.85, heroGap: 8, outerGap: 6, mode: 'center-locked', slots: 7 });
 
@@ -53,7 +53,7 @@ const Lightbox = Html.component({
         Closed: ($, event) => $.emit(event),
         Moved: ($, event) =>
             $.emit(event)
-                .viewTransition(ViewTransition.between($.props.index, event.index))
+                .viewTransition(TransitionPattern.types($.props.index, event.index))
                 .run(HtmlCommand.focus(Stage, () => Component.noop)),
         Hidden: ($) => $.viewTransition(),
     },
@@ -91,7 +91,7 @@ const Lightbox = Html.component({
                                 viewport
                                     .frame(h.div.ref(Stage).attrs({ 'data-media-lightbox-stage': '' }))
                                     .on('keydown', keys, { preventDefault: true })
-                                    .style(ViewTransition.style('shared-axis', `media-lightbox-${h.id('stage')}`))
+                                    .style(TransitionPattern.style('shared-axis', `media-lightbox-${h.id('stage')}`))
                                     .children(viewport.surface(h.div).children(Picture(h, { key: `picture-${index}`, props: { ...current, sizes: `${zoom.bounds.maximum * 100}vw`, priority: 'visible' } }))),
                                 items.length > 1
                                     ? Filmstrip(h, {

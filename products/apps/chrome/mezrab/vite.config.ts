@@ -1,6 +1,6 @@
-import { chromeExtension } from '@rasm/web-extension/vite.node';
+import { extensionVite } from '@rasm/web-extension/vite.node';
 import { defineConfig } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig(chromeExtension());
+export default defineConfig(extensionVite());

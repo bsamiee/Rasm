@@ -2,13 +2,12 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
-import { pathToFileURL } from 'node:url';
 import { Array, Cause, Effect, MutableRef, Option, Predicate, Record, Schema, String, Struct } from 'effect';
-import type { ConfigEnv, InlineConfig, Plugin, resolveConfig, resolveEnvPrefix, UserConfig, UserConfigExport, UserConfigFn } from 'vite';
+import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const decodeDeclared = Schema.decodeUnknownEffect(Schema.Struct({ inputs: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey), readySignal: Schema.optionalKey(Schema.Boolean) }));
+const decodeDeclared = Schema.decodeUnknownEffect(Schema.Struct({ inputs: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey), readySignal: Schema.optionalKey(Schema.Boolean) }), { onExcessProperty: 'error' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -45,26 +44,20 @@ const handle = Effect.fnUntraced(function* ({ entry, environment, outDir }: { re
         Effect.sync(() => Object.assign(process, { cwd: () => dirname(entry) })),
         () => Effect.sync(() => Object.assign(process, { cwd: priorCwd })),
     );
-    const resolveFor = (command: 'build' | 'serve', exported: UserConfig | UserConfigFn) => {
+    const resolveFor = (command: 'build' | 'serve') => {
         const mode = command === 'build' ? 'production' : 'development';
-        const configEnv = { mode, command, isSsrBuild: false, isPreview: false } satisfies ConfigEnv;
-        return Effect.tryPromise({ try: () => Promise.resolve(Predicate.isFunction(exported) ? exported(configEnv) : exported), catch: fail(`vite.resolveConfig(${command}) failed`) }).pipe(
-            Effect.flatMap((raw) => {
-                const inline: InlineConfig = { ...raw, configFile: false, plugins: [...Array.fromNullishOr(raw.plugins), capture], ...(command === 'serve' && { logLevel: 'silent' }), ...(outDir !== undefined && { build: { ...raw.build, outDir } }) };
-                return Effect.tryPromise({
-                    try: () =>
-                        vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
-                            plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
-                        }),
-                    catch: fail(`vite.resolveConfig(${command}) failed`),
-                });
-            }),
-        );
+        const inline = { configFile: entry, configLoader: 'native', plugins: [capture], ...(command === 'serve' && { logLevel: 'silent' }), ...(outDir !== undefined && { build: { outDir } }) } satisfies InlineConfig;
+        return Effect.tryPromise({
+            try: () =>
+                vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
+                    plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
+                }),
+            catch: fail(`vite.resolveConfig(${command}) failed`),
+        });
     };
     const inherited = { ...process.env };
     yield* enter('production', environment);
-    const exported = yield* Effect.tryPromise({ try: (): Promise<UserConfig | UserConfigFn> => import(pathToFileURL(entry).href).then((mod: { readonly default?: UserConfigExport }) => mod.default ?? {}), catch: fail(`Failed to load ${entry}`) });
-    const config = yield* resolveFor('build', exported);
+    const config = yield* resolveFor('build');
     const declare = (resolved: typeof config) =>
         Effect.forEach(
             resolved.plugins.flatMap(({ api }: Plugin<unknown>) => (Predicate.hasProperty(api, 'nx') ? [api.nx] : [])),
@@ -83,7 +76,7 @@ const handle = Effect.fnUntraced(function* ({ entry, environment, outDir }: { re
     const buildable = library || paged || config.builder !== undefined || built.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined);
     const signals = declared.some(({ readySignal }) => readySignal === true);
     const buildServed = MutableRef.get(serves) || (!library && (paged || signals));
-    const serveHeld = buildable && !buildServed ? yield* Effect.sync(() => MutableRef.set(serves, false)).pipe(Effect.andThen(enter('development', inherited)), Effect.andThen(resolveFor('serve', exported)), Effect.option, Effect.map(Option.getOrUndefined)) : undefined;
+    const serveHeld = buildable && !buildServed ? yield* Effect.sync(() => MutableRef.set(serves, false)).pipe(Effect.andThen(enter('development', inherited)), Effect.andThen(resolveFor('serve')), Effect.option, Effect.map(Option.getOrUndefined)) : undefined;
     const active = serveHeld ?? config;
     const serveDeclared = serveHeld === undefined ? [] : yield* declare(serveHeld);
     return {

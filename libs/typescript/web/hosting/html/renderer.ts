@@ -1,6 +1,6 @@
 import type { CacheControl } from '@rasm/http/message/cache-control';
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import { Array, Cache, Context, Duration, Effect, Exit, Option, Record, Stream } from 'effect';
+import { Array, Cache, Context, Duration, Effect, Exit, Layer, Option, Record, Stream } from 'effect';
 import { type Cookies, Headers, HttpServerResponse, HttpStatus } from 'effect/http';
 import type { Component, View } from 'effect/ui';
 import { type BrowserHost, HtmlServer } from 'effect/ui/html';
@@ -17,15 +17,18 @@ interface PageOptions {
 
 class HtmlRenderer extends Context.Service<HtmlRenderer>()('@rasm/web-hosting/html/renderer/HtmlRenderer', {
     make: Effect.fnUntraced(function* (read: (template: string) => Effect.Effect<string, HostingError>, { cache = true, cacheControl, ...page }: PageOptions & { readonly cache?: boolean | undefined; readonly cacheControl?: CacheControl | undefined } = {}) {
-        const cached = yield* Cache.makeWith(read, { capacity: 32, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
+        const cached = yield* Cache.makeWith(read, { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
         const document = Record.getSomes({ 'Cache-Control': Option.map(Option.fromUndefinedOr(cacheControl), ({ header }) => header) });
         return {
             document,
             page,
-            template: (path: string, noncePlaceholder = page.noncePlaceholder ?? '') => Effect.map(cache ? Cache.get(cached, path) : read(path), (shell) => (rendered: HtmlServer.Rendered<unknown>, nonce: string) => HtmlServer.document(shell.replaceAll(noncePlaceholder, nonce), rendered, { nonce })),
+            template: (path: string, noncePlaceholder = page.noncePlaceholder) =>
+                Effect.map(cache ? Cache.get(cached, path) : read(path), (shell) => (rendered: HtmlServer.Rendered<unknown>, nonce: string) => HtmlServer.document(noncePlaceholder === undefined ? shell : shell.replaceAll(noncePlaceholder, nonce), rendered, { nonce })),
         };
     }),
 }) {
+    static readonly layer = (...input: Parameters<typeof HtmlRenderer.make>) => Layer.effect(HtmlRenderer, HtmlRenderer.make(...input));
+
     static readonly render = Effect.fn('HtmlRenderer.render', { captureStackTrace: false })(function* <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L = unknown, RP = never>(
         component: Component.Members<Name, Props, Model, Msg, Events, R, V, L> & BrowserHost.HtmlRoot<V>,
         props: Component.PropsInput<Props, never, RP>,
@@ -46,7 +49,7 @@ class HtmlRenderer extends Context.Service<HtmlRenderer>()('@rasm/web-hosting/ht
             } = {},
     ) {
         const renderer = yield* HtmlRenderer;
-        const { responses = ResponsePolicy.make({}), noncePlaceholder, deadline, ...options } = { ...renderer.page, ...stated };
+        const { responses = ResponsePolicy.make({}), noncePlaceholder, deadline, ...options } = { ...renderer.page, includeProps: stated.static !== true, ...stated };
         const [issued, fill] = yield* Effect.all([responses.issue(), renderer.template(template, noncePlaceholder)]);
         const settings = { ...options, nonce: issued.nonces.style };
         const page = yield* deadline === undefined ? Effect.map(HtmlServer.renderToHtml(component, props, settings), (rendered) => ({ ...rendered, late: Stream.empty })) : HtmlServer.renderToStream(component, props, { ...settings, deadline });

@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using CsCheck;
 using Eto.Drawing;
 using Grasshopper2;
@@ -21,6 +23,7 @@ namespace Rasm.Grasshopper.Tests.Documents;
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class DocumentsTests {
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task SolvingStaysDisabledUntilTheLastOverlappingPauseEnds() {
         bool enabled = SolutionServer.EnableSolutions;
         TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -59,6 +62,7 @@ public sealed class DocumentsTests {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task EvaluatingNamedInputsInReverseOrderMatchesAnIndependentlyWiredDefinition()
         => Gen.Int[1, 999].Select(Gen.Int[1, 999]).Array[1, 16].SampleAsync(static async pairs => {
             double[] differences = [.. pairs.Select(static pair => (double)pair.Item1)];
@@ -107,6 +111,7 @@ public sealed class DocumentsTests {
 
     [Theory]
     [MemberData(nameof(AmbiguousPorts), DisableDiscoveryEnumeration = true)]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task EvaluationNamesTheAmbiguousOrUnknownPort(
         string first, string second, string left, string right, string input, RhinoReason reason, string offending) {
         Fin<SolutionReport> result = await RhinoHost.RunSafeAsync((
@@ -135,6 +140,7 @@ public sealed class DocumentsTests {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task UndoAndRedoRecomputeTheDownstreamStageAfterGrasshopperReopensTheArchive() {
         (double[] before, double[] after, double[] undo, double[] redo) = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([5d, 9.5]), Garden.TreeFromList([2d, 0.25]))
@@ -167,6 +173,7 @@ public sealed class DocumentsTests {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task CallerCancellationReachesTheRunningSolutionAndTheDocumentCanSolveAgain()
         => RhinoHost.RunAsync((
             from placed in Definition.With<Subtraction>(Garden.TreeFromList([5d, 9.5]), Garden.TreeFromList([2d, 0.25]))
@@ -195,6 +202,7 @@ public sealed class DocumentsTests {
             select unit).Bracket());
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task AnObjectAlreadyInAnotherDocumentCannotBeStolenByASecondPlacement()
         => RhinoHost.RunAsync((
             from owner in GrasshopperHost.Inert
@@ -211,6 +219,7 @@ public sealed class DocumentsTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task SimultaneousEvaluationsDoNotShareInputsOrReplaceTheOriginalDefinition() {
         (double[] results, double original) = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([53d]), Garden.TreeFromList([3d]))

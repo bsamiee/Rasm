@@ -1,45 +1,34 @@
-import { Array, Effect, Option, Order, Predicate, Record, Schema } from 'effect';
-import type { Icon } from '#/icon';
-import { Frame } from '#/rendition/frame';
-import { Renderer } from '#/rendition/renderer';
-import type { Theme } from '#/rendition/theme';
+import { Array, Effect, Number, Predicate, Record, Schema, Struct } from 'effect';
+import type { IconFamily } from '#/family';
+import { Frame } from '#/rendering/frame';
+import { Renderer } from '#/rendering/renderer';
+import type { IconTheme } from '#/rendering/theme';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CHROME = { store: { size: 128, artwork: 96 }, unsized: 512 } as const;
+const STORE = { width: 128, padding: 1 / 8 } as const;
+const UNSIZED = 512;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Sizes = Readonly<Record<string, string>>;
 
-class ChromeIcons extends Schema.Class<ChromeIcons, { readonly brand: unique symbol }>('ChromeIcons')({ files: Schema.Record(Schema.NonEmptyString, Schema.Uint8Array) }) {
-    static readonly build = Effect.fn('ChromeIcons.build')(function* (icon: Icon, { theme, icons, action = {} }: { readonly theme: Theme; readonly icons: Sizes; readonly action?: string | Sizes | undefined }) {
-        const renderer = yield* Renderer;
-        const [listed, shown] = yield* Effect.all([decode(icons), decode(Predicate.isString(action) ? { [CHROME.unsized]: action } : action)]);
-        const store = Array.findFirst(listed, ([size]) => size === CHROME.store.size);
-        const fit = Frame.Fit.cases.Snapped.make({});
-        const files = yield* Effect.forEach(
-            Record.toEntries(Array.groupBy([...listed, ...shown], ([, path]) => path)),
-            ([path, entries]) => {
-                const size = Array.max(
-                    Array.map(entries, ([width]) => width),
-                    Order.Number,
-                );
-                const frame = Option.exists(store, ([, stored]) => stored === path) ? Frame.cases.OpticalPad.make({ width: CHROME.store.size, padding: (CHROME.store.size - CHROME.store.artwork) / 2 / CHROME.store.size, fit }) : Frame.square(icon.select(size), size, fit);
-                return Effect.map(renderer.png(icon, { theme, frame }), (png) => [path, png] as const);
-            },
-            { concurrency: 'unbounded' },
-        );
-        return ChromeIcons.make({ files: Record.fromEntries(files) });
-    });
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decode = (sizes: Sizes) => decodeEntries(Record.toEntries(sizes));
+const chromeIcons = Effect.fn('chromeIcons')(function* (icon: IconFamily, { theme, icons, action = {}, frame = framed }: { readonly theme: IconTheme; readonly icons: Sizes; readonly action?: string | Sizes | undefined; readonly frame?: (size: number, use: 'action' | 'store') => Frame }) {
+    const renderer = yield* Renderer;
+    const { store, shown } = yield* Effect.all({ store: decodeSizes(Record.toEntries(icons)), shown: decodeSizes(Record.toEntries(Predicate.isString(action) ? { [UNSIZED]: action } : action)) });
+    const requests = Array.groupBy([...store.map(([size, path]) => ({ size, path, use: 'store' as const })), ...shown.map(([size, path]) => ({ size, path, use: 'action' as const }))], Struct.get('path'));
+    return yield* Effect.all(
+        Record.map(requests, (sharing) => renderer.png(icon, { theme, frame: frame(Number.ReducerMax.combineAll(sharing.map(Struct.get('size'))), Array.headNonEmpty(sharing).use) })),
+        { concurrency: 'unbounded' },
+    );
+});
 
-const decodeEntries = Schema.decodeEffect(Schema.Array(Schema.Tuple([Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)), Schema.NonEmptyString])));
+const framed = (width: number, use: 'action' | 'store'): Frame => (use === 'store' && width === STORE.width ? Frame.cases.OpticalPad.make({ ...STORE, snap: { minimum: 1 } }) : Frame.cases.Square.make({ width, snap: { minimum: 1 } }));
+
+const decodeSizes = Schema.decodeEffect(Schema.Array(Schema.Tuple([Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)), Schema.NonEmptyString])));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ChromeIcons };
+export { chromeIcons };

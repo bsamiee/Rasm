@@ -15,7 +15,7 @@ const WorkersKv = {
             );
         const deleteKeys = (method: string, options?: KVNamespaceListOptions) =>
             listKeys(method, options).pipe(
-                Stream.mapEffect((key) => Effect.tryPromise({ try: () => namespace.delete(key), catch: kvError({ method, key }) }), { concurrency: 10 }),
+                Stream.mapEffect((key) => Effect.tryPromise({ try: () => namespace.delete(key), catch: kvError({ method, key }) }), { concurrency: 'unbounded' }),
                 Stream.runDrain,
             );
         return Layer.succeed(

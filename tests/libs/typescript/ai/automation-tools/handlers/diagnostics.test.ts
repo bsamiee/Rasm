@@ -1,12 +1,12 @@
 import { assert, it } from '@effect/vitest';
 import { diagnostics } from '@rasm/automation-tools/handlers/diagnostics';
 import { Integration } from '@rasm/automation-tools/integration';
-import { Array, DateTime, Effect, Ref, Result, SubscriptionRef } from 'effect';
-import { SyntheticApplication } from '#/synthetic-application';
+import { Array, DateTime, Effect, Ref, Result } from 'effect';
+import { FakeApplication } from '#/fake-application';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { installation, instance, open } = SyntheticApplication;
+const { installation, instance, open } = FakeApplication;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -48,10 +48,10 @@ it.effect('queries an application with its running instance and configured log f
     Effect.gen(function* () {
         const requests = yield* Ref.make<readonly unknown[]>([]);
         const appLogs = [{ url: new URL('file:///Users/artist/Library/Logs/Sketchbook'), glob: '*.txt' }] as const;
-        const { run, running } = yield* open({ client: { diagnostics: (query) => Ref.update(requests, Array.append(query)).pipe(Effect.as({ reports: [], samples: [], logs: [], unified: Result.succeed([]), unreadable: [] })) } });
+        const { run, list } = yield* open({ client: { diagnostics: (query) => Ref.update(requests, Array.append(query)).pipe(Effect.as({ reports: [], samples: [], logs: [], unified: Result.succeed([]), unreadable: [] })) } });
         const read = run(diagnostics({ application: 'Sketchbook', limit: 10, find: 'brush' }).pipe(Effect.provideService(Integration, { ...Integration.defaultValue(), logs: ({ url }) => Effect.succeed(url.href === installation.url.href ? appLogs : []) })));
         yield* read;
-        yield* SubscriptionRef.set(running, []);
+        yield* list([]);
         yield* read;
         assert.deepStrictEqual(yield* Ref.get(requests), [
             { limit: 10, find: 'brush', application: { url: installation.url, instance: instance.instance }, folders: appLogs },

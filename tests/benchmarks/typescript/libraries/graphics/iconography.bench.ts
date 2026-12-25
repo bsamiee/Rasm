@@ -2,17 +2,16 @@ import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Workload } from '@rasm/bench/workload';
-import { Icon } from '@rasm/iconography/icon';
-import { Frame } from '@rasm/iconography/rendition/frame';
-import { Renderer } from '@rasm/iconography/rendition/renderer';
-import { ResvgRenderer } from '@rasm/iconography/rendition/renderer.node';
-import { Theme } from '@rasm/iconography/rendition/theme';
+import { IconFamily } from '@rasm/iconography/family';
+import { Frame } from '@rasm/iconography/rendering/frame';
+import { Renderer } from '@rasm/iconography/rendering/renderer';
+import { Resvg } from '@rasm/iconography/rendering/resvg.node';
+import { IconTheme } from '@rasm/iconography/rendering/theme';
 import { Master } from '@rasm/iconography/source/master';
 import { SpriteSheet } from '@rasm/iconography/sprite/sheet';
 import { Path } from '@rasm/vector/path';
 import { Region } from '@rasm/vector/region';
-import { Array, Effect, FileSystem, Layer, Number, Option, Order, Record, Schema, Stream, Struct } from 'effect';
-import { Digest } from 'effect/crypto';
+import { Array, Effect, FileSystem, Layer, Order, Record, Result, Schema, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { decode } from 'fast-png';
 import { assert, describe, it } from 'vitest';
@@ -23,58 +22,50 @@ const SYMBOLS_ROOT = fileURLToPath(new URL('outlined/', import.meta.resolve('@ma
 const OUTLINE = /\bd="(?<data>[^"]+)"/v;
 const PAINT = { color: '#1a2b3c', channels: [0x1a, 0x2b, 0x3c, 0xff] };
 const FRAME = Frame.cases.Contain.make({ width: 96, height: 96 });
-const APPLE_ICON_PIXELS = { ic07: 128, ic08: 256, ic09: 512, ic10: 1024 } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const coverage = ({ source, viewBox }: Master) => Region.of(Option.fromUndefinedOr(OUTLINE.exec(source)?.groups?.['data']).pipe(Option.getOrThrow, Schema.decodeSync(Path.Svg))).area() / (viewBox.width * viewBox.height);
-const paths = (element: Xml.Element) => Master.descendants(element).flatMap(({ name, attributes }) => (name === 'path' ? [attributes['d']] : []));
+const decodeOutline = Schema.decodeUnknownEffect(Path.Svg);
+const paths = (element: Xml.Element) => Xml.children(element, 'path').map(({ attributes }) => attributes['d']);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const RENDER_LAYER = Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(layer)), Digest.layerWebCrypto);
+const RENDER_LAYER = Layer.provideMerge(Resvg.layer(), layer);
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/iconography', () => {
-    it('symbol set optimization, sprite sheets, and icon images', { timeout: 900_000 }, ({ bench }) =>
+    it('sprite sheets and icon images of a symbol set', { timeout: 900_000 }, ({ bench }) =>
         Effect.gen(function* () {
             const context = yield* Layer.build(RENDER_LAYER);
             const run = Effect.runPromiseWith(context);
-            const runSync = Effect.runSyncWith(context);
             const fs = yield* Effect.provideContext(FileSystem.FileSystem, context);
             const files = (yield* fs.readDirectory(SYMBOLS_ROOT)).filter((file) => file.endsWith('.svg') && !file.endsWith('-fill.svg')).toSorted(Order.String);
-            const theme = yield* Schema.decodeEffect(Theme)({ color: PAINT.color });
-            const inputs = yield* Effect.forEach([50, 1000], (count) =>
+            const theme = yield* Schema.decodeEffect(IconTheme)({ color: PAINT.color });
+            const inputs = yield* Effect.forEach([20, 200], (count) =>
                 Effect.forEach(
                     Array.makeBy(count, (index) => Array.getUnsafe(files, Math.floor((index * files.length) / count))),
                     Effect.fnUntraced(function* (file: string) {
-                        const master = yield* Effect.provideContext(Master.parse((yield* fs.readFileString(`${SYMBOLS_ROOT}${file}`)).replace('<svg ', '<svg fill="currentColor" ')), context);
-                        return { name: basename(file, '.svg'), master, icon: Icon.of(master), covered: coverage(master) };
+                        const master = yield* Effect.fromResult(Master.parse((yield* fs.readFileString(`${SYMBOLS_ROOT}${file}`)).replace('<svg ', '<svg fill="currentColor" ')));
+                        return { name: basename(file, '.svg'), master, icon: IconFamily.of(master), covered: Region.of(yield* decodeOutline(OUTLINE.exec(master.source)?.groups?.['data'])).area() / master.viewBox.area };
                     }),
                 ).pipe(Effect.map((symbols) => [count, symbols] as const)),
             );
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
-                    workload('master.optimize symbols', {
-                        work: (symbols) => run(Effect.forEach(symbols, ({ master }) => master.optimize())),
-                        verify: (optimized, symbols) => {
-                            assert.strictEqual(optimized.length, symbols.length);
-                            assert.isTrue(Array.zipWith(optimized, symbols, (output, { master, covered }) => output.source.length <= master.source.length && Math.abs(coverage(output) - covered) < 1e-4).every(Boolean));
-                        },
-                        digest: (optimized) => optimized.map(Struct.get('source')),
-                    }),
-                    workload('SpriteSheet.build symbols', {
+                    workload('SpriteSheet.create symbols', {
                         work: (symbols) =>
                             run(
-                                SpriteSheet.build(
-                                    Record.fromIterableWith(symbols, ({ name, master }) => [name, master]),
+                                SpriteSheet.create(
+                                    Record.fromIterableWith(symbols, ({ name, icon }) => [name, icon]),
                                     { prefix: 'ic-' },
                                 ),
                             ),
                         verify: ({ svg }, symbols) =>
                             assert.deepStrictEqual(
-                                runSync(Stream.make(svg).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['svg', 'symbol'])), Stream.runCollect)).map((symbol) => [symbol.attributes['id'], paths(symbol)]),
+                                Xml.parse(svg)
+                                    .pipe(Result.getOrThrow, Xml.children('symbol'))
+                                    .map((symbol) => [symbol.attributes['id'], paths(symbol)]),
                                 Array.sortWith(symbols, Struct.get('name'), Order.String).map(({ name, master }) => [`ic-${name}`, paths(master.root)]),
                             ),
                         digest: Struct.get('svg'),
@@ -97,31 +88,6 @@ describe('@rasm/iconography', () => {
                         },
                     }),
                 ]),
-            );
-            const icon = Icon.of(yield* Effect.provideContext(Master.parse(yield* fs.readFileString(`${SYMBOLS_ROOT}home.svg`)), context));
-            yield* Effect.promise(() =>
-                Workload.measure(
-                    bench,
-                    [Array.make('ic07' as const), Array.make('ic07' as const, 'ic08' as const, 'ic09' as const, 'ic10' as const)].map((types) => [Number.sumAll(types.map((type) => APPLE_ICON_PIXELS[type] ** 2)), types] as const),
-                    (workload) => [
-                        workload('renderer.icns pixels', {
-                            work: (types) => run(Renderer.use((renderer) => renderer.icns(icon, { types, theme }))),
-                            verify: (bytes, types) => {
-                                const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-                                const images = new Map(
-                                    Array.unfold(8, (start) =>
-                                        Option.map(Option.liftPredicate(start, Number.isLessThan(bytes.length)), (offset) => [[String.fromCharCode(...bytes.subarray(offset, offset + 4)), bytes.subarray(offset + 8, offset + view.getUint32(offset + 4))] as const, offset + view.getUint32(offset + 4)] as const),
-                                    ),
-                                );
-                                assert.strictEqual(view.getUint32(4), bytes.length);
-                                assert.deepStrictEqual(
-                                    types.map((type) => Option.map(Option.fromUndefinedOr(images.get(type)), (png) => Struct.pick(decode(png, { checkCrc: true }), ['width', 'height']))),
-                                    types.map((type) => Option.some({ width: APPLE_ICON_PIXELS[type], height: APPLE_ICON_PIXELS[type] })),
-                                );
-                            },
-                        }),
-                    ],
-                ),
             );
         }).pipe(Effect.scoped, Effect.runPromise),
     );

@@ -13,7 +13,7 @@ const Panzoom = Html.component({ name: 'Panzoom', props: Schema.Struct({ href: S
     view: (h) =>
         Viewport(h, {
             key: 'viewport',
-            props: { step: Math.exp(0.3), wheel: 0.01, bounds: { minimum: 1, maximum: 4 }, keys: true },
+            props: { step: Math.exp(0.3), bounds: { minimum: 1, maximum: 4 }, keys: true },
             view: (viewport) =>
                 h.div
                     .class('viewer')

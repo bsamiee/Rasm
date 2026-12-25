@@ -18,10 +18,10 @@ const poster = {
     ],
     alt: { _tag: 'Described', text: 'Courtyard' },
 } as const satisfies typeof Picture.Still.Type;
-const video = MediaAsset.cases.video.make({ mime: 'video/mp4', width: 1200, height: 800, duration: Duration.seconds(8), codecs: ['avc1.640028', 'mp4a.40.2'], dynamicRange: { _tag: 'Standard' }, poster: [] });
+const video = MediaAsset.cases.video.make({ mime: 'video/mp4', width: 1200, height: 800, duration: Duration.seconds(8), type: 'video/mp4; codecs="avc1.640028, mp4a.40.2"', dynamicRange: { _tag: 'Standard' }, hasAudio: true, poster: [] });
 const videoProps = { video, source: VideoPlayer.Source.cases.Progressive.make({ src: '/walkthrough.mp4' }), poster, active: true, tracks: [{ kind: 'captions', src: '/captions.vtt', srclang: 'en', label: 'English' }] } as const;
 
-const inline = { ...videoProps, playback: VideoPlayer.Playback.cases.Inline.make({ label: 'Walkthrough', controls: 'native' }) };
+const inline = { ...videoProps, presentation: VideoPlayer.Presentation.cases.Inline.make({ label: 'Walkthrough', controls: 'native' }) };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -29,9 +29,8 @@ it('names its native player and sets no poster or preload before reveal', () => 
     const scene = HtmlScene.start(VideoPlayer, inline).current;
     const player = scene.get(Locator.tag('video')).attrs;
 
-    expect(player).toMatchObject({ controls: '', 'aria-label': 'Walkthrough', preload: 'none', width: '1200', height: '800' });
+    expect(player).toMatchObject({ src: '/walkthrough.mp4', controls: '', 'aria-label': 'Walkthrough', preload: 'none', width: '1200', height: '800' });
     expect(player?.['poster']).toBeUndefined();
-    expect(scene.get(Locator.tag('source')).attrs).toMatchObject({ src: '/walkthrough.mp4', type: 'video/mp4; codecs="avc1.640028, mp4a.40.2"' });
     expect(scene.get(Locator.tag('track')).attrs).toMatchObject({ kind: 'captions', srclang: 'en', src: '/captions.vtt', label: 'English' });
 });
 
@@ -46,7 +45,7 @@ it.each([
 });
 
 it('allows ambient motion only when enabled, reverses on a user toggle and respects reduced-motion changes', () => {
-    const props = { ...videoProps, playback: VideoPlayer.Playback.cases.Ambient.make({}) };
+    const props = { ...videoProps, presentation: VideoPlayer.Presentation.cases.Ambient.make({}) };
     const state = Story.start(VideoPlayer, props)
         .send({ _tag: 'Revealed', extent: { width: 200, density: 1 } })
         .send({ _tag: 'PreferredMotion', reduced: true });

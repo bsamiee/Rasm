@@ -1,12 +1,16 @@
 {
     "name": "@rasm/test-vite",
     "private": true,
-    "description": "@rasm/vite suites over refused warnings, emitted files, macros, Nx ready signals, and single executables",
+    "description": "@rasm/vite suites over refused warnings, workspaces, emitted files, macros, Nx tasks, and single executables",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
+        "nx": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     }

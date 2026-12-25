@@ -1,5 +1,5 @@
 import { ExtensionError } from '@rasm/web-extension/errors';
-import { Encoder } from '@rasm/web-media/ingest/encoder';
+import { DecodedImage } from '@rasm/web-media/ingest/decoded-image';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Array, Effect, FiberMap, Option, Predicate, Result, Semaphore, Struct } from 'effect';
 import { delMany, get, keys, set } from 'idb-keyval';
@@ -9,7 +9,7 @@ import { delMany, get, keys, set } from 'idb-keyval';
 const read = <A>(op: string, fn: () => Promise<A>) => ExtensionError.call(op, fn, { _tag: 'Unreadable' });
 
 const storeThumb = Effect.fnUntraced(function* (url: string, copy: Blob, tabs: readonly chrome.tabs.Tab[]) {
-    const { blob } = yield* Encoder.transcode(copy, { width: 448, mime: 'image/webp', quality: 0.8, colorSpace: 'srgb', crop: { aspect: 16 / 10, focus: Rendition.Focus.make({ x: 0.5, y: 0 }) }, subject: url });
+    const { blob } = yield* Effect.scoped(Effect.flatMap(DecodedImage.decode(copy, url), ({ encode }) => encode({ width: 448, mime: 'image/webp', quality: 0.8, colorSpace: 'srgb', crop: { aspect: 16 / 10, focalPoint: Rendition.FocalPoint.make({ x: 0.5, y: 0 }) } })));
     yield* ExtensionError.call('thumbnail cache write', () => set(url, blob));
     const stored = yield* read('thumbnail cache keys', () => keys<string>());
     const live = new Set(Array.filterMap(tabs, ({ url: tabUrl }) => (Predicate.isString(tabUrl) ? Result.succeed(tabUrl) : Result.failVoid)));
@@ -17,12 +17,12 @@ const storeThumb = Effect.fnUntraced(function* (url: string, copy: Blob, tabs: r
 });
 
 const Capture = {
-    make: Effect.fnUntraced(function* (capturable: (url: string | undefined) => boolean) {
+    make: Effect.gen(function* () {
         const scope = yield* Effect.scope;
         const fibers = yield* FiberMap.make<number>();
         const quota = yield* Semaphore.make(browser.tabs.MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND);
-        const schedule = ({ id, windowId, status, url }: chrome.tabs.Tab) =>
-            id === undefined || status !== 'complete' || !capturable(url)
+        const schedule = ({ id, windowId, status }: chrome.tabs.Tab) =>
+            id === undefined || status !== 'complete'
                 ? Effect.void
                 : FiberMap.run(
                       fibers,
@@ -46,7 +46,10 @@ const Capture = {
                               Option.map((href) => storeThumb(href, copy, tabs)),
                               Effect.transposeOption,
                           );
-                      }).pipe(Effect.ignoreCause({ log: 'Warn' })),
+                      }).pipe(
+                          Effect.catchReason('ExtensionError', 'Unreadable', () => Effect.void),
+                          Effect.ignoreCause({ log: 'Warn' }),
+                      ),
                   ).pipe(Effect.asVoid);
         return {
             schedule,

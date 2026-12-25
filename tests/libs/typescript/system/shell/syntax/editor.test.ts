@@ -5,19 +5,19 @@ import type { Editor } from '@rasm/shell/syntax/editor';
 import type { Script } from '@rasm/shell/syntax/script';
 import { Array, Effect, Option, Redacted, Struct } from 'effect';
 import type { Node } from 'sh-syntax';
-import { installedDialects } from '#/installed-dialects';
-import { RealShell } from '#/real-shell';
+import { InstalledDialects } from '#/installed-dialects';
+import { InstalledShell } from '#/installed-shell';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const find =
     (script: Script) =>
     <T extends Node['type']>(type: T, written: string) =>
-        Option.getOrThrow(Array.findFirst(script.tree.nodes(type), (node) => script.source.slice(script.tree.located(node.start), script.tree.located(node.end)) === written));
+        Option.getOrThrow(Array.findFirst(script.tree.nodes(type), (node) => script.source.slice(script.tree.sourceIndex(node.start), script.tree.sourceIndex(node.end)) === written));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(installedDialects.layer, { excludeTestServices: true })('editor', (it) => {
+layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => {
     it.effect.each<{ readonly name: string; readonly source: string; readonly fragment?: string; readonly edits: (editor: Editor, at: ReturnType<typeof find>, fragment: Script) => readonly ReturnType<Editor['replace']>[]; readonly args: readonly (readonly string[])[]; readonly input?: string }>([
         { name: 'replaces adjacent words', source: 'rec a -o out b; rec c', edits: (editor, at) => [editor.replace([at('Word', '-o'), at('Word', 'out')], ['--x', "it's two words"])], args: [['a', '--x', "it's two words", 'b'], ['c']] },
         { name: 'inserts after a word', source: 'rec a b', edits: (editor, at) => [editor.after(at('Word', 'a'), ['{a,b}'])], args: [['a', '{a,b}', 'b']] },
@@ -30,6 +30,7 @@ layer(installedDialects.layer, { excludeTestServices: true })('editor', (it) => 
         { name: 'removes an assignment', source: `Y=1 ssh h 'rec "$Y"'`, edits: (editor, at) => [editor.remove(at('Assign', 'Y=1'))], args: [['']] },
         { name: 'removes a redirect', source: 'rec a <<<in', edits: (editor, at) => [editor.remove(at('Redirect', '<<<in'))], args: [['a']] },
         { name: 'removes a wrapper', source: 'wrap rec y', edits: (editor, at) => [editor.remove(at('Word', 'wrap'))], args: [['y']] },
+        { name: 'removes a wrapper before a command its variable names', source: 'c=rec; wrap "$c" y', edits: (editor, at) => [editor.remove(at('Word', 'wrap'))], args: [['y']] },
         { name: 'removes a statement and its trailing comment', source: 'rec one; rec two # note\nrec three', edits: (editor, at) => [editor.remove(at('Stmt', 'rec two'))], args: [['one'], ['three']] },
         { name: 'removes a command with its heredoc body', source: 'rec one; rec two <<EOF\nbody\nEOF\nrec three', edits: (editor, at) => [editor.remove(at('Stmt', 'rec two <<EOF\nbody\nEOF'))], args: [['one'], ['three']] },
         { name: 'removes a command from a binary list', source: 'rec four && rec five && rec six', edits: (editor, at) => [editor.remove(at('Stmt', 'rec five'))], args: [['four'], ['six']] },
@@ -37,21 +38,25 @@ layer(installedDialects.layer, { excludeTestServices: true })('editor', (it) => 
         { name: 'merges identical insertions', source: 'rec a b', edits: (editor, at) => [editor.after(at('Word', 'a'), ['mid']), editor.after(at('Word', 'a'), ['mid'])], args: [['a', 'mid', 'b']] },
         { name: 'applies edits given last to first', source: 'rec a b', edits: (editor, at) => [editor.replace(at('Word', 'b'), ['two']), editor.replace(at('Word', 'a'), ['one'])], args: [['one', 'two']] },
         { name: 'replaces a word with the words of a script', source: 'rec old tail', fragment: '"$X" more', edits: (editor, at, fragment) => [editor.replace(at('Word', 'old'), fragment)], args: [['value with spaces', 'more', 'tail']] },
-        { name: 'replaces a command with a whole script', source: 'true && rec b', fragment: 'rec x; rec y', edits: (editor, at, fragment) => [editor.command(at('Stmt', 'rec b'), fragment)], args: [['x'], ['y']] },
-        { name: 'keeps a whole replacement under a false condition', source: 'false && rec b; rec after', fragment: 'rec x; rec y', edits: (editor, at, fragment) => [editor.command(at('Stmt', 'rec b'), fragment)], args: [['after']] },
-        { name: 'precedes a command under a false condition', source: 'false && rec c; rec after', fragment: 'rec p', edits: (editor, at, fragment) => [editor.precede(fragment, ';', at('Stmt', 'rec c'))], args: [['after']] },
-        { name: 'precedes a command with an alternative under a false condition', source: 'false && rec e; rec after', fragment: 'rec p', edits: (editor, at, fragment) => [editor.precede(fragment, '||', at('Stmt', 'rec e'))], args: [['after']] },
+        { name: 'replaces a command with a whole script', source: 'true && rec b', fragment: 'rec x; rec y', edits: (editor, at, fragment) => [editor.replaceCommand(at('Stmt', 'rec b'), fragment)], args: [['x'], ['y']] },
+        { name: 'keeps a whole replacement under a false condition', source: 'false && rec b; rec after', fragment: 'rec x; rec y', edits: (editor, at, fragment) => [editor.replaceCommand(at('Stmt', 'rec b'), fragment)], args: [['after']] },
+        { name: 'precedes a command under a false condition', source: 'false && rec c; rec after', fragment: 'rec p', edits: (editor, at, fragment) => [editor.precede(at('Stmt', 'rec c'), ';', fragment)], args: [['after']] },
+        { name: 'precedes a command with an alternative under a false condition', source: 'false && rec e; rec after', fragment: 'rec p', edits: (editor, at, fragment) => [editor.precede(at('Stmt', 'rec e'), '||', fragment)], args: [['after']] },
+        { name: 'replaces a command beside a pending heredoc', source: 'rec <<EOF; rec old\nbody\nEOF\n', fragment: 'rec new', edits: (editor, at, fragment) => [editor.replaceCommand(at('Stmt', 'rec old'), fragment)], args: [[], ['new']], input: 'body\n' },
+        { name: 'precedes a list as one', source: 'false || rec c; rec after', fragment: 'false', edits: (editor, at, fragment) => [editor.precede(at('Stmt', 'false || rec c;'), '&&', fragment)], args: [['after']] },
+        { name: 'pipes a list as one', source: 'false && true; rec after', fragment: 'rec piped', edits: (editor, at, fragment) => [editor.follow(at('Stmt', 'false && true;'), '|', fragment)], args: [['piped'], ['after']] },
+        { name: 'pipes a negated command as one', source: '! rec a', fragment: 'rec b', edits: (editor, at, fragment) => [editor.follow(at('Stmt', '! rec a'), '|', fragment)], args: [['a'], ['b']] },
         { name: 'follows a command with a whole conditional script', source: 'false\nrec d', fragment: 'rec x; rec y', edits: (editor, at, fragment) => [editor.follow(at('Stmt', 'false'), '&&', fragment)], args: [['d']] },
     ])(
         '$name in bash and zsh as their real shells run it',
         Effect.fnUntraced(function* ({ source, fragment = ':', edits, args, input = '' }) {
-            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);
+            const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
             const ran = yield* Effect.forEach(
                 [named.bash, named.zsh],
                 Effect.fnUntraced(function* (dialect) {
-                    const [script, replacement] = yield* Effect.all([shell.read(source, { dialect }), shell.read(fragment, { dialect })]);
-                    const edited = yield* shell.edit(script, (editor) => edits(editor, find(script), replacement));
-                    const { exit, records } = yield* realShell.run(edited.argv(), { X: 'value with spaces' });
+                    const [script, replacement] = yield* Effect.all([shell.parse(source, { dialect }), shell.parse(fragment, { dialect })]);
+                    const edited = yield* script.edit((editor) => edits(editor, find(script), replacement));
+                    const { exit, records } = yield* installedShell.run(edited.argv(), { X: 'value with spaces' });
                     return { exit, args: records.map(Struct.get('args')), input: records.map(Struct.get('input')).join('') };
                 }),
             );
@@ -65,14 +70,14 @@ layer(installedDialects.layer, { excludeTestServices: true })('editor', (it) => 
     ])(
         'requotes a nested replacement inside $word in bash and zsh',
         Effect.fnUntraced(function* ({ source, nested, word, target, expected }) {
-            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);
-            const inner = yield* shell.read(nested, { dialect: named.sh });
+            const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
+            const inner = yield* shell.parse(nested, { dialect: named.sh });
             const ran = yield* Effect.forEach(
                 [named.bash, named.zsh],
                 Effect.fnUntraced(function* (dialect) {
-                    const script = yield* shell.read(source, { dialect });
-                    const edited = yield* shell.edit(script, (editor, within) => [editor.nested(find(script)('Word', word), within(inner).replace(find(inner)('Word', target), ['it\'s "quoted"']))]);
-                    const { exit, records } = yield* realShell.run(edited.argv());
+                    const script = yield* shell.parse(source, { dialect });
+                    const edited = yield* script.edit((editor) => [editor.nested(find(script)('Word', word), inner, (inside) => inside.replace(find(inner)('Word', target), ['it\'s "quoted"']))]);
+                    const { exit, records } = yield* installedShell.run(edited.argv());
                     return { exit, args: records.map(Struct.get('args')) };
                 }),
             );
@@ -87,35 +92,54 @@ layer(installedDialects.layer, { excludeTestServices: true })('editor', (it) => 
         { name: 'removal of words across a redirect', source: 'rec a <<<in b', edits: (editor, at) => [editor.remove([at('Word', 'a'), at('Word', 'b')])], offset: 4, kind: 'Position' },
         { name: 'an invalid variable name', source: 'rec a', edits: (editor, at) => [editor.assign(at('Stmt', 'rec a'), 'bad name', 'v')], offset: 0, kind: 'Value' },
         { name: 'an assignment on a compound command', source: 'if true; then rec a; fi', edits: (editor, at) => [editor.assign(at('Stmt', 'if true; then rec a; fi'), 'X', 'v')], offset: 0, kind: 'Position' },
-        { name: 'a newline before a pending heredoc body', source: 'rec <<EOF; rec old\nbody\nEOF\n', fragment: 'rec x\nrec y', edits: (editor, at, fragment) => [editor.command(at('Stmt', 'rec old'), fragment)], offset: 11, kind: 'Position' },
+        { name: 'a newline before a pending heredoc body', source: 'rec <<EOF; rec old\nbody\nEOF\n', fragment: 'rec x\nrec y', edits: (editor, at, fragment) => [editor.replaceCommand(at('Stmt', 'rec old'), fragment)], offset: 11, kind: 'Position' },
     ])(
         'refuses $name as $kind at offset $offset',
         Effect.fnUntraced(function* ({ source, fragment = ':', edits, offset, kind }) {
-            const [shell, { named }] = yield* Effect.all([Shell, installedDialects.service]);
-            const [script, replacement] = yield* Effect.all([shell.read(source, { dialect: named.bash }), shell.read(fragment, { dialect: named.bash })]);
-            const { reason } = yield* Effect.flip(shell.edit(script, (editor) => edits(editor, find(script), replacement)));
+            const [shell, { named }] = yield* Effect.all([Shell, InstalledDialects]);
+            const [script, replacement] = yield* Effect.all([shell.parse(source, { dialect: named.bash }), shell.parse(fragment, { dialect: named.bash })]);
+            const { reason } = yield* Effect.flip(script.edit((editor) => edits(editor, find(script), replacement)));
             assert.deepStrictEqual<unknown>(reason, { _tag: 'Edit', offset, kind });
+        }),
+    );
+
+    it.effect(
+        'follows an asynchronous command without making the shell wait for it',
+        Effect.fnUntraced(function* () {
+            const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
+            const [script, next] = yield* Effect.all([shell.parse('rec a & rec b; wait', { dialect: named.bash }), shell.parse('rec next', { dialect: named.bash })]);
+            const edited = yield* script.edit((editor) => [editor.follow(find(script)('Stmt', 'rec a &'), ';', next)]);
+            const [calls, { records }] = yield* Effect.all([edited.invocations, installedShell.run(edited.argv())]);
+            assert.deepStrictEqual(
+                calls.filter((call) => call.runs('rec')).map((call) => [Option.getOrNull(call.operand()), call.background]),
+                [
+                    ['a', true],
+                    ['next', false],
+                    ['b', false],
+                ],
+            );
+            assert.sameDeepMembers(records.map(Struct.get('args')), [['a'], ['next'], ['b']]);
         }),
     );
 
     it.effect(
         'requotes a word that becomes the command, so the shell runs it instead of assigning',
         Effect.fnUntraced(function* () {
-            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);
-            const script = yield* shell.read('wrap x=1', { dialect: named.bash });
-            const edited = yield* shell.edit(script, (editor) => [editor.remove(find(script)('Word', 'wrap'))]);
-            const { exit } = yield* realShell.run(edited.argv());
-            assert.deepStrictEqual([edited.tree.nodes('Assign'), edited.tree.nodes('Word').map((word) => edited.text(word)), exit], [[], [Option.some('x=1')], 127]);
+            const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
+            const script = yield* shell.parse('wrap x=1', { dialect: named.bash });
+            const edited = yield* script.edit((editor) => [editor.remove(find(script)('Word', 'wrap'))]);
+            const { exit } = yield* installedShell.run(edited.argv());
+            assert.deepStrictEqual([edited.tree.nodes('Assign'), edited.tree.nodes('Word').map((word) => edited.expand(word).text), exit], [[], [Option.some('x=1')], 127]);
         }),
     );
 
     it.effect(
         'keeps tab stripping and redaction in a nested heredoc edit',
         Effect.fnUntraced(function* () {
-            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);
-            const [script, inner] = yield* Effect.all([shell.read("rec <<-'EOF'\n\trec old\n\tEOF\n", { dialect: named.bash }), shell.read('rec old\n', { dialect: named.bash })]);
-            const edited = yield* shell.edit(script, (editor, within) => [editor.nested(find(script)('Word', '\trec old\n\tEOF'), within(inner).replace(find(inner)('Word', 'old'), [Redacted.make('sample', { label: 'example' })]))]);
-            const { records } = yield* realShell.run(edited.argv());
+            const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
+            const [script, inner] = yield* Effect.all([shell.parse("rec <<-'EOF'\n\trec old\n\tEOF\n", { dialect: named.bash }), shell.parse('rec old\n', { dialect: named.bash })]);
+            const edited = yield* script.edit((editor) => [editor.nested(find(script)('Word', '\trec old\n\tEOF'), inner, (inside) => inside.replace(find(inner)('Word', 'old'), [Redacted.make('sample', { label: 'example' })]))]);
+            const { records } = yield* installedShell.run(edited.argv());
             assert.deepStrictEqual(records.map(Struct.pick(['args', 'input'])), [{ args: [], input: 'rec sample\n' }]);
             assert.strictEqual(edited.toString(), "rec <<-'EOF'\n\trec <redacted:example>\n\tEOF\n");
         }),
@@ -124,10 +148,10 @@ layer(installedDialects.layer, { excludeTestServices: true })('editor', (it) => 
     it.effect(
         'keeps a redacted argument redacted when plain text replaces it',
         Effect.fnUntraced(function* () {
-            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);
+            const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
             const script = yield* shell.script(named.bash)`rec ${Redacted.make('old', { label: 'example' })} visible`;
-            const edited = yield* shell.edit(script, (editor) => [editor.replace(find(script)('Word', 'old'), ['new'])]);
-            const { records } = yield* realShell.run(edited.argv());
+            const edited = yield* script.edit((editor) => [editor.replace(find(script)('Word', 'old'), ['new'])]);
+            const { records } = yield* installedShell.run(edited.argv());
             assert.deepStrictEqual(records.map(Struct.get('args')), [['new', 'visible']]);
             assert.strictEqual(edited.toString(), 'rec <redacted:example> visible');
             assertTrue(Redacted.isRedacted(edited.argv()[2]));

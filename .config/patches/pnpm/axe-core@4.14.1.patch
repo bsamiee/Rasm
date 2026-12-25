@@ -1,0 +1,42 @@
+diff --git a/axe.js b/axe.js
+index 51cb0ce..bd60e31 100644
+--- a/axe.js
++++ b/axe.js
+@@ -16892,7 +16892,7 @@
+         return ancestors;
+       }
+       var overflow = vNode.getComputedStylePropertyValue('overflow');
+-      if (overflow === 'hidden') {
++      if (overflow === 'hidden' || overflow === 'clip') {
+         ancestors.push(vNode);
+       }
+       return ancestors.concat(getOverflowHiddenAncestors(vNode.parent));
+@@ -19601,7 +19601,7 @@
+     var CONTAINING_BLOCK_WILL_CHANGE_PROPERTIES = [].concat(CONTAINING_BLOCK_PROPERTIES, [ 'transform-style', 'contain' ]);
+     var nodeIndex = 0;
+     function _createGrid() {
+-      var root = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : document.body;
++      var root = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : document.documentElement;
+       var rootGrid = arguments.length > 1 ? arguments[1] : undefined;
+       var parentVNode = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : null;
+       if (cache_default.get('gridCreated') && !parentVNode) {
+@@ -19623,7 +19623,7 @@
+         }
+       }
+       var treeWalker = document.createTreeWalker(root, window.NodeFilter.SHOW_ELEMENT, null, false);
+-      var node = parentVNode ? treeWalker.nextNode() : treeWalker.currentNode;
++      var node = treeWalker.nextNode();
+       while (node) {
+         var _getGrid;
+         var _vNode = get_node_from_tree_default(node);
+@@ -20256,7 +20256,9 @@
+       var floorX = Math.floor(center.x);
+       var floorY = Math.floor(center.y);
+       var stack = gridCell.filter(function(gridCellNode) {
+-        return gridCellNode.clientRects.some(function(clientRect) {
++        return get_overflow_hidden_ancestors_default(gridCellNode).every(function(overflowNode) {
++          return _isPointInRect(center, overflowNode.boundingClientRect);
++        }) && gridCellNode.clientRects.some(function(clientRect) {
+           var rectX = clientRect.left;
+           var rectY = clientRect.top;
+           return floorX < Math.floor(rectX + clientRect.width) && floorX >= Math.floor(rectX) && floorY < Math.floor(rectY + clientRect.height) && floorY >= Math.floor(rectY);

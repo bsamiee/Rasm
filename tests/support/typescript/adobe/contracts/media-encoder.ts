@@ -11,7 +11,7 @@ declare const resolve: (specifier: string) => Preset;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const mediaEncoder = new HostContract({
+const mediaEncoderContract = new HostContract({
     application: 'AME',
     module: 'mediaencoder',
     state: Schema.Struct({ format: Schema.String }),
@@ -34,4 +34,4 @@ const mediaEncoder = new HostContract({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { mediaEncoder };
+export { mediaEncoderContract };

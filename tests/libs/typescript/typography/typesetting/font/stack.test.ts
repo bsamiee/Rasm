@@ -1,15 +1,13 @@
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
-import { Face } from '@rasm/typography/font/face';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { FontStack } from '@rasm/typography/font/stack';
+import { Fonts } from '@rasm/typography/fonts';
 import { CharacterStyle } from '@rasm/typography/style/character';
-import { Array, Effect, Layer, Option, Schema, Struct } from 'effect';
-import { Digest } from 'effect/crypto';
+import { Array, Effect, Option, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const FACE_LAYER = Layer.provideMerge(Face.layer(64), Digest.layerWebCrypto);
-const CAPITALS = syntheticFont({
+const CAPITALS = sampleFont({
     family: 'Capitals',
     glyphs: [
         { name: 'zero', unicode: 0x30, advance: 500, right: 400, top: 700 },
@@ -17,7 +15,7 @@ const CAPITALS = syntheticFont({
         { name: 'B', unicode: 0x42, advance: 600, right: 500, top: 700 },
     ],
 });
-const MINUSCULES = syntheticFont({
+const MINUSCULES = sampleFont({
     family: 'Minuscules',
     glyphs: [
         { name: 'zero', unicode: 0x30, advance: 625, right: 500, top: 700 },
@@ -30,8 +28,8 @@ const PICTOGRAPHS = [
     { name: 'heart', unicode: 0x27_64, advance: 800, right: 700, top: 700 },
     { name: 'grinning', unicode: 0x1_f6_00, advance: 900, right: 800, top: 800 },
 ];
-const OUTLINED = syntheticFont({ family: 'Outlined', glyphs: PICTOGRAPHS });
-const COLORED = syntheticFont({
+const OUTLINED = sampleFont({ family: 'Outlined', glyphs: PICTOGRAPHS });
+const COLORED = sampleFont({
     family: 'Colored',
     glyphs: PICTOGRAPHS,
     palettes: [['#ff0000']],
@@ -41,17 +39,17 @@ const COLORED = syntheticFont({
     ]),
 });
 
-const opened = (data: Uint8Array) => Face.open(Face.Source.make({ data }));
-const TEXT_STACK = Effect.map(Effect.all([opened(CAPITALS), opened(MINUSCULES)]), ([capitals, minuscules]) => FontStack.of([capitals], [minuscules]));
-const styled = ({ weight = 400, width = 5, italic = 0 }: { readonly weight?: number; readonly width?: number; readonly italic?: number }) => syntheticFont({}, { tables: { 'OS/2': Array.makeBy(39, (word) => ({ 2: weight, 3: width, 31: italic })[word] ?? 0) } });
+const opened = (data: Uint8Array) => Fonts.use((fonts) => fonts.open(data));
+const TEXT_STACK = Effect.map(Effect.all([opened(CAPITALS), opened(MINUSCULES)]), ([capitals, minuscules]) => new FontStack({ families: [[capitals], [minuscules]] }));
+const styled = ({ weight = 400, width = 5, italic = 0 }: { readonly weight?: number; readonly width?: number; readonly italic?: number }) => sampleFont({ tables: { 'OS/2': Array.makeBy(39, (word) => ({ 2: weight, 3: width, 31: italic })[word] ?? 0) } });
 const matched = Effect.fnUntraced(function* (faces: Array.NonEmptyReadonlyArray<Parameters<typeof styled>[0]>, request: Parameters<typeof CharacterStyle.make>[0]) {
-    const [{ face, synthesis }] = FontStack.of(yield* Effect.forEach(faces, (style) => opened(styled(style)))).match(CharacterStyle.make(request));
-    return { face: Struct.pick(face, ['weight', 'width', 'italic']), synthesis };
+    const [{ face, synthesis }] = new FontStack({ families: [yield* Effect.forEach(faces, (style) => opened(styled(style)))] }).match(CharacterStyle.make(request));
+    return { face: { weight: face.weight, width: face.width, italic: face.italic }, synthesis };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
+it.layer(Fonts.layer, { excludeTestServices: true })('FontStack', (methods) => {
     methods.effect.each([
         { request: { weight: 400 }, faces: [{ weight: 300 }, { weight: 500 }, { weight: 700 }], weight: 500 },
         { request: { weight: 450 }, faces: [{ weight: 300 }, { weight: 600 }], weight: 300 },
@@ -60,7 +58,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
     ] as const)(
         'answers font-weight $request.weight with the $weight face in CSS Fonts 4 font-weight search order',
         Effect.fnUntraced(function* ({ request, faces, weight }) {
-            assert.deepStrictEqual(yield* matched(faces, request), { face: { weight, width: 100, italic: 0 }, synthesis: { bold: false, slant: Option.none() } });
+            assert.deepStrictEqual(yield* matched(faces, request), { face: { weight, width: 100, italic: 0 }, synthesis: { bold: false, slant: 0 } });
         }),
     );
 
@@ -79,18 +77,18 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
     ] as const)(
         'answers font-stretch $request.width with the $face.width face before weighing font-weight',
         Effect.fnUntraced(function* ({ request, faces, face }) {
-            assert.deepStrictEqual(yield* matched(faces, request), { face, synthesis: { bold: false, slant: Option.none() } });
+            assert.deepStrictEqual(yield* matched(faces, request), { face, synthesis: { bold: false, slant: 0 } });
         }),
     );
 
     methods.effect.each([
-        { slope: CharacterStyle.fields.slope.schema.cases.Italic.make({}), style: 'auto', weight: 400, faces: [{}, { italic: 1 }], italic: 1, synthesis: { bold: false, slant: Option.none() } },
-        { slope: CharacterStyle.fields.slope.schema.cases.Italic.make({}), style: 'auto', weight: 400, faces: [{}], italic: 0, synthesis: { bold: false, slant: Option.some(14) } },
-        { slope: CharacterStyle.fields.slope.schema.cases.Normal.make({}), style: 'auto', weight: 400, faces: [{ italic: 1 }, {}], italic: 0, synthesis: { bold: false, slant: Option.none() } },
-        { slope: CharacterStyle.fields.slope.schema.cases.Italic.make({}), style: 'oblique-only', weight: 400, faces: [{}], italic: 0, synthesis: { bold: false, slant: Option.none() } },
-        { slope: CharacterStyle.fields.slope.schema.cases.Oblique.make({ angle: 20 }), style: 'oblique-only', weight: 400, faces: [{}], italic: 0, synthesis: { bold: false, slant: Option.some(20) } },
-        { slope: CharacterStyle.fields.slope.schema.cases.Oblique.make({ angle: 20 }), style: 'none', weight: 400, faces: [{}], italic: 0, synthesis: { bold: false, slant: Option.none() } },
-        { slope: CharacterStyle.fields.slope.schema.cases.Italic.make({}), style: 'auto', weight: 700, faces: [{ italic: 1 }, { weight: 700 }], italic: 1, synthesis: { bold: true, slant: Option.none() } },
+        { slope: CharacterStyle.Slope.cases.Italic.make({}), style: 'auto', weight: 400, faces: [{}, { italic: 1 }], italic: 1, synthesis: { bold: false, slant: 0 } },
+        { slope: CharacterStyle.Slope.cases.Italic.make({}), style: 'auto', weight: 400, faces: [{}], italic: 0, synthesis: { bold: false, slant: 14 } },
+        { slope: CharacterStyle.Slope.cases.Normal.make({}), style: 'auto', weight: 400, faces: [{ italic: 1 }, {}], italic: 0, synthesis: { bold: false, slant: 0 } },
+        { slope: CharacterStyle.Slope.cases.Italic.make({}), style: 'oblique-only', weight: 400, faces: [{}], italic: 0, synthesis: { bold: false, slant: 0 } },
+        { slope: CharacterStyle.Slope.cases.Oblique.make({ angle: 20 }), style: 'oblique-only', weight: 400, faces: [{}], italic: 0, synthesis: { bold: false, slant: 20 } },
+        { slope: CharacterStyle.Slope.cases.Oblique.make({ angle: 20 }), style: 'none', weight: 400, faces: [{}], italic: 0, synthesis: { bold: false, slant: 0 } },
+        { slope: CharacterStyle.Slope.cases.Italic.make({}), style: 'auto', weight: 700, faces: [{ italic: 1 }, { weight: 700 }], italic: 1, synthesis: { bold: true, slant: 0 } },
     ] as const)(
         'answers font-style $slope._tag with italic $italic under font-synthesis-style $style, narrowing style before weight $weight',
         Effect.fnUntraced(function* ({ slope, style, weight, faces, italic, synthesis }) {
@@ -106,7 +104,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
     ] as const)(
         'synthesizes bold for weight $weight over a $face face only from 600 up to a lighter face under font-synthesis-weight $allowed',
         Effect.fnUntraced(function* ({ weight, allowed, face, bold }) {
-            assert.deepStrictEqual(yield* matched([{ weight: face }], { weight, synthesis: CharacterStyle.fields.synthesis.schema.make({ weight: allowed }) }), { face: { weight: face, width: 100, italic: 0 }, synthesis: { bold, slant: Option.none() } });
+            assert.deepStrictEqual(yield* matched([{ weight: face }], { weight, synthesis: CharacterStyle.fields.synthesis.schema.make({ weight: allowed }) }), { face: { weight: face, width: 100, italic: 0 }, synthesis: { bold, slant: 0 } });
         }),
     );
 
@@ -140,7 +138,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
         Effect.fnUntraced(function* ({ text, runs }) {
             const stack = yield* TEXT_STACK;
             assert.deepStrictEqual(
-                stack.runs(text, CharacterStyle.make({})).map(({ span, face, scale }) => ({ start: span.start, end: span.end, family: face.family, scale })),
+                stack.runs(text, CharacterStyle.make({})).map(({ span, font }) => ({ start: span.start, end: span.end, family: font.face.family, scale: font.character.size })),
                 runs.map((run) => ({ ...run, family: Option.some(run.family), scale: 1 })),
             );
         }),
@@ -157,7 +155,8 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
                 [0, ...runs.slice(0, -1).map(({ span }) => span.end)],
             );
             assert.strictEqual(runs.at(-1)?.span.end, text.length);
-            assert.isTrue(runs.slice(1).every(({ face }, index) => face !== runs[index]?.face));
+            const families = runs.map(({ font }) => font.face.family);
+            assert.deepStrictEqual(Array.dedupeAdjacent(families), families);
         }),
     );
 
@@ -169,7 +168,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
         'scales the runs of "0x" to $scales by the font-size-adjust aspect over each face ch-width, from-font reading the first face',
         Effect.fnUntraced(function* ({ sizeAdjust, scales }, testContext) {
             const stack = yield* TEXT_STACK;
-            testContext.expect(stack.runs('0x', CharacterStyle.make({ sizeAdjust })).map(Struct.get('scale'))).toStrictEqual(scales);
+            testContext.expect(stack.runs('0x', CharacterStyle.make({ sizeAdjust })).map(({ font }) => font.character.size)).toStrictEqual(scales);
         }),
     );
 
@@ -195,9 +194,9 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
     ] as const)(
         'takes $text under font-variant-emoji $emoji from the $family face by its Emoji_Presentation',
         Effect.fnUntraced(function* ({ text, emoji, family }) {
-            const stack = FontStack.of([yield* opened(OUTLINED)], [yield* opened(COLORED)]);
+            const stack = new FontStack({ families: [[yield* opened(OUTLINED)], [yield* opened(COLORED)]] });
             assert.deepStrictEqual(
-                stack.runs(text, CharacterStyle.make({ emoji })).map(({ face }) => face.family),
+                stack.runs(text, CharacterStyle.make({ emoji })).map(({ font }) => font.face.family),
                 [Option.some(family)],
             );
         }),

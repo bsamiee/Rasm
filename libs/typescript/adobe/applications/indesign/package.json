@@ -1,48 +1,67 @@
 {
     "name": "@rasm/indesign",
     "private": true,
-    "description": "InDesign object model for UXP plugins and scripts: undo steps, properties, text settings, find/change, preflight, PNG renders, inspection, AI tools, interface, and declarations",
+    "description": "InDesign object model for UXP plugins and scripts: undo steps, objects and their fields, text settings, find/change, preflight, PNG renders, inspection, AI tools, interface, and declarations",
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*": "./*.ts"
+        "#/*": "./*.ts",
+        "#/dist/*": "./dist/*.js"
     },
     "exports": {
         "./application": "./application.ts",
-        "./declarations.node": "./declarations.node.ts",
         "./find-change": "./find-change.ts",
-        "./inspection/inspect": "./inspection/inspect.ts",
-        "./preflight": "./preflight.ts",
-        "./properties": "./properties.ts",
+        "./inspect": "./inspect.ts",
+        "./interface": "./interface.ts",
+        "./object": "./object.ts",
+        "./preflight-process": "./preflight-process.ts",
+        "./product.node": "./product.node.ts",
         "./protocol": {
             "types": "./protocol.d.ts"
         },
-        "./script.node": "./script.node.ts",
-        "./shortcuts.node": "./shortcuts.node.ts",
-        "./text/adjust": "./text/adjust.ts",
-        "./text/settings": "./text/settings.ts",
+        "./text": "./text.ts",
+        "./text-settings": "./text-settings.ts",
         "./tools": "./tools.ts",
-        "./workspace": "./workspace.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@rasm/adobe-installation": "workspace:*",
         "@rasm/format": "workspace:*",
-        "@rasm/macos-automation": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/typography": "workspace:*",
-        "@rasm/uxp": "workspace:*",
-        "parse5": "catalog:"
+        "@rasm/uxp": "workspace:*"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@rasm/adobe-installation": "workspace:*",
+        "@rasm/extendscript": "workspace:*",
+        "@rasm/macos-automation": "workspace:*",
         "@types/node": "catalog:",
+        "@typescript/native": "catalog:",
         "effect": "catalog:",
-        "indesign-uxp-types": "catalog:"
+        "indesign-uxp-types": "catalog:",
+        "parse5": "catalog:"
     },
     "peerDependencies": {
+        "@rasm/adobe-installation": "workspace:^",
+        "@rasm/extendscript": "workspace:^",
+        "@rasm/macos-automation": "workspace:^",
         "effect": "catalog:peers",
-        "indesign-uxp-types": "catalog:peers"
+        "indesign-uxp-types": "catalog:peers",
+        "parse5": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@rasm/adobe-installation": {
+            "optional": true
+        },
+        "@rasm/extendscript": {
+            "optional": true
+        },
+        "@rasm/macos-automation": {
+            "optional": true
+        },
+        "parse5": {
+            "optional": true
+        }
     }
 }

@@ -1,12 +1,13 @@
 import { ATTR_ERROR_TYPE } from '@opentelemetry/semantic-conventions';
 import { ATTR_PROCESS_COMMAND_LINE, ATTR_PROCESS_EXIT_CODE, ATTR_PROCESS_WORKING_DIRECTORY } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, ErrorReporter, Option, Schema, String } from 'effect';
-import { Signal } from '#/posix/signal';
+import { ReasonError } from '@rasm/errors/reason';
+import { Array, Duration, ErrorReporter, Option, Record, Schema, String } from 'effect';
+import { Signal } from '#/signal';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class ExitError extends Schema.TaggedError<ExitError, { readonly brand: unique symbol }>()('ExitError', {
-    reason: Schema.TaggedUnion({ Exited: { code: Schema.Int }, Signaled: { signal: Signal } }),
+    reason: Schema.TaggedUnion({ Exited: { code: Schema.Int }, Signaled: { signal: Schema.toType(Signal) } }),
     subject: Schema.String,
     cwd: Schema.optionalKey(Schema.String),
     stdout: Schema.String,
@@ -34,6 +35,29 @@ class ExitError extends Schema.TaggedError<ExitError, { readonly brand: unique s
     }
 }
 
+class ProcessError extends ReasonError.tagged<ProcessError>()(
+    'ProcessError',
+    { Exited: { code: Schema.Int }, Signaled: { signal: Schema.toType(Signal) }, TimedOut: { after: Schema.Duration } },
+    { severity: { Exited: 'Warn', Signaled: 'Warn', TimedOut: 'Warn' }, fields: { cwd: Schema.optionalKey(Schema.String), stdout: Schema.String, stderr: Schema.String } },
+) {
+    static override format(reason: ProcessError['reason'], subject: string, _: unknown, { stdout, stderr }: Pick<ProcessError, 'stdout' | 'stderr'>) {
+        const ended = ProcessError.fields.reason.match(reason, { Exited: ({ code }) => `exited ${code}`, Signaled: ({ signal }) => `signaled ${signal}`, TimedOut: ({ after }) => `timed out after ${Duration.format(after)}` });
+        return [`${subject} ${ended}`, ...Option.toArray(Array.findFirst([stderr.trim(), stdout.trim()], String.isNonEmpty))].join(': ');
+    }
+
+    static attributes({ reason, subject, cwd }: Pick<ProcessError, 'reason'> & Partial<Pick<ProcessError, 'subject' | 'cwd'>>) {
+        return {
+            ...Record.getSomes({ [ATTR_PROCESS_COMMAND_LINE]: Option.fromUndefinedOr(subject), [ATTR_PROCESS_WORKING_DIRECTORY]: Option.fromUndefinedOr(cwd) }),
+            ...ProcessError.fields.reason.match(reason, { Exited: ({ code }) => ({ [ATTR_PROCESS_EXIT_CODE]: code }), Signaled: ({ signal }) => ({ [ATTR_ERROR_TYPE]: signal }), TimedOut: ({ _tag }) => ({ [ATTR_ERROR_TYPE]: _tag }) }),
+        };
+    }
+
+    withOutput(output: Partial<Pick<ProcessError, 'stdout' | 'stderr'>>) {
+        const { reason, subject, cause, cwd, stdout, stderr } = this;
+        return ProcessError.of(reason, subject, cause, { ...(cwd !== undefined && { cwd }), stdout, stderr, ...output });
+    }
+}
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ExitError };
+export { ExitError, ProcessError };

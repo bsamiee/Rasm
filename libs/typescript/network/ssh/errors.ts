@@ -1,26 +1,51 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { Function, Option, Record, Schema, String } from 'effect';
+import { ProcessError } from '@rasm/process/errors';
+import { Cause, PlatformError, Schema } from 'effect';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const sftpTags = new Map<number, PlatformError.SystemErrorTag>([
+    [1, 'UnexpectedEof'],
+    [2, 'NotFound'],
+    [3, 'PermissionDenied'],
+    [5, 'InvalidData'],
+    [7, 'UnexpectedEof'],
+    [9, 'BadResource'],
+    [10, 'NotFound'],
+    [11, 'AlreadyExists'],
+    [12, 'PermissionDenied'],
+    [17, 'Busy'],
+    [18, 'DirectoryNotEmpty'],
+    [19, 'BadResource'],
+    [20, 'InvalidData'],
+    [21, 'BadResource'],
+    [22, 'PermissionDenied'],
+    [24, 'BadResource'],
+]);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Trimmed = Schema.optionalKey(Schema.NonEmptyString.check(Schema.isTrimmed()));
-
 class SshError extends ReasonError.tagged<SshError>()(
     'SshError',
-    { Unreachable: { output: Trimmed }, Disconnected: { detail: Trimmed }, Refused: { detail: Schema.String }, Protocol: { detail: Schema.String }, Sftp: { code: Schema.Natural, detail: Schema.String } },
+    { Unreachable: { output: Schema.optionalKey(Schema.String) }, Disconnected: { detail: Schema.String }, Refused: { detail: Schema.String }, Protocol: { detail: Schema.String }, Sftp: { code: Schema.Natural, detail: Schema.String } },
     { severity: { Unreachable: 'Warn', Disconnected: 'Warn', Protocol: 'Warn', Refused: 'Info', Sftp: 'Info' } },
 ) {
-    static override readonly of = (reason: SshError['reason'], subject: string, cause?: unknown) =>
-        super.of(
-            SshError.fields.reason.matchOrElse(reason, { Unreachable: ({ output }) => SshError.fields.reason.cases.Unreachable.make(Record.getSomes({ output: trim(output) })), Disconnected: ({ detail }) => SshError.fields.reason.cases.Disconnected.make(Record.getSomes({ detail: trim(detail) })) }, Function.identity),
-            subject,
-            cause,
-        );
+    toPlatformError(target: Pick<Parameters<typeof PlatformError.systemError>[0], 'module' | 'method' | 'pathOrDescriptor'>) {
+        const lost = (tag: PlatformError.SystemErrorTag) => (Cause.isTimeoutError(this.cause) || (isProcessError(this.cause) && this.cause.reason._tag === 'TimedOut') ? 'TimedOut' : tag);
+        const _tag = SshError.fields.reason.match(this.reason, {
+            Unreachable: () => lost('Unknown'),
+            Disconnected: () => lost('UnexpectedEof'),
+            Refused: (): PlatformError.SystemErrorTag => 'PermissionDenied',
+            Protocol: (): PlatformError.SystemErrorTag => 'InvalidData',
+            Sftp: ({ code }) => sftpTags.get(code) ?? 'Unknown',
+        });
+        return PlatformError.systemError({ ...target, _tag, description: this.message, cause: this });
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const trim = (value: string | undefined) => Option.fromUndefinedOr(value).pipe(Option.filter(String.hasNonWhitespace), Option.map(String.trim));
+const isProcessError = Schema.is(ProcessError);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

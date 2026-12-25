@@ -4,7 +4,7 @@ import { PdfjsAssets } from '#/viewer/pdfjs-assets';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const pdfViewerAssets = emitFiles.plugin({ root: new URL('.', import.meta.resolve('pdfjs-dist/package.json')), include: Record.values(PdfjsAssets.folders).map((folder) => `${folder}/*`), dest: PdfjsAssets.base, mimeTypes: { icc: 'application/vnd.iccprofile' } });
+const pdfViewerAssets = emitFiles({ files: Record.values(PdfjsAssets.folders).map((folder) => ({ root: new URL('.', import.meta.resolve('pdfjs-dist/package.json')), include: [`${folder}/*`], dest: PdfjsAssets.base })), mimeTypes: { icc: 'application/vnd.iccprofile' } });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

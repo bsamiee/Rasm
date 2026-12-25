@@ -1,4 +1,4 @@
-import { Array, Context, Duration, Effect, Match, Option, PlatformError, Predicate, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Context, Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
@@ -85,6 +85,8 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
         return { ...readers, pressure, state, pressureChanges: observe('pressureChanges', [notify.kIOSystemLoadAdvisoryNotifyName, notify.kOSThermalNotificationPressureLevelName], pressure), changes: observe('changes', Record.values(notify), state) };
     }),
 }) {
+    static readonly layerNoDeps = Layer.effect(this, this.make);
+    static readonly layer = this.layerNoDeps.pipe(Layer.provide([CoreFoundation.layer, Notifications.layer, Ffi.layer, SecureRandom.layerWebCrypto]));
     static readonly Pressure = Schema.Struct({
         memory: Schema.Struct({ pressure: Schema.Literals(Struct.keys(sdk.enumerations.dispatch_source_memorypressure_flags_t)), freePercentage: Schema.Natural }),
         thermal: Schema.Literals(Struct.keys(sdk.enumerations.OSThermalPressureLevel)),

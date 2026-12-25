@@ -35,6 +35,7 @@ auto resident(id<MTL4CommandQueue> queue, std::span<const id<MTLAllocation>> all
 - Give shared allocations one set per owner or track owners in a shared set, since Metal ignores repeated membership in one set
 - Remove allocations after their last GPU use. Queue detachment affects later commits, while set membership changes reach active users
 - Balance `requestResidency` with `endResidency` when preparing a set ahead of submission
+- Compare `allocatedSize` of the attached sets with `recommendedMaxWorkingSetSize` before submitting, as the kernel can stall on memory past it
 - Keep within the 32-set attachment limits for queues and command buffers and reuse sets by allocation lifetime
 - Residency sets hold allocations. A heap entry makes the heap resident, and a memoryless attachment needs no entry
 - Reapply `useResidencySet:` after `beginCommandBufferWithAllocator:` clears the previous recording's attachments
@@ -46,6 +47,8 @@ For placement heaps, derive byte ranges with `heapBufferSizeAndAlignWithLength:o
 - Resolve overlapping storage through texture parents, buffer-backed views, IOSurface planes, and placement heap ranges
 - Track distinct nonaliasable allocations in automatic heaps independently
 - Record byte and subresource ranges when the backing layout exposes them
+- State the uses a texture has and no more, as `shaderWrite`, `pixelFormatView`, and `unknown` turn lossless compression off before Apple10
+- Shared textures a CPU fills keep a CPU layout, so `optimizeContentsForGPUAccess:` or a copy into private storage precedes repeated reads
 - Order an old allocation's final access before a new alias's first access with `MTL4VisibilityOptionResourceAlias`
 - Barrier against `MTLStageResourceState` after a sparse mapping update
 
@@ -79,7 +82,10 @@ auto present(id<MTL4CommandQueue> queue, id<MTL4CommandBuffer> commands, id<CAMe
 - Reset the allocator only after every submission that uses its memory completes
 - Use `CAMetalDisplayLink`'s `targetTimestamp` for submission pacing and `targetPresentationTimestamp` for display timing
 - Present display-link drawables with `present` before the deadline. Pace a lower rate by choosing which updates to submit
-- Publish success-dependent results and signals only when `addFeedbackHandler:` reports success
+- Present a late frame, as dropping it after encoding shows nothing once every frame is late
+- Draw a dropped frame (`presentedTime` of 0) again once, as a covered layer drops each one and an open retry runs at the refresh rate
+- Pause the link while picture, input, and size stay equal, its window is occluded, or the GPU refuses the process
+- Publish success-dependent results, cache entries, and signals only when `addFeedbackHandler:` reports success, as a dropped buffer writes nothing
 - Use one ordered publisher per shared event timeline. A Metal 4 queue wait can unblock on timeout
 - Bind per-submission constant storage with `setAddress:atIndex:` and keep it intact until GPU completion
 
@@ -147,6 +153,7 @@ inline auto make_timestamp_heap(MTL::Device* device, NS::UInteger count, NS::Err
 - Pool counter slots, and before a CPU resolve or `invalidateCounterRange:` wait on an `MTLSharedEvent` signalled after the writing commit
 - Metal limits performance counter heaps to 32 per process
 - Request precise granularity for intervals within a pass. Sampling can split dispatches and change overlap
+- Subtract GPU times as `double`, as `float` seconds of host time step by milliseconds after a day of uptime
 - Relaxed timestamps keep the encoder whole and may be grouped at pass boundaries, later entries resolving to 0
 - Bracket each timed dispatch in one encoder. Writes with no dispatch between them share one tick, four at most per encoder, and blits count as none
 - `kernelStartTime` and `kernelEndTime` of an `MTLCommandBuffer` time driver scheduling on the CPU, never kernel execution

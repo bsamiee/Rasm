@@ -1,0 +1,61 @@
+/* --- [EFFECTS] ---------------------------------------------------------------------- */
+
+@property --shader-ramp { inherits: false; initial-value: transparent; syntax: '<color>+'; }
+
+@layer effects {
+    :where(:has(> [data-effect])) { position: relative; isolation: isolate; }
+
+    [data-effect] {
+        position: absolute;
+        inset: calc(-1 * var(--effect-bleed, 0px));
+        z-index: -1;
+        content-visibility: auto;
+        overflow: clip;
+        pointer-events: none;
+        border-radius: inherit;
+        corner-shape: inherit;
+
+        &[data-stack='over'] { z-index: 1; }
+
+        > * { position: absolute; inset: var(--effect-bleed, 0); border-radius: inherit; corner-shape: inherit; }
+
+        @media (forced-colors: active) { display: none; }
+
+        @media print { display: none; }
+    }
+
+    [data-effect='paint-layer'] > * * { position: absolute; inset: 0; border-radius: inherit; corner-shape: inherit; }
+
+    [data-effect='connector'] > * * { position: absolute; inset: 0; }
+
+    [data-effect='shader'] { content-visibility: visible; }
+
+    [data-effect='shader'] > * > canvas {
+        inline-size: 100%;
+        block-size: 100%;
+        transition: --shader-ramp 1ms, --motion-ambient 1ms allow-discrete;
+
+        &:not([data-drawn]) { background: var(--shader-fallback, none); }
+    }
+
+    [data-effect='scatter'] > * { container-type: size; }
+
+    [data-effect='scatter'] > * > * {
+        --scatter-run: calc((var(--phase, 0) - var(--scatter-birth, 0)) / var(--scatter-life, calc(1 - var(--scatter-birth, 0))));
+        --scatter-lives: calc(clamp(0, var(--scatter-run), 0.9999) * var(--scatter-cycles, 1) + var(--scatter-offset, 0));
+        --scatter-age: mod(var(--scatter-lives), 1);
+        --scatter-damping: max(var(--scatter-drag, 0), 0.0001);
+        --scatter-weight: max(var(--scatter-drag, 0), 0.02);
+        --scatter-far: calc((var(--scatter-radius, 0) + var(--scatter-travel, 0) * (1 - exp(-1 * var(--scatter-damping) * var(--scatter-age))) / var(--scatter-damping)) * 1px);
+        --scatter-fall: calc(var(--scatter-gravity, 0) * (var(--scatter-age) - (1 - exp(-1 * var(--scatter-weight) * var(--scatter-age))) / var(--scatter-weight)) / var(--scatter-weight));
+        --scatter-column: mod(var(--scatter-x, 0.5) + var(--scatter-hop, 0) * round(down, var(--scatter-lives)), 1.0001);
+
+        position: absolute;
+        inline-size: calc(var(--scatter-size, 8) * 1px);
+        opacity: calc(var(--scatter-peak, 1) * clamp(0, 1 + var(--scatter-run) * 100000, 1) * clamp(0, 1 + (1 - var(--scatter-run)) * 100000, 1) * min(1, (var(--scatter-age) + 0.0001) / (var(--scatter-appear, 0) + 0.0001), (1.0001 - var(--scatter-age)) / (var(--scatter-fade, 0) + 0.0001)));
+        transform: rotate3d(1, 0.3, 0, calc(var(--scatter-tumble, 0) * var(--scatter-age) * 1deg)) scale(calc((1 - var(--scatter-shrink, 0) * var(--scatter-age)) * (1 + var(--scatter-swell, 0) * sin(180deg * var(--scatter-age)))));
+        translate: calc(var(--pointer-x, 0) * var(--pointer-present, 1) * var(--scatter-pull, 0) * 1px) calc((var(--pointer-y, 0) * var(--pointer-present, 1) * var(--scatter-pull, 0) + var(--scatter-fall)) * 1px);
+        offset: ray(calc((var(--scatter-heading, 0) + var(--scatter-sweep, 0) * var(--scatter-age) + 90) * 1deg) at calc(var(--scatter-column) * 100cqi) calc(var(--scatter-y, 0.5) * 100cqb)) var(--scatter-far)
+            calc((var(--scatter-rotation, 0) + var(--scatter-spin, 0) * var(--scatter-age) + var(--scatter-sway, 0) * sin(360deg * var(--scatter-age))) * 1deg) / center;
+    }
+}

@@ -22,12 +22,13 @@ const plugin = Plugin({
     options: Options,
     technology: 'rhino',
     versionActions: true,
-    nodes: Effect.fnUntraced(function* (missed, context) {
+    nodes: Effect.fnUntraced(function* (_missed, context) {
         const { options } = context;
         const { MSBuild } = yield* Effect.promise(() => import('@rasm/nx-dotnet/msbuild'));
-        const { nodes, refuse, stamp } = yield* MSBuild.evaluate(context, missed);
+        const { nodes, refuse, stamp } = yield* MSBuild.evaluate(context);
         const packName = context.targetName('pack');
-        const results = Record.fromIterableWith(nodes, ({ file, name, targetExt, publishable, version, platforms, imports, declared, limits }) => {
+        const results = Record.fromIterableWith(nodes, (node) => {
+            const { file, name, targetExt, publishable, version, platforms, declared, limits } = node;
             const root = posix.dirname(file);
             const released = version !== null;
             const outputPath = context.resolveOutput(options.outputPath, root, name).replaceAll('{version}', version ?? '');
@@ -68,7 +69,7 @@ const plugin = Plugin({
                 ...(released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(file)], ...(options.yakSource !== undefined && { source: options.yakSource }) } } } }),
                 targets: [pack, ...(hosts.length > 0 ? hosted : []), ...(released ? [publish] : [])],
             };
-            return [file, { ...(publishable && YAK_EXTENSIONS.has(targetExt.toLowerCase()) && { projects: { [root]: project } }), ...stamp(root, { files: [file, ...imports] }) }] as const;
+            return [file, { ...(publishable && YAK_EXTENSIONS.has(targetExt.toLowerCase()) && { projects: { [root]: project } }), ...stamp(node, file) }] as const;
         });
         return (file: string) => results[file] ?? refuse(file);
     }),

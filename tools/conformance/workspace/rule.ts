@@ -4,16 +4,14 @@ import { joinPathFragments, type NxJsonConfiguration, readJson, readNxJson } fro
 import { type PackageJson, readNxMigrateConfig } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Ajv } from 'ajv';
-import { Array, Effect, Formatter, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Formatter, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import nxManifest from 'nx/package.json' with { type: 'json' };
 import nxSchema from 'nx/schemas/nx-schema.json' with { type: 'json' };
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
+import { refuseBySchema } from '#/refuse-by-schema';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const NX_VALIDATOR = new Ajv({ strict: false, allErrors: true });
-const VALIDATE_NX = NX_VALIDATOR.compile(nxSchema);
 const ALIGNED_PACKAGES = new Set([nxManifest.name, ...(readNxMigrateConfig(Struct.pick(nxManifest, ['name', 'version', 'nx-migrations'])).packageGroup ?? []).filter(({ version }) => version === '*').map(({ package: name }) => name)]);
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,6 +21,7 @@ const Metadata = Schema.Struct({ platforms: Schema.NonEmptyArray(NxWorkspace.Pla
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeMetadata = Schema.decodeUnknownResult(Metadata, { errors: 'all' });
+const refuseNxJson = refuseBySchema(nxSchema, 'nx.json');
 const describeCause = (cause: unknown) => (Error.isError(cause) ? cause.message : Formatter.format(cause));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -30,7 +29,7 @@ const describeCause = (cause: unknown) => (Error.isError(cause) ? cause.message 
 const rule = createConformanceRule({
     name: 'workspace',
     category: 'reliability',
-    description: 'Validates nx.json schema, Nx package group version alignment, project tags beyond those Nx infers or nx.json releases by, metadata hygiene, release project selection, and git-tracked ignored files.',
+    description: 'Validates nx.json schema, Nx package group version alignment, project tags beyond those Nx infers or nx.json releases by, metadata hygiene, release project selection, git-tracked ignored files, and rows of the root .gitignore that name a path of one project.',
     implementation: ({ tree, projectGraph, fileMapCache }) =>
         Effect.gen(function* () {
             const nxJson = Result.try({ try: (): NxJsonConfiguration => readNxJson(tree) ?? {}, catch: describeCause });
@@ -39,7 +38,7 @@ const rule = createConformanceRule({
             const nodes = Record.values(projectGraph.nodes);
             const releaseProjects = nodes.filter(({ data }) => Record.values<string, unknown>(data.release ?? {}).some(Predicate.isNotUndefined));
             const releaseViolations =
-                (release === undefined && releaseProjects.length === 0) || !VALIDATE_NX({ release })
+                (release === undefined && releaseProjects.length === 0) || Option.isSome(refuseNxJson({ release }))
                     ? Effect.succeed(Array.empty<ConformanceViolation>())
                     : Effect.tryPromise({ try: () => createNxReleaseConfig(projectGraph, fileMapCache.fileMap.projectFileMap, release), catch: describeCause }).pipe(
                           Effect.match({
@@ -52,18 +51,19 @@ const rule = createConformanceRule({
                               },
                           }),
                       );
-            const ignoredTracked = tree.exists('.git')
+            const trackedIgnoredFiles = tree.exists('.git')
                 ? run(['git', 'ls-files', '-i', '--exclude-standard', '-c', '-z', '--format=%(objecttype) %(path)'], { cwd: tree.root }).pipe(Effect.map(({ stdout }) => stdout.split('\0').flatMap((entry) => (entry.startsWith('blob ') ? [entry.slice('blob '.length)] : []))))
                 : Effect.succeed(Array.empty<string>());
-            const installed = pipe(
+            const ignoreRows = tree.isFile('.gitignore') ? (tree.read('.gitignore', 'utf-8') ?? '').split(/\r?\n/v) : [];
+            const versions = pipe(
                 Record.values(projectGraph.externalNodes ?? {}),
                 Array.filter(({ type, data }) => type === 'npm' && ALIGNED_PACKAGES.has(data.packageName)),
                 Array.groupBy(({ data }) => data.version),
                 Record.collect((version, held) => `${version} (${Array.dedupe(held.map(({ data }) => data.packageName)).join(', ')})`),
             );
             const violations: ConformanceViolation[] = [
-                ...Result.match(nxJson, { onFailure: (reason) => [{ file: 'nx.json', message: `does not parse as Nx configuration, ${reason}` }], onSuccess: (config) => (VALIDATE_NX(config) ? [] : [{ file: 'nx.json', message: NX_VALIDATOR.errorsText(VALIDATE_NX.errors, { dataVar: 'nx.json' }) }]) }),
-                ...(installed.length > 1 ? [{ workspaceViolation: true, message: `Installs nx and its migration group at ${installed.join('; ')}, move each to one version` }] : []),
+                ...Result.match(nxJson, { onFailure: (reason) => [{ file: 'nx.json', message: `does not parse as Nx configuration, ${reason}` }], onSuccess: (config) => Option.toArray(refuseNxJson(config)).map((message) => ({ file: 'nx.json', message })) }),
+                ...(versions.length > 1 ? [{ workspaceViolation: true, message: `Installs nx and its migration group at ${versions.join('; ')}, move each to one version` }] : []),
                 ...nodes.flatMap(({ name, data: { root, tags = [] } }) => {
                     const file = joinPathFragments(root, 'package.json');
                     const { keywords = [], nx } = tree.isFile(file) ? readJson<PackageJson & { readonly keywords?: readonly string[] }>(tree, file) : {};
@@ -72,7 +72,8 @@ const rule = createConformanceRule({
                 }),
                 ...Array.filterMap(nodes, ({ name, data: { metadata = {} } }) => Result.flip(decodeMetadata(metadata)).pipe(Result.map(({ message }) => ({ sourceProject: name, message: `states invalid metadata, ${message}` })))),
                 ...(yield* releaseViolations),
-                ...(yield* ignoredTracked).map((file) => ({ file, message: 'is tracked by git while matched by .gitignore, untrack it or refine .gitignore so Nx hashes it consistently' })),
+                ...(yield* trackedIgnoredFiles).map((file) => ({ file, message: 'is tracked by git while matched by .gitignore, untrack it or refine .gitignore so Nx hashes it consistently' })),
+                ...nodes.flatMap(({ name, data: { root } }) => ignoreRows.filter((row) => row.replace(/^!?\//v, '').startsWith(`${root}/`)).map((row) => ({ sourceProject: name, message: `is named by row ${row} of the root .gitignore, which Nx hashes into every task, state the row in a .gitignore of the project` }))),
             ];
             return { severity: 'high' as const, details: { violations } };
         }).pipe(Effect.provide(layer), Effect.runPromise),

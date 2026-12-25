@@ -15,7 +15,7 @@ Packages are pnpm workspace members, each an SDK an outside project installs:
 - Build-tool plugins of one domain sit in its package as a `<tool>` module, suffixed `.node` where other hosts load the package
 - Packages named for a build tool hold what plugins of every domain share
 - Packages that can fail export one `<Package>Error` from root `errors.ts`, over a reason union callers recover from by case
-- Reasons stay free of transport, and server boundaries map them to HTTP problem responses
+- Reasons stay free of transport. Errors of an HTTP or RPC package implement Effect's `HttpServerRespondable`, which server boundaries answer with
 
 | [INDEX] | [SMELL]                                         | [REBUILD]                                             |
 | :-----: | :---------------------------------------------- | :---------------------------------------------------- |
@@ -53,7 +53,7 @@ Keep related declarations together:
 
 | [INDEX] | [SMELL]                                                              | [REBUILD]                                        |
 | :-----: | :------------------------------------------------------------------- | :----------------------------------------------- |
-|  [01]   | Object collecting module-level functions (`{ read, write }`, `a: b`) | Members of the type they act on                  |
+|  [01]   | Object collecting module-level functions (`{ read, write }`, `a: b`) | Form of what its functions share                 |
 |  [02]   | Destructured export of another value (`const { a } = B`)             | Readers import `B`                               |
 |  [03]   | Default beside a named export of one value                           | One named export                                 |
 |  [04]   | `export { a as b }`, `export * from`, re-export of an import         | Readers import from the declaring module         |
@@ -62,6 +62,18 @@ Keep related declarations together:
 |  [07]   | Private class exposed as another class's static                      | Public schema or signature                       |
 |  [08]   | Class of statics alone, never constructed                            | One operation or members of the type they act on |
 |  [09]   | Class without members or brand, its type unnamed by consumers        | Schema value                                     |
+
+Collected functions take the form of the first row naming what they share:
+
+| [INDEX] | [SHARED]                                | [FORM]                                                                 |
+| :-----: | :-------------------------------------- | :--------------------------------------------------------------------- |
+|  [01]   | First argument this package declares    | Members of that value                                                  |
+|  [02]   | First argument another package declares | View class constructed from it, or one function for a single operation |
+|  [03]   | Services or settings                    | Service with its layers                                                |
+|  [04]   | Another module's service, as its layers | Driver of that service                                                 |
+|  [05]   | One operation with its constants        | Operation with constants as option defaults                            |
+|  [06]   | One protocol, as its handlers           | One layer from its `toLayer`                                           |
+|  [07]   | Tables one class reads                  | Fields or static schemas of that class                                 |
 
 ## [05]-[VISIBILITY]
 

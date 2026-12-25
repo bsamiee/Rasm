@@ -12,17 +12,23 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./chromaticity": "./chromaticity.ts",
         "./color": "./color.ts",
         "./errors": "./errors.ts",
+        "./formats/aco": "./formats/aco.ts",
+        "./formats/ase": "./formats/ase.ts",
+        "./formats/dtcg": "./formats/dtcg.ts",
+        "./gradient": "./gradient.ts",
         "./icc/gamut-boundary": "./icc/gamut-boundary.ts",
         "./icc/profile": "./icc/profile.ts",
         "./icc/transform": "./icc/transform.ts",
+        "./image/dominant-colors": "./image/dominant-colors.ts",
         "./image/lut": "./image/lut.ts",
         "./image/ocio": "./image/ocio.ts",
         "./image/raster": "./image/raster.ts",
-        "./interpolation": "./interpolation.ts",
         "./spectral/pigment": "./spectral/pigment.ts",
         "./spectral/spectrum": "./spectral/spectrum.ts",
+        "./theme/adaptive": "./theme/adaptive.ts",
         "./theme/categorical-palette": "./theme/categorical-palette.ts",
         "./theme/material": "./theme/material.ts",
         "./theme/palette": "./theme/palette.ts",
@@ -41,6 +47,7 @@
         "color-space": "catalog:",
         "colorjs.io": "catalog:",
         "culori": "catalog:",
+        "d3-array": "catalog:",
         "jscolorengine": "catalog:",
         "ml-fcnnls": "catalog:",
         "ml-levenberg-marquardt": "catalog:",
@@ -48,6 +55,7 @@
         "yaml": "catalog:"
     },
     "devDependencies": {
+        "@types/d3-array": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {

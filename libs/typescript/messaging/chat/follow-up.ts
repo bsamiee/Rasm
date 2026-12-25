@@ -1,38 +1,35 @@
-import { Boolean, DateTime, Duration, Effect, Option, Ref } from 'effect';
-import { Chat, type ChatAdapter, ChatError, type ChatInteraction } from 'effect/chat';
-import { ChatDispatchError } from '#/errors';
+import { Boolean, DateTime, Duration, Effect, Option, Ref, Schema } from 'effect';
+import { Chat, type ChatAdapter, ChatError, ChatInteraction } from 'effect/chat';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const redact = (deferred: ChatInteraction.Defer) => ({ id: deferred.command.id, platform: deferred.command.thread.platform, threadId: deferred.command.thread.id, userId: deferred.command.userId, visibility: deferred.visibility });
+class FollowUp extends Schema.Class<FollowUp, { readonly brand: unique symbol }>('FollowUp')({ deferred: ChatInteraction.Defer, expiresAt: Schema.DateTimeUtc }) {
+    static readonly of = Effect.fn('FollowUp.of')(function* (deferred: ChatInteraction.Defer) {
+        const { platform } = deferred.command.thread;
+        const { limits } = yield* Chat.Chat.use((chat) => chat.descriptor(platform));
+        const age = yield* Effect.fromOption(Option.fromUndefinedOr(limits.followUpAge), () => new ChatError.ChatError({ platform, op: 'followUp', reason: new ChatError.Unsupported({ capability: 'commands' }) }));
+        return FollowUp.make({ deferred, expiresAt: DateTime.addDuration(yield* DateTime.now, age) });
+    });
 
-const FollowUp = {
-    redact,
-    track: Effect.fn('FollowUp.track')(function* (deferred: ChatInteraction.Defer) {
-        const descriptor = yield* (yield* Chat.Chat).descriptor(deferred.command.thread.platform);
-        const followUpAge = yield* Option.fromUndefinedOr(descriptor.limits.followUpAge).pipe(Effect.fromOption(() => new ChatError.ChatError({ platform: descriptor.platform, op: 'trackDeferred', reason: new ChatError.Unsupported({ capability: 'commands' }) })));
-        const createdAt = yield* DateTime.now;
-        const consumed = yield* Ref.make(false);
-        const summary = redact(deferred);
-        return {
-            createdAt,
-            followUpAge,
-            summary,
-            remaining: Effect.map(DateTime.now, (now) => Duration.subtract(followUpAge, DateTime.distance(createdAt, now)).pipe(Duration.max(Duration.zero))),
-            isConsumed: Ref.get(consumed),
-            followUp: Effect.fnUntraced(
-                function* (content: Parameters<ChatAdapter.Ops['followUp']>[1]) {
-                    const age = DateTime.distance(createdAt, yield* DateTime.now);
-                    yield* Effect.when(ChatDispatchError.of({ _tag: 'FollowUpExpired', command: summary.id, age, limit: followUpAge }, `${summary.platform}:${summary.id}`), age.pipe(Duration.isGreaterThanOrEqualTo(followUpAge), Effect.succeed));
-                    yield* (yield* Chat.Chat).followUp(deferred, content).pipe(Effect.tapError((error) => (error.retry === 'uncertain' ? Effect.void : Ref.set(consumed, false))));
-                },
-                Effect.when(consumed.pipe(Ref.getAndSet(true), Effect.map(Boolean.not))),
-                Effect.map(Option.isSome),
-            ),
-            toJSON: () => ({ ...summary, createdAt: DateTime.formatIso(createdAt), followUpAge: Duration.format(followUpAge) }),
-        };
-    }),
-};
+    readonly #sent = Ref.makeUnsafe(false);
+
+    remaining() {
+        return Effect.map(DateTime.now, (now) => Duration.max(DateTime.distance(now, this.expiresAt), Duration.zero));
+    }
+
+    send(content: Parameters<ChatAdapter.Ops['followUp']>[1]) {
+        return Chat.Chat.use((chat) => chat.followUp(this.deferred, content)).pipe(
+            Effect.tapError(({ retry }) => (retry === 'uncertain' ? Effect.void : Ref.set(this.#sent, false))),
+            Effect.when(Effect.map(Ref.getAndSet(this.#sent, true), Boolean.not)),
+            Effect.map(Option.isSome),
+        );
+    }
+
+    toJSON() {
+        const { command, visibility } = this.deferred;
+        return { command: command.id, thread: command.thread, userId: command.userId, visibility, expiresAt: DateTime.formatIso(this.expiresAt) };
+    }
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

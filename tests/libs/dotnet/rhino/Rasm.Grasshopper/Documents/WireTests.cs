@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -17,6 +19,7 @@ namespace Rasm.Grasshopper.Tests.Documents;
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class WireTests {
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ReorderingInputsMovesTheirWiresWithoutSwappingTheOperandsOfSubtraction()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([31d]), Garden.TreeFromList([2d]))
@@ -47,6 +50,7 @@ public sealed class WireTests {
 
     [Theory]
     [MemberData(nameof(Ends))]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task InsertingAtEitherEndMovesTheWholeOrderedFanAndUndoReconnectsTheOriginalPort(Side side)
         => RhinoHost.RunAsync((
             from document in GrasshopperHost.Inert
@@ -81,6 +85,7 @@ public sealed class WireTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task RetypingAFloatingRelayInfersTheUpstreamTypeAndKeepsTheDownstreamCalculationThroughUndoAndRedo()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([50d]), Garden.TreeFromList([3d]))

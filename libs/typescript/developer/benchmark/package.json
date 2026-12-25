@@ -1,7 +1,7 @@
 {
     "name": "@rasm/benchmark",
     "version": "0.1.0",
-    "description": "Statistical benchmark suites, interleaved merge-base comparisons, and harness decoders",
+    "description": "Interleaved comparisons of two builds under rank statistics, with decoders of benchmark harnesses and an Nx executor factory",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -12,13 +12,14 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./comparison": "./comparison.ts",
         "./errors": "./errors.ts",
-        "./gate": "./gate.ts",
+        "./executor": "./executor.ts",
         "./hyperfine": "./hyperfine.ts",
-        "./policy": "./policy.ts",
-        "./pytest": "./pytest.ts",
+        "./pytest-benchmark": "./pytest-benchmark.ts",
         "./sample": "./sample.ts",
         "./suite": "./suite.ts",
+        "./thresholds": "./thresholds.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -28,10 +29,22 @@
         "simple-statistics": "catalog:"
     },
     "devDependencies": {
+        "@nx/devkit": "catalog:",
+        "@rasm/nx": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
+        "@nx/devkit": "catalog:peers",
+        "@rasm/nx": "workspace:^",
         "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@nx/devkit": {
+            "optional": true
+        },
+        "@rasm/nx": {
+            "optional": true
+        }
     }
 }

@@ -13,10 +13,12 @@ it.effect(
             sections: [
                 { id: 'start', label: 'Overview' },
                 { id: 'floor A#2', label: 'Plan' },
+                { id: 'site', label: 'Site', href: '/?project=7#site' },
             ],
         });
         const plan = HtmlLocator.role('link', { name: 'Plan' });
         yield* play.expect(plan).toHaveAttribute('href', '#floor%20A%232');
+        yield* play.expect(HtmlLocator.role('link', { name: 'Site' })).toHaveAttribute('href', '/?project=7#site');
         play.root.send({ _tag: 'Placed', id: Option.some('start') });
         yield* play.expect(HtmlLocator.role('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'location');
         assert.deepStrictEqual(play.root.emitted, []);

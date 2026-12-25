@@ -1,11 +1,11 @@
 import { Color } from '@rasm/color/color';
 import type { ColorError } from '@rasm/color/errors';
-import { Material } from '@rasm/color/theme/material';
+import { material } from '@rasm/color/theme/material';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { FontFallback } from '@rasm/typography/font/fallback';
 import { TypeScale } from '@rasm/typography/scale';
 import { MotionScheme } from '@rasm/web-motion/scheme';
-import { Array, Effect, Function, Number, Option, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Effect, Function, Number, Option, Record, Result, Schema, Struct } from 'effect';
 import { calculateSpaceScale } from 'utopia-core';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -70,11 +70,16 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
         .pipe(Schema.withConstructorDefault(Effect.succeed([...STACKING]))),
     containers: Schema.Struct({ measure: Count(1), columns: Count(2) }).pipe(Schema.withConstructorDefault(Effect.succeed({ measure: 65, columns: 3 }))),
     material: Schema.optionalKey(
-        Schema.Struct({ backdrops: Schema.NonEmptyArray(Color.FromInput), level: Schema.optionalKey(Color.Contrast), tintStops: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])), saturate: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.withConstructorDefault(Effect.succeed(1.75))) }),
+        Schema.Struct({
+            backdrops: Schema.NonEmptyArray(Color.FromInput),
+            level: Schema.optionalKey(Color.Contrast),
+            tints: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })).pipe(Schema.NonEmptyArray, Schema.optionalKey),
+            saturate: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.withConstructorDefault(Effect.succeed(1.75))),
+        }),
     ),
 }) {
     static readonly #defaultCss = Function.memoize((self: Theme) => self.#renderCss({ selector: ':root', declarations: 'registered', layer: 'tokens' }));
-    static readonly #shadowCss = Function.memoize((self: Theme) => self.#renderCss({ selector: ':host, :host > [popover]', declarations: 'inline', layer: 'tokens' }));
+    static readonly #shadowCss = Function.memoize((self: Theme) => self.#renderCss({ selector: ':host, :host > [popover]', declarations: 'unregistered', layer: 'tokens' }));
     static readonly #stack = ({ families, fallback }: typeof FontStack.Type): readonly string[] => (fallback === undefined ? families : [Array.headNonEmpty(families), `${Array.headNonEmpty(families)} fallback`, ...Array.tailNonEmpty(families)]);
     static readonly #family = (name: string): string => (GENERIC_FAMILIES.has(name) ? name : quote(name));
 
@@ -90,16 +95,15 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
         return Theme.#shadowCss(this);
     }
 
-    toCss({ selector = ':root', declarations = 'registered', layer = 'tokens' }: { readonly selector?: string | undefined; readonly declarations?: 'registered' | 'inline' | undefined; readonly layer?: string | null | undefined } = {}): Result.Result<string, ColorError> {
+    toCss({ selector = ':root', declarations = 'registered', layer = 'tokens' }: { readonly selector?: string | undefined; readonly declarations?: 'registered' | 'unregistered' | undefined; readonly layer?: string | null | undefined } = {}): Result.Result<string, ColorError> {
         return selector === ':root' && declarations === 'registered' && layer === 'tokens' ? Theme.#defaultCss(this) : this.#renderCss({ selector, declarations, layer });
     }
 
-    #renderCss({ selector, declarations, layer }: { readonly selector: string; readonly declarations: 'registered' | 'inline'; readonly layer: string | null }): Result.Result<string, ColorError> {
+    #renderCss({ selector, declarations, layer }: { readonly selector: string; readonly declarations: 'registered' | 'unregistered'; readonly layer: string | null }): Result.Result<string, ColorError> {
         const lengths = [...this.#space().map(({ label, clamp }) => ({ prop: `--space-${label}`, value: clamp })), { prop: '--radius', value: `calc(var(--text-0) * ${this.radius})` }, { prop: '--focus-ring', value: `${this.focusRing}px` }];
         const colorCss = this.color.toCss({ layer: layer ?? undefined, selector, declarations });
-        const { material } = this;
-        const glass = material === undefined ? Result.succeed(undefined) : Result.map(Material.glass({ scheme: this.color, backdrops: material.backdrops, level: material.level, tintStops: material.tintStops }), (resolved) => ({ ...resolved, saturate: material.saturate }));
-        return Result.map(Result.all({ colorCss, glass }), ({ colorCss: colors, glass: mat }) => {
+        const glass = Result.transposeMapOption(Option.fromUndefinedOr(this.material), ({ saturate, ...options }) => Result.map(material(this.color, options), (solved) => ({ ...solved, saturate })));
+        return Result.map(Result.all({ colorCss, glass }), ({ colorCss: colors, glass: solved }) => {
             const tokens = [
                 ...lengths,
                 ...this.type.steps().flatMap(({ step, clamp, leading, tracking }) => Record.collect({ text: clamp, leading: leading.clamp, tracking: tracking.clamp }, (token, value) => ({ prop: `--${token}-${step}`, value }))),
@@ -112,7 +116,12 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
                 }),
                 ...this.layers.map((name, index) => ({ prop: `--layer-${name}`, value: `${index + 1}` })),
                 { prop: '--measure', value: `${this.containers.measure}ch` },
-                ...(mat === undefined ? [] : [...Record.collect(mat.light, (role, light) => ({ prop: `--glass-${String.kebabCase(role)}`, value: `light-dark(${light.toCss()}, ${mat.dark[role].toCss()})` })), { prop: '--glass-saturate', value: `${mat.saturate}` }]),
+                ...Option.toArray(solved).flatMap(({ fills, hairline, specular, saturate }) => [
+                    { prop: '--glass-fill', value: `linear-gradient(in oklab, ${fills.map((fill) => fill.toCss()).join(', ')})` },
+                    { prop: '--glass-hairline', value: hairline.toCss() },
+                    { prop: '--glass-specular', value: specular.toCss() },
+                    { prop: '--glass-saturate', value: `${saturate}` },
+                ]),
             ];
             const fallbacks = Record.getSomes(Record.fromIterableWith(Record.values(this.fonts), ({ families, fallback }) => [Array.headNonEmpty(families), Option.fromUndefinedOr(fallback)]));
             const prelude =

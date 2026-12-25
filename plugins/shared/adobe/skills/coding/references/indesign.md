@@ -132,6 +132,7 @@ const runInUndoStep = Effect.fn('InDesign.runInUndoStep')(function* <A, E, R>(la
 }, Effect.scoped);
 ```
 
+- Bodies that await throw `Cause.AsyncFiberError` out of `Effect.runSyncWith` while their fiber runs on, so interrupt `error.fiber` before it edits outside the step
 - Nested `doScript` calls act as savepoints inside their outer step, where `document.undo()` throws
 - `document.undoHistory` lists step names newest first
 - Throws rolling back plugin steps log `Uncaught JS Exception` at error in UXP logs; script steps log none

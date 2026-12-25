@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Suite } from '@rasm/benchmark/suite';
+import { Comparison } from '@rasm/benchmark/comparison';
 import swiftPlugin from '@rasm/nx-swift';
 import { bench } from '@rasm/nx-swift/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -10,7 +10,7 @@ import { test } from '@rasm/test-nx-swift/xcode-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeReport = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite) })));
+const decodeReport = Schema.decodeSync(Schema.fromJsonString(Comparison));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -49,7 +49,7 @@ case "\${BENCH_BASE_ONLY:-}\${out##*/}" in 1base-*) for file in "$run".*; do cp 
         measured: (overrides: Readonly<Record<string, unknown>> = {}, project = suite.project) => installed.execute(bench, { ...suite, project }, overrides),
         report: async () => {
             const { outputDir } = await installed.targetOptions(bench.options, suite);
-            return decodeReport(readFileSync(join(installed.root, Option.fromUndefinedOr(outputDir).pipe(Option.getOrThrow), `${suite.project}.json`), 'utf-8'));
+            return decodeReport(readFileSync(join(installed.root, Option.fromUndefinedOr(outputDir).pipe(Option.getOrThrow), `${suite.project}.bench.json`), 'utf-8'));
         },
     };
 });
@@ -62,7 +62,7 @@ describe(bench, () => {
         const { success } = await measured();
         const { base, head } = await report();
 
-        expect({ success, commit: base?.host?.commit, metrics: [base, head].map((side) => Record.keys(side?.benchmarks.find(({ name }) => name === 'Basic_n=16')?.metrics ?? {}).toSorted()) }).toStrictEqual({
+        expect({ success, commit: base?.host.commit, metrics: [base, head].map((side) => Record.keys(side?.benchmarks.find(({ name }) => name === 'Basic_n=16')?.metrics ?? {}).toSorted()) }).toStrictEqual({
             success: true,
             commit,
             metrics: Array.from({ length: 2 }, () => ['alloc_bytes', 'alloc_count', 'cpu_ns', 'gpu_ns', 'instructions', 'live_bytes', 'release_count', 'retain_count', 'retain_release_delta', 'wall_ns']),
@@ -74,7 +74,7 @@ describe(bench, () => {
         { case: 'a run reporting an export it failed to write', overrides: {}, variables: { BENCH_EXPORT_FAILURE: '1' }, refusal: /failed to write to file.*no space left on device/iv },
         { case: 'a hexadecimal allocation count', overrides: {}, variables: { BENCH_ALLOC_COUNT: '0x190' }, refusal: /undecodable.*mallocCountTotal/v },
         { case: 'an allocation count with a scale', overrides: {}, variables: { BENCH_MALLOC_HEADER: 'Malloc (total) (K)' }, refusal: /undecodable/v },
-        { case: 'a target the merge base measures and the workspace dropped', overrides: {}, variables: { BENCH_BASE_ONLY: '1' }, refusal: /dropped from the candidate.*PreviousBenchmarks/v },
+        { case: 'a target the merge base measures and the workspace dropped', overrides: {}, variables: { BENCH_BASE_ONLY: '1' }, refusal: /dropped from the head.*PreviousBenchmarks/v },
         { case: 'a run its host refuses, naming the reason', overrides: {}, variables: { BENCH_REFUSAL: 'host busy: thermal state 2, low power false' }, refusal: /refused by its host.*host busy/v },
         { case: 'a benchmark the run reports failed', overrides: {}, variables: { BENCH_FAILED: 'Flaky (n: 4)' }, refusal: /Flaky_\(n:_4\).*failed in base-0-timed run/v },
         { case: 'an executable mode naming no executable', overrides: { mode: 'executable' }, variables: {}, refusal: /executable option/v },

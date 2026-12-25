@@ -8,7 +8,9 @@ Rules report a nonzero horizontal `translate` value or `translate()`, `translate
 - `inset-inline`, `inset-inline-start`, or `inset-inline-end` other than `auto` or a global keyword -> horizontal percentage translation
 - Class or attribute selector ending in `inline-start` or `inline-end` -> any nonzero horizontal translation
 
-Explicit `:dir()` selectors and matching overrides for the same transform property cover the movement. Overrides must reach the base selector and its conditional scope. A local numeric custom property shadows a directional value inherited from a root or shadow host. Takes no options.
+Explicit `:dir()` selectors and matching overrides for the same transform property cover the movement. Overrides must reach the base selector and its conditional scope. Takes no options.
+
+A sign set under `:dir()` reaches the element from the document root, or from the host in a shadow stylesheet. The rule finds `:root` or `:host` as a selector of its own in a list, `:is()` and `:where()` included. A numeric value on the element itself shadows the inherited sign.
 
 ## [02]-[EXAMPLES]
 

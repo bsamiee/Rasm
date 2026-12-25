@@ -1,9 +1,9 @@
-import { InterfaceObservation } from '@rasm/macos-automation/interface/observation';
+import { InterfaceSnapshot } from '@rasm/macos-automation/interface/snapshot';
 import { DateTime, Formatter, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeObservation = Schema.decodeSync(InterfaceObservation);
+const decodeObservation = Schema.decodeSync(InterfaceSnapshot);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ const BUNDLE = 'example.synthetic.layout';
 const BUILDS = ['22.1.0.19', '22.2.0.4'] as const;
 const DOCUMENT = '[{"key":{"document":{"type":"example.synthetic.document"}},"role":"AXWindow"}]';
 const instant = (minute: number) => DateTime.formatIso(DateTime.makeUnsafe(START + minute * 60_000));
-const observation = ({ at = 0, opened = at, ...patch }: Omit<Partial<typeof InterfaceObservation.Encoded>, 'opened' | 'at'> & { readonly at?: number; readonly opened?: number } = {}) =>
+const observation = ({ at = 0, opened = at, ...patch }: Omit<Partial<typeof InterfaceSnapshot.Encoded>, 'opened' | 'at'> & { readonly at?: number; readonly opened?: number } = {}) =>
     decodeObservation({ container: DOCUMENT, kind: 'window', build: BUILDS[0], opened: instant(opened), at: instant(at), documents: [], conditions: [], controls: {}, layout: {}, values: {}, ...patch });
 
 const newDocument = [

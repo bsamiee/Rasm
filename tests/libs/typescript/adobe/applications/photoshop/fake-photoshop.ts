@@ -1,9 +1,21 @@
 import { layer } from '@effect/vitest';
 import { Photoshop } from '@rasm/photoshop/application';
-import { hostRequire } from '@rasm/testing-adobe/host-require';
+import { fakeRequire } from '@rasm/testing-adobe/fake-require';
+import { fakeUxpHost } from '@rasm/testing-adobe/fake-uxp-host';
 import { Context, Deferred, Effect, Function, Layer } from 'effect';
+import type { constants } from 'photoshop';
 import type { ActionDescriptor, HistoryStateInfo, HistorySuspension } from 'photoshop/dom/CoreModules';
 import { vi } from 'vitest';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CONSTANTS = {
+    DialogModes: { ERROR: 'silent' },
+    SelectionType: { REPLACE: 'set', EXTEND: 'addTo', DIMINISH: 'subtractFrom', INTERSECT: 'intersectWith' },
+    ToolType: { BRUSH: 'paintbrushTool', PENCIL: 'pencilTool' },
+    ShapeOperation: { SHAPEXOR: 'xor' },
+    PointKind: { CORNERPOINT: 'cornerPoint' },
+} as const satisfies { readonly [Kind in keyof typeof constants]?: { readonly [Member in keyof (typeof constants)[Kind]]?: string } };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -67,11 +79,14 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
             removeNotificationListener: (_names: readonly string[], listener: (event: string, descriptor: unknown) => void) => Promise.resolve(listeners.delete(listener)),
         };
         const core = { getActiveTool: vi.fn<() => Promise<unknown>>(() => Promise.resolve({ classId: 'marqueeRectTool', key: 'rect', title: 'Rectangular Marquee' })), executeAsModal: vi.fn((body: (held: typeof context) => Promise<unknown>, _options: { readonly commandName: string }) => body(context)) };
-        vi.stubGlobal('require', hostRequire({ photoshop: { app, action, core } }));
-        return { app, action, core, context, document, ready: Deferred.await(ready), listeners, emit: (event: string, descriptor: unknown) => listeners.forEach((listen) => listen(event, descriptor)) };
+        const imaging = { getPixels: vi.fn<(options: object) => Promise<unknown>>() };
+        vi.stubGlobal('require', fakeRequire({ photoshop: { app, action, constants: CONSTANTS, core, imaging } }));
+        return { app, action, core, imaging, constants: CONSTANTS, context, document, ready: Deferred.await(ready), listeners, emit: (event: string, descriptor: unknown) => listeners.forEach((listen) => listen(event, descriptor)) };
     }),
 }) {
-    static readonly suite = layer(Layer.effect(Photoshop, Photoshop.make).pipe(Layer.provideMerge(Layer.effect(this, this.make))), { buildPerTest: true });
+    static readonly host: Layer.Layer<FakePhotoshop> = Layer.effect(this, this.make);
+    static readonly layer: Layer.Layer<Photoshop | FakePhotoshop, Layer.Error<typeof Photoshop.layer>> = Photoshop.layer.pipe(Layer.provideMerge(Layer.merge(this.host, fakeUxpHost)));
+    static readonly suite = layer(this.layer, { buildPerTest: true });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

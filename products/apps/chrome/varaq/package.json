@@ -5,12 +5,14 @@
     "type": "module",
     "imports": {
         "#/*": "./*.ts",
-        "#/*?injection": "./*.ts",
+        "#/*?function": "./*.ts",
         "#/*.css": "./*.css",
         "#/*.json": "./*.json"
     },
     "exports": {
         "./rank": "./rank.ts",
+        "./switcher/page.css": "./switcher/page.css",
+        "./switcher/view": "./switcher/view.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

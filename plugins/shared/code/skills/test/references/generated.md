@@ -46,7 +46,7 @@ Properties fit code where any of these holds:
 |  [13]   | Comment states where a property does not hold                         | Check weakened under an old name, self-comparison        |
 |  [14]   | Each property fails for a stated fault                                | Purity check on a pure function, layout copied from code |
 
-Row 06 shapes are overlapping keys, small alphabets, and sizes on each side of an internal threshold.
+Row 06 shapes are overlapping keys, small alphabets, trees nested past one level, and sizes on each side of an internal threshold.
 
 ## [02]-[MODELS]
 

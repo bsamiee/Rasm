@@ -1,7 +1,7 @@
 {
     "name": "@rasm/bench-stylelint",
     "private": true,
-    "description": "Cold import, preset, and per-rule latency benchmarks for stylelint-taraz",
+    "description": "Benchmarks of the first import of stylelint-taraz and of its preset over pinned sheets",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",

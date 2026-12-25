@@ -1,36 +1,21 @@
-import { join, parse } from 'node:path';
+import { join } from 'node:path';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { DevTools } from '@rasm/web-extension/devtools.node';
-import { Listing } from '@rasm/web-extension/listing';
-import { Manifest } from '@rasm/web-extension/manifest';
-import { readManifest } from '@rasm/web-extension/manifest.node';
-import { WebStore } from '@rasm/web-extension/web-store';
-import { Array, Cause, Console, Effect, Equal, FileSystem, Formatter, Function, Match, Option, Record, Schema, String } from 'effect';
+import { ExtensionManifest } from '@rasm/web-extension/manifest';
+import { WebStoreDashboard } from '@rasm/web-extension/web-store/dashboard.node';
+import { WebStoreItem } from '@rasm/web-extension/web-store/item';
+import { Array, Cause, Console, Effect, FileSystem, Option, Record, Schema, Stream, String } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const IMAGES = { 'Store icon': { drop: 'Store icon', many: false }, Screenshot: { drop: 'Global screenshots', many: true }, 'Small promo tile': { drop: 'Small promo tile', many: false }, 'Marquee promo tile': { drop: 'Marquee promo tile', many: false } } as const;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const isListingDatum = Schema.is(Listing.fields.data.value);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const pixels = Effect.fnUntraced(function* <E, R>(bytes: Effect.Effect<ArrayBuffer | Uint8Array, E, R>, source: string) {
-    const [{ default: sharp }, held] = yield* Effect.all([Effect.tryPromise({ try: () => import('sharp'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load sharp image decoder') }), bytes]);
-    return yield* Effect.tryPromise({ try: () => sharp(held).ensureAlpha().raw().toBuffer({ resolveWithObject: true }), catch: (cause) => new Cause.UnknownError(cause, `sharp decodes no image from ${source}`) });
-});
 
 const resolveUrls = Effect.fnUntraced(function* (cwd: string) {
     const privacy = String.trim((yield* run(['gh', 'browse', '--no-browser', 'PRIVACY.md'], { cwd })).stdout);
     const homepage = new URL('.', privacy).href.replace(/\/$/v, '');
     const repository = privacy.split(/\/(?:blob|tree)\//v, 1)[0] ?? homepage;
-    return { repository, homepage, privacy };
+    return { homepage, privacy, support: new URL('issues', `${repository}/`).href };
 });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -43,101 +28,33 @@ const deploy = executor(
         const fs = yield* FileSystem.FileSystem;
         const written = (yield* outputsOf === undefined ? files : outputs(outputsOf)).map((file) => join(root, file));
         const projectDir = join(root, project.data.root);
-        const storeFile = join(projectDir, Listing.file);
+        const storeFile = join(projectDir, WebStoreItem.file);
         const { archive, manifest } = yield* Effect.findFirstFilter(written.filter(ZipArchive.isFinished), (file) =>
-            readManifest(file).pipe(
+            ZipArchive.read(file, ExtensionManifest.file).pipe(
+                Effect.flatMap((bytes) => NxWorkspace.decode(ExtensionManifest.Json, `${file}/${ExtensionManifest.file}`)(new TextDecoder().decode(bytes))),
                 Effect.map((held) => ({ archive: file, manifest: held })),
                 Effect.result,
             ),
-        ).pipe(Effect.flatMap(Effect.fromOption(() => new Cause.NoSuchElementError(`${project.name}:${targetName} finds no ${Manifest.file} it takes in what its builds wrote`))));
+        ).pipe(Effect.flatMap(Effect.fromOption(() => new Cause.NoSuchElementError(`${project.name}:${targetName} finds no ${ExtensionManifest.file} it takes in what its builds wrote`))));
         const declared = yield* fs.readFileString(storeFile);
-        const listing = yield* NxWorkspace.decode(Listing.Json, storeFile, Listing.decoding)(declared);
-        const mark = yield* Effect.fromOption(Record.get(manifest.icons, '128'), () => new Cause.NoSuchElementError(`${archive} names no 128 icon, the store icon`));
-        const [{ repository, homepage, privacy }, stage] = yield* Effect.all([resolveUrls(projectDir), fs.makeTempDirectoryScoped(), DevTools.connect], { concurrency: 'unbounded' });
+        const stated = yield* NxWorkspace.decode(WebStoreItem.Json, storeFile, WebStoreItem.decoding)(declared);
+        const iconPath = yield* Effect.fromOption(Record.get(manifest.icons, '128'), () => new Cause.NoSuchElementError(`${archive} names no 128 icon, the store icon`));
+        const [urls, stage] = yield* Effect.all([resolveUrls(projectDir), fs.makeTempDirectoryScoped()], { concurrency: 'unbounded' });
         const icon = join(stage, 'store-icon.png');
-        yield* Effect.all([Effect.flatMap(HttpClient.get(privacy), HttpClientResponse.filterStatusOk), Effect.flatMap(ZipArchive.read(archive, mark), (bytes) => fs.writeFile(icon, bytes))], { concurrency: 'unbounded' });
-        const page = yield* DevTools.open(WebStore.dashboard);
-        const publisher = yield* Effect.fromOption(Option.fromNullishOr(DevTools.pattern.exec(page.url)?.pathname.groups['publisher']), () => new Cause.NoSuchElementError(`${WebStore.dashboard} lands on ${page.url}, which names no publisher`));
-        yield* listing.item === undefined && dryRun ? Cause.done(`would create an item from ${archive} at ${page.url}, write its ID to ${storeFile}, then set its listing and submit it for review`) : Effect.void;
-        const item =
-            listing.item ??
-            (yield* page.press('button', 'Add a new item', { _tag: 'Present', value: DevTools.modal }).pipe(
-                Effect.andThen(page.named('button', 'Select file')),
-                Effect.flatMap(({ id }) => Effect.exit(page.act({ _tag: 'Item', value: DevTools.pattern.pathname }, DevTools.invoke('upload_file', `${page.id}`, id, archive)))),
-                Effect.flatMap((uploaded) => Effect.catch(page.item, (error) => Effect.andThen(uploaded, Effect.fail(error)))),
-                Effect.tap((created) => fs.writeFileString(storeFile, NxWorkspace.editJson(declared, [[['item'], created]], { getInsertionIndex: () => 0 }))),
+        yield* Effect.all([Effect.flatMap(HttpClient.get(urls.privacy), HttpClientResponse.filterStatusOk), Effect.flatMap(ZipArchive.read(archive, iconPath), (bytes) => fs.writeFile(icon, bytes))], { concurrency: 'unbounded' });
+        const dashboard = yield* WebStoreDashboard.open;
+        yield* stated.itemId === undefined && dryRun ? Cause.done(`would create an item from ${archive} at ${dashboard.page.url}, write its ID to ${storeFile}, then set its listing and submit it for review`) : Effect.void;
+        const itemId =
+            stated.itemId ??
+            (yield* dashboard.create(archive).pipe(
+                Effect.tap((created) => fs.writeFileString(storeFile, NxWorkspace.editJson(declared, [[['itemId'], created]], { getInsertionIndex: () => 0 }))),
                 Effect.tap((created) => Console.log(`created item ${created} from ${archive}, its ID written to ${storeFile}`)),
             ));
-        const fields: Record.ReadonlyRecord<string, string> = {
-            'Description*': listing.description,
-            Category: listing.category,
-            'Homepage URL': homepage,
-            'Support URL': new URL('issues', `${repository}/`).href,
-            'Single purpose description*': listing.purpose,
-            'Privacy policy URL*': privacy,
-            ...Record.mapKeys(listing.justifications, (permission) => `${permission} justification*`),
-        };
-        const settings = (controls: Effect.Success<DevTools['read']>) =>
-            controls.flatMap(({ role, name = '', value, checked = false }) =>
-                Match.value(role).pipe(
-                    Match.when('checkbox', () => (checked === (!isListingDatum(name) || listing.data.includes(name)) ? [] : [{ said: `${checked ? 'clear' : 'check'} "${name}"`, apply: page.press('checkbox', name) }])),
-                    Match.when(Match.is('textbox', 'combobox'), (kind) =>
-                        Option.match(Record.get(fields, name), { onNone: Array.empty, onSome: (want) => (want === value ? [] : [{ said: `set ${kind} "${name}" to ${Formatter.formatJson(want)}`, apply: kind === 'textbox' ? page.fill(name, want) : page.choose(name, want) }]) }),
-                    ),
-                    Match.orElse(() => []),
-                ),
-            );
-        const base = `${WebStore.dashboard}/${publisher}/${item}/edit`;
-        const listed = yield* page.navigate(`${base}/listing`);
-        const images = yield* Effect.forEach(
-            Record.toEntries(IMAGES),
-            Effect.fnUntraced(function* ([group, { drop, many }]) {
-                const key = String.kebabCase(group);
-                const wanted = [...written, icon].filter((file) => {
-                    const { name, ext } = parse(file);
-                    return ext === '.png' && (name === key || name.startsWith(`${key}-`));
-                });
-                const held = listed.filter(({ role, name = '' }) => role === 'image' && (name === group || name.startsWith(`${group} `)));
-                const alt = (index: number) => (many ? `${group} ${index + 1}` : group);
-                const same = held.length === wanted.length && (yield* Effect.forEach(Array.zip(held, wanted), ([image, file]) => Effect.zipWith(pixels(DevTools.image(image), image.url ?? image.id), pixels(fs.readFile(file), file), Equal.equals), { concurrency: 'unbounded' })).every(Function.identity);
-                return same ? [] : [...held.toReversed().map(({ name = '' }) => ({ said: `remove image ${name}`, apply: page.remove(name) })), ...wanted.map((file, index) => ({ said: `upload ${file} as image ${alt(index)}`, apply: page.upload(drop, file, alt(index)) }))];
-            }),
-        );
-        const policy = yield* page.navigate(`${base}/privacy`);
-        const planned = [
-            { tab: 'listing', changes: [...settings(listed), ...Array.flatten(images)] },
-            { tab: 'privacy', changes: settings(policy) },
-        ].filter(({ changes }) => Array.isReadonlyArrayNonEmpty(changes));
-        const shown = [...listed, ...policy].filter(({ role }) => role === 'textbox' || role === 'combobox');
-        const refused = [
-            { names: shown.flatMap(({ name, value = '', required = false }) => (required && value === '' && !Record.has(fields, name ?? '') ? [name] : [])), said: 'requires', why: `${storeFile} states nothing for` },
-            { names: Record.keys(fields).filter((name) => !shown.some((control) => control.name === name)), said: 'shows no field', why: `${storeFile} and the builds state` },
-        ].flatMap(({ names, said, why }) => (names.length > 0 ? [`${said} ${names.join(', ')}, which ${why}`] : []));
-        yield* Array.isReadonlyArrayNonEmpty(refused) ? new Cause.NoSuchElementError(`${WebStore.dashboard} ${refused.join(', and ')}`) : Effect.void;
-        yield* !Option.contains(DevTools.status([...listed, ...policy]), 'Draft') && listing.item !== undefined && Array.isReadonlyArrayEmpty(planned) ? Cause.done(`${item} lists what ${storeFile} and the store images state, so nothing is submitted`) : Effect.void;
-        yield* dryRun ? Cause.done([...planned.flatMap(({ changes }) => changes).map(({ said }) => `would ${said}`), `would submit ${item} for review`].join('\n')) : Effect.void;
-        yield* Effect.forEach(
-            planned,
-            Effect.fnUntraced(function* ({ tab, changes }) {
-                yield* page.navigate(`${base}/${tab}`);
-                yield* Effect.forEach(changes, ({ said, apply }) => Effect.andThen(apply, Console.log(said)), { discard: true });
-                yield* page.press('button', 'Save draft', { _tag: 'Said', value: 'Item saved.' });
-            }),
-            { discard: true },
-        );
-        yield* page.press('button', 'Submit for review', { _tag: 'Present', value: DevTools.modal });
-        const dialog = DevTools.flatten(
-            yield* Effect.fromOption(
-                Array.findFirst(yield* page.read, ({ role, modal }) => role === 'dialog' && modal === true),
-                () => new Cause.NoSuchElementError(`${WebStore.dashboard} Submit for review opens no dialog`),
-            ),
-        );
-        const confirm = yield* Effect.fromOption(
-            Array.findFirst(dialog, ({ role, name }) => role === 'button' && name === 'Submit For Review'),
-            () => new Cause.UnknownError(dialog, `${WebStore.dashboard} answers Submit for review with ${dialog.flatMap(({ name }) => Array.fromNullishOr(name)).join(' ')}`),
-        );
-        yield* page.act({ _tag: 'Absent', value: DevTools.modal }, DevTools.invoke('click', `${page.id}`, confirm.id));
-        yield* Console.log(`submitted ${item} for review, ${Option.getOrElse(DevTools.status(yield* page.read), () => 'which states no status')}`);
+        const { status, changes } = yield* dashboard.compare(itemId, { ...urls, item: stated, images: [...written, icon] });
+        yield* !Option.contains(status, 'Draft') && stated.itemId !== undefined && Array.isReadonlyArrayEmpty(changes) ? Cause.done(`${itemId} lists what ${storeFile} and the store images state, so nothing is submitted`) : Effect.void;
+        yield* dryRun ? Cause.done([...changes.map(({ description }) => `would ${description}`), `would submit ${itemId} for review`].join('\n')) : Effect.void;
+        yield* Stream.runForEach(dashboard.save(itemId, changes), (description) => Console.log(description));
+        yield* Console.log(`submitted ${itemId} for review, ${Option.getOrElse(yield* dashboard.submit(), () => 'which states no status')}`);
     },
 );
 

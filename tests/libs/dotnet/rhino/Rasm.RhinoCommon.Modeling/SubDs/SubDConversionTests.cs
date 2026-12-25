@@ -1,3 +1,7 @@
+#if !WINDOWS
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+#endif
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.SubDs;
@@ -39,6 +43,7 @@ public sealed class SubDConversionTests {
 #if !WINDOWS
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task EachLimitPatchKeepsThePersistentIdOfTheFaceInItsPlane()
         => Gen.Int[2, 16].SampleAsync(static async height => {
             using Mesh mesh = new();

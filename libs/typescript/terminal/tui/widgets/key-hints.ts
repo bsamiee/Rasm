@@ -5,13 +5,13 @@ import { TuiTheme } from '#/theme';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const KeyHints = OpenTui.component({ name: 'KeyHints', model: Schema.Null, message: Schema.Never, reads: { ...TuiTheme.reads, hints: TuiKeymap.shared } }).make({
+const KeyHints = OpenTui.component({ name: 'KeyHints', model: Schema.Null, message: Schema.Never, reads: { ...TuiTheme.reads, hints: TuiKeymap.shared.hints } }).make({
     init: () => null,
     update: ($) => $.model,
     view: (h) => {
         const theme = TuiTheme.from(h.reads);
         const { active, pending } = h.reads.hints;
-        return h.box.style({ ...theme.stack('row', 'item'), overflow: 'hidden' }).children(
+        return h.box.style({ ...theme.stack('row', 'item'), flexWrap: 'wrap', maxHeight: 1, overflow: 'hidden' }).children(
             String.isNonEmpty(pending) && h.text.style({ ...theme.text('accent-text', { bold: true }), flexShrink: 0 }).children(pending),
             active.map(({ keys, title, continues }) =>
                 h.text

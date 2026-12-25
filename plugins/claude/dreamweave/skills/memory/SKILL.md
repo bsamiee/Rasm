@@ -171,7 +171,7 @@ Select the workflow matching the scope of changes:
 |  [01]   | `scripts/index.py <memory-dir>`         | Validates files, regenerates `MEMORY.md`, commits under OS lock |
 |  [02]   | `scripts/index.py --check <memory-dir>` | Read-only audit across all files with no lock, write, or commit |
 |  [03]   | `scripts/index.py --undo <memory-dir>`  | Reverts latest un-reverted dream commit after byte drift check  |
-|  [04]   | `--source <name>`                       | Sets `Source:` commit trailer (`manual`, `fork`, `dream`)       |
+|  [04]   | `--source <name>`                       | Sets `Source:` commit trailer (`manual`, `capture`, `dream`)    |
 |  [05]   | `--since <commit>`                      | Diffs `Change` rows from that commit in place of `HEAD`         |
 
 Output, validation, and budget rules:

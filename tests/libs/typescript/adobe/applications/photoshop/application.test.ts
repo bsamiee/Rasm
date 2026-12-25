@@ -2,14 +2,16 @@ import { assert, layer } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Photoshop } from '@rasm/photoshop/application';
-import { hostValue } from '@rasm/testing-adobe/host-value';
+import { fakeHostObject } from '@rasm/testing-adobe/fake-host-object';
+import { fakeUxpHost } from '@rasm/testing-adobe/fake-uxp-host';
 import type { File } from 'adobe:uxp';
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Stream } from 'effect';
+import { vi } from 'vitest';
 import { FakePhotoshop } from '#/fake-photoshop';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const WRITTEN = hostValue<File>({ isEntry: true, url: 'file:///plugin/temp/proof.png', nativePath: '/plugin/temp/proof.png' });
+const WRITTEN = fakeHostObject<File>({ isEntry: true, url: 'file:///plugin/temp/proof.png', nativePath: '/plugin/temp/proof.png' });
 
 const nest = ({ app }: FakePhotoshop['Service'], document: InstanceType<FakePhotoshop['Service']['app']['Document']>) => {
     const group = new app.Layer(12, document);
@@ -44,7 +46,7 @@ FakePhotoshop.suite('Photoshop', (it) => {
         Effect.fnUntraced(function* () {
             const { action } = yield* FakePhotoshop;
             action.batchPlay.mockResolvedValue([{ title: 'Proof' }, { count: 23 }]);
-            assert.deepStrictEqual(yield* Photoshop.property(Schema.Struct({ title: Schema.String, count: Schema.Int }), 'document'), { title: 'Proof', count: 23 });
+            assert.deepStrictEqual(yield* Photoshop.readProperties(Schema.Struct({ title: Schema.String, count: Schema.Int }), 'document'), { title: 'Proof', count: 23 });
             assert.deepStrictEqual(action.batchPlay.mock.calls, [
                 [
                     [
@@ -142,7 +144,35 @@ FakePhotoshop.suite('Photoshop', (it) => {
         }),
     );
 
+    it.effect(
+        'reads the named properties of every layer in one call, leaving out what a layer lacks',
+        Effect.fnUntraced(function* () {
+            const { action } = yield* FakePhotoshop;
+            action.batchPlay.mockResolvedValue([{ list: [{ layerID: 12, name: 'Ink' }, { layerID: 27 }] }]);
+            assert.deepStrictEqual(yield* Photoshop.multiGet(Schema.Struct({ layerID: Schema.Int, name: Schema.optionalKey(Schema.String) }), 'layer', { _ref: 'document', _id: 41 }), [{ layerID: 12, name: 'Ink' }, { layerID: 27 }]);
+            assert.deepStrictEqual(action.batchPlay.mock.lastCall?.[0], [{ _obj: 'multiGet', _target: { _ref: 'document', _id: 41 }, extendedReference: [['layerID', 'name'], { _obj: 'layer', index: 1, count: -1 }], options: { failOnMissingProperty: false, failOnMissingElement: false } }]);
+        }),
+    );
+
     // --- [RENDERS]
+
+    it.effect.each([
+        { target: '/document[@id=41]', source: { documentID: 41 } },
+        { target: '/document[@id=41]/layer[@id=63]', source: { documentID: 41, layerID: 63 } },
+    ])(
+        'reads the pixels of $target scaled as asked, and releases the image data Photoshop holds',
+        Effect.fnUntraced(function* ({ target, source }) {
+            const photoshop = yield* FakePhotoshop;
+            nest(photoshop, photoshop.document);
+            const dispose = vi.fn<() => void>();
+            const data = new Uint8Array([9, 8, 7]);
+            const bounds = { left: 0, top: 0, right: 1, bottom: 1 };
+            photoshop.imaging.getPixels.mockResolvedValue({ imageData: { width: 1, height: 1, components: 3, colorProfile: 'sRGB', getData: () => Promise.resolve(data), dispose }, sourceBounds: bounds, level: 2 });
+            assert.deepStrictEqual(yield* Photoshop.pixels(yield* Specifier.parse(target), { targetSize: { height: 1 } }), { data, width: 1, height: 1, components: 3, colorProfile: 'sRGB', bounds, level: 2 });
+            assert.deepStrictEqual(photoshop.imaging.getPixels.mock.calls, [[{ targetSize: { height: 1 }, ...source }]]);
+            assert.strictEqual(dispose.mock.calls.length, 1);
+        }),
+    );
 
     it.effect.each([
         { target: '/document[@id=41]', visible: [true, true, true, true, true, true], crop: [] },
@@ -155,14 +185,14 @@ FakePhotoshop.suite('Photoshop', (it) => {
             const duplicate = new photoshop.app.Document(209);
             const copied = nest(photoshop, duplicate);
             photoshop.document.duplicate.mockResolvedValue(duplicate);
-            yield* Photoshop.render(yield* Specifier.parse(target), WRITTEN);
+            yield* Photoshop.render(yield* Specifier.parse(target), WRITTEN, { compression: 9 });
             assert.deepStrictEqual(
                 copied.map((item) => item.visible),
                 visible,
             );
             assert.isTrue(source.every((item) => item.visible));
             assert.deepStrictEqual<readonly unknown[]>(duplicate.crop.mock.calls, crop);
-            assert.deepStrictEqual(duplicate.saveAs.png.mock.calls, [[WRITTEN, undefined, true]]);
+            assert.deepStrictEqual(duplicate.saveAs.png.mock.calls, [[WRITTEN, { compression: 9 }, true]]);
             assert.deepStrictEqual(photoshop.context.hostControl.registerAutoCloseDocument.mock.calls, [[duplicate.id]]);
             assert.isEmpty(photoshop.document.saveAs.png.mock.calls);
         }),
@@ -185,7 +215,7 @@ FakePhotoshop.suite('Photoshop', (it) => {
     );
 });
 
-layer(Layer.effect(FakePhotoshop, FakePhotoshop.make), { buildPerTest: true })('Photoshop notifications', (it) => {
+layer(Layer.merge(FakePhotoshop.host, fakeUxpHost), { buildPerTest: true })('Photoshop notifications', (it) => {
     it.effect(
         'forwards open, save and close with their document, drops select and unknown events, and stops listening when its scope closes',
         Effect.fnUntraced(function* () {
@@ -214,9 +244,9 @@ layer(Layer.effect(FakePhotoshop, FakePhotoshop.make), { buildPerTest: true })('
         Effect.fnUntraced(function* () {
             const { ready, emit } = yield* FakePhotoshop;
             yield* Effect.gen(function* () {
-                const { notices, operations } = yield* Photoshop;
+                const { notifications, operations } = yield* Photoshop;
                 const observed = yield* Queue.unbounded<readonly string[]>();
-                yield* notices.pipe(
+                yield* notifications.pipe(
                     Stream.runForEach(() => Effect.flatMap(operations, (held) => Queue.offer(observed, held.toSorted()))),
                     Effect.forkScoped({ startImmediately: true }),
                 );

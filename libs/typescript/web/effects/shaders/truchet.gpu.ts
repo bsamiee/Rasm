@@ -1,0 +1,31 @@
+import { d, std } from 'typegpu';
+import { Program } from '#/shaders/program.gpu';
+import { Random } from '#/shaders/random.gpu';
+import { Site } from '#/shaders/site.gpu';
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const Truchet = Program.field({
+    params: { width: 0.12, softness: 0.01, bands: 1, seed: 0, flow: 0.6, beads: 1, contrast: 0.6 },
+    domain: { scale: 7 },
+    draw: (p, params) => {
+        'use gpu';
+        const cell = std.floor(p);
+        const chance = Random.scramble(d.vec3f(cell, params.seed));
+        const local = std.fract(p);
+        const turned = d.vec2f(std.select(local.x, 1 - local.x, chance.x > 0.5), local.y);
+        const corner = std.select(d.vec2f(0, 0), d.vec2f(1, 1), turned.x + turned.y > 1);
+        const from = turned.sub(corner);
+        const off = std.abs(std.fract((std.length(from) - 0.5) * params.bands + 0.5) - 0.5) / params.bands;
+        const edge = std.max(params.softness, Site.footprint(p));
+        const line = 1 - std.smoothstep(params.width * 0.5 - edge, params.width * 0.5 + edge, off);
+        const parity = std.select(-1, 1, std.fract((cell.x + cell.y) * 0.5) > 0.25);
+        const along = (std.atan(std.abs(from.y) / std.max(std.abs(from.x), 1e-5)) / (Math.PI * 0.5)) * parity * std.select(1, -1, chance.x > 0.5);
+        const bead = 0.5 + 0.5 * std.cos(Math.PI * 2 * (along * params.beads - Site.time() * params.flow));
+        return d.vec2f(line * std.mix(1, bead, params.contrast), chance.y);
+    },
+});
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Truchet };

@@ -87,19 +87,20 @@ describe('@rasm/vector', () => {
         const clusterArea = 5 * Math.PI * RADIUS ** 2 - 4 * lensArea(RADIUS, RADIUS, 15);
         await Workload.measure(
             bench,
-            [50, 1000].map((count) => [count, { clusters: count / 5, disks: diskField(count) }] as const),
+            [20, 200].map((count) => [count, { clusters: count / 5, disks: diskField(count) }] as const),
             (workload) => [workload('Region.unionAll disks', { work: ({ disks }) => Math.abs(Region.unionAll(disks).path.signedArea()), verify: (area, { clusters }) => assert.closeTo(area, clusterArea * clusters, 1e-5 * clusterArea * clusters) })],
         );
     });
 
-    it('curve-preserving stroke offset', { timeout: 900_000 }, async ({ bench }) => {
+    it('curve-preserving stroke offset', async ({ bench }) => {
         const stroke = Stroke.make({ width: 2.5, cap: 'round', join: Path.Join.cases.Round.make({}) });
         const outer = RADIUS + stroke.width / 2;
         const inner = RADIUS - stroke.width / 2;
-        const reference = 5 * Math.PI * (outer ** 2 - inner ** 2) - 4 * (lensArea(outer, outer, 15) - 2 * lensArea(outer, inner, 15) + lensArea(inner, inner, 15));
+        const ring = Math.PI * (outer ** 2 - inner ** 2);
+        const shared = lensArea(outer, outer, 15) - 2 * lensArea(outer, inner, 15) + lensArea(inner, inner, 15);
         await Workload.measure(
             bench,
-            [50, 1000].map((count) => [count, { area: (reference * count) / 5, contours: diskField(count).flatMap(({ path }) => path.contours) }] as const),
+            [1, 10].map((count) => [count, { area: count * ring - (count - 1) * shared, contours: Array.makeBy(count, (index) => Path.fromShape({ _tag: 'Circle', cx: index * 15, cy: 0, r: RADIUS })).flatMap((path) => path.contours) }] as const),
             (workload) => [workload('stroke.outline contours', { work: ({ contours }) => Math.abs(stroke.outline(Path.make({ contours })).path.signedArea()), verify: (output, { area }) => assert.closeTo(output, area, 1e-5 * area) })],
         );
     });

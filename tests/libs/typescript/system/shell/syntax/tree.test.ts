@@ -42,7 +42,7 @@ describe('syntax tree', () => {
     it('returns sibling statements within their own list and none inside a binary command', () => {
         const source = 'echo before; { echo red; echo blue; }; echo a && echo b';
         const tree = index(source);
-        const body = (node: (typeof tree.syntax.stmts)[number]) => source.slice(tree.start(node), tree.body(node));
+        const body = (node: (typeof tree.syntax.stmts)[number]) => source.slice(tree.start(node), tree.bodyEnd(node));
         const statements = new Map(tree.nodes('Stmt').map((node) => [body(node), node]));
         assert.deepStrictEqual(
             ['echo red', 'echo blue', 'echo before', 'echo a', 'echo b'].map((text) => Option.map(tree.siblings(Option.getOrThrow(Option.fromUndefinedOr(statements.get(text)))), Array.map(body))),
@@ -57,7 +57,7 @@ describe('syntax tree', () => {
     ])('ends statement body before terminator, comment, or deferred heredoc in $source', ({ source, body, visible }) => {
         const tree = index(source);
         const statement = Option.getOrThrow(Array.head(tree.syntax.stmts));
-        assert.strictEqual(source.slice(tree.start(statement), tree.body(statement)), body);
-        assert.strictEqual(source.slice(tree.start(statement), tree.visible(statement)), visible);
+        assert.strictEqual(source.slice(tree.start(statement), tree.bodyEnd(statement)), body);
+        assert.strictEqual(source.slice(tree.start(statement), tree.visibleEnd(statement)), visible);
     });
 });

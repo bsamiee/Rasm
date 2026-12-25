@@ -1,0 +1,20 @@
+{
+    "name": "@rasm/test-web-interaction",
+    "private": true,
+    "description": "@rasm/web-interaction suites for drags, holds, keys, focus, selection, scrubbing, scrolling and clipboard under real input, with the named states the workbench draws",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@rasm/testing": "workspace:*",
+        "@rasm/web-interaction": "workspace:*",
+        "@tanstack/hotkeys": "catalog:",
+        "@types/node": "catalog:",
+        "@vitest/browser-playwright": "catalog:",
+        "effect": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    }
+}

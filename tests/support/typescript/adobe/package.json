@@ -1,7 +1,7 @@
 {
     "name": "@rasm/testing-adobe",
     "private": true,
-    "description": "Adobe test harness: contracts run against a host double and the installed application, Atelier sessions, host module doubles, and ES3 and ES5 script runs",
+    "description": "Adobe test harness: contracts run against a fake and the installed application, Atelier sessions, fake host modules and objects, and ES3 and ES5 script runs",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -16,10 +16,11 @@
         "./contracts/media-encoder": "./contracts/media-encoder.ts",
         "./contracts/photoshop": "./contracts/photoshop.ts",
         "./contracts/premiere-pro": "./contracts/premiere-pro.ts",
+        "./fake-event-target": "./fake-event-target.ts",
+        "./fake-host-object": "./fake-host-object.ts",
+        "./fake-require": "./fake-require.ts",
+        "./fake-uxp-host": "./fake-uxp-host.ts",
         "./host-contract": "./host-contract.ts",
-        "./host-emitter": "./host-emitter.ts",
-        "./host-require": "./host-require.ts",
-        "./host-value": "./host-value.ts",
         "./run-ecmascript": "./run-ecmascript.ts",
         "./package.json": "./package.json"
     },
@@ -28,7 +29,9 @@
         "@effect/vitest": "catalog:",
         "@rasm/mcp": "workspace:*",
         "@rasm/search": "workspace:*",
-        "acorn": "catalog:"
+        "@rasm/uxp": "workspace:*",
+        "acorn": "catalog:",
+        "types-for-adobe": "catalog:"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",

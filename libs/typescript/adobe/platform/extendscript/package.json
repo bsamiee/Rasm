@@ -1,43 +1,74 @@
 {
     "name": "@rasm/extendscript",
     "private": true,
-    "description": "ExtendScript host runtime, ES3 lowering, script envelopes and replies, OMV declarations, debug adapter, and Vite bundling",
+    "description": "Script engines compiling TypeScript bodies for ExtendScript and UXP and decoding their replies, host runtime, OMV declarations, debug adapter, and script bundling",
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*": "./*.ts"
+        "#/*": "./*.ts",
+        "#/dist/*": "./dist/*.js"
     },
     "exports": {
+        "./bundle-script": "./bundle-script.ts",
+        "./compiled-script": "./compiled-script.ts",
         "./debug-adapter": "./debug-adapter.ts",
         "./declarations": "./declarations.ts",
+        "./host-script": {
+            "types": "./dist/host.d.ts",
+            "default": "./dist/host.js"
+        },
         "./host.es5": "./host.es5.ts",
         "./script": "./script.ts",
-        "./vite": "./vite.ts",
+        "./script-engine": "./script-engine.ts",
+        "./uxp-script": "./uxp-script.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@effect/platform-node": "catalog:",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
+        "@rasm/uxp": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@swc/wasm": "catalog:",
-        "@vscode/debugadapter": "catalog:",
-        "@vscode/debugprotocol": "catalog:",
         "acorn": "catalog:",
-        "acorn-loose": "catalog:",
         "acorn-walk": "catalog:",
-        "unplugin-macros": "catalog:"
+        "extendscript-compat": "catalog:",
+        "magic-string": "catalog:"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@types/node": "catalog:",
+        "@vscode/debugadapter": "catalog:",
+        "@vscode/debugprotocol": "catalog:",
+        "acorn-loose": "catalog:",
         "effect": "catalog:",
+        "es5-shim": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
+        "@effect/platform-node": "catalog:peers",
+        "@vscode/debugadapter": "catalog:peers",
+        "@vscode/debugprotocol": "catalog:peers",
+        "acorn-loose": "catalog:peers",
         "effect": "catalog:peers",
+        "types-for-adobe": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@effect/platform-node": {
+            "optional": true
+        },
+        "@vscode/debugadapter": {
+            "optional": true
+        },
+        "@vscode/debugprotocol": {
+            "optional": true
+        },
+        "acorn-loose": {
+            "optional": true
+        },
+        "types-for-adobe": {
+            "optional": true
+        },
         "vite": {
             "optional": true
         }

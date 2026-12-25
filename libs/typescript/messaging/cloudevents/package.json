@@ -1,7 +1,7 @@
 {
     "name": "@rasm/cloudevents",
     "version": "0.1.0",
-    "description": "CloudEvents 1.0 SDK over Effect 4 with typed event catalogs, extensions, JSON/Protobuf/Avro formats, HTTP/SSE/WebSocket bindings, and OpenTelemetry propagation",
+    "description": "CloudEvents 1.0 SDK over Effect with typed event catalogs, Protobuf messages read from their descriptors, documented extensions, JSON, Protobuf and Avro formats, HTTP, Kafka, NATS, MQTT, AMQP, SSE and WebSocket bindings, and trace propagation",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -14,6 +14,7 @@
     "exports": {
         "./bindings/http": "./bindings/http.ts",
         "./bindings/protocol": "./bindings/protocol.ts",
+        "./bindings/sse": "./bindings/sse.ts",
         "./bindings/websocket": "./bindings/websocket.ts",
         "./catalog": "./catalog.ts",
         "./errors": "./errors.ts",
@@ -23,6 +24,7 @@
         "./formats/avro": "./formats/avro.ts",
         "./formats/json": "./formats/json.ts",
         "./formats/protobuf": "./formats/protobuf.ts",
+        "./protobuf-definition": "./protobuf-definition.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

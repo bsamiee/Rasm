@@ -1,5 +1,5 @@
 {
-    "name": "@rasm/atelier-photoshop-plugin",
+    "name": "@rasm/atelier-photoshop",
     "private": true,
     "description": "UXP plugin linking Photoshop to Atelier's MCP server",
     "type": "module",
@@ -11,6 +11,7 @@
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@rasm/mcp": "workspace:*",
         "@types/node": "catalog:",
         "@types/photoshop": "catalog:",
         "vite": "catalog:"

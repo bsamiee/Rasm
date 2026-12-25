@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-rhino",
     "version": "0.1.0",
-    "description": "Standalone Nx plugin for Rhino plug-in Yak packaging, installation, and Yak registry versioning",
+    "description": "Nx plugin for Rhino plug-in Yak packaging, installation, and Yak registry versioning",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",

@@ -1,22 +1,21 @@
 import 'effect/schema/SchemaJITCompiler/enable';
-import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
-import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
-import { ProductRegistry } from '@rasm/adobe-installation/product-registry';
-import { AutomationTools } from '@rasm/automation-tools/toolkit';
+import { AdobeInstallation } from '@rasm/adobe-installation/installation';
+import { AutomationToolkit } from '@rasm/automation-tools/toolkit';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import { InterfaceRpcs } from '@rasm/macos-automation/interface/rpcs';
 import { Cli } from '@rasm/mcp/cli.node';
-import { Upstream } from '@rasm/mcp/client/upstream';
-import { PeerTools } from '@rasm/mcp/protocol/peer-tools';
+import { PeerTools } from '@rasm/mcp/peer-tools';
+import { Upstream } from '@rasm/mcp/upstream';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Peer } from '@rasm/rpc/transport/peer';
-import { SearchError } from '@rasm/search/errors';
+import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
+import { lookup } from '@rasm/search/lookup';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Effect, Function, Layer, Option, Path, Predicate, Schema } from 'effect';
-import { type Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
-import { AppServers } from '#/app-servers';
+import type { Rpc, RpcGroup } from 'effect/rpc';
+import { ApplicationMcpServers } from '#/application-mcp-servers';
 import { Applications } from '#/applications';
 import { Declarations } from '#/declarations';
 import manifest from '#/package.json' with { type: 'json' };
@@ -29,7 +28,7 @@ const decodeSpecifier = Schema.decodeEffect(Specifier.FromString);
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 Cli.run(
-    AutomationTools.serve({
+    AutomationToolkit.serve({
         description: manifest.description,
         instructions: [
             'Atelier drives Adobe InDesign, Photoshop, Illustrator, After Effects, Premiere Pro, Media Encoder, and Acrobat on this Mac. Search for its tools for any task in one of them, and open a year release only for a file its Beta cannot serve.',
@@ -37,25 +36,24 @@ Cli.run(
             'Change document content through scripts, and drive the interface only where scripts cannot reach.',
             'An application comes forward to show a save dialog: save or close its documents through a script before closing it.',
             'InDesign adds document tools while its plugin is linked.',
-            AppServers.instruction,
+            ApplicationMcpServers.instruction,
         ],
         settings: [Applications.Registry],
         app: ({ identifier }) =>
             Layer.unwrap(
                 Effect.gen(function* () {
                     const [path, applications] = yield* Effect.all([Path.Path, Applications]);
-                    const links = yield* Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceDescription.Rpcs, PeerTools.Rpcs)), UxpPeer.listener()).pipe(Effect.provide(RpcSerialization.layerJson));
-                    type Connected = Effect.Success<typeof links.peers>[number];
-                    yield* Upstream.serve(
-                        [Upstream.fromPeers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }), AppServers.upstreams],
+                    const links = yield* UxpPeer.listen({ protocols: [InterfaceRpcs, PeerTools] });
+                    type Connected = Effect.Success<typeof links.current>[number];
+                    const upstreams = Upstream.layer(
+                        [Upstream.peers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }), ApplicationMcpServers.upstreams],
                         { route: applications.route },
                     );
-                    yield* Declarations.resources;
                     const matching =
                         <Sub extends Rpc.Any>(row: { readonly url: URL; readonly name: string }, group: RpcGroup.RpcGroup<Sub>) =>
                         (peer: Connected) =>
                             UxpPeer.runsIn(row)(peer.identity) && peer.serves(group);
-                    return AutomationTools.layer({
+                    return AutomationToolkit.layer({
                         descriptions: {
                             applications: 'a product code or name opens the Beta of an Adobe product, and a year release opens by its listed name',
                             view: 'object renders a document, page, spread, page item, artboard, layer, composition, or sequence through the linked plugin of the target, without a window',
@@ -66,32 +64,31 @@ Cli.run(
                             run: yield* makeScriptRunner(links, identifier),
                         },
                         render: Effect.fnUntraced(function* (row, id) {
-                            const [target, { client }] = yield* Effect.all([decodeSpecifier(id), links.peers.pipe(Effect.flatMap((peers) => SearchError.single(peers.filter(matching(row, UxpPeer.Render)), { subject: `linked plugin of ${row.name} rendering objects`, names: ({ key }) => [key] })))]);
+                            const [target, { client }] = yield* Effect.all([decodeSpecifier(id), links.current.pipe(Effect.flatMap((peers) => lookup(peers.filter(matching(row, UxpPeer.Render)), { subject: `linked plugin of ${row.name} rendering objects`, names: ({ key }) => [key] })))]);
                             return { image: (yield* client.render({ target })).image, title: target.leaf };
                         }),
                         logs: applications.logs,
                         source: (row) =>
-                            Effect.map(links.peers, (peers) =>
-                                Option.map(Array.findFirst(peers, matching(row, InterfaceDescription.Rpcs)), ({ client }) => ({
-                                    describe: (payload) => Effect.map(Effect.all([client.describe(payload), applications.toolbar(row)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)),
+                            Effect.map(links.current, (peers) =>
+                                Option.map(Array.findFirst(peers, matching(row, InterfaceRpcs)), ({ client }) => ({
+                                    describe: (payload) => Effect.map(Effect.all([client.describe(payload), applications.toolSpecs(row)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)),
                                     operate: client.operate,
                                 })),
                             ),
-                    });
+                    }).pipe(Layer.merge(upstreams), Layer.merge(Declarations.resources));
                 }),
             ).pipe(
                 Layer.provide(
-                    Declarations.make.pipe(
-                        Layer.effect(Declarations),
-                        Layer.merge(Layer.effect(Applications, Applications.make)),
-                        Layer.provideMerge(ApplicationCatalog.layer(ProductRegistry.fromInstallations)),
-                        Layer.provideMerge([
-                            Layer.effect(ProductRegistry, Applications.Registry),
-                            Path.Path.pipe(
-                                Effect.map((path) => path.join(homedir(), 'Library', 'Preferences')),
-                                Layer.effect(PreferencesFolder),
+                    Declarations.layer.pipe(
+                        Layer.provide(TypeScriptDeclarations.layerBundled(import.meta.dirname)),
+                        Layer.merge(Applications.layer),
+                        Layer.provideMerge(ApplicationCatalog.layer({ identify: (offered) => AdobeInstallation.use(({ identify }) => identify(offered)) })),
+                        Layer.provideMerge(
+                            Applications.Registry.pipe(
+                                Effect.map((registry) => AdobeInstallation.layer({ registry })),
+                                Layer.unwrap,
                             ),
-                        ]),
+                        ),
                     ),
                 ),
                 Layer.provide(layerNodeHttpOptions({ keepAlive: true })),

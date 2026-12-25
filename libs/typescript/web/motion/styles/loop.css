@@ -7,12 +7,72 @@
         stroke-dasharray: 1;
         stroke-dashoffset: 0;
         animation: draw var(--motion-spatial-slow) both;
-        animation-delay: calc(var(--stagger, 0s) * var(--unit, calc(sibling-index() - 1)));
+        animation-delay: var(--stagger-delay, 0s);
 
         &[data-draw='progress'] { animation: draw linear both; animation-timeline: view(); animation-range: var(--reveal-range, entry 0% cover 50%); }
     }
 
+    [part~='Marquee-root'] {
+        overflow: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: none;
+
+        &[data-axis='block'] { --marquee-angle: 180deg; }
+
+        &:not([data-trigger='none']) { mask-image: linear-gradient(calc(var(--marquee-angle, 90deg) * var(--inline-direction, 1)), canvastext calc(100% - var(--marquee-fade, 0px)), transparent); }
+
+        &:is([data-trigger='automatic'], [data-trigger='hover']:focus-within) {
+            overflow: clip;
+
+            > [part~='Marquee-track'] { animation-name: marquee; }
+        }
+
+        @media (hover: none) { &[data-trigger='hover']:not(:focus-within) [aria-hidden] { display: none; } }
+
+        @media (hover: hover) {
+            &[data-trigger='hover']:not(:hover, :focus-within) [aria-hidden] { display: none; }
+
+            &[data-trigger='hover']:hover {
+                overflow: clip;
+
+                > [part~='Marquee-track'] { animation-name: marquee; }
+            }
+        }
+    }
+
+    [part~='Marquee-track'] {
+        display: flex;
+        gap: var(--marquee-gap, 0);
+        inline-size: max-content;
+        animation: var(--marquee-duration, 0s) var(--marquee-easing, linear) infinite var(--marquee-direction, normal) var(--motion-ambient, running);
+
+        > * { flex: none; }
+
+        [data-axis='block'] > & { flex-direction: column; inline-size: auto; block-size: max-content; }
+
+        [data-trigger='automatic']:focus-within > & { animation-play-state: paused; }
+
+        @media (hover: hover) { [data-trigger='automatic']:hover > & { animation-play-state: paused; } }
+    }
+
+    @container style(--motion-ambient: paused) {
+        [part~='Marquee-root'][data-trigger][data-axis] {
+            overflow: auto;
+            overscroll-behavior: contain;
+
+            > [part~='Marquee-track'] { animation-name: none; }
+
+            [aria-hidden] { display: none; }
+        }
+    }
+
     @keyframes breathe { 100% { opacity: var(--breathe-opacity, 0.45); } }
 
-    @keyframes draw { 0% { stroke-dashoffset: 1; } }
+    @keyframes marquee { 100% { translate: calc(-1 * var(--marquee-inline, 0px) * var(--inline-direction, 1)) calc(-1 * var(--marquee-block, 0px)); } }
+
+    @keyframes draw {
+        0% { opacity: 0; stroke-dashoffset: 1; }
+
+        1% { opacity: 1; }
+    }
 }

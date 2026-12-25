@@ -1,0 +1,62 @@
+{
+    "name": "@rasm/claude-mods",
+    "private": true,
+    "description": "Claude Code mods as Effect programs over the engine's own calls, and the Vite build packaging them as plugins",
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./errors": "./errors.ts",
+        "./hooks/record-tool-calls": "./hooks/record-tool-calls.ts",
+        "./hooks/run": "./hooks/run.ts",
+        "./hooks/stream": "./hooks/stream.ts",
+        "./hooks/supervise-processes": "./hooks/supervise-processes.ts",
+        "./hooks/turn-step": "./hooks/turn-step.ts",
+        "./mod": "./mod.ts",
+        "./plugin/layout": "./plugin/layout.ts",
+        "./plugin/vite.node": "./plugin/vite.node.ts",
+        "./register": "./register.ts",
+        "./session/answer": "./session/answer.ts",
+        "./session/bash": "./session/bash.ts",
+        "./session/current-tool-call": "./session/current-tool-call.ts",
+        "./session/detached-processes": "./session/detached-processes.ts",
+        "./session/element": "./session/element.ts",
+        "./session/engine": "./session/engine.ts",
+        "./session/language-model": "./session/language-model.ts",
+        "./session/render": "./session/render.ts",
+        "./session/store": "./session/store.ts",
+        "./session/tool-calls": "./session/tool-calls.ts",
+        "./session/ui": "./session/ui.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@rasm/errors": "workspace:*",
+        "@rasm/process": "workspace:*",
+        "@rasm/shell": "workspace:*",
+        "@rasm/vite": "workspace:*",
+        "@rolldown/pluginutils": "catalog:",
+        "form-data-encoder": "catalog:",
+        "sh-syntax": "catalog:"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vite": "catalog:"
+    },
+    "peerDependencies": {
+        "@effect/platform-node": "catalog:peers",
+        "effect": "catalog:peers",
+        "vite": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@effect/platform-node": {
+            "optional": true
+        },
+        "vite": {
+            "optional": true
+        }
+    }
+}

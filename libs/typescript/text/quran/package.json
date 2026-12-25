@@ -1,0 +1,35 @@
+{
+    "name": "@rasm/quran",
+    "version": "0.1.0",
+    "description": "Quran corpus per riwayah from Mushaf data or CSV, searching its text, selecting surahs, divisions and ayahs, and converting verse numbers between riwayahs, with marked ayah text, printed page lines, and tajweed spans",
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./ayah": "./ayah.ts",
+        "./corpus": "./corpus.ts",
+        "./errors": "./errors.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@quran.ws/tajweed": "catalog:",
+        "@quran.ws/tajweed-rules": "catalog:",
+        "@quran.ws/text": "catalog:",
+        "@rasm/errors": "workspace:*",
+        "@rasm/format": "workspace:*",
+        "@rasm/search": "workspace:*",
+        "quran-meta": "catalog:"
+    },
+    "devDependencies": {
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    }
+}

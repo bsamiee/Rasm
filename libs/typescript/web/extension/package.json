@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-extension",
     "version": "0.1.0",
-    "description": "Chrome MV3 extension primitives for events, ports, storage, localization, content UI, and Vite bundling",
+    "description": "Chrome MV3 extension primitives for events, ports, storage, localization, content UI, Vite bundling, and Chrome Web Store delivery",
     "files": [
         "client.d.ts",
         "dist/**/*.js",
@@ -13,23 +13,26 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./action": "./action.ts",
         "./client": {
             "types": "./client.d.ts"
         },
-        "./content-ui": "./content-ui.ts",
         "./devtools.node": "./devtools.node.ts",
         "./errors": "./errors.ts",
         "./forward-page-zoom": "./forward-page-zoom.ts",
         "./layer-key-value-store": "./layer-key-value-store.ts",
         "./listen": "./listen.ts",
-        "./listing": "./listing.ts",
         "./localize": "./localize.ts",
         "./manifest": "./manifest.ts",
-        "./manifest.node": "./manifest.node.ts",
+        "./open-menu": "./open-menu.ts",
         "./open-port": "./open-port.ts",
         "./open-storage": "./open-storage.ts",
+        "./overlay": "./overlay.ts",
+        "./unpacked.node": "./unpacked.node.ts",
         "./vite.node": "./vite.node.ts",
-        "./web-store": "./web-store.ts",
+        "./web-store/client": "./web-store/client.ts",
+        "./web-store/dashboard.node": "./web-store/dashboard.node.ts",
+        "./web-store/item": "./web-store/item.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -42,6 +45,9 @@
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
+        "resvg-napi": "catalog:",
+        "playwright-core": "catalog:",
+        "sharp": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
@@ -51,6 +57,9 @@
         "@rasm/vite": "workspace:^",
         "@types/chrome": "catalog:peers",
         "effect": "catalog:peers",
+        "resvg-napi": "catalog:peers",
+        "playwright-core": "catalog:peers",
+        "sharp": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
@@ -67,6 +76,15 @@
             "optional": true
         },
         "@types/chrome": {
+            "optional": true
+        },
+        "sharp": {
+            "optional": true
+        },
+        "resvg-napi": {
+            "optional": true
+        },
+        "playwright-core": {
             "optional": true
         },
         "vite": {

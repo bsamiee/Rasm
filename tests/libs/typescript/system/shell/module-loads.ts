@@ -17,10 +17,10 @@ hooks.deregister();
 const [{ layer }, { Effect, FileSystem, Formatter }, { getProcessor }] = await Promise.all([import('@effect/platform-node/NodeServices'), import('effect'), import('sh-syntax/sync')]);
 const shell = Effect.runSync(Shell.make({ processor: getProcessor(new WebAssembly.Module(await readFile(new URL(import.meta.resolve('sh-syntax/main.wasm'))))) }).pipe(Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})), Effect.provide(layer)));
 const [binary = '', source = ''] = argv.slice(2);
-const dialect = await Effect.runPromise(shell.dialect({ shell: binary, environment: {}, timeout: '2 minutes' }).pipe(Effect.provide(layer)));
+const dialect = await Effect.runPromise(shell.dialect({ binary, environment: {}, timeout: '2 minutes' }).pipe(Effect.provide(layer)));
 const globals = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask', 'fetch'];
 globals.forEach((name) => {
     Reflect.deleteProperty(globalThis, name);
 });
-const script = Effect.runSync(shell.read(source, { dialect }));
+const script = Effect.runSync(shell.parse(source, { dialect }));
 stdout.write(Formatter.formatJson({ reached: [...reached], left: globals.filter((name) => name in globalThis), syntax: script.tree.syntax }));

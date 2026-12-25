@@ -122,6 +122,7 @@ const plugin = Plugin({
                               const evaluatedSuites = prepared.map(({ root, group, setup, loadedConfigFiles, benches, tests }) => {
                                   const output = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, root));
                                   const { host, platforms, implicitDependencies } = settings(root);
+                                  const hosted = host !== undefined && host !== 'browser';
                                   const { packages, installed } = Plugin.imports({ workspaceRoot, file, files: loadedConfigFiles.filter((at) => existsSync(join(workspaceRoot, at))), specifiers: ['vitest'] });
                                   const configInput = Plugin.configInputs({ workspaceRoot, root, input: input(root), loaded: loadedConfigFiles, packages, folders: [root, ...setup.map(posix.dirname)], codegen: targetName('codegen') });
                                   const sharedInputs = [...group.flatMap(({ home }) => (home !== root && NxWorkspace.isContained(home) ? NxWorkspace.filesIn(home) : [])), ...triggers.map((trigger) => posix.join('{workspaceRoot}', trigger)), ...configInput.inputs, { env: 'NODE_ENV' }];
@@ -145,7 +146,7 @@ const plugin = Plugin({
                                           const written = Array.dedupe([...Array.fromNullishOr(stated.attachmentsDir), ...[...held.flatMap(Struct.get('written')), ...(whole ? [...(output === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [])].map(relativize)]).filter(NxWorkspace.isContained);
                                           const excluded = [...benches.flatMap(Struct.get('positive')), ...pools.flatMap((other) => [...other.files.difference(files)]).map(escapeGlob)];
                                           return {
-                                              verb: 'test',
+                                              verb: hosted ? 'test-host' : 'test',
                                               platforms,
                                               merge: mixed || Plugin.hasConfig(join(workspaceRoot, root), 'playwright'),
                                               technology: 'vitest',
@@ -155,11 +156,11 @@ const plugin = Plugin({
                                                   executor: executor(providers.length > 0 ? 'browser' : 'test'),
                                                   weight: Number.clamp(files.size, { minimum: 1, maximum: Array.max(Array.map(held, Struct.get('maxWorkers')), Number.Order) }),
                                                   options: stated,
-                                                  cache: true,
+                                                  cache: !hosted,
                                                   dependsOn: [...configInput.dependsOn, ...buildDeps],
                                                   inputs: [testRootInput, ...sharedInputs, runtimeInput(providers), ...excluded.map((at) => NxWorkspace.excluded(root, at))],
                                                   outputs: written.flatMap((at) => (Array.isReadonlyArrayEmpty(Array.intersection(written, NxWorkspace.ancestors(at))) ? [NxWorkspace.fileset(at)] : [])),
-                                                  metadata: { help: Plugin.help(`${commands().exec} vitest run --help`, '--reporter', 'verbose') },
+                                                  metadata: { ...(hosted && { description: `Runs ${host} host tests of ${root}` }), help: Plugin.help(`${commands().exec} vitest run --help`, '--reporter', 'verbose') },
                                               },
                                           };
                                       }),

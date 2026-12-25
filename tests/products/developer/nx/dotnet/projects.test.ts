@@ -6,7 +6,7 @@ import plugin from '@rasm/nx-dotnet';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Option, Record, Schema, String, Struct } from 'effect';
+import { Formatter, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
@@ -57,7 +57,7 @@ const it = test
         const folder = scratch('dotnet-batches-');
         const log = join(folder, 'analyzed.log');
         const path = process.env['PATH'];
-        workspace.commands({ dotnet: `PATH='${path}'\ncase "$1" in *MsbuildAnalyzer.dll) files=$(cat); printf '%s\\n\\n' "$files" >> '${log}'; printf '%s' "$files" | dotnet "$@"; exit ;; esac\nexec dotnet "$@"` }, { folder });
+        workspace.commands({ dotnet: `PATH='${path}'\ncase "$1" in *MsbuildAnalyzer.dll) files=$(cat); printf '%s\\n\\n' "$(printf '%s\\n' "$files" | sed '/^$/q')" >> '${log}'; printf '%s' "$files" | dotnet "$@"; exit ;; esac\nexec dotnet "$@"` }, { folder });
         return () =>
             (existsSync(log) ? readFileSync(log, 'utf-8') : '')
                 .split('\n\n')
@@ -166,7 +166,22 @@ describe('analysis cache', () => {
         workspace.write({ 'apps/App/App.csproj': projectFile({ properties: ['<Description>Updated</Description>'] }) });
         const after = await workspace.graph(plugin);
 
-        expect([Record.keys(before.nodes).toSorted(), Record.keys(after.nodes).toSorted(), batches()]).toStrictEqual([['App', 'Other'], ['App', 'Other'], [['apps/App/App.csproj', 'libs/Other/Other.csproj'], ['apps/App/App.csproj']]]);
+        expect([Record.keys(before.nodes).toSorted(), Record.keys(after.nodes).toSorted(), batches()]).toStrictEqual([
+            ['App', 'Other'],
+            ['App', 'Other'],
+            [['apps/App/App.csproj', 'libs/Other/Other.csproj'], ['apps/App/App.csproj']],
+        ]);
+    });
+
+    it('evaluates a project others reference alone after an edit to it, and states what the edit changes in each of them', async ({ workspace, projectFile, batches }) => {
+        workspace.write({ 'apps/App/App.csproj': projectFile({ references: ['../../libs/Core/Core.csproj'] }), 'libs/Core/Core.csproj': projectFile() });
+        const before = await workspace.graph(plugin);
+
+        workspace.write({ 'libs/Core/Core.csproj': projectFile({ items: ['<NxEnvironmentInput Include="HOST_INSTALLER" />'] }) });
+        const after = await workspace.graph(plugin);
+
+        expect([before, after].map(({ nodes }) => nodes['App']?.data.targets?.['build']?.inputs?.some((input) => Predicate.hasProperty(input, 'env') && input.env === 'HOST_INSTALLER'))).toStrictEqual([false, true]);
+        expect(batches()).toStrictEqual([['apps/App/App.csproj', 'libs/Core/Core.csproj'], ['libs/Core/Core.csproj']]);
     });
 
     it('reuses the analysis when ambient shell environment variables change, and analyzes again once global.json lands', async ({ workspace, projectFile, batches }) => {

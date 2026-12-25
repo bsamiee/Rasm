@@ -13,7 +13,7 @@ Varaq's shortcuts open a frosted glass monolith over the page holding keyboard f
 - Presses before the panel draws each count as one step
 - Taps released before the panel draws switch straight to the target tab without flashing
 - Toolbar button presses open the panel latched with no modifier held
-- Shortcuts on pages that cannot host content scripts open the latched vertical popup (`popup.html`), or switch MRU directly when it cannot open:
+- Shortcuts and toolbar button presses over a page Chrome keeps from extensions open the latched vertical popup, or switch MRU directly when it cannot open:
   - `chrome://`, Chrome Web Store, `view-source:`, and other extensions' pages
   - `file:` pages while Allow access to file URLs is off
 - Focus in the address bar, developer tools, other browser UI, or a non-HTML document (SVG, XML) degrades Varaq to MRU switching without trapping keys
@@ -49,7 +49,7 @@ Cards list open tabs of every normal window in most recent order (or recently cl
 
 Panels derive their palette from `@rasm/color` in the service worker and follow Chrome and OS preferences:
 - Options configure the panel seed color and the ring and caret accent color
-- Service worker precomputes contrast-verified `Material.glass` and `Material.scrim` tokens into session storage
+- Service worker solves the glass and scrim of its color scheme for contrast ahead of time and keeps their tokens in session storage
 - Panels maintain constant visual size across page zoom levels and track live zoom changes while open
 - Layouts mirror in right-to-left languages while tab titles keep their own direction
 - `prefers-reduced-transparency` uses opaque glass and scrim fills

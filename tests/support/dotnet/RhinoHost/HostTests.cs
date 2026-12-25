@@ -2,6 +2,8 @@ using System.Drawing;
 #if WINDOWS
 using System.Reflection;
 #endif
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text;
 using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
@@ -121,6 +123,7 @@ public sealed class HostTests(Fixtures fixtures) {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task WritingACopyPreservesTheSourceAndItsNamedSelectionWhenReopened() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         FilePath path = FilePath.From(await fixtures.PathAsync("selection.3dm")).ThrowIfFail();

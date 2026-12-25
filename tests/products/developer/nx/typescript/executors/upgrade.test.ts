@@ -4,8 +4,8 @@ import plugin from '@rasm/nx-typescript';
 import { upgrade } from '@rasm/nx/executors/upgrade/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record } from 'effect';
-import { expect } from 'vitest';
+import { Array, Formatter, Number, Record } from 'effect';
+import { expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const it = Workspace.it.extend('upgraded', ({ workspace }) => async (file: typeo
     const transcript = join(workspace.root, 'ran.txt');
     const graph = await workspace
         .install(import.meta.resolve('@rasm/nx-typescript/package.json'))
-        .commands(Record.fromIterableWith(managers, (manager) => [manager, `case "$1" in\n    view) cat "${join(workspace.root, 'registry')}/$2.json" ;;\n    -*) ;;\n    *) echo "${manager} $*" >> "${transcript}" ;;\nesac`]))
+        .commands(Record.fromIterableWith(managers, (manager) => [manager, `case "$1" in\n    view) echo + >> lookups.txt; sleep 0.1; cat "${join(workspace.root, 'registry')}/$2.json"; echo - >> lookups.txt ;;\n    -*) ;;\n    *) echo "${manager} $*" >> "${transcript}" ;;\nesac`]))
         .graph(plugin);
     const { success } = await workspace.execute(upgrade, { graph, project: 'root', target: 'upgrade' });
     return [success, readFileSync(join(workspace.root, file), 'utf-8'), existsSync(transcript) ? readFileSync(transcript, 'utf-8').trim().split('\n') : []] as const;
@@ -55,6 +55,28 @@ it('refuses a release whose dependencies return to an unpublished version of the
     });
 
     await expect(upgraded(catalog, 'pnpm', 'npm')).resolves.toStrictEqual([true, text, []]);
+});
+
+it('starts no more registry lookups at once than the run has slots, however many exact dependencies a release holds', async ({ workspace, upgraded }) => {
+    const { latest } = PACKAGE_VERSIONS.tags;
+    const parent = '@test/parent';
+    const children = Array.makeBy(12, (index) => `@test/child-${index}`);
+    const render = (version: string) => `packages: []\ncatalog:\n    '${parent}': ${version}\n`;
+    vi.stubEnv('NX_PARALLEL', '2');
+    workspace.write({
+        ...PNPM,
+        [catalog]: render('3.5.0'),
+        ...Record.fromEntries([parent, ...children].flatMap((name) => Record.toEntries(published(name, PACKAGE_VERSIONS)))),
+        [`registry/${parent}@${latest}.json`]: Formatter.formatJson({ version: latest, dependencies: Record.fromIterableWith(children, (name) => [name, latest]) }),
+    });
+
+    await expect(upgraded(catalog, 'pnpm', 'npm')).resolves.toStrictEqual([true, render(latest), ['pnpm dedupe']]);
+
+    const marks = readFileSync(join(workspace.root, 'lookups.txt'), 'utf-8').trim().split('\n');
+    const running = Array.scan(marks, 0, (held, mark) => held + (mark === '+' ? 1 : -1));
+
+    expect(marks).toHaveLength(4 * (1 + children.length));
+    expect(Array.max(running, Number.Order)).toBeLessThanOrEqual(2);
 });
 
 it.for([

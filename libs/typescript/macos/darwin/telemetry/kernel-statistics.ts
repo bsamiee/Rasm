@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
 import { DISK_IO_DIRECTION_VALUE_READ, DISK_IO_DIRECTION_VALUE_WRITE, NETWORK_IO_DIRECTION_VALUE_RECEIVE, NETWORK_IO_DIRECTION_VALUE_TRANSMIT } from '@opentelemetry/semantic-conventions/incubating';
-import { OsCounters } from '@rasm/telemetry/metrics/os-counters.node';
+import { SystemStatistics } from '@rasm/telemetry/metrics/system-statistics.node';
 import { Array, ByteSize, Effect, Layer, Record, Result } from 'effect';
 import { Ffi } from '#/ffi';
 import { Processes } from '#/processes';
@@ -9,7 +9,7 @@ import { sdk } from '#/sdk';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const KernelStatistics = Effect.gen(function* () {
+const make = Effect.gen(function* () {
     const [{ ffi, functions, symbols, checkErrno, checkMach }, processes] = yield* Effect.all([Ffi, Processes]);
     const { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT, IFMIB_IFDATA, IFDATA_GENERAL, IFF_UP, IFF_RUNNING, HOST_VM_INFO64, HOST_VM_INFO64_COUNT } = sdk.constants;
     const { ifmibdata, vm_statistics64 } = sdk.structs;
@@ -24,7 +24,7 @@ const KernelStatistics = Effect.gen(function* () {
             }),
     );
     const sysctl = <Into extends Int32Array | Buffer>(mib: Int32Array, into: Into) =>
-        checkErrno({ module: OsCounters.key, method: 'interfaces', syscall: functions.sysctl.name, pathOrDescriptor: mib.join('.') }, () => functions.sysctl(mib, mib.length, into, BigUint64Array.of(BigInt(into.byteLength)), null, 0n)).pipe(Effect.as(into));
+        checkErrno({ module: SystemStatistics.key, method: 'interfaces', syscall: functions.sysctl.name, pathOrDescriptor: mib.join('.') }, () => functions.sysctl(mib, mib.length, into, BigUint64Array.of(BigInt(into.byteLength)), null, 0n)).pipe(Effect.as(into));
     return {
         interfaces: Effect.gen(function* () {
             const [rows = 0] = yield* sysctl(Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT), new Int32Array(1));
@@ -50,7 +50,7 @@ const KernelStatistics = Effect.gen(function* () {
         }),
         memory: Effect.suspend(() => {
             const statistics = Buffer.alloc(vm_statistics64.size);
-            return checkMach({ module: OsCounters.key, method: 'memory', syscall: functions.host_statistics64.name }, () => functions.host_statistics64(host, HOST_VM_INFO64, statistics, Uint32Array.of(HOST_VM_INFO64_COUNT))).pipe(
+            return checkMach({ module: SystemStatistics.key, method: 'memory', syscall: functions.host_statistics64.name }, () => functions.host_statistics64(host, HOST_VM_INFO64, statistics, Uint32Array.of(HOST_VM_INFO64_COUNT))).pipe(
                 Effect.map(() => {
                     const values = Ffi.decodeStruct({ ...vm_statistics64.fields, ...vm_statistics64.units.vm_kernel_page_size })(statistics);
                     return {
@@ -64,7 +64,9 @@ const KernelStatistics = Effect.gen(function* () {
             Effect.map(([info, descriptors, usage]) => ({ threads: info.pti_threadnum, virtual: info.pti_virtual_size, descriptors, disk: { [DISK_IO_DIRECTION_VALUE_READ]: usage.ri_diskio_bytesread, [DISK_IO_DIRECTION_VALUE_WRITE]: usage.ri_diskio_byteswritten } })),
         ),
     };
-}).pipe(Layer.effect(OsCounters));
+});
+
+const KernelStatistics = { layer: Layer.effect(SystemStatistics, make).pipe(Layer.provide([Processes.layer, Ffi.layer])) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

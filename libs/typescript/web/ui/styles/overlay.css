@@ -16,7 +16,14 @@
         overflow: auto;
         overscroll-behavior: contain;
 
-        &:is([data-overlay-presentation='sheet'], [data-overlay-presentation='fullscreen']) { grid-template-rows: auto minmax(0, 1fr) auto; inline-size: 100%; block-size: 100%; }
+        &:is([data-overlay-presentation='sheet'], [data-overlay-presentation='fullscreen']) {
+            display: flex;
+            flex-direction: column;
+            inline-size: 100%;
+            block-size: 100%;
+
+            > :not([data-overlay-title], [data-overlay-description], [data-overlay-dismiss]) { flex: 1; min-block-size: 0; }
+        }
 
         &[data-overlay-presentation='sheet'] { border-radius: 0; }
 

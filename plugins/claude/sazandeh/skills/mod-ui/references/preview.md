@@ -10,15 +10,17 @@ Templates and draft modules become mod bundles in a scratch kit `<kit>`, a folde
    - `hooks/hooks.json` (`{ "modules": ["./register.ts"] }`)
    - `hooks/register.ts`, the module
    - `package.json` (`name`, `private`, `type: module`)
-2. Dependencies: `<kit>/node_modules` holding `@rasm/claude-harness` and `effect`, installed there or linked from a folder holding them
-3. Build: a bundler writing `<kit>/dist` with `.claude-plugin/plugin.json`, each module as `hooks/<name>.js`, and `hooks/hooks.json` naming them
-4. Validate: `claude plugin validate <kit>/dist`, whose `author` warning changes nothing for a local mod
-5. Preview: `uv run --no-config --locked --script scripts/preview.py <kit>/dist [--step KIND:VALUE]...`
-6. Delete the kit once the report is read
+   - `vite.config.ts`, holding `export default defineConfig(modVite())`
+2. Dependencies: `<kit>/node_modules` holding `@rasm/claude-mods`, its peers, and `vite`, installed there or linked from a folder holding them
+3. Build: `vite build <kit>` writes `<kit>/dist` and fails where `claude plugin validate` refuses it, a missing `author` staying a warning
+4. Preview: `uv run --no-config --locked --script scripts/preview.py <kit>/dist [--step KIND:VALUE]...`
+5. Delete the kit once the report is read
 
-Bundles emit ES modules with `claude-code` external and names unmangled: the mod's own modules in its entry, its dependencies in one library chunk, and each JSON module in a chunk of its own, every file under 1 MiB, as `claude plugin validate` reads the bundled source. Mods importing `@rasm/claude-harness/session/bash` copy `sh-syntax/main.wasm` into the bundle as `hooks/main.wasm`, the module `exec` compiles.
+`modVite` from `@rasm/claude-mods/plugin/vite.node` splits the bundle as the validator reads it (the mod's modules, one library chunk, one chunk per JSON module), copies `package.json` `files`, and adds the parser a mod with `Bash.layer` compiles.
 
-States reached only past auto mode take one matched allow per tool before the `mount` call in the kit module's `register`, as validate refuses an unmatched `tool.check` beside another hook on it in one bundle:
+Sessions started with `CLAUDE_CODE_PLUGIN_DIR_WATCH=1` and `--plugin-dir <kit>` write the engine's declarations to `<kit>/.claude-plugin/types`, which type the kit in an editor.
+
+States reached only past auto mode take one matched allow per tool before the `registerMod` call in the kit module's `register`, as validate refuses an unmatched `tool.check` beside another hook on it in one bundle:
 
 ```ts
 on('tool.check', { tool: 'Bash' }, () => ({ decision: 'allow' }));
@@ -51,7 +53,8 @@ Built mod plugins take their bundle folder in place of a kit.
 - `say:` reaches rows of a reply's own words (`CodeBlock`, `AssistantMessage`), backticks written `\u0060`, as typed ones reached the model unmatched
 - Auto mode's check gets no usable answer from the fake model, so a call it checks reads `Not run`
 - `echo` runs under auto mode, and `ping`, `find /`, and `tail -f` take the kit's allow
-- A long `sleep` runs but moves to the background at its timeout or when a step types a message, so a call held running is `ping -c <seconds> 127.0.0.1` under the allow
+- `sleep` moves to the background at its timeout or when a step types a message
+- Calls held running are `ping -c <seconds> 127.0.0.1` under the allow
 - Plugin names join the work folder's path, and tmux sockets sit there under short names, so long plugin names run
 
 ## [03]-[STAGES]
@@ -67,7 +70,7 @@ Each stage owns one kind of evidence:
 |  [05]   | `trees`    | Mount and session trees grouped, `same as live` where they equal the terminal's                     |
 |  [06]   | `model`    | Request count and bytes, and the mod's strings found in request bodies                              |
 
-- Library mods name no component in a matcher, so mount and session ask the components their rows drew or rewrote live
+- Mount and session ask each component a row drew or rewrote live, on every surface the engine's own declarations raise it on
 - `--empty-layout` runs have no live draws, so mount and session ask every raised component with empty props
 - Trees opening with `<engine` are `next()` passed through: the row had no state worth drawing at mount
 - `reads:` under `model` lists the mod's strings a request held, the check that a person-only drawing stayed out of requests
@@ -82,4 +85,4 @@ Subject lines read `preview <name>: passed|failed faults=<n> seconds=<s>`:
 - `ui.render hook failed: timeout` is a row past its budget
 - `message="component render failed"` with `component` and `request` is a row that failed and drew `next()`
 - Out of reach: desktop, VS Code, and mobile paint, images, kitty keys, OS notifications, sound, mouse, and hover, where trees stand for paint
-- Runs leave nothing behind: tmux ends with its control client, and the next run deletes a killed run's folder and transcripts with `claude purge`
+- Runs keep to a folder of their own, the Claude Code profile included, and the next run deletes the folder a killed one left

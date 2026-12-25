@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
@@ -61,6 +63,7 @@ public sealed class IterationTests {
         }));
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task SameTypedSharedInputsStayDistinctAcrossIterationsAndAreReadAgainOnTheNextSolution()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Stations>(Garden.TreeFromList([2, -3, 5]), Garden.TreeFromArrays([[4], [3]]), Garden.TreeFromList([11]))

@@ -1,8 +1,6 @@
 import { matchesGlob } from 'node:path';
-import { arch, platform } from 'node:process';
-import { BenchmarkError } from '@rasm/benchmark/errors';
 import { Suite } from '@rasm/benchmark/suite';
-import { Array, Data, Effect, Number, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Data, Number, Option, Record, Result, Schema, SchemaGetter, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -48,101 +46,88 @@ const Row = Schema.StructWithRest(
     }),
     [Schema.Record(Schema.String, Schema.Unknown)],
 );
-const GoogleBenchmarkJson = Schema.fromJsonString(Schema.Struct({ context: Schema.optionalKey(Context), benchmarks: Schema.Array(Row) }));
 
-class Report extends Data.Class<{ readonly suite: Suite; readonly sites: Record.ReadonlyRecord<string, readonly (typeof CallSite.Type)[]>; readonly conditions: readonly string[]; readonly environment: Record.ReadonlyRecord<string, string>; readonly counting?: 'true' | 'false' }> {
-    static readonly decode = Effect.fnUntraced(function* (text: string, suiteName: string, subject: string) {
-        const { benchmarks, context = {} } = yield* BenchmarkError.decode(GoogleBenchmarkJson, subject)(text);
-        const { counting_environment: environment = {}, ...report } = context;
-        const rows = benchmarks.filter((row) => row.error_occurred === true || row.skipped === true || row.run_type !== 'aggregate');
-        const cases = Array.groupBy(rows, (row) => row.run_name ?? row.name);
-        const sites = Record.map(cases, (held) => held.flatMap(({ label }) => Array.fromNullishOr(label)).flatMap((label) => Option.toArray(Schema.decodeOption(Note)(label)))[0]?.sites ?? []);
-        const classes: typeof Classes.Type = { ...NATIVE, ...Record.fromEntries(Object.values(report).flatMap((held) => (typeof held === 'object' ? Record.toEntries(held) : []))) };
-        const placements = rows.filter(({ invalid = 0 }) => invalid === 0).flatMap((row) => Array.fromNullishOr(row.p_core_ratio));
-        const runtimeFlags = METADATA.flatMap((key) => Array.fromNullishOr(report[key]).map((value) => `${key}=${value}`));
-        const suite = yield* BenchmarkError.decode(
-            Suite,
-            subject,
-        )({
-            ecosystem: 'cpp',
-            suite: suiteName,
-            host: {
-                platform,
-                arch,
-                ...(Array.isReadonlyArrayNonEmpty(placements) && { pCoreRatio: Array.min(placements, Number.Order) }),
-                ...(Array.isReadonlyArrayNonEmpty(runtimeFlags) && { runtimeFlags }),
-                ...(report.date !== undefined && { capturedAt: report.date }),
-                ...(report.num_cpus !== undefined && { cpuCores: report.num_cpus }),
-                ...(report.gpu !== undefined && { gpu: report.gpu }),
-                ...(report.library_version !== undefined && { toolchain: [report.library_version, ...Array.fromNullishOr(report.library_build_type)].join('-') }),
-            },
-            benchmarks: Record.collect(cases, (name, held) => {
-                const fault = held.find((row) => row.error_occurred === true || row.skipped === true);
-                const readings = held.flatMap((row) => {
-                    const { invalid = 0, time_unit: unit = 'ns' } = row;
-                    const timed: Record.ReadonlyRecord<string, string> = { cpu_time: 'cpu_ns', real_time: row.name.split('/').includes('manual_time') ? 'gpu_ns' : 'wall_ns' };
-                    return Object.entries(row).flatMap(([field, value]) => (isFiniteNumber(value) && !RUN_FIELDS.has(field) ? [{ metric: timed[field] ?? field, value: timed[field] === undefined ? value : value * TIME_UNIT_NS[unit], thrown: invalid !== 0 }] : []));
-                });
-                const [series, unclassified] = Array.partition(Record.toEntries(Array.groupBy(readings, Struct.get('metric'))), ([metric, all]) => {
-                    const classification = classes[metric] ?? Record.toEntries(classes).find(([pattern]) => matchesGlob(metric, pattern))?.[1];
-                    return classification === undefined ? Result.fail(metric) : Result.succeed({ metric, classification, kept: all.filter(({ thrown }) => !thrown || !Suite.isTiming(metric, classification)), thrown: all.some(Struct.get('thrown')) });
-                });
-                const uneven = series.filter(({ kept, thrown }) => kept.length > 0 && kept.length < held.length && !thrown).map(Struct.get('metric'));
-                const errors = [...(unclassified.length === 0 ? [] : [`unclassified counter ${unclassified.join(', ')}`]), ...(uneven.length === 0 ? [] : [`incomplete repetitions for ${uneven.join(', ')}`])];
-                const metrics = Record.fromEntries(
-                    series.flatMap(({ metric, classification, kept }) =>
-                        Array.match(kept, { onEmpty: () => [], onNonEmpty: (values) => [[metric, { polarity: Suite.inferPolarity(metric), budget: 'latency' as const, sampling: 'sampled' as const, ...classification, samples: Array.map(values, Struct.get('value')) }] as const] }),
-                    ),
-                );
-                return {
-                    name,
-                    ...(held[0].oracle !== undefined && { digest: held[0].oracle.toString(16) }),
-                    ...(fault === undefined
-                        ? { metrics, ...(errors.length > 0 && { error: errors.join(', ') }) }
-                        : { metrics: {}, ...(fault.error_occurred === true && { error: fault.error_message ?? 'benchmark reported error' }), ...(fault.skipped === true && { skipped: true, skipReason: fault.skip_message ?? 'benchmark reported skip' }) }),
+class Report extends Data.Class<{ readonly measurement: (typeof Suite.Measurement)['Encoded']; readonly conditions: readonly string[]; readonly environment: Record.ReadonlyRecord<string, string>; readonly counting?: 'true' | 'false' }> {
+    static readonly Json = Schema.fromJsonString(Schema.Struct({ context: Schema.optionalKey(Context), benchmarks: Schema.Array(Row) })).pipe(
+        Schema.decodeTo(Schema.instanceOf(Report), {
+            decode: SchemaGetter.transform(({ benchmarks, context = {} }) => {
+                const { counting_environment: environment = {}, ...report } = context;
+                const rows = benchmarks.filter((row) => row.error_occurred === true || row.skipped === true || row.run_type !== 'aggregate');
+                const classes: typeof Classes.Type = { ...NATIVE, ...Record.fromEntries(Object.values(report).flatMap((held) => (typeof held === 'object' ? Record.toEntries(held) : []))) };
+                const placements = rows.filter(({ invalid = 0 }) => invalid === 0).flatMap((row) => Array.fromNullishOr(row.p_core_ratio));
+                const runtimeFlags = METADATA.flatMap((key) => Array.fromNullishOr(report[key]).map((value) => `${key}=${value}`));
+                const host = {
+                    ...(Array.isReadonlyArrayNonEmpty(placements) && { pCoreRatio: Array.min(placements, Number.Order) }),
+                    ...(Array.isReadonlyArrayNonEmpty(runtimeFlags) && { runtimeFlags }),
+                    ...(report.date !== undefined && { capturedAt: report.date }),
+                    ...(report.num_cpus !== undefined && { cpuCores: report.num_cpus }),
+                    ...(report.gpu !== undefined && { gpu: report.gpu }),
+                    ...(report.library_version !== undefined && { toolchain: [report.library_version, ...Array.fromNullishOr(report.library_build_type)].join('-') }),
                 };
+                const conditions = Record.toEntries(CONDITIONS).flatMap(([key, distorting]) =>
+                    Array.fromNullishOr(report[key])
+                        .filter((value) => distorting.has(value))
+                        .map((value) => `${key}=${value}`),
+                );
+                const cases = Array.groupBy(rows, (row) => row.run_name ?? row.name);
+                return new Report({ measurement: { host, benchmarks: Record.collect(cases, (name, held) => measured(name, held, classes)) }, conditions, environment, ...Struct.pick(report, ['counting']) });
             }),
-        });
-        const conditions = Record.toEntries(CONDITIONS).flatMap(([key, distorting]) =>
-            Array.fromNullishOr(report[key])
-                .filter((v) => distorting.has(v))
-                .map((v) => `${key}=${v}`),
-        );
-        return new Report({ suite, sites, environment, conditions, ...Struct.pick(report, ['counting']) });
-    });
+            encode: SchemaGetter.forbidden(() => 'a measurement keeps no Google Benchmark report'),
+        }),
+    );
 
-    causes(name: string) {
-        const grouped = Array.groupBy(this.sites[name] ?? [], ({ stack }) => Array.match(stack, { onEmpty: () => 'unattributed call sites', onNonEmpty: Array.join(' < ') }));
-        return Record.collect(grouped, (stack, same) => ({ stack, allocations: Number.sumAll(same.map(Struct.get('allocations'))), bytes: Number.sumAll(same.map(Struct.get('bytes'))) }))
-            .filter(({ allocations, bytes }) => allocations !== 0 || bytes !== 0)
-            .toSorted((l, r) => r.bytes - l.bytes)
-            .map(({ stack, allocations, bytes }) => `${formatted(allocations)} allocations, ${formatted(bytes)} bytes per iteration in ${stack}`);
-    }
-
-    beside(counted: Report) {
-        const countedCases = new Map(counted.suite.benchmarks.map((entry) => [entry.name, entry] as const));
-        const failures = new Map(counted.suite.erroredEntries().map(({ benchmark, message }) => [benchmark, message] as const));
-        return new Report({
-            ...this,
-            sites: counted.sites,
-            suite: new Suite({
-                ...this.suite,
-                benchmarks: this.suite.benchmarks.map((entry) => {
-                    const held = countedCases.get(entry.name);
-                    const readings = Record.filter(held?.metrics ?? {}, (series, metric) => !Suite.isTiming(metric, series));
-                    const failure = held === undefined ? 'the counting process skipped it' : failures.get(entry.name);
-                    const mismatched = entry.digest !== undefined && held?.digest !== undefined && entry.digest !== held.digest;
-                    const errors = Array.dedupe([...Array.fromNullishOr(entry.error ?? entry.skipReason), ...Array.fromNullishOr(failure), ...(mismatched ? ['workload digest differs between timing and counting processes'] : [])]);
-                    return { ...entry, metrics: { ...readings, ...entry.metrics }, ...(errors.length > 0 && { error: errors.join(', ') }) };
-                }),
+    beside(counted: Report): (typeof Suite.Measurement)['Encoded'] {
+        const cases = Record.fromIterableBy(counted.measurement.benchmarks, Struct.get('name'));
+        return {
+            ...this.measurement,
+            benchmarks: this.measurement.benchmarks.map((entry) => {
+                const held = cases[entry.name];
+                const readings = Record.filter(held?.metrics ?? {}, (series, metric) => !Suite.isTiming(metric, series));
+                const mismatched = entry.digest !== undefined && held?.digest !== undefined && entry.digest !== held.digest;
+                const errors = Array.dedupe([...Array.fromNullishOr(entry.error), ...Array.fromNullishOr(held === undefined ? 'the counting process skipped it' : held.error), ...(mismatched ? ['workload digest differs between timing and counting processes'] : [])]);
+                return { ...Struct.omit(entry, ['notes']), ...(held?.notes !== undefined && { notes: held.notes }), metrics: { ...readings, ...entry.metrics }, ...(errors.length > 0 && { error: errors.join(', ') }) };
             }),
-        });
+        };
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const formatted = (value: number) => globalThis.Number(value.toPrecision(6)).toString();
+const decodeNote = Schema.decodeOption(Note);
+
+const measured = (name: string, held: Array.NonEmptyReadonlyArray<typeof Row.Type>, classes: typeof Classes.Type): (typeof Suite.Case)['Encoded'] => {
+    const fault = held.find((row) => row.error_occurred === true || row.skipped === true);
+    const readings = held.flatMap((row) => {
+        const { invalid = 0, time_unit: unit = 'ns' } = row;
+        const timed: Record.ReadonlyRecord<string, string> = { cpu_time: 'cpu_ns', real_time: row.name.split('/').includes('manual_time') ? 'gpu_ns' : 'wall_ns' };
+        return Object.entries(row).flatMap(([field, value]) => (isFiniteNumber(value) && !RUN_FIELDS.has(field) ? [{ metric: timed[field] ?? field, value: timed[field] === undefined ? value : value * TIME_UNIT_NS[unit], thrown: invalid !== 0 }] : []));
+    });
+    const [series, unclassified] = Array.partition(Record.toEntries(Array.groupBy(readings, Struct.get('metric'))), ([metric, all]) => {
+        const classification = classes[metric] ?? Record.toEntries(classes).find(([pattern]) => matchesGlob(metric, pattern))?.[1];
+        return classification === undefined ? Result.fail(metric) : Result.succeed({ metric, classification, kept: all.filter(({ thrown }) => !thrown || !Suite.isTiming(metric, classification)), thrown: all.some(Struct.get('thrown')) });
+    });
+    const uneven = series.filter(({ kept, thrown }) => kept.length > 0 && kept.length < held.length && !thrown).map(Struct.get('metric'));
+    const errors = [...(unclassified.length === 0 ? [] : [`unclassified counter ${unclassified.join(', ')}`]), ...(uneven.length === 0 ? [] : [`incomplete repetitions for ${uneven.join(', ')}`])];
+    const metrics = Record.fromEntries(series.flatMap(({ metric, classification, kept }) => Array.match(kept, { onEmpty: () => [], onNonEmpty: (values) => [[metric, { ...classification, samples: Array.map(values, Struct.get('value')) }] as const] })));
+    const sites = held
+        .flatMap(({ label }) => Option.fromUndefinedOr(label).pipe(Option.flatMap(decodeNote), Option.toArray))
+        .slice(0, 1)
+        .flatMap(Struct.get('sites'));
+    const notes = Record.collect(
+        Array.groupBy(sites, ({ stack }) => Array.match(stack, { onEmpty: () => 'unattributed call sites', onNonEmpty: Array.join(' < ') })),
+        (stack, same) => ({ stack, allocations: Number.sumAll(same.map(Struct.get('allocations'))), bytes: Number.sumAll(same.map(Struct.get('bytes'))) }),
+    )
+        .filter(({ allocations, bytes }) => allocations !== 0 || bytes !== 0)
+        .toSorted((left, right) => right.bytes - left.bytes)
+        .map(({ stack, allocations, bytes }) => `${formatted(allocations)} allocations, ${formatted(bytes)} bytes per iteration in ${stack}`);
+    return {
+        name,
+        ...(held[0].oracle !== undefined && { digest: held[0].oracle.toString(16) }),
+        ...(notes.length > 0 && { notes }),
+        ...(fault === undefined ? { metrics, ...(errors.length > 0 && { error: errors.join(', ') }) } : { metrics: {}, error: fault.error_message ?? fault.skip_message ?? (fault.error_occurred === true ? 'benchmark reported error' : 'benchmark reported skip') }),
+    };
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

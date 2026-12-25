@@ -1,8 +1,8 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/index.css';
 import { assert, expect, it } from '@effect/vitest';
-import { Accessibility } from '@rasm/testing/web/accessibility';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { Choice } from '@rasm/web-ui/form/choice';
 import { Effect, Schema } from 'effect';
@@ -39,7 +39,9 @@ it.effect(
     Effect.fnUntraced(function* () {
         const container = yield* attachElement('main');
         yield* BrowserHost.mountEffect(MaterialForm, { control: 'radios' }, container, { head: false });
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([{ rule: 'label-content-name-mismatch', outcome: 'incomplete', target: 'button:nth-child(2)', reasons: ['Text inside the element may be value text rather than a label'] }]);
+
         const limestone = page.getByRole('radio', { name: 'Limestone' });
         const steel = page.getByRole('radio', { name: 'Steel' });
         yield* Effect.promise(() => userEvent.click(limestone));
@@ -47,7 +49,8 @@ it.effect(
         yield* Effect.promise(() => userEvent.keyboard('{ArrowRight}'));
         yield* Effect.promise(() => expect.element(steel).toBeChecked());
         yield* Effect.promise(() => expect.element(limestone).not.toBeChecked());
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([{ rule: 'label-content-name-mismatch', outcome: 'incomplete', target: 'button[data-unchecked=""]:nth-child(2)', reasons: ['Text inside the element may be value text rather than a label'] }]);
     }),
 );
 
@@ -58,16 +61,19 @@ it.live(
         yield* BrowserHost.mountEffect(MaterialForm, { control: 'select' }, container, { head: false });
         const combobox = page.getByRole('combobox', { name: 'Material' });
         yield* Effect.promise(() => expect.element(combobox).toBeInvalid());
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
 
         yield* Effect.promise(() => userEvent.click(combobox));
         yield* Effect.promise(() => expect.element(page.getByRole('option', { name: 'Limestone' })).toHaveAccessibleDescription('Honed matte finish'));
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
 
         yield* Effect.promise(() => userEvent.click(page.getByRole('option', { name: 'Steel' })));
         yield* Effect.promise(() => expect.element(combobox).toHaveAttribute('aria-expanded', 'false'));
         yield* Effect.promise(() => expect.element(combobox).toBeValid());
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
     }),
 );
 

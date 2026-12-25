@@ -1,4 +1,4 @@
-import type { Grid } from '@rasm/iconography/rendition/grid';
+import type { IconGrid } from '@rasm/iconography/rendering/grid';
 import { Array, Result, Schema, SchemaTransformation, SemVer, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -13,7 +13,7 @@ const hosts = {
 } as const;
 const themes = { lightest: 'light', light: 'light', medium: 'dark', dark: 'dark', darkest: 'dark' } as const;
 const iconSizes = { toolbar: 23, pluginList: 24 } as const;
-const spectrum = { canvas: { width: 20, height: 20 }, padding: 1, stroke: { width: 1.5, cap: 'round', join: { _tag: 'Round' } }, subdivision: 1 / 4, paint: { _tag: 'Outline' } } as const satisfies typeof Grid.Encoded;
+const spectrum = { canvas: { width: 20, height: 20 }, padding: 1, stroke: { width: 1.5, cap: 'round', join: { _tag: 'Round' } }, subdivision: 1 / 4, style: { _tag: 'Outline' } } as const satisfies typeof IconGrid.Encoded;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -76,14 +76,14 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
     static readonly hosts = hosts;
     static readonly themes = themes;
     static readonly iconSizes = iconSizes;
-    static readonly grid = { pluginList: spectrum, toolbar: { ...spectrum, canvas: Struct.Record(['width', 'height'], iconSizes.toolbar), padding: spectrum.padding + (iconSizes.toolbar - spectrum.canvas.width) / 2 } } as const satisfies Record<keyof typeof iconSizes, typeof Grid.Encoded>;
+    static readonly grid = { pluginList: spectrum, toolbar: { ...spectrum, canvas: Struct.Record(['width', 'height'], iconSizes.toolbar), padding: spectrum.padding + (iconSizes.toolbar - spectrum.canvas.width) / 2 } } as const satisfies Record<keyof typeof iconSizes, typeof IconGrid.Encoded>;
     static readonly file = 'manifest.json';
     static readonly engine = { chrome: '118' } as const;
 
     static readonly Theme = Theme;
     static readonly Json = Schema.fromJsonString(UxpManifest);
     static readonly Identity = Schema.fromJsonString(Schema.Struct({ id: UxpManifest.fields.id, host: UxpManifest.fields.host.mapFields(Struct.pick(['app'])), requiredPermissions: UxpManifest.fields.requiredPermissions.mapFields(Struct.pick(['network'])) }));
-    static readonly endpoint = ({ requiredPermissions: { network } }: Pick<typeof UxpManifest.Identity.Type, 'requiredPermissions'>) => Array.findFirst(Array.ensure(network?.domains ?? []), (domain) => decodeWebSocketUrl(domain));
+    static readonly glyphColor = (app: keyof typeof hosts, theme: keyof typeof themes) => `rgba(${Array.replicate(themes[theme] === 'light' ? 0 : 255, 3).join(', ')}, ${hosts[app].opacity})`;
     static readonly Package = Schema.fromJsonString(
         Schema.Struct({
             ...Struct.pick(UxpManifest.fields, ['id', 'name', 'version']),
@@ -92,10 +92,6 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
         }),
     );
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeWebSocketUrl = Schema.decodeOption(Schema.URLFromString.check(Schema.makeFilter(({ protocol }) => protocol === 'ws:' || protocol === 'wss:')));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

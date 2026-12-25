@@ -1,9 +1,8 @@
-import colorSpace from 'color-space';
-import { type Methods, spaces } from 'colorjs.io/fn';
+import { type ColorSpace, type Methods, spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { type Cam16Environment, type Cam16Input, type Cam16Object, M as MATRICES, adapt, environment, fromCam16, hueQuadrature, invHueQuadrature, toCam16, unadapt } from 'colorjs.io/src/spaces/cam16.js';
 import { multiplyMatrices, spow } from 'colorjs.io/src/util.js';
-import { Array, Function, Match, Number, Option, Record, Schema, Struct, pipe } from 'effect';
+import { Array, Effect, Function, Match, Number, Option, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -44,13 +43,9 @@ const MODELS = {
     },
 } as const satisfies Record<string, { forward(xyz: [number, number, number], env: Cam16Environment): Cam16Object; inverse(correlates: Cam16Input, env: Cam16Environment): [number, number, number] }>;
 
-const DEFAULT_MODEL = { _tag: 'Cam16' } as const;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-
-const Correlates = Schema.Struct(Struct.Record(['J', 'C', 'h', 's', 'Q', 'M', 'H'], Schema.Finite));
 
 class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand: unique symbol }>('ViewingConditions')({
     white: Color,
@@ -58,35 +53,49 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
     background: Share,
     surround: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
     glare: Share,
-    adaptation: Schema.TaggedUnion({ Discounted: {}, Partial: {} }),
+    discounted: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))),
 }) {
-    static readonly Model = Schema.TaggedUnion(Record.map(MODELS, () => ({})));
+    static readonly Model = Schema.Literals(Struct.keys(MODELS));
 
-    static readonly Correlates = Correlates;
+    static readonly Correlates = Schema.Struct(Struct.Record(['J', 'C', 'h', 's', 'Q', 'M', 'H'], Schema.Finite));
 
     static readonly of = ({ white, luminance, surround, glare }: { readonly white: Color; readonly luminance: number; readonly surround: number; readonly glare: number }, background: Color): ViewingConditions => {
         const relative = background.luminance() / white.luminance();
-        return ViewingConditions.make({ white, adapting: luminance * relative, background: relative, surround: surround / luminance, glare, adaptation: { _tag: 'Partial' } });
+        return ViewingConditions.make({ white, adapting: luminance * relative, background: relative, surround: surround / luminance, glare });
     };
 
-    static readonly srgb = ViewingConditions.of({ white: Color.of(spaces.sRGB, [1, 1, 1]), luminance: 80, surround: (64 * 0.2) / Math.PI, glare: 0.01 }, Color.of(spaces.sRGB_Linear, [0.2, 0.2, 0.2]));
+    static readonly srgb = ViewingConditions.of({ white: Color.white, luminance: 80, surround: (64 * 0.2) / Math.PI, glare: 0.01 }, Color.of(spaces.sRGB_Linear, [0.2, 0.2, 0.2]));
+
+    withBackground(background: Color): ViewingConditions {
+        const relative = background.luminance() / this.white.luminance();
+        return ViewingConditions.make({ ...this, adapting: (this.adapting / this.background) * relative, background: relative });
+    }
 
     // --- [APPEARANCE]
 
-    correlates(color: Color, { _tag }: (typeof ViewingConditions.Model)['Type'] = DEFAULT_MODEL): typeof Correlates.Type {
-        return Correlates.make(MODELS[_tag].forward(tristimulus(color), viewingEnvironment(this)), { disableChecks: true });
+    correlates(color: Color, model: typeof ViewingConditions.Model.Type = 'Cam16'): typeof ViewingConditions.Correlates.Type {
+        return MODELS[model].forward(color.components(spaces.XYZ_D65), viewingEnvironment(this));
     }
 
-    toColor(correlates: Cam16Input, { _tag }: (typeof ViewingConditions.Model)['Type'] = DEFAULT_MODEL): Color {
-        return Color.fromPlain({ space: spaces.XYZ_D65, coords: MODELS[_tag].inverse(correlates, viewingEnvironment(this)), alpha: 1 });
+    toColor(correlates: Cam16Input, model: typeof ViewingConditions.Model.Type = 'Cam16'): Color {
+        return Color.fromPlain({ space: spaces.XYZ_D65, coords: MODELS[model].inverse(correlates, viewingEnvironment(this)) });
+    }
+
+    toGamut({ J, M, h }: Pick<typeof ViewingConditions.Correlates.Type, 'J' | 'M' | 'h'>, space: ColorSpace, resolution?: number): Color {
+        const at = (colorfulness: number) => spaces.XYZ_D65.to(space, MODELS.Cam16.inverse({ J, M: colorfulness, h }, viewingEnvironment(this)));
+        return Option.match(
+            Color.solve(at, (coords) => space.inGamut(coords), { start: M, end: 0, resolution }),
+            { onNone: () => Color.fromPlain({ space, coords: at(0) }).toGamut({ space }), onSome: (coords) => Color.fromPlain({ space, coords }) },
+        );
     }
 
     // --- [UNIFORM_SPACE]
 
     ucs(color: Color): readonly [number, number, number] {
         const { J, M, h } = this.correlates(color);
-        const [lightness = Number.Number.NaN, a = Number.Number.NaN, b = Number.Number.NaN] = colorSpace.cam16['cam16-ucs'](J, M, h);
-        return [lightness, a, b];
+        const angle = (h * Math.PI) / 180;
+        const radius = Math.log1p(0.0228 * M) / 0.0228;
+        return [(1.7 * J) / (1 + 0.007 * J), radius * Math.cos(angle), radius * Math.sin(angle)];
     }
 
     difference(a: Color, b: Color): number {
@@ -95,12 +104,12 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
 
     // --- [OPTICS]
 
-    seen(color: Color): Color {
-        return optics(this).seen(color);
+    addGlare(color: Color): Color {
+        return optics(this).add(color);
     }
 
-    unseen(color: Color): Color {
-        return optics(this).unseen(color);
+    removeGlare(color: Color): Color {
+        return optics(this).remove(color);
     }
 
     view(): (color: Color) => Color {
@@ -108,54 +117,48 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
     }
 
     distance(from: Color, to: Color, method: Methods = 'OK'): number {
-        const { seen } = optics(this);
-        return seen(from).deltaE(seen(to), method);
+        return this.addGlare(from).deltaE(this.addGlare(to), method);
     }
 
     toward(from: Color, to: Color, step: number): Color {
-        const { seen, unseen } = optics(this);
-        const start = seen(from);
-        const end = seen(to);
-        const span = start.deltaE(end, 'OK');
-        return unseen(start.mix(end, { ratio: span > 0 ? Color.clampUnit(step / span) : 0 }));
+        const start = this.addGlare(from);
+        const end = this.addGlare(to);
+        return this.removeGlare(start.mix(end, { ratio: Option.match(Number.divide(step, start.deltaE(end, 'OK')), { onNone: () => 0, onSome: Color.clampUnit }) }));
     }
 
     tint(ink: Color, minimum: number, grounds: readonly Color[]): Color {
-        const { seen } = optics(this);
-        const seenGrounds = grounds.map((ground) => ({ ground, seen: seen(ground) }));
-        return Option.getOrElse(
-            Color.solve(
-                (alpha) => ink.withAlpha(alpha),
-                (tint) => seenGrounds.every(({ ground, seen: seenGround }) => seenGround.deltaE(seen(tint.compositeOver(ground)), 'OK') >= minimum),
-                { start: 0, end: 1 },
+        const { veiled } = optics(this);
+        const top = ink.components(spaces.sRGB);
+        const covered = grounds.map((ground) => {
+            const base = ground.components(spaces.sRGB);
+            const seen = (alpha: number) => spaces.XYZ_D65.to(spaces.OKLab, veiled(spaces.sRGB.to(spaces.XYZ_D65, triple(Array.zipWith(base, top, (from, into) => from + (into - from) * alpha)))));
+            const start = seen(0);
+            return (alpha: number) => Math.hypot(...Array.zipWith(start, seen(alpha), (from, into) => (from ?? 0) - (into ?? 0)));
+        });
+        return ink.withAlpha(
+            Option.getOrElse(
+                Color.solve(Function.identity<number>, (alpha) => covered.every((shift) => shift(alpha) >= minimum), { start: 0, end: 1 }),
+                () => 1,
             ),
-            () => ink.withAlpha(1),
         );
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const veil = (white: Color, ratio: number) => {
-    const [wx, wy, wz] = white.to(spaces.XYZ_D65).coords;
-    const whiteOpaque = (white.alpha ?? 1) >= 1;
-    return (color: Color): Color =>
-        (color.alpha ?? 1) < 1 || !whiteOpaque
-            ? color.mix(white, { ratio, space: spaces.XYZ_D65 })
-            : pipe(color.to(spaces.XYZ_D65), ({ coords: [x, y, z] }) => Color.fromPlain({ space: spaces.XYZ_D65, coords: [(x ?? 0) * (1 - ratio) + (wx ?? 1) * ratio, (y ?? 0) * (1 - ratio) + (wy ?? 1) * ratio, (z ?? 0) * (1 - ratio) + (wz ?? 1) * ratio], alpha: 1 }));
-};
-
-const optics = Function.memoize(({ white, glare }: ViewingConditions): { readonly seen: (color: Color) => Color; readonly unseen: (color: Color) => Color; readonly view: (color: Color) => Color } => {
-    const seen = veil(white, glare / (1 + glare));
-    const unseen = veil(white, -glare);
-    const reference = glare === ViewingConditions.srgb.glare && white.equals(ViewingConditions.srgb.white) ? undefined : optics(ViewingConditions.srgb).unseen;
-    const view = reference === undefined ? Function.identity<Color> : Function.memoize((color: Color): Color => reference(seen(color)));
-    return { seen, unseen, view };
+const optics = Function.memoize(({ white, glare }: ViewingConditions) => {
+    const light = white.components(spaces.XYZ_D65);
+    const veil = (share: number) => (xyz: readonly (number | null)[]) => triple(Array.zipWith(xyz, light, (own, veiling) => (own ?? 0) * (1 - share) + veiling * share));
+    const over = (veiled: ReturnType<typeof veil>) => (color: Color) => Color.fromPlain({ space: spaces.XYZ_D65, coords: veiled(color.components(spaces.XYZ_D65)), alpha: color.alpha });
+    const veiled = veil(glare / (1 + glare));
+    const add = over(veiled);
+    const { srgb } = ViewingConditions;
+    return { veiled, add, remove: over(veil(-glare)), view: glare === srgb.glare && white.equals(srgb.white) ? Function.identity<Color> : Function.memoize((color: Color) => srgb.removeGlare(add(color))) };
 });
 
 const viewingEnvironment = Function.memoize((conditions: ViewingConditions): Cam16Environment => {
-    const white = tristimulus(conditions.white);
-    return environment(white, conditions.adapting, conditions.background * white[1] * 100, category(conditions.surround), ViewingConditions.fields.adaptation.guards.Discounted(conditions.adaptation));
+    const white = conditions.white.components(spaces.XYZ_D65);
+    return environment(white, conditions.adapting, conditions.background * white[1] * 100, category(conditions.surround), conditions.discounted);
 });
 
 const triple = ([first = 0, second = 0, third = 0]: readonly number[]): [number, number, number] => [first, second, third];
@@ -184,11 +187,6 @@ const category = Match.type<number>().pipe(
     Match.when(Number.isLessThan(0.2), () => 'dim' as const),
     Match.orElse(() => 'average' as const),
 );
-
-const tristimulus = (color: Color): [number, number, number] => {
-    const [x, y, z] = color.to(spaces.XYZ_D65).coords;
-    return [x ?? 0, y ?? 0, z ?? 0];
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

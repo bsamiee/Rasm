@@ -1,9 +1,9 @@
 import type { InferEnv, UnwrapConfig } from '@cloudflare/config/public';
 import { assert, layer } from '@effect/vitest';
-import { Catalog } from '@rasm/database/catalog';
+import { Database } from '@rasm/database/database';
 import { D1 } from '@rasm/database/dialects/sqlite/d1';
-import { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/schema/table';
+import { SqlDialect } from '@rasm/database/sql-dialect';
 import { reset } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { Array, Effect, Function, Layer, Number, Predicate, Ref, Result, Schema, Struct } from 'effect';
@@ -43,7 +43,7 @@ const parent = { id: 'p', label: 'Parent' };
 const second = { id: 'q', label: 'Second' };
 const written = Array.make(parent, second);
 const interrupted = SqlError.SqlError.make({ reason: SqlError.UnknownError.make({ cause: new Error('interrupted DDL') }) });
-const seeded = Effect.andThen(Catalog.reconcile(Catalog.make({ tables: [people] })), Table.insert(people, written));
+const seeded = Effect.andThen(Database.make({ tables: [people] }).reconcile(), people.insert(written));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -54,9 +54,9 @@ layer(D1.layer({ db: DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise
         'renames a table and its column keeping rows',
         Effect.fnUntraced(function* () {
             yield* seeded;
-            yield* Catalog.reconcile(Catalog.make({ tables: [persons] }));
+            yield* Database.make({ tables: [persons] }).reconcile();
             assert.deepStrictEqual(
-                { tables: yield* tableNames, stored: yield* Table.select(persons) },
+                { tables: yield* tableNames, stored: yield* persons.select() },
                 {
                     tables: ['persons'],
                     stored: [
@@ -73,8 +73,8 @@ layer(D1.layer({ db: DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise
         Effect.fnUntraced(function* () {
             yield* seeded;
             const before = yield* schema;
-            const refused = yield* Effect.flip(Catalog.reconcile(Catalog.make({ tables: [ranked] })));
-            assert.deepStrictEqual({ refused: fault(refused), schema: yield* schema, stored: yield* Table.select(people) }, { refused: 'CHECK', schema: before, stored: written });
+            const refused = yield* Effect.flip(Database.make({ tables: [ranked] }).reconcile());
+            assert.deepStrictEqual({ refused: fault(refused), schema: yield* schema, stored: yield* people.select() }, { refused: 'CHECK', schema: before, stored: written });
         }),
     );
 
@@ -82,9 +82,9 @@ layer(D1.layer({ db: DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise
         'writes none of a statement batch whose last statement fails',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(Catalog.make({ tables: [people] }));
-            const refused = yield* Effect.flip(Engine.atomic([sql`INSERT INTO people ${sql.insert(parent)}`, sql`INSERT INTO people ${sql.insert(second)}`, sql`INSERT INTO people ${sql.insert({ ...second, label: 'Repeated' })}`]));
-            assert.deepStrictEqual({ refused: fault(refused), stored: yield* Table.select(people) }, { refused: 'UNIQUE', stored: [] });
+            yield* Database.make({ tables: [people] }).reconcile();
+            const refused = yield* Effect.flip(Database.atomic([sql`INSERT INTO people ${sql.insert(parent)}`, sql`INSERT INTO people ${sql.insert(second)}`, sql`INSERT INTO people ${sql.insert({ ...second, label: 'Repeated' })}`]));
+            assert.deepStrictEqual({ refused: fault(refused), stored: yield* people.select() }, { refused: 'UNIQUE', stored: [] });
         }),
     );
 
@@ -96,9 +96,9 @@ layer(D1.layer({ db: DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise
         Effect.fnUntraced(function* ({ completed, attempts, tables, result: expected }) {
             const sql = yield* SqlClient.SqlClient;
             const count = yield* Ref.make(0);
-            const catalog = Catalog.make({ tables: [people, entries] });
-            const result = yield* Catalog.reconcile(catalog).pipe(
-                Effect.updateService(Engine, (engine) => ({
+            const database = Database.make({ tables: [people, entries] });
+            const result = yield* database.reconcile().pipe(
+                Effect.updateService(SqlDialect, (engine) => ({
                     ...engine,
                     execute: (statements) =>
                         count.pipe(

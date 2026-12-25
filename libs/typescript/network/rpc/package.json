@@ -1,7 +1,7 @@
 {
     "name": "@rasm/rpc",
     "version": "0.1.0",
-    "description": "Effect RPC SDK: typed wire errors, auth/telemetry/resilience middleware, full-duplex sockets, subprocesses, reverse WebSocket peers, and OpenRPC endpoints",
+    "description": "Effect RPC SDK: errors with a JSON-RPC form, clients with metrics and a circuit breaker, authentication, deadline, rate limit and metrics middleware, OpenRPC discovery, full-duplex sockets, child processes, and peers that dial in",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -12,15 +12,16 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./circuit-breaker": "./circuit-breaker.ts",
-        "./endpoint": "./endpoint.ts",
+        "./discovery": "./discovery.ts",
         "./errors": "./errors.ts",
-        "./middleware/auth": "./middleware/auth.ts",
+        "./make-client": "./make-client.ts",
+        "./middleware/authentication": "./middleware/authentication.ts",
         "./middleware/deadline": "./middleware/deadline.ts",
         "./middleware/rate-limit": "./middleware/rate-limit.ts",
         "./middleware/telemetry": "./middleware/telemetry.ts",
         "./transport/duplex": "./transport/duplex.ts",
         "./transport/peer": "./transport/peer.ts",
+        "./transport/peers": "./transport/peers.ts",
         "./transport/subprocess": "./transport/subprocess.ts",
         "./package.json": "./package.json"
     },

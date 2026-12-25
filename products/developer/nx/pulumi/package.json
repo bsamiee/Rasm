@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-pulumi",
     "version": "0.1.0",
-    "description": "Standalone Nx plugin running Pulumi Automation API programs as install, deploy, and dry-run targets, and generating and upgrading their SDKs and assets",
+    "description": "Nx plugin running Pulumi Automation API programs as install, deploy, and dry-run targets, and generating and upgrading their SDKs and assets",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -17,8 +17,8 @@
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
-        "./sdks": "./sdks.ts",
         "./program": "./program.ts",
+        "./sdks": "./sdks.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

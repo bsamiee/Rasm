@@ -4,7 +4,7 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
-import { Array, type Cause, DateTime, Deferred, Effect, Fiber, Logger, Option, Queue, Ref, References, Schema, Sink, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, type Cause, DateTime, Deferred, Effect, Fiber, Logger, Option, Queue, Ref, References, Schema, Sink, Stream, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { RpcSchema, RpcSerialization } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
@@ -147,8 +147,8 @@ describe('AutomationClient subscription', () => {
             yield* peer.push(subscription, first, newer);
             yield* peer.push(subscription, second);
             const client = yield* Fiber.join(started);
-            assert.deepStrictEqual((yield* SubscriptionRef.get(client.installed)).installations.map(Struct.get('name')), names);
-            assert.deepStrictEqual((yield* SubscriptionRef.get(client.running)).map(Struct.get('instance')), instances);
+            assert.deepStrictEqual((yield* client.installed.get).installations.map(Struct.get('name')), names);
+            assert.deepStrictEqual((yield* client.instances.get).rows.map(Struct.get('instance')), instances);
         }),
     );
 
@@ -173,7 +173,7 @@ describe('AutomationClient subscription', () => {
             assertUndefined(started.pollUnsafe());
             yield* peer.push(subscription, INSTANCES);
             const client = yield* Fiber.join(started);
-            assert.deepStrictEqual((yield* SubscriptionRef.get(client.running)).map(Struct.get('instance')), ['42@100']);
+            assert.deepStrictEqual((yield* client.instances.get).rows.map(Struct.get('instance')), ['42@100']);
         }),
     );
 
@@ -183,11 +183,25 @@ describe('AutomationClient subscription', () => {
             const { peer, subscription, client } = yield* connectedClient;
             const name = 'C'.repeat(17 * 2 ** 20);
             yield* peer.push(subscription, { ...LISTED, installations: [{ ...APP, name }] });
-            const listed = yield* SubscriptionRef.changes(client.installed).pipe(
+            const listed = yield* client.installed.changes.pipe(
                 Stream.filter(({ installations }) => installations.some((each) => each.name.length === name.length)),
                 Stream.runHead,
             );
             assert.isTrue(Option.isSome(listed));
+        }),
+    );
+
+    it.effect(
+        'ends the wait for an exit once the instance it saw listed is gone, and not before it was listed',
+        Effect.fnUntraced(function* () {
+            const { peer, subscription, client } = yield* connectedClient;
+            const exit = yield* Effect.forkChild(client.exit(INSTANCE_81), { startImmediately: true });
+            const listed = yield* client.follow(INSTANCE_81).pipe(Stream.filter(Option.isSome), Stream.runHead, Effect.forkChild({ startImmediately: true }));
+            yield* peer.push(subscription, { ...INSTANCES, read: [{ ...PROCESS, instance: INSTANCE_81 }] });
+            yield* Fiber.join(listed);
+            assertUndefined(exit.pollUnsafe());
+            yield* peer.push(subscription, INSTANCES);
+            yield* Fiber.join(exit);
         }),
     );
 
@@ -212,7 +226,7 @@ describe('AutomationClient subscription', () => {
             assert.include(yield* decodeLog(undecoded.message), 'server push decode failed');
             assert.strictEqual(failed.logLevel, 'Warn');
             assert.include(yield* decodeLog(failed.message), 'session read failed');
-            assert.deepStrictEqual((yield* SubscriptionRef.get(client.running)).map(Struct.get('instance')), ['42@100']);
+            assert.deepStrictEqual((yield* client.instances.get).rows.map(Struct.get('instance')), ['42@100']);
             assert.deepStrictEqual(yield* client.session, Option.some({ onConsole: true, locked: true, asleep: false, secureInput: false }));
         }),
     );
@@ -221,7 +235,7 @@ describe('AutomationClient subscription', () => {
         'subscribes again after the server ends, publishing through the same references',
         Effect.fnUntraced(function* () {
             const { client, peer, peers, log } = yield* connectedClient;
-            const connections = yield* client.connected.pipe(Stream.take(2), Stream.runCollect, Effect.forkChild({ startImmediately: true }));
+            const connections = yield* client.connections.pipe(Stream.take(2), Stream.runCollect, Effect.forkChild({ startImmediately: true }));
             yield* peer.close;
             const diagnosed = yield* log;
             assert.include(yield* decodeLog(diagnosed.message), 'server connection ended, resubscribing');
@@ -231,7 +245,7 @@ describe('AutomationClient subscription', () => {
             const request = yield* next.take;
             assert.strictEqual(request.tag, 'subscribe');
             yield* next.push(request.id, { ...LISTED, installations: [{ ...APP, name: 'Canvas Restored' }] });
-            const names = yield* SubscriptionRef.changes(client.installed).pipe(
+            const names = yield* client.installed.changes.pipe(
                 Stream.map(({ installations }) => installations.map(Struct.get('name'))),
                 Stream.filter((entries) => entries.includes('Canvas Restored')),
                 Stream.take(1),

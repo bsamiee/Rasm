@@ -1,26 +1,16 @@
 # [NO_OVERRIDDEN_DECLARATIONS]
 
-`taraz/no-overridden-declarations` reports declarations that a later declaration always replaces. It covers the cases `declaration-block-no-shorthand-property-overrides` leaves out. Reference: [reset-only sub-properties](https://drafts.csswg.org/css-cascade-5/#reset-only-sub-property).
+`taraz/no-overridden-declarations` reports declarations that a later declaration always replaces. It covers the cases `declaration-block-no-shorthand-property-overrides` leaves out. Reference: [shorthand properties](https://drafts.csswg.org/css-cascade-5/#shorthand).
 
 ## [01]-[REPORTS]
 
-Longhands report when a later shorthand of the same block resets them:
+Longhands report when a later shorthand of the same block resets them, however deep the shorthand expands. `border-block` resets `border-block-start-color` two steps down, `transition` resets `transition-behavior`, and `rule` resets the color, style and width of `column-rule` and `row-rule`. Pairs the core rule reports stay with it.
 
-| [INDEX] | [SHORTHAND]                        | [RESETS]                                                      |
-| :-----: | :--------------------------------- | :------------------------------------------------------------ |
-|  [01]   | `animation`                        | `animation-timeline`, `animation-range`, its start and end    |
-|  [02]   | `animation-range`                  | `animation-range-start`, `animation-range-end`                |
-|  [03]   | `columns`                          | `column-height`, `column-wrap`                                |
-|  [04]   | `container`                        | `container-name`, `container-type`                            |
-|  [05]   | `offset`                           | `offset-anchor`, `-distance`, `-path`, `-position`, `-rotate` |
-|  [06]   | `position-try`                     | `position-try-fallbacks`, `position-try-order`                |
-|  [07]   | `scroll-timeline`, `view-timeline` | Their `-axis`, `-name`, and `view-timeline-inset`             |
-|  [08]   | `text-box`                         | `text-box-edge`, `text-box-trim`                              |
-|  [09]   | `text-wrap`                        | `text-wrap-mode`, `text-wrap-style`                           |
-|  [10]   | `transition`                       | `transition-behavior`                                         |
-|  [11]   | `white-space`                      | `text-wrap-mode`, `white-space-collapse`                      |
+A browser case in the repository asks Chromium which longhands each of its shorthands resets, and holds both rules to one report for each pair.
 
 Declarations inside `@starting-style` report when a later rule with the same selector sets the same property under no narrower condition. `@starting-style` adds no specificity, so the later value wins and the transition never starts.
+
+Definitions with a name report when a later one of the same name sits beside them, as the later one replaces the whole definition: `@counter-style`, `@custom-media`, `@font-palette-values`, `@keyframes`, `@position-try` and `@property`. A definition under `@media` or `@supports` stays unreported, as it replaces the other only while its condition holds.
 
 Declarations marked `!important` report only before another `!important` one.
 

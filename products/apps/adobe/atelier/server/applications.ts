@@ -1,17 +1,12 @@
-import { readToolCatalog } from '@rasm/adobe-installation/tool-catalog';
+import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import { Target } from '@rasm/automation-tools/target';
-import { readIllustratorShortcuts } from '@rasm/illustrator/shortcuts.node';
-import { readInDesignShortcuts } from '@rasm/indesign/shortcuts.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { ServerHandle } from '@rasm/mcp/server';
-import { readPhotoshopShortcuts } from '@rasm/photoshop/shortcuts.node';
-import { findUxpLogs } from '@rasm/uxp/logs.node';
-import { UxpManifest } from '@rasm/uxp/manifest';
+import { Handle } from '@rasm/mcp/handle';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Cache, Cause, Config, Context, Duration, Effect, Exit, FileSystem, Function, HashMap, Option, Predicate, Record, Struct } from 'effect';
+import { Array, Cache, Cause, Config, Context, Duration, Effect, Exit, Layer, Option, Predicate, Record, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
+import { products } from '#/products';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -20,60 +15,43 @@ const disjunction = new Intl.ListFormat('en', { type: 'disjunction' });
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
-type ToolSpecs = Parameters<typeof InterfaceDescription.applyTools>[1];
 
 class Applications extends Context.Service<Applications>()('@rasm/atelier/applications', {
     make: Effect.gen(function* () {
-        const [catalog, files] = yield* Effect.all([ApplicationCatalog, FileSystem.FileSystem]);
+        const [catalog, installation] = yield* Effect.all([ApplicationCatalog, AdobeInstallation]);
         const declared = yield* Cache.makeWith(
             Effect.fnUntraced(function* ({ href }: { readonly href: string; readonly version: Option.Option<string> }) {
                 const row = yield* Effect.fromOption(Record.get(yield* catalog.byBundle, href), () => new Cause.NoSuchElementError(`application ${href}: not listed`));
-                const [shortcuts, catalogued] = yield* Effect.all([Record.get(SHORTCUTS, row.product).pipe(Option.map(Function.apply(row)), Effect.transposeOption), readToolCatalog(row)], { concurrency: 'unbounded' });
-                const found = Option.getOrUndefined(shortcuts);
-                return {
-                    tools: Array.reduce([...(found?.rows ?? []), ...catalogued], HashMap.empty<string, HashMap.HashMap.Value<ToolSpecs['tools']>>(), (acc, [key, tool]) => HashMap.set(acc, key, { ...tool, ...acc.pipe(HashMap.get(key), Option.getOrUndefined) })),
-                    ...(found?.toolbar !== undefined && { toolbar: found.toolbar }),
-                } satisfies ToolSpecs;
+                const product = products[row.product];
+                return yield* product !== undefined && 'tools' in product ? product.tools(row) : installation.tools(row);
             }),
             { capacity: 64, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) },
         );
         return {
-            toolbar: (row: Listed) => Cache.get(declared, { href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }),
-            logs: (row: Listed) => Effect.provideService(findUxpLogs(row), FileSystem.FileSystem, files),
-            route: Effect.fnUntraced(function* <P extends { readonly application: UxpPeer['application'] }>(peers: Array.NonEmptyReadonlyArray<P>) {
-                const [handle, known] = yield* Effect.all([ServerHandle.current, catalog.byBundle]);
+            toolSpecs: (row: Listed) => Cache.get(declared, { href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }),
+            logs: (row: Listed) => Effect.map(installation.logs(row), Option.toArray),
+            route: Effect.fnUntraced(function* <Offer extends { readonly peer: { readonly application: UxpPeer['application'] } }>(offers: Array.NonEmptyReadonlyArray<Offer>) {
+                const [handle, known] = yield* Effect.all([Handle.current, catalog.byBundle]);
                 const targeted = yield* handle.pipe(
                     Option.map((state) => state.get(Target)),
                     Effect.transposeOption,
                 );
-                const selected = Option.flatMap(targeted, Struct.get('held'));
+                const selected = Option.flatMap(targeted, Struct.get('target'));
                 const target = selected.pipe(
                     Option.flatMap(({ bundle }) => Record.get(known, bundle)),
-                    Option.flatMap((row) => Array.findFirst(peers, UxpPeer.runsIn(row))),
+                    Option.flatMap((row) => Array.findFirst(offers, ({ peer }) => UxpPeer.runsIn(row)(peer))),
                 );
                 return yield* Effect.fromOption(target, () => {
-                    const names = Array.dedupe(peers.map(({ application }) => (Predicate.isString(application) ? application : Option.match(Record.get(known, application.href), { onNone: () => application.href, onSome: ({ name }) => name }))));
+                    const names = Array.dedupe(offers.map(({ peer: { application } }) => (Predicate.isString(application) ? application : Option.match(Record.get(known, application.href), { onNone: () => application.href, onSome: ({ name }) => name }))));
                     return McpSchema.InvalidParams.make({ message: `target runs no plugin serving this call, served in ${disjunction.format(names)}` });
                 });
             }),
         };
     }),
 }) {
+    static readonly layer = Layer.effect(this, this.make);
     static readonly Registry = GlobalFlag.Setting('registry')({ flag: Flag.File('registry').pipe(Flag.withFallbackConfig(Config.String('registry')), Flag.withDefault('/Library/Application Support/Adobe/caps/hdpim.db'), Flag.withDescription('Adobe registry database of installed applications')) });
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const SHORTCUTS: Record.ReadonlyRecord<
-    string,
-    (
-        row: Listed,
-    ) => Effect.Effect<
-        { readonly rows: readonly (readonly [string, HashMap.HashMap.Value<ToolSpecs['tools']>])[]; readonly toolbar?: readonly string[] },
-        Effect.Error<ReturnType<typeof readPhotoshopShortcuts | typeof readIllustratorShortcuts | typeof readInDesignShortcuts>>,
-        Effect.Services<ReturnType<typeof readPhotoshopShortcuts | typeof readIllustratorShortcuts | typeof readInDesignShortcuts>>
-    >
-> = { [UxpManifest.hosts.PS.product]: (row) => Effect.map(readPhotoshopShortcuts(row), ({ rows, toolbar }) => ({ rows, toolbar: toolbar.flat() })), [UxpManifest.hosts.AI.product]: readIllustratorShortcuts, [UxpManifest.hosts.ID.product]: readInDesignShortcuts };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

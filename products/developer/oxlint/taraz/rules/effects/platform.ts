@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import type { ESTree, Fixer, SourceCode } from '@oxlint/plugins';
-import { Nodes } from '#/ast/nodes';
-import { Scopes } from '#/ast/scopes';
+import type { ESTree } from '@oxlint/plugins';
+import { Nodes, type Site } from '#/ast/nodes';
+import type { Program } from '#/ast/program';
 import { Templates } from '#/ast/templates';
-import { Rule } from '#/rule';
+import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -19,77 +19,87 @@ const PATTERN = /[*\{\}]|:\/\//v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const text = (sourceCode: SourceCode, node: ESTree.Node | undefined): string => {
-    const value = Scopes.value(sourceCode, node)?.value;
+const text = (program: Program, node: Site): string => {
+    const value = program.value(node)?.value;
     return typeof value === 'string' ? value : '';
 };
 
-const paths = (sourceCode: SourceCode, input: ESTree.Node): readonly ESTree.Node[] =>
-    Scopes.uses(sourceCode, input).flatMap((use) => {
-        const { parent } = use;
+// --- [FILE_CALLS]
+
+const paths = (program: Program, input: ESTree.Node): readonly ESTree.Node[] =>
+    program.uses(input).flatMap((use) => {
+        const { member } = Nodes.access(use);
         const call = Nodes.call(use);
-        const method = call === undefined ? undefined : Scopes.builtin(sourceCode, use);
-        const host = method?.source === 'fs' ? fs : fs.promises;
-        const name = method?.name.replace(/Sync$/v, '');
-        const file = method !== undefined && name !== undefined && name !== 'glob' && (name in fs.promises || FS_ONLY.has(method.name)) && typeof Object.getOwnPropertyDescriptor(host, method.name)?.value === 'function';
-        const args = file ? call?.arguments.slice(0, DESTINATIONS.has(name) ? 2 : 1) : undefined;
-        return parent?.type === 'MemberExpression' && parent.object === use ? paths(sourceCode, parent) : (args ?? []);
+        const method = call && program.builtin(use);
+        const name = method?.name.replace(/Sync$/v, '') ?? '';
+        const isFile = method !== undefined && name !== 'glob' && (name in fs.promises || FS_ONLY.has(method.name)) && typeof Object.getOwnPropertyDescriptor(method.source === 'fs' ? fs : fs.promises, method.name)?.value === 'function';
+        return member === undefined ? (call?.arguments.slice(0, isFile ? 1 + Number(DESTINATIONS.has(name)) : 0) ?? []) : paths(program, member);
     });
 
-const unchanged = (use: ESTree.Node): boolean => {
-    const { parent } = use;
-    return (
-        Nodes.constant(parent)?.id.type === 'Identifier' ||
-        (parent?.type === 'MemberExpression' && parent.object === use && (parent.parent.type !== 'AssignmentExpression' || parent.parent.left !== parent)) ||
-        parent?.type === 'TSNonNullExpression' ||
-        parent?.type === 'TSSatisfiesExpression' ||
-        parent?.type === 'TSAsExpression'
-    );
+// --- [FILE_URLS]
+
+const isModuleUrl = (program: Program, node: ESTree.Node | undefined): boolean => node !== undefined && Templates.match(program, 'import.meta.url', node) !== undefined;
+
+const isUnchanged = (use: ESTree.Node): boolean => {
+    const { member } = Nodes.access(use);
+    const isWritten = Nodes.owner(member, 'AssignmentExpression', 'left') !== undefined;
+    return Nodes.constant(use.parent)?.id.type === 'Identifier' || (member !== undefined && !isWritten) || Nodes.is('TSNonNullExpression', 'TSSatisfiesExpression', 'TSAsExpression')(use.parent);
 };
 
-const isModuleUrl = (sourceCode: SourceCode, node: ESTree.Node | undefined): boolean => node !== undefined && Templates.match(sourceCode, 'import.meta.url', node) !== undefined;
-
-const fileUrl = (sourceCode: SourceCode, projection: ESTree.Node | undefined, local = false, key = 'pathname') => {
-    const member = Scopes.origin(sourceCode, projection);
-    const address = member?.type === 'MemberExpression' && Nodes.key(member) === key ? Scopes.origin(sourceCode, member.object) : undefined;
-    const call = address?.type === 'CallExpression' ? Scopes.builtin(sourceCode, address.callee) : undefined;
-    const args = Scopes.urlInput(sourceCode, address);
-    const base = Scopes.origin(sourceCode, args?.[1]);
-    const input = Scopes.value(sourceCode, args?.[0])?.value;
-    const relative = local && isModuleUrl(sourceCode, base);
-    const root = relative ? import.meta.url : Scopes.value(sourceCode, base)?.value;
-    const url = typeof input === 'string' ? URL.parse(input, typeof root === 'string' ? root : undefined) : undefined;
-    const file = (local && isModuleUrl(sourceCode, Scopes.origin(sourceCode, args?.[0]))) || (call?.source === 'url' && call.name === pathToFileURL.name) || url?.protocol === fileRoot.protocol;
-    const stable = file && address !== undefined && member !== undefined && Scopes.uses(sourceCode, address).every((use) => use.range[0] >= member.range[0] || unchanged(use));
-    return stable ? address : undefined;
+const fileUrl = (program: Program, projection: Site, { isLocal = false, key = 'pathname' } = {}): ESTree.Node | undefined => {
+    const member = Nodes.as(program.origin(projection), 'MemberExpression');
+    const address = Nodes.key(member) === key ? program.origin(member?.object) : undefined;
+    const [input, given] = program.urlInput(address) ?? [];
+    const base = program.origin(given);
+    const root = isLocal && isModuleUrl(program, base) ? import.meta.url : program.value(base)?.value;
+    const known = program.value(input)?.value;
+    const url = typeof known === 'string' ? URL.parse(known, typeof root === 'string' ? root : undefined) : undefined;
+    const converter = address?.type === 'CallExpression' ? program.builtin(address.callee) : undefined;
+    const isFile = (isLocal && isModuleUrl(program, program.origin(input))) || (converter?.source === 'url' && converter.name === pathToFileURL.name) || url?.protocol === fileRoot.protocol;
+    return address !== undefined && member !== undefined && isFile && program.uses(address).every((use) => use.range[0] >= member.range[0] || isUnchanged(use)) ? address : undefined;
 };
 
-const losesScheme = (sourceCode: SourceCode, left: ESTree.Node | undefined, right: ESTree.Node | undefined) => {
-    const origin = left?.type === 'MemberExpression' && Nodes.key(left) === 'origin' ? Scopes.origin(sourceCode, left.object) : undefined;
-    return origin !== undefined && origin === fileUrl(sourceCode, right);
+const isPathname = (program: Program, argument: ESTree.Node): boolean => {
+    const strip = Nodes.as(program.origin(argument), 'CallExpression');
+    const method = Nodes.as(strip?.callee, 'MemberExpression');
+    const [from, to] = (strip?.arguments ?? []).map((held) => program.value(held)?.value);
+    const source = program.origin(method?.object);
+    const strips = { slice: from === filePrefix.length, substring: from === filePrefix.length, replace: from === filePrefix && to === '' }[Nodes.key(method) ?? ''];
+    return fileUrl(program, argument, { isLocal: true }) !== undefined || (strips === true && (isModuleUrl(program, source) || fileUrl(program, source, { isLocal: true, key: 'href' }) !== undefined));
 };
+
+const losesScheme = (program: Program, left: Site, right: Site): boolean => {
+    const member = Nodes.as(left, 'MemberExpression');
+    const origin = Nodes.key(member) === 'origin' ? program.origin(member?.object) : undefined;
+    return origin !== undefined && origin === fileUrl(program, right);
+};
+
+const address = (node: ESTree.Node, prefix: string, isJoined: boolean) => (FILE_SCHEME.test(prefix) || isJoined) && { node, messageId: FILE_SCHEME.test(prefix) ? ('url' as const) : ('origin' as const) };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const platform = Rule.family(import.meta.url, {
+const platform = defineRules(import.meta.url, {
     'no-ignored-exit-code': {
         type: 'problem',
         description: 'Report process output read without its exit code',
         messages: { ignored: '`{{name}}` returns output of a failed process as if it succeeded, spawn the command and read `exitCode` beside its output' },
         uses: { ChildProcessSpawner: ['ChildProcessSpawner'] },
-        member: (service, { sourceCode }) => {
-            const { parent } = service;
-            const { id, init } = Nodes.closest(service, Nodes.is('VariableDeclarator')) ?? {};
-            const callback = Nodes.key(parent) === 'use' ? Nodes.call(parent)?.arguments[0] : undefined;
-            return [
-                parent?.type === 'YieldExpression' && parent === init ? id : undefined,
-                parent?.type === 'ArrayExpression' && id?.type === 'ArrayPattern' && init?.type === 'YieldExpression' ? id.elements.find((_element, position) => parent.elements[position] === service) : undefined,
+        member: (service, program) => {
+            const single = Nodes.owner(service, 'YieldExpression', 'argument');
+            const list = Nodes.owner(service, 'ArrayExpression', 'elements');
+            const declarator = Nodes.closest(service, Nodes.is('VariableDeclarator'));
+            const { name: method, call } = Nodes.access(service);
+            const callback = method === 'use' ? call?.arguments[0] : undefined;
+            const patterns: readonly Site[] = [
+                single !== undefined && declarator?.init === single ? declarator.id : undefined,
+                declarator?.init?.type === 'YieldExpression' ? Nodes.as(declarator.id, 'ArrayPattern')?.elements.find((_, position) => list?.elements[position] === service) : undefined,
                 Nodes.isCallable(callback) ? callback.params[0] : undefined,
-            ]
-                .flatMap((pattern) => (pattern?.type === 'ObjectPattern' ? pattern.properties : Scopes.reads(Scopes.declared(sourceCode, pattern)).map((read) => read.parent)))
-                .flatMap((node) => {
-                    const name = Nodes.key(node);
-                    return node !== null && name !== undefined && OUTPUT.has(name) ? [{ node, messageId: 'ignored', data: { name } }] : [];
+            ];
+            return patterns
+                .flatMap<Site>((pattern) => (pattern?.type === 'ObjectPattern' ? pattern.properties : program.reads(pattern).map((read) => read.parent)))
+                .map((node) => {
+                    const name = Nodes.key(node) ?? '';
+                    return node !== null && node !== undefined && OUTPUT.has(name) && { node, messageId: 'ignored', data: { name } };
                 });
         },
     },
@@ -103,43 +113,42 @@ const platform = Rule.family(import.meta.url, {
             path: 'A path joined with `/` text ignores the host separator, call `join` of `node:path` or `Path.Path`',
         },
         check: {
-            ImportDeclaration: (node, { sourceCode }) =>
-                /^(?:node:)?fs(?:\/promises)?$/v.test(node.source.value)
-                    ? sourceCode
-                          .getDeclaredVariables(node)
-                          .flatMap(Scopes.reads)
-                          .flatMap((use) => paths(sourceCode, use))
-                          .filter((argument) => {
-                              const path = Scopes.origin(sourceCode, argument);
-                              const source = path?.type === 'CallExpression' && path.callee.type === 'MemberExpression' ? Scopes.origin(sourceCode, path.callee.object) : undefined;
-                              const strip = path?.type === 'CallExpression' && (isModuleUrl(sourceCode, source) || fileUrl(sourceCode, source, true, 'href') !== undefined) ? path : undefined;
-                              const method = Nodes.key(strip?.callee);
-                              const offset = Scopes.value(sourceCode, strip?.arguments[0])?.value;
-                              return fileUrl(sourceCode, argument, true) !== undefined || ((method === 'slice' || method === 'substring') && offset === filePrefix.length) || (method === 'replace' && offset === filePrefix && Scopes.value(sourceCode, strip?.arguments[1])?.value === '');
-                          })
-                          .map((argument) => ({ node: argument, messageId: 'pathname', to: argument.type === 'MemberExpression' && Nodes.key(argument) === 'pathname' ? (fixer: Fixer) => fixer.replaceText(argument, sourceCode.getText(argument.object)) : undefined }))
-                    : [],
-            MetaProperty: ({ meta, parent }, { sourceCode }) =>
-                (meta.name === 'import' && LOCATIONS.has(Nodes.key(parent) ?? '') ? Scopes.uses(sourceCode, parent) : [])
-                    .flatMap((use) => {
-                        const { parent: holder } = use;
-                        const call = holder?.parent?.parent;
-                        const isTemplate = holder?.type === 'TemplateLiteral' && holder.quasis.find(({ range }) => range[0] >= use.range[1])?.value.raw.startsWith('/') === true && !holder.quasis.some(({ value }) => PATTERN.test(value.raw));
-                        const isConcatenated = holder?.type === 'BinaryExpression' && holder.operator === '+' && holder.left === use && text(sourceCode, holder.right).startsWith('/');
-                        const isJoined = holder?.type === 'ArrayExpression' && call?.type === 'CallExpression' && Nodes.key(holder.parent) === 'join' && text(sourceCode, call.arguments[0]) === '/';
-                        return [...(holder !== null && (isTemplate || isConcatenated) ? [holder] : []), ...(isJoined ? [call] : [])];
-                    })
-                    .map((node) => ({ node, messageId: 'path' })),
-            TemplateLiteral: (node, { sourceCode }) => {
-                const joined = node.expressions.some((part, i) => i > 0 && node.quasis[i]?.value.cooked === '' && losesScheme(sourceCode, node.expressions[i - 1], part));
-                const prefix = node.expressions.length > 0 && FILE_SCHEME.test(node.quasis[0]?.value.cooked ?? '');
-                return prefix || joined ? [{ node, messageId: prefix ? 'url' : 'origin' }] : [];
+            ImportDeclaration: (declaration, program) =>
+                /^(?:node:)?fs(?:\/promises)?$/v.test(declaration.source.value) &&
+                declaration.specifiers
+                    .flatMap(({ local }) => program.reads(local))
+                    .flatMap((use) => paths(program, use))
+                    .filter((node) => isPathname(program, node))
+                    .map((node) => ({ node, messageId: 'pathname', to: node.type === 'MemberExpression' && Nodes.key(node) === 'pathname' ? [{ range: node.range, text: program.text(node.object) }] : undefined })),
+            MetaProperty: ({ meta, parent }, program) =>
+                meta.name === 'import' &&
+                LOCATIONS.has(Nodes.key(parent) ?? '') &&
+                program.uses(parent).map((use) => {
+                    const template = Nodes.owner(use, 'TemplateLiteral', 'expressions');
+                    const sum = Nodes.owner(use, 'BinaryExpression', 'left');
+                    const joined = Nodes.access(Nodes.owner(use, 'ArrayExpression', 'elements'));
+                    const call = joined.name === 'join' ? joined.call : undefined;
+                    const isTemplate = template?.quasis.find(({ range }) => range[0] >= use.range[1])?.value.raw.startsWith('/') === true && !template.quasis.some(({ value }) => PATTERN.test(value.raw));
+                    const isSum = sum?.operator === '+' && text(program, sum.right).startsWith('/');
+                    const isJoin = text(program, call?.arguments[0]) === '/';
+                    return [
+                        [isTemplate, template],
+                        [isSum, sum],
+                        [isJoin, call],
+                    ].map(([isPath, node]) => isPath === true && typeof node === 'object' && { node, messageId: 'path' });
+                }),
+            TemplateLiteral: (node, program) => {
+                const { expressions, quasis } = node;
+                return (
+                    expressions.length > 0 &&
+                    address(
+                        node,
+                        quasis[0]?.value.cooked ?? '',
+                        expressions.some((part, position) => position > 0 && quasis[position]?.value.cooked === '' && losesScheme(program, expressions[position - 1], part)),
+                    )
+                );
             },
-            BinaryExpression: (node, { sourceCode }) => {
-                const joined = node.operator === '+' && losesScheme(sourceCode, node.left, node.right);
-                const prefix = node.operator === '+' && FILE_SCHEME.test(text(sourceCode, node.left));
-                return prefix || joined ? [{ node, messageId: prefix ? 'url' : 'origin' }] : [];
-            },
+            BinaryExpression: (node, program) => node.operator === '+' && address(node, text(program, node.left), losesScheme(program, node.left, node.right)),
         },
     },
 });

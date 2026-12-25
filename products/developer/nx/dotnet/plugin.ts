@@ -1,4 +1,5 @@
-import { basename, posix, resolve } from 'node:path';
+import { readdirSync, statSync } from 'node:fs';
+import { basename, posix } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { hashObject } from '@nx/devkit/internal';
@@ -11,7 +12,8 @@ import { Array, Effect, Option, Record, Result, Schema, String, Struct, Undefine
 
 const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 const WORKLOADS = { variable: 'DOTNET_CLI_HOME', links: ['.dotnet/{*packs,sdk-manifests}'], copies: ['.dotnet/metadata/workloads/*/*/InstallState/default.json'] } as const;
-const MACHINE_ENVIRONMENT: ReadonlySet<string> = new Set(['DOTNET_HOST_PATH', 'DOTNET_ROOT']);
+const COMPILER_CACHE = 'ROSLYN_CACHE_PATH';
+const MACHINE_ENVIRONMENT: ReadonlySet<string> = new Set(['DOTNET_HOST_PATH', 'DOTNET_ROOT', COMPILER_CACHE]);
 const TEST_ENVIRONMENT = ['FONTCONFIG_FILE', 'TESTINGPLATFORM_EXITCODE_IGNORE', 'TESTINGPLATFORM_EXIT_PROCESS_ON_UNHANDLED_EXCEPTION', 'TESTINGPLATFORM_DEADLINE', 'TESTINGPLATFORM_DEADLINE_STOP_MARGIN', 'TESTINGPLATFORM_DEADLINE_DUMP_MARGIN'];
 const SAMPLE_ENVIRONMENT = ['CsCheck_Iter', 'CsCheck_Time', 'CsCheck_Replay', 'CsCheck_Threads', 'CsCheck_Seed', 'CsCheck_Sigma', 'CsCheck_Timeout', 'CsCheck_Ulps', 'CsCheck_WhereLimit', 'CsCheck_SingleLimit', 'CsCheck_AllocAll', 'CsCheck_WarmUp'];
 
@@ -33,13 +35,19 @@ const plugin = Plugin({
     technology: 'dotnet',
     versionActions: true,
     dependencies: true,
-    nodes: Effect.fnUntraced(function* (missed, context) {
-        const { options, workspaceRoot } = context;
+    nodes: Effect.fnUntraced(function* (_missed, context) {
+        const { options } = context;
         const [{ MSBuild }, { MsbuildAnalyzer }] = yield* Effect.promise(() => Promise.all([import('#/msbuild'), import('#/msbuild-analyzer')]));
         const solutions = context.configFiles.filter((file) => !isProject(file));
-        const evaluation = yield* MSBuild.evaluate(context, missed);
+        const evaluation = yield* MSBuild.evaluate(context);
         const { stamp } = evaluation;
         const buildWeight = Option.getOrElse(yield* MsbuildAnalyzer.maxCpuCount, () => context.cores);
+        const compilerCache = context.env(COMPILER_CACHE).pipe(
+            Option.map((at) => NxWorkspace.relativize(context.workspaceRoot, at)),
+            Option.filter(NxWorkspace.isWorkspacePath),
+            Option.map(escapeGlob),
+            Option.toArray,
+        );
         const nodes = evaluation.nodes.map((node) => {
             const placed = node.benchmarks.map((benchmark) => {
                 const stated = benchmark.platform === '' ? node.platforms : Option.toArray(NxWorkspace.platform(benchmark.platform));
@@ -85,7 +93,8 @@ const plugin = Plugin({
             },
         });
         const results = {
-            ...Record.map(evaluation.solutions, ({ members: stated, inputs, upgrade, configurations }, file) => () => {
+            ...Record.map(evaluation.solutions, (answer, file) => () => {
+                const { members: stated, inputs, upgrade, configurations } = answer;
                 const members = stated.filter(NxWorkspace.isContained);
                 const root = posix.dirname(file);
                 const solution = posix.basename(file);
@@ -95,6 +104,7 @@ const plugin = Plugin({
                     projects: {
                         [root]: {
                             name: context.readProjectName(root, posix.parse(file).name),
+                            ...(compilerCache.length > 0 && { clean: { cachePatterns: compilerCache } }),
                             targets: [
                                 restore(file, configurations, [...inputs, ...members]),
                                 context.upgrade({
@@ -106,7 +116,7 @@ const plugin = Plugin({
                             ],
                         },
                     },
-                    ...stamp(root, { files: [...members, ...inputs, ...upgrade] }),
+                    ...stamp(answer, file),
                 };
             }),
             ...Record.fromIterableWith(nodes, (node) => [
@@ -141,7 +151,7 @@ const plugin = Plugin({
                     const external: readonly ProjectGraphExternalNode[] = Array.match(installed, {
                         onEmpty: Array.empty,
                         onNonEmpty: (paths) => {
-                            const digest = hashObject(paths.map((path) => [basename(path), Plugin.installedFileHash(path)]));
+                            const digest = hashObject(paths.map((path) => [basename(path), statSync(path, { throwIfNoEntry: false })?.isDirectory() === true ? readdirSync(path).toSorted() : Plugin.installedFileHash(path)]));
                             return [{ name: `msbuild:${node.name}`, type: 'msbuild', data: { packageName: node.name, version: digest, hash: digest } }];
                         },
                     });
@@ -326,7 +336,7 @@ const plugin = Plugin({
                             ...node.references.map((reference): RawProjectGraphDependency => ({ source: node.root, target: reference.root, ...(reference.declared === node.file && reference.linked ? { type: DependencyType.static, sourceFile: node.file } : { type: DependencyType.implicit }) })),
                             ...node.implicit.map(({ name }): RawProjectGraphDependency => ({ source: node.root, target: named.get(name) ?? name, type: DependencyType.implicit })),
                         ],
-                        ...stamp(node.root, { files: [...closure.map(Struct.get('file')), ...ownImports, ...node.locks], listings: releases.flatMap((notes) => Record.values(notes)), installed: [...installed, ...node.restored.map((at) => resolve(workspaceRoot, at))] }),
+                        ...stamp(node, node.file, { files: [...closure.map(Struct.get('file')), ...ownImports], listings: releases.flatMap((notes) => Record.values(notes)), installed }),
                     };
                 },
             ]),

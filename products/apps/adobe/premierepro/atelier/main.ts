@@ -1,7 +1,8 @@
 import { PremierePro } from '@rasm/premierepro/application';
+import { UxpLink } from '@rasm/uxp/link';
 import { UxpPlugin } from '@rasm/uxp/plugin';
-import { Effect } from 'effect';
+import { Effect, Layer } from 'effect';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-UxpPlugin.serve(PremierePro).pipe(Effect.runFork);
+UxpPlugin.serve(Layer.provideMerge(UxpLink.layer(), PremierePro.layer)).pipe(Effect.runFork);

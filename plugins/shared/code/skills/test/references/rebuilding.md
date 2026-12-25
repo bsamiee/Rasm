@@ -111,6 +111,7 @@ Code moved to another file, nested under a new name, or split keeps its faults, 
 |  [07]   | Expected value or threshold in a helper | Literal in the case asserting it                                                               |
 |  [08]   | Assertion callers repeat                | Check inside the helper, as its default for every reader                                       |
 |  [09]   | Work at module load                     | Fixture, so failure names the tests needing it                                                 |
+|  [10]   | Failure injected at a seam now removed  | Same failure given to the decision's new owner, as a fix loses its test with the seam          |
 
 Variants differ by the events behind them, and one builder takes those events through production's own transition:
 

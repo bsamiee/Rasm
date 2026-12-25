@@ -6,7 +6,7 @@ import { validateHtml } from '@rasm/testing/web/validate-html';
 import { HostingError } from '@rasm/web-hosting/errors';
 import { HtmlRenderer } from '@rasm/web-hosting/html/renderer';
 import { htmlRoutes } from '@rasm/web-hosting/html/routes';
-import { Array, Deferred, Duration, Effect, Layer, Option, pipe, Record, Schema, String, UndefinedOr } from 'effect';
+import { Array, Deferred, Duration, Effect, Layer, Number, Option, pipe, Record, Ref, Schema, String, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Cookies, HttpRouter, HttpServerResponse } from 'effect/http';
 import { AsyncResult } from 'effect/reactivity';
@@ -39,15 +39,11 @@ const SiteRoute = Route.union({ Home: Route.make('/'), NotFound: Route.make('/*'
 
 const SitePage = Html.component({ name: 'SitePage', props: Schema.Struct({ route: SiteRoute }), model: Schema.Struct({}), message: Schema.Never }).make({ init: () => ({}), update: ($) => $.model, view: (h) => h.h1(SiteRoute.match(h.props.route, { Home: () => 'Drawings', NotFound: () => 'Page not found' })) });
 
-const renderer = (options?: Parameters<typeof HtmlRenderer.make>[1]) =>
-    Layer.effect(
-        HtmlRenderer,
-        HtmlRenderer.make(() => Effect.succeed(SHELL), { noncePlaceholder: NONCE_PLACEHOLDER, ...options }),
-    ).pipe(Layer.merge(SecureRandom.layerWebCrypto));
+const renderer = (options?: Parameters<typeof HtmlRenderer.make>[1]) => HtmlRenderer.layer(() => Effect.succeed(SHELL), { noncePlaceholder: NONCE_PLACEHOLDER, ...options }).pipe(Layer.merge(SecureRandom.layerWebCrypto));
 
 const renderPage = Effect.fn('renderPage')(
     function* (props: DrawingsProps, options: Parameters<typeof HtmlRenderer.render>[2] = {}) {
-        const response = HttpServerResponse.toWeb(yield* HtmlRenderer.render(DrawingsPage, props, { includeProps: true, ...options }));
+        const response = HttpServerResponse.toWeb(yield* HtmlRenderer.render(DrawingsPage, props, options));
         return { headers: response.headers, html: yield* Effect.promise(() => response.text()) };
     },
     Effect.scoped,
@@ -131,6 +127,17 @@ it.effect(
         const shown = ({ template }: typeof cached) => Effect.map(template('/plans/'), (fill) => /(?:first|second) revision/v.exec(fill({ html: '', state: {}, model: undefined, failures: [], head: '', htmlAttributes: '', bodyAttributes: '' }, ''))?.[0]);
         assert.deepStrictEqual((yield* Effect.flip(cached.template('/plans/'))).reason, { _tag: 'Unavailable', status: 503 });
         assert.deepStrictEqual(yield* Effect.all([shown(cached), shown(cached), shown(uncached)]), ['first revision', 'first revision', 'second revision']);
+    }),
+);
+
+it.effect(
+    'reads each template once, however many a site has',
+    Effect.fnUntraced(function* () {
+        const reads = yield* Ref.make(0);
+        const { template } = yield* HtmlRenderer.make(() => Effect.as(Ref.update(reads, Number.increment), SHELL));
+        const paths = Array.makeBy(100, (sheet) => `/sheets/${sheet}/`);
+        yield* Effect.forEach([...paths, ...paths], (path) => template(path));
+        assert.strictEqual(yield* Ref.get(reads), paths.length);
     }),
 );
 

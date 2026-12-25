@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { X509Certificate } from 'node:crypto';
-import { Array, Context, DateTime, Effect, Filter, Match, Option, PlatformError, Predicate, Record, Result } from 'effect';
+import { Array, Context, DateTime, Effect, Filter, Layer, Match, Option, PlatformError, Predicate, Record, Result } from 'effect';
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
@@ -216,7 +216,10 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
             }),
         };
     }),
-}) {}
+}) {
+    static readonly layerNoDeps = Layer.effect(this, this.make);
+    static readonly layer = this.layerNoDeps.pipe(Layer.provide(Ffi.layer));
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

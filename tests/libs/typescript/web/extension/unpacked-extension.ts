@@ -1,5 +1,5 @@
 import { chromium, type Page } from '@playwright/test';
-import { Array, Effect } from 'effect';
+import { Array, Effect, Option } from 'effect';
 import { inject, test } from 'vitest';
 import manifest from '#/drawing-tools/manifest.json' with { type: 'json' };
 
@@ -12,14 +12,18 @@ const launchChrome = Effect.gen(function* () {
     yield* Effect.promise(() => context.route(`${origin}/**`, (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Drawings</title>' })));
     yield* Effect.promise(() => context.route('**/*.svg', (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg"/>' })));
     const browser = yield* Effect.fromNullishOr(context.browser());
-    const { id } = yield* Effect.acquireRelease(
+    const session = yield* Effect.acquireRelease(
         Effect.promise(() => browser.newBrowserCDPSession()),
-        (session) => Effect.promise(() => session.detach()),
-    ).pipe(
-        Effect.flatMap((session) => Effect.promise(() => session.send('Extensions.loadUnpacked', { path }))),
-        Effect.scoped,
+        (held) => Effect.promise(() => held.detach()),
     );
-    return { context, url: new URL(manifest.options_page, `chrome-extension://${id}/`).href };
+    const { id } = yield* Effect.promise(() => session.send('Extensions.loadUnpacked', { path }));
+    const pressToolbar = async (page: Page) => {
+        await page.bringToFront();
+        const { targetInfos } = await session.send('Target.getTargets', { filter: [{ type: 'tab' }] });
+        const { targetId } = Option.getOrThrow(Array.findFirst(targetInfos, ({ url }) => url === page.url()));
+        await session.send('Extensions.triggerAction', { id, targetId });
+    };
+    return { context, pressToolbar, url: new URL(manifest.options_page, `chrome-extension://${id}/`).href };
 });
 
 // --- [FIXTURES] ------------------------------------------------------------------------

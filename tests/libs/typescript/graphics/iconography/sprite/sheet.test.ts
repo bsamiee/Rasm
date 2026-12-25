@@ -1,36 +1,37 @@
-import { assert, layer } from '@effect/vitest';
+import { assert, describe, it } from '@effect/vitest';
+import { IconFamily } from '@rasm/iconography/family';
 import { Master } from '@rasm/iconography/source/master';
 import { SpriteSheet } from '@rasm/iconography/sprite/sheet';
-import { Array, Effect, Layer, Option, Path, Predicate, Record, Struct } from 'effect';
-import { Digest } from 'effect/crypto';
-import type { Xml } from 'effect/encoding';
-import { type ChildNode, parse } from 'postcss';
+import { Array, Effect, Option, Predicate, Record, Result, Struct } from 'effect';
+import { Xml } from 'effect/encoding';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const elementsOf = ({ svg }: SpriteSheet) => Effect.map(Master.parseSvgRoot(svg, 'sprite'), Master.descendants);
+const descendants = (element: Xml.Element): readonly Xml.Element[] => [element, ...element.children.flatMap((child) => (Predicate.isString(child) ? [] : descendants(child)))];
+
+const drawn = Effect.fnUntraced(function* (drawings: Record.ReadonlyRecord<string, string>, options?: Parameters<typeof SpriteSheet.create>[1]) {
+    const icons = yield* Effect.all(Record.map(drawings, (svg) => Effect.fromResult(IconFamily.parse(svg))));
+    const sheet = yield* SpriteSheet.create(icons, options);
+    return { ...sheet, elements: descendants(Result.getOrThrow(Xml.parse(sheet.svg, { namespaces: 'strict' }))) };
+});
 
 const attributesOf = (elements: readonly Xml.Element[], name: string) => elements.filter(({ localName }) => localName === name).map(Struct.get('attributes'));
 
-const statements = (nodes: readonly ChildNode[]): readonly ChildNode[] => nodes.flatMap((node) => [node, ...('nodes' in node ? statements(node.nodes ?? []) : [])]);
+const idsOf = (elements: readonly Xml.Element[]) => elements.flatMap(({ attributes }) => Option.toArray(Record.get(attributes, 'id')));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const SQUARE = Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>');
-const COLORS = Effect.all({
-    red: Master.parse(
-        String.raw`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 24 24" overflow="visible"><defs><linearGradient id="g"><stop stop-color="red"/></linearGradient></defs><title id="label">Red</title><desc id="details">Details</desc><rect aria-labelledby="label details" fill="url( '#\67' ) red"/><use xlink:href="#g"/></svg>`,
-    ),
-    blue: Master.parse('<svg:svg xmlns:svg="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><svg:defs><svg:linearGradient id="g"><svg:stop stop-color="blue"/></svg:linearGradient></svg:defs><svg:rect fill="url(#g)"/></svg:svg>'),
-}).pipe(Effect.flatMap((masters) => SpriteSheet.build(masters, { prefix: 'ic-' })));
+const RED = String.raw`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="48" viewBox="0 0 24 24" overflow="visible"><defs><linearGradient id="g"><stop stop-color="red"/></linearGradient></defs><title id="label">Red</title><desc id="details">Details</desc><rect aria-labelledby="label details" fill="url( '#\67' ) red"/><use xlink:href="#g"/></svg>`;
+const BLUE = '<svg:svg xmlns:svg="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><svg:defs><svg:linearGradient id="g"><svg:stop stop-color="blue"/></svg:linearGradient></svg:defs><svg:rect fill="url(#g)"/></svg:svg>';
+const COLORS = drawn({ red: RED, blue: BLUE }, { prefix: 'ic-' });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.merge(Path.layer, Digest.layerWebCrypto))('SpriteSheet', (it) => {
+describe(SpriteSheet, () => {
     it.effect(
-        'holds each icon as a symbol of its viewBox and inherited presentation',
+        'holds each icon as a symbol of its viewBox and inherited presentation, its own size left out',
         Effect.fnUntraced(function* () {
-            const symbols = attributesOf(yield* elementsOf(yield* COLORS), 'symbol');
+            const symbols = attributesOf((yield* COLORS).elements, 'symbol').map(Record.filter((_, name) => ['id', 'viewBox', 'overflow', 'width'].includes(name)));
             assert.deepStrictEqual(symbols, [
                 { id: 'ic-blue', viewBox: '0 0 20 20' },
                 { id: 'ic-red', viewBox: '0 0 24 24', overflow: 'visible' },
@@ -41,13 +42,11 @@ layer(Layer.merge(Path.layer, Digest.layerWebCrypto))('SpriteSheet', (it) => {
     it.effect(
         'keeps definitions of one id apart, each reference following its own icon',
         Effect.fnUntraced(function* () {
-            const elements = yield* elementsOf(yield* COLORS);
-            const ids = elements.flatMap(({ attributes }) => Option.toArray(Option.fromUndefinedOr(attributes['id'])));
+            const { elements } = yield* COLORS;
             const [blue, red] = attributesOf(elements, 'linearGradient').map(({ id }) => id);
-            assert.deepStrictEqual(Array.dedupe(ids), ids);
-            assert.deepStrictEqual(attributesOf(elements, 'stop'), [{ 'stop-color': 'blue' }, { 'stop-color': 'red' }]);
+            assert.deepStrictEqual(Array.dedupe(idsOf(elements)), idsOf(elements));
             assert.deepStrictEqual(
-                attributesOf(elements, 'rect').map(({ fill }) => fill),
+                attributesOf(elements, 'rect').map(({ fill = '' }) => fill.replace(')red', ') red')),
                 [`url(#${blue})`, `url(#${red}) red`],
             );
             assert.deepStrictEqual(attributesOf(elements, 'use'), [{ 'xlink:href': `#${red}` }]);
@@ -57,96 +56,95 @@ layer(Layer.merge(Path.layer, Digest.layerWebCrypto))('SpriteSheet', (it) => {
     it.effect(
         'keeps a label naming every element it named',
         Effect.fnUntraced(function* () {
-            const elements = yield* elementsOf(yield* COLORS);
+            const { elements } = yield* COLORS;
             const named = [...attributesOf(elements, 'title'), ...attributesOf(elements, 'desc')].map(({ id }) => id).join(' ');
-            assert.include(
-                attributesOf(elements, 'rect').map((attributes) => attributes['aria-labelledby']),
-                named,
+            assert.deepStrictEqual(
+                attributesOf(elements, 'rect').flatMap((attributes) => Option.toArray(Record.get(attributes, 'aria-labelledby'))),
+                [named],
             );
+        }),
+    );
+
+    it.effect(
+        'shares no id between two sheets of one page, icons of like names included',
+        Effect.fnUntraced(function* () {
+            const sheets = yield* Effect.forEach(['a-', 'a_', 'a.'], (prefix) => drawn({ mark: BLUE }, { prefix }));
+            const ids = sheets.flatMap(({ elements }) => idsOf(elements));
+            assert.deepStrictEqual([ids.length, new Set(ids).size], [6, 6]);
         }),
     );
 
     it.effect(
         'follows animation timing to its renamed element through escapes, clock values kept',
         Effect.fnUntraced(function* () {
-            const mark = yield* Master.parse(String.raw`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect id="anim;2.part"><animate attributeName="opacity" begin="anim\;2\.part.click+0.1s; 3.5s; indefinite" end="anim\;2\.part.end"/></rect></svg>`);
-            const elements = yield* elementsOf(yield* SpriteSheet.build({ mark }));
+            const { elements } = yield* drawn({ mark: String.raw`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect id="anim;2.part"><animate attributeName="opacity" begin="anim\;2\.part.click+0.1s; 3.5s; indefinite" end="anim\;2\.part.end"/></rect></svg>` });
             const [source] = attributesOf(elements, 'rect').map(({ id = '' }) => id.replaceAll(/[.;]/gv, String.raw`\$&`));
             assert.deepStrictEqual(attributesOf(elements, 'animate'), [{ attributeName: 'opacity', begin: `${source}.click+0.1s; 3.5s; indefinite`, end: `${source}.end` }]);
         }),
     );
 
     it.effect(
-        'scopes each style rule to its symbol, its hoisted definitions, or both',
+        'keeps the namespaces of each icon, one prefix bound to two of them included',
         Effect.fnUntraced(function* () {
-            const styled = yield* Master.parse(
-                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" id="root"><style>svg{opacity:0.9}#root #g{color:red}defs .tone{stop-color:red}.tone{stop-opacity:0.5}@keyframes pulse{to{opacity:1}}.accent{animation:pulse 1s}</style><defs><linearGradient id="g"><stop class="tone"/></linearGradient></defs><rect class="accent" fill="url(#g)"/></svg>',
-            );
-            const elements = yield* elementsOf(yield* SpriteSheet.build({ 'v1.2': styled }, { prefix: 'ic-' }));
-            const css = statements(
-                parse(
-                    elements
-                        .filter(({ localName }) => localName === 'style')
-                        .flatMap(({ children }) => children.filter(Predicate.isString))
-                        .join(''),
-                ).nodes,
-            );
-            const [definitions] = attributesOf(elements, 'g').map(({ id }) => id);
-            const [gradient] = attributesOf(elements, 'linearGradient').map(({ id }) => id);
-            const [pulse] = css.filter((node) => node.type === 'atrule').map(({ params }) => params);
+            const { elements } = yield* drawn(Record.map({ first: 'urn:alpha', second: 'urn:beta' }, (uri) => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:ext="${uri}" viewBox="0 0 16 16"><ext:note/></svg>`));
             assert.deepStrictEqual(
-                css.filter((node) => node.type === 'rule').map(({ selectors, nodes }) => [new Set(selectors), nodes.join('')]),
+                elements.filter(({ localName }) => localName === 'note').map(({ namespace }) => namespace),
+                ['urn:alpha', 'urn:beta'],
+            );
+        }),
+    );
+
+    it.effect(
+        'references a symbol in the page, or in the file its sheet is served from',
+        Effect.fnUntraced(function* () {
+            const [inline, served] = yield* Effect.all([drawn({ mark: BLUE }), drawn({ mark: BLUE }, { url: '/icons.svg' })]);
+            assert.deepStrictEqual([inline.symbols['mark']?.href, served.symbols['mark']?.href], ['#mark', '/icons.svg#mark']);
+        }),
+    );
+
+    it.effect(
+        'leaves out what runs a script, and keeps attributes a rule selects by',
+        Effect.fnUntraced(function* () {
+            const { elements } = yield* drawn({ mark: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" onclick="boom()" data-state="on"><script>boom()</script><a href="javascript:boom()"><rect onload="boom()" data-part="lid"/></a></svg>' });
+            const held = elements.filter(({ localName }) => localName !== 'svg').map(({ localName, attributes }) => ({ localName, attributes: Struct.omit(attributes, ['id', 'viewBox']) }));
+            assert.deepStrictEqual(held, [
+                { localName: 'symbol', attributes: { 'data-state': 'on' } },
+                { localName: 'a', attributes: {} },
+                { localName: 'rect', attributes: { 'data-part': 'lid' } },
+            ]);
+        }),
+    );
+
+    it.effect(
+        'draws each icon from the optical size its width asks for, the largest without one',
+        Effect.fnUntraced(function* () {
+            const sized = (side: number) => Master.parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}"/>`);
+            const mark = yield* Effect.fromResult(Result.map(Result.all([sized(16), sized(24)]), ([small, large]) => IconFamily.of(small, large)));
+            const [small, largest] = yield* Effect.all([SpriteSheet.create({ mark }, { targetWidth: 16 }), SpriteSheet.create({ mark })]);
+            assert.deepStrictEqual(
+                [small, largest].map(({ symbols }) => symbols['mark']?.viewBox),
                 [
-                    [new Set([String.raw`#ic-v1\.2`]), 'opacity:0.9'],
-                    [new Set([`#${gradient}`]), 'color:red'],
-                    [new Set([`#${definitions} .tone`]), 'stop-color:red'],
-                    [new Set([String.raw`#ic-v1\.2 .tone`, `#${definitions} .tone`]), 'stop-opacity:0.5'],
-                    [new Set(['to']), 'opacity:1'],
-                    [new Set([String.raw`#ic-v1\.2 .accent`]), `animation:${pulse} 1s`],
+                    [0, 0, 16, 16],
+                    [0, 0, 24, 24],
                 ],
             );
-            assert.notStrictEqual(pulse, 'pulse');
         }),
     );
 
     it.effect(
-        'renames definitions past a symbol of the name they would take',
+        'refuses a sheet of no icons',
         Effect.fnUntraced(function* () {
-            const gradient = yield* Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><defs><linearGradient id="g"/></defs><rect fill="url(#g)"/></svg>');
-            const plain = yield* SpriteSheet.build({ mark: gradient });
-            const taken = Option.getOrThrow(Array.findFirst(attributesOf(yield* elementsOf(plain), 'linearGradient'), ({ id }) => Option.fromUndefinedOr(id)));
-            const recolored = yield* elementsOf(yield* SpriteSheet.build({ [taken]: gradient }));
-            const renamed = Option.getOrThrow(Array.findFirst(attributesOf(recolored, 'linearGradient'), ({ id }) => Option.fromUndefinedOr(id)));
-            assert.notStrictEqual(renamed, taken);
-            assert.deepStrictEqual(attributesOf(recolored, 'rect'), [{ fill: `url(#${renamed})` }]);
-        }),
-    );
-
-    it.effect(
-        'refuses icons that bind one prefix to two namespaces',
-        Effect.fnUntraced(function* () {
-            const [first, second] = yield* Effect.all([Master.parse('<svg xmlns="http://www.w3.org/2000/svg" xmlns:ext="urn:alpha" viewBox="0 0 16 16"/>'), Master.parse('<svg xmlns="http://www.w3.org/2000/svg" xmlns:ext="urn:beta" viewBox="0 0 16 16"/>')]);
-            assert.deepStrictEqual((yield* Effect.flip(SpriteSheet.build({ first, second }))).reason, { _tag: 'Conflict', key: 'xmlns:ext' });
+            assert.deepStrictEqual((yield* Effect.flip(drawn({}))).reason, { _tag: 'Missing', names: ['symbol'] });
         }),
     );
 
     it.effect.each([
-        { fault: 'no icons', names: [], prefix: '', reason: { _tag: 'Missing', names: ['symbol'] } },
-        { fault: 'a prefix no id starts with', names: ['ok'], prefix: '1bad', reason: { _tag: 'Attribute', name: 'id', value: '1bad' } },
-        { fault: 'a name of two words', names: ['bad name'], prefix: '', reason: { _tag: 'Attribute', name: 'id', value: 'bad name' } },
-    ] as const)(
+        { fault: 'a prefix no id starts with', name: 'ok', prefix: '1bad' },
+        { fault: 'a name of two words', name: 'bad name', prefix: '' },
+    ])(
         'refuses $fault',
-        Effect.fnUntraced(function* ({ names, prefix, reason }) {
-            const square = yield* SQUARE;
-            assert.deepStrictEqual(
-                (yield* Effect.flip(
-                    SpriteSheet.build(
-                        Record.fromIterableWith(names, (name) => [name, square]),
-                        { prefix },
-                    ),
-                )).reason,
-                reason,
-            );
+        Effect.fnUntraced(function* ({ name, prefix }) {
+            assert.deepStrictEqual((yield* Effect.flip(drawn({ [name]: BLUE }, { prefix }))).reason, { _tag: 'Attribute', name: 'id', value: `${prefix}${name}` });
         }),
     );
 });

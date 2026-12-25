@@ -5,7 +5,7 @@ import { Scheme } from '#/signing/scheme';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Doppler = Endpoint.make({
-    protocol: Scheme.doppler,
+    scheme: Scheme.hmac('x-doppler-signature', { label: 'sha256' }),
     payload: Schema.Struct({
         type: Schema.Literal('config.secrets.update'),
         config: Schema.Struct({ ...Struct.Record(['name', 'environment', 'project', 'slug'], Schema.NonEmptyString), ...Struct.Record(['root', 'locked'], Schema.Boolean), ...Struct.Record(['initial_fetch_at', 'last_fetch_at'], Schema.NullOr(Schema.DateTimeUtcFromString)), created_at: Schema.DateTimeUtcFromString }),

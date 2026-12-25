@@ -62,7 +62,7 @@ const recognizing = (options: typeof Recognizer.VisionOptions.Type, reply: unkno
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provideMerge(Layer.effect(Ffi, Ffi.make)), Layer.provideMerge(SecureRandom.layerWebCrypto)))('Vision', (suite) => {
+layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, SecureRandom.layerWebCrypto))('Vision', (suite) => {
     suite.effect.each([
         { width: 0, height: 8, data: new Uint8ClampedArray(0) },
         { width: 8, height: 0, data: new Uint8ClampedArray(0) },

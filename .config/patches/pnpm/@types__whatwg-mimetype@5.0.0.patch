@@ -1,0 +1,16 @@
+diff --git a/index.d.ts b/index.d.ts
+index fe1d1c7..51aa3c6 100644
+--- a/index.d.ts
++++ b/index.d.ts
+@@ -54,6 +54,11 @@ export class MIMEType {
+      */
+     constructor(s: string);
+ 
++    /**
++     * @returns the [serialization](https://mimesniff.spec.whatwg.org/#serializing-a-mime-type) of the MIME type
++     */
++    toString(): string;
++
+     /**
+      * @returns `true` if this instance represents [a HTML MIME type](https://mimesniff.spec.whatwg.org/#html-mime-type)
+      */

@@ -1,5 +1,6 @@
 import { Declaration } from '@rasm/object-model/declaration';
-import { Array, Effect, FileSystem, Filter, flow, Path, type PlatformError, Record, Schema } from 'effect';
+import { DeclarationCatalog } from '@rasm/object-model/declaration-catalog';
+import { Array, Effect, Filter, flow, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,7 +11,7 @@ const Callable = Schema.Struct({ ...Member, params: Schema.Array(Schema.Struct({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isCallable = Schema.is(Callable);
-const decode: (manifest: string) => Effect.Effect<ReturnType<typeof Declaration.catalog<typeof Declaration.cases.Class.Type>>, Schema.SchemaError> = flow(
+const decodeDeclarations: (manifest: string) => Effect.Effect<DeclarationCatalog, Schema.SchemaError> = flow(
     Schema.decodeEffect(
         Schema.Struct({
             name: Schema.String,
@@ -19,34 +20,23 @@ const decode: (manifest: string) => Effect.Effect<ReturnType<typeof Declaration.
         }).pipe(Schema.Array, Schema.fromJsonString),
     ),
     Effect.map((manifest) =>
-        Declaration.catalog<typeof Declaration.cases.Class.Type>(
-            Record.fromIterableWith(manifest, ({ name, properties, methods }) => {
+        DeclarationCatalog.of(
+            Array.map(manifest, ({ name, properties, methods }) => {
                 const [callable, constructors] = Array.partition(methods ?? [], Filter.fromPredicate(isCallable));
-                return [
+                return Declaration.cases.Class.make({
                     name,
-                    Declaration.cases.Class.make({
-                        name,
-                        parents: [],
-                        constructible: constructors.length > 0,
-                        fields: Array.map(properties ?? [], ({ dataType, propKind, propType, ...field }) => Declaration.Field.make({ ...field, type: dataType, static: propKind, readonly: propType })),
-                        methods: Array.map(callable, ({ dataType, propKind, params, ...method }) =>
-                            Declaration.Method.make({ ...method, type: dataType, static: propKind, parameters: Array.map(params, (each, index) => Declaration.Parameter.make({ name: each.name ?? `arguments[${index}]`, type: each.dataType, optional: each.optional })) }),
-                        ),
-                    }),
-                ];
+                    parents: [],
+                    constructible: constructors.length > 0,
+                    fields: Array.map(properties ?? [], ({ dataType, propKind, propType, ...field }) => Declaration.Field.make({ ...field, type: dataType, static: propKind, readonly: propType })),
+                    methods: Array.map(callable, ({ dataType, propKind, params, ...method }) =>
+                        Declaration.Method.make({ ...method, type: dataType, static: propKind, parameters: Array.map(params, (each, index) => Declaration.Parameter.make({ name: each.name ?? `arguments[${index}]`, type: each.dataType, optional: each.optional })) }),
+                    ),
+                });
             }),
         ),
     ),
 );
 
-const MediaEncoderDeclarations: { readonly decode: typeof decode; readonly read: (bundle: URL) => Effect.Effect<Effect.Success<ReturnType<typeof decode>>, Schema.SchemaError | PlatformError.BadArgument | PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> } = {
-    decode,
-    read: Effect.fnUntraced(function* (bundle: URL) {
-        const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        return yield* decode(yield* files.readFileString(yield* path.fromFileUrl(new URL('Contents/Resources/json/ScriptingAPIManifest.json', bundle))));
-    }),
-};
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { MediaEncoderDeclarations };
+export { decodeDeclarations };

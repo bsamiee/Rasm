@@ -1,6 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { SystemLog } from '@rasm/telemetry/logs/system';
-import { NodeTelemetry } from '@rasm/telemetry/node';
+import { SystemStatistics } from '@rasm/telemetry/metrics/system-statistics.node';
+import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { Cause, Context, Effect, ErrorReporter, Layer, PlatformError, Predicate, Queue, Redactable, References, Schema, Struct, Tracer } from 'effect';
 import { TestClock, TestConsole } from 'effect/testing';
 
@@ -26,8 +27,10 @@ const Line = Schema.fromJsonString(
 const TRACE = '0123456789abcdef0123456789abcdef';
 const SPAN = 'abcdef0123456789';
 
-const printed = <A, E, R>(effect: Effect.Effect<A, E, R>, options?: Partial<Parameters<typeof NodeTelemetry.layer>[0]>) =>
-    effect.pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, metrics: Layer.empty, exporters: Layer.empty, level: 'Trace', ...options })), Effect.andThen(TestConsole.errorLines), Effect.flatMap(Effect.forEach((line) => Schema.decodeUnknownEffect(Line)(line))));
+const quiet = { resource: { serviceName: 'ingest' }, metrics: Layer.empty, exporters: Layer.empty };
+
+const printed = <A, E, R>(effect: Effect.Effect<A, E, R>, options?: Partial<Pick<Parameters<typeof NodeTelemetry.layer>[0], 'resource' | 'level' | 'filter'>>) =>
+    effect.pipe(Effect.provide(NodeTelemetry.layer({ ...quiet, level: 'Trace', ...options })), Effect.andThen(TestConsole.errorLines), Effect.flatMap(Effect.forEach((line) => Schema.decodeUnknownEffect(Line)(line))));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -140,8 +143,7 @@ it.effect(
         const fiberId = yield* Effect.fiberId;
         yield* Effect.logInfo('done').pipe(
             Effect.annotateLogs({ z: 'two words', 'bad key': 'a=b', empty: '', omitted: undefined, quote: 'a"b', alpha: 42, '': 'blank' }),
-            Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, metrics: Layer.empty, exporters: Layer.empty, sinks: [] })),
-            Effect.provideService(SystemLog, { open: () => Effect.succeed((category, severity, message) => Queue.offerUnsafe(lines, [category, severity, message()])) }),
+            Effect.provide(NodeTelemetry.layerSystem({ ...quiet, loggers: [] }).pipe(Layer.provide([Layer.succeed(SystemLog, { open: () => Effect.succeed((category, severity, message) => Queue.offerUnsafe(lines, [category, severity, message()])) }), SystemStatistics.layer]))),
         );
         assert.deepStrictEqual(yield* Queue.clear(lines), [['ingest', 'Info', `done _=blank alpha=42 bad_key="a=b" effect.fiberId=${fiberId} empty="" quote="a\\"b" z="two words"`]]);
     }),
@@ -151,7 +153,8 @@ it.effect(
     'keeps printing logs when the system log refuses to open',
     Effect.fnUntraced(function* () {
         const refused = Layer.mock(SystemLog)({ open: () => Effect.fail(PlatformError.systemError({ _tag: 'PermissionDenied', module: 'SystemLog', method: 'open' })) });
-        const records = yield* printed(Effect.logInfo('running')).pipe(Effect.provide(refused));
+        const system = NodeTelemetry.layerSystem(quiet).pipe(Layer.provide([refused, SystemStatistics.layer]));
+        const records = yield* Effect.logInfo('running').pipe(Effect.provide(system), Effect.andThen(TestConsole.errorLines), Effect.flatMap(Effect.forEach((line) => Schema.decodeUnknownEffect(Line)(line))));
         assert.deepStrictEqual(
             records.map(({ severity_text, attributes }) => [severity_text, attributes['exception.message']]),
             [

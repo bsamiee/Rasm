@@ -1,5 +1,6 @@
+import { fileURLToPath } from 'node:url';
 import { assert, layer } from '@effect/vitest';
-import { bundleScript } from '@rasm/extendscript/vite';
+import { bundleScript } from '@rasm/extendscript/bundle-script';
 import { runEcmaScript } from '@rasm/testing-adobe/run-ecmascript';
 import { Cause, Context, Effect, Function, Layer, Record } from 'effect';
 
@@ -11,7 +12,7 @@ const REACHED = 'reached Acrobat';
 
 class Acrobat extends Context.Service<Acrobat>()('@rasm/test-acrobat/suppress-dialogs.test/Acrobat', {
     make: Effect.map(
-        Effect.promise(() => bundleScript.call({ id: import.meta.filename }, '@rasm/acrobat/suppress-dialogs.es5', 'dialogs')),
+        bundleScript([fileURLToPath(import.meta.resolve('@rasm/acrobat/suppress-dialogs.es5'))], 'dialogs'),
         (dialogs) => (script: string) =>
             Effect.try({
                 try: () => {

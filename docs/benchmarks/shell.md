@@ -12,7 +12,7 @@ tests/benchmarks/shell/commands/
 └── inputs/       # Recorded protocol and hook messages
 ```
 
-- `@rasm/bench/runner` compares suites with the merge base, and `@rasm/bench/subprocess` measures rows in a scratch folder under a fixed environment
+- `@rasm/bench/run-benchmarks` compares suites with the merge base, and `@rasm/bench/measure-commands` measures rows in a scratch folder under a fixed environment
 - Rows take `<command>/<operation>` (`orchestrate-guard/pre-invocation`), with `/<axis>=<value>` for a parameter
 - Rows check output in `verify` before timing, against a manifest version, a JSON-RPC response, or a state file
 - Suite builds `derang` in each tree before measuring (`cargo build --profile dist`), as Nx `dependsOn` selects no configuration of a dependency task

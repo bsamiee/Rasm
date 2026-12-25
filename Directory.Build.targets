@@ -98,7 +98,7 @@
     <ItemGroup Label="Rhino Host" Condition="'$(RhinoHost)' == 'true'">
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" /> <!-- Rasm.RhinoCommon compiles against WindowsBase 10, which collides with the WindowsBase 4 facade of net10.0 in Rhino projects downstream (MSB3277) -->
         <PackageReference Include="System.Drawing.Common" />
-        <SupportedPlatform Remove="@(SupportedPlatform->WithoutMetadataValue('Identity', 'macOS')->WithoutMetadataValue('Identity', 'Windows'))" />
+        <SupportedPlatform Remove="@(SupportedPlatform->WithoutMetadataValue('Identity', 'macOS')->WithoutMetadataValue('Identity', 'Windows')->WithoutMetadataValue('Identity', 'Linux'))" />
         <Using Include="Rhino.Geometry" />
     </ItemGroup>
 

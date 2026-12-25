@@ -31,7 +31,7 @@ const Message = {
         Thumb: { url: Schema.String, blob: Schema.instanceOf(Blob) },
         Close: {},
     }),
-    ViewOut: Schema.TaggedUnion({ Ready: KEY, Painted: {}, Resize: PANEL, Latched: {}, Unlatched: {}, Commit: { target: Target }, Cancel: {}, Action: { kind: ActionKind, tabId: Schema.Int } }),
+    ViewOut: Schema.TaggedUnion({ Ready: KEY, Painted: {}, Resize: PANEL, Latched: {}, Unlatched: {}, Commit: { target: Target }, Cancel: {}, Copy: Struct.Record(['url'], Schema.String), Action: { kind: ActionKind, tabId: Schema.Int } }),
     SubframeRelease: Schema.TaggedStruct(release.message.released, KEY),
 } as const;
 

@@ -12,26 +12,26 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./catalog": "./catalog.ts",
+        "./database": "./database.ts",
         "./dialects/clickhouse": "./dialects/clickhouse.ts",
+        "./dialects/postgres/dialect": "./dialects/postgres/dialect.ts",
         "./dialects/postgres/pg": "./dialects/postgres/pg.ts",
         "./dialects/postgres/pglite": "./dialects/postgres/pglite.ts",
         "./dialects/sqlite/bun": "./dialects/sqlite/bun.ts",
         "./dialects/sqlite/d1": "./dialects/sqlite/d1.ts",
+        "./dialects/sqlite/dialect": "./dialects/sqlite/dialect.ts",
         "./dialects/sqlite/durable-object": "./dialects/sqlite/durable-object.ts",
         "./dialects/sqlite/libsql": "./dialects/sqlite/libsql.ts",
         "./dialects/sqlite/node": "./dialects/sqlite/node.ts",
         "./dialects/sqlite/wasm": "./dialects/sqlite/wasm.ts",
-        "./engine": "./engine.ts",
         "./errors": "./errors.ts",
-        "./schema/column": "./schema/column.ts",
         "./schema/table": "./schema/table.ts",
+        "./sql-dialect": "./sql-dialect.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@pgsql/traverse": "catalog:",
-        "@pgsql/types": "catalog:",
-        "pgsql-parser": "catalog:",
+        "@rasm/errors": "workspace:*",
+        "postgres-date": "catalog:",
         "sqlite3-parser": "catalog:"
     },
     "devDependencies": {

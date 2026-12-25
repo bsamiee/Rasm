@@ -72,14 +72,14 @@ it.effect(
         const decodeColor = Schema.decodeEffect(Color.FromInput);
         yield* attachElement('style', { textContent: yield* Effect.fromResult(Theme.make({ material: { backdrops: [yield* decodeColor('#000000'), yield* decodeColor('#ffffff')] } }).toCss()) });
         const element = yield* attachElement('div');
-        element.style.backgroundColor = 'var(--glass-start)';
+        element.style.backgroundImage = 'var(--glass-fill)';
         const [light, dark] = ['light', 'dark'].map((scheme) => {
             element.style.colorScheme = scheme;
-            return getComputedStyle(element).backgroundColor;
+            return getComputedStyle(element).backgroundImage;
         });
 
         assert.notStrictEqual(light, dark);
-        assert.notInclude([light, dark], 'rgba(0, 0, 0, 0)');
+        assert.match(`${light}`, /^linear-gradient\(/v);
     }),
 );
 

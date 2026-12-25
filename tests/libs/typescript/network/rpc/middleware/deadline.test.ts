@@ -3,7 +3,7 @@ import { RpcError } from '@rasm/rpc/errors';
 import { Deadline } from '@rasm/rpc/middleware/deadline';
 import { Deferred, Duration, Effect, Fiber, Function, Layer, Option, Schema, Stream } from 'effect';
 import { Headers } from 'effect/http';
-import { Rpc, RpcGroup, RpcMiddleware, RpcTest } from 'effect/rpc';
+import { Rpc, RpcGroup, RpcTest } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -22,7 +22,9 @@ const HEADER = 'rpc-deadline-ms';
 
 const Jobs = RpcGroup.make(Rpc.make('wait', { error: RpcError }), Rpc.make('watch', { success: Schema.Never, error: RpcError, stream: true }), Rpc.make('received', { success: Schema.Option(Schema.String), error: RpcError })).middleware(Deadline);
 
-const connect = (server: Deadline['Service'], wait: Effect.Effect<never> = Effect.never) => RpcTest.makeClient(Jobs).pipe(Effect.provide([Jobs.toLayer({ wait: () => wait, watch: () => Stream.never, received: (_, { headers }) => Effect.succeed(Headers.get(headers, HEADER)) }), Layer.succeed(Deadline, server)]));
+const unlimited = Layer.succeed(Deadline, Function.identity);
+
+const connect = (server: Layer.Layer<Deadline>, wait: Effect.Effect<never> = Effect.never) => RpcTest.makeClient(Jobs).pipe(Effect.provide([Jobs.toLayer({ wait: () => wait, watch: () => Stream.never, received: (_, { headers }) => Effect.succeed(Headers.get(headers, HEADER)) }), server]));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -34,7 +36,7 @@ it.effect.each([
 ])(
     'server stops a call at $limit',
     Effect.fnUntraced(function* ({ headers, deadline }) {
-        const client = yield* connect(Deadline.make({ default: '3 seconds', max: '5 seconds' }));
+        const client = yield* connect(Deadline.layer({ default: '3 seconds', max: '5 seconds' }));
         yield* expiresAt(client.wait(undefined, { headers }), deadline);
     }),
 );
@@ -50,7 +52,7 @@ it.effect.each([
 ] as const)(
     'server refuses deadline "$header" at once with $reason',
     Effect.fnUntraced(function* ({ header, reason }) {
-        const client = yield* connect(Deadline.make());
+        const client = yield* connect(Deadline.layer());
         const refused = yield* Effect.flip(client.wait(undefined, { headers: { [HEADER]: header } }));
         assert.deepStrictEqual(refused.reason, reason === 'DeadlineExceeded' ? { _tag: reason, duration: Duration.zero } : { _tag: reason, detail: 'invalid rpc-deadline-ms header' });
     }),
@@ -64,7 +66,7 @@ it.effect.each([
 ])(
     'client limited to $timeout sends $sent over $headers',
     Effect.fnUntraced(function* ({ timeout, headers, sent }) {
-        const client = yield* connect(Function.identity).pipe(Effect.provide(RpcMiddleware.layerClient(Deadline, Deadline.client(timeout))));
+        const client = yield* connect(unlimited).pipe(Effect.provide(Deadline.layerClient(timeout)));
         assert.deepStrictEqual(yield* client.received(undefined, { headers }), sent);
     }),
 );
@@ -73,7 +75,7 @@ it.effect(
     'client stops a call and a stream at its timeout when the server enforces no deadline',
     Effect.fnUntraced(function* () {
         const timeout = Duration.millis(100);
-        const client = yield* connect(Function.identity).pipe(Effect.provide(RpcMiddleware.layerClient(Deadline, Deadline.client(timeout))));
+        const client = yield* connect(unlimited).pipe(Effect.provide(Deadline.layerClient(timeout)));
         yield* expiresAt(client.wait(), timeout);
         yield* expiresAt(Stream.runDrain(client.watch()), timeout);
     }),
@@ -83,7 +85,7 @@ it.effect(
     'client completes a discarded call while its handler is still waiting',
     Effect.fnUntraced(function* () {
         const started = yield* Deferred.make<void>();
-        const client = yield* connect(Function.identity, Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))).pipe(Effect.provide(RpcMiddleware.layerClient(Deadline, Deadline.client('100 millis'))));
+        const client = yield* connect(unlimited, Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))).pipe(Effect.provide(Deadline.layerClient('100 millis')));
         assert.isUndefined(yield* client.wait(undefined, { discard: true }));
         yield* Deferred.await(started);
     }),

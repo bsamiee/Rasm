@@ -140,13 +140,14 @@ local configured: Mapping<String, Step> = new {
   local cFamily = "c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp"
 
   for (name, step in dependent) {
-    [name] = (step) { step_condition = installed }
+    [name] = (step) { condition = installed }
   }
 
   // --- [FILES]
 
   ["ast-grep"] = new Step {
-    local scan = "ast-grep scan --error=no-suppress-all --error=unused-suppression --format sarif"
+    local scan =
+      "ast-grep scan --error=no-suppress-all --error=unused-suppression --report-style short"
     glob =
       List(
         "**/*.{bash,sh,bats,\(cFamily),swift,swiftinterface,json,jsonc}",
@@ -156,22 +157,30 @@ local configured: Mapping<String, Step> = new {
     exclude = "**/packages*.lock.json"
     check = reads("\(scan) {{files}}")
     fix = writes("\(scan) --update-all {{files}}")
-    diagnostic_format = "sarif"
   }
 
   ["check-case-conflict"] = Builtins.check_case_conflict
-  ["check-executables-have-shebangs"] = Builtins.check_executables_have_shebangs
+  ["check-executables-have-shebangs"] = (Builtins.check_executables_have_shebangs) {
+    types = List("executable")
+  }
+
   ["check-merge-conflict"] = Builtins.check_merge_conflict
   ["check-shebang-scripts-are-executable"] = Builtins.check_shebang_scripts_are_executable
-  ["check-symlinks"] = Builtins.check_symlinks
-  ["destroyed-symlinks"] = Builtins.destroyed_symlinks
+  ["check-symlinks"] = (Builtins.check_symlinks) {
+    types = List("symlink")
+  }
+
+  ["destroyed-symlinks"] = (Builtins.destroyed_symlinks) {
+    condition = "git.staged_files != []"
+  }
 
   // --- [WORKFLOWS]
 
   ["arbitre"] = (Builtins.arbitre) {
-    check = reads("arbitre --ruff=ruff --format sarif {{files}}")
-    check_diff = reads("hk util sarif-diff -- arbitre --ruff=ruff --format sarif {{files}}")
-    fix = writes("arbitre --ruff=ruff --fix {{files}}")
+    check = reads("arbitre --ruff=ruff --format gcc {{files}}")
+    check_diff = null
+    fix = writes("arbitre --ruff=ruff --format gcc --fix {{files}}")
+    diagnostic_format = "gcc"
   }
 
   // --- [FORMATS]
@@ -181,11 +190,8 @@ local configured: Mapping<String, Step> = new {
   ["pkl-format"] = Builtins.pkl_format
 
   ["tombi"] = (Builtins.tombi) {
-    check =
-      reads(
-        "tombi lint --quiet --error-on-warnings --diagnostics-format sarif --diagnostics-file /dev/stdout {{files}}",
-      )
-    diagnostic_format = "sarif"
+    env { ["NO_COLOR"] = "1" }
+    check = reads("tombi lint --quiet --error-on-warnings {{files}}")
   }
 
   ["tombi-format"] = (Builtins.tombi_format) {
@@ -373,9 +379,12 @@ local configured: Mapping<String, Step> = new {
         .values
         .flatMap((step) -> if (step.glob is List) step.glob else List(step.glob))
         .distinct
-    step_condition = "!\(installed)"
+    condition = "!\(installed)"
     exclusive = true
-    check = writes("boatparty run hk check {{files}}")
+    check =
+      writes(
+        "boatparty run hk check \(dependent.toMap().keys.map((name) -> "--step \(name)").join(" ")) {{files}}",
+      )
   }
 }
 

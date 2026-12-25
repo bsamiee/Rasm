@@ -1,4 +1,4 @@
-import { Array, Filter, Graph, Option } from 'effect';
+import { Array, Filter, Graph, Iterable, Option } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,17 +24,14 @@ const Reach = Object.assign(
     },
     {
         from: <N>(start: Iterable<N>, neighbors: (node: N) => Iterable<N>, excludeStart = false): readonly N[] => {
-            const seeds = Array.dedupe(Array.fromIterable(start));
+            const seeds = new Set(start);
             const seen = new Set(seeds);
-            const waves = Array.unfold(seeds, (frontier) => {
-                const next = Array.dedupe(frontier.flatMap((node) => Array.fromIterable(neighbors(node)))).filter((node) => !seen.has(node));
-                next.forEach((node) => {
-                    seen.add(node);
+            seen.forEach((node) => {
+                Iterable.forEach(neighbors(node), (next) => {
+                    seen.add(next);
                 });
-                return Option.liftPredicate(next, Array.isArrayNonEmpty).pipe(Option.map((nodes) => [nodes, nodes] as const));
             });
-            const rest = Array.flatten(waves);
-            return excludeStart ? rest : [...seeds, ...rest];
+            return [...(excludeStart ? seen.difference(seeds) : seen)];
         },
     },
 );

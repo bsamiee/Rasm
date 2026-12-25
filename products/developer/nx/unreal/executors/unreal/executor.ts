@@ -166,7 +166,7 @@ const packageFab = Effect.fnUntraced(function* (root: string, descriptor: string
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const unreal = executor(Options, function* (options, { root, project }) {
+const unreal = executor(Options, function* (options, { host, root, project }) {
     const fs = yield* FileSystem.FileSystem;
     const { descriptor, dependencies, databases, packages, report, archive, __unparsed__ } = options;
     const { editors, engines } = yield* resolveEditors(root, options.hosts);
@@ -203,9 +203,10 @@ const unreal = executor(Options, function* (options, { root, project }) {
     yield* report === undefined ? Effect.void : runAutomation(root, name, report, editors, __unparsed__, shell);
     yield* descriptor !== undefined && (options.checkFab === true || archive !== undefined) ? packageFab(root, descriptor, plugin, options, engines) : Effect.void;
     const users = new Set(options.users.map((at) => resolve(root, at)));
-    yield* install(
-        editors.filter((editor) => users.has(editor.project)).map((editor) => [resolve(root, options.builds, editor.version, name), join(dirname(editor.project), 'Plugins', name)] as const),
-        (staged) => fs.writeFileString(join(staged, '.gitignore'), '*\n'),
+    const placed = editors.filter((editor) => users.has(editor.project)).map((editor) => [resolve(root, options.builds, editor.version, name), join(dirname(editor.project), 'Plugins', name)] as const);
+    yield* host(
+        install(placed, (staged) => fs.writeFileString(join(staged, '.gitignore'), '*\n')),
+        Effect.succeed({ command: ['sh', '-ec', 'while [ $# -gt 0 ]; do mkdir -p "${2%/*}"; rm -rf "$2"; cp -R "$1" "$2"; echo "*" > "$2/.gitignore"; shift 2; done', 'sh', ...placed.flat()] }),
     );
 });
 

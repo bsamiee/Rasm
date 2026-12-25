@@ -17,9 +17,14 @@ Barrel `effect/ui/html` holds every module except those only a build or an HTTP 
 
 ## [02]-[SSR_HYDRATION_AND_HEAD]
 
-Server renders wait for queries and layers until `budget` (500 ms) ends, then encode what the browser adopts:
-- `HtmlServerHttp.layerHttp` serves a routed app, with `404` and redirects from its routes
-- `HtmlServer.renderToHtml` serves a render that needs a service of its request (signed-in user)
+Server renders wait for queries and layers until `budget` (500 ms) ends, then encode what the browser adopts. `deadline` keeps queries that miss the budget running and sends their results in the same response:
+- `HtmlServerHttp.layerHttp` serves a routed app, with `404` and redirects from its routes, and takes `deadline`
+- `HtmlServer.renderToHtml` serves a render that needs a service of its request (signed-in user), and `renderToStream` one with a `deadline`
+- `HtmlServer.streamDocument(document, page.late)` puts late results before the closing `</body>`, and status and headers hold what the budget knew
+- Layers of a streamed render come from `Layer.build` in the request's scope, as `Effect.provide` closes them before late queries end
+- `HtmlServer.document` makes module scripts of a streamed page `async` after the state, as a deferred script waits for the last result
+- Stream queries, results holding `Schema.Redacted`, and queries with arguments from a late result start in the browser
+- Proxies that buffer responses hold a streamed page until its last result
 - `HtmlHydrate.hydrate` adopts the markup with `Router.props`, or with props `includeProps: true` encoded and `decodeProps` reads
 - Encoded state is public, so a secret stays in `Schema.Redacted` or behind the server
 - `static: true` marks data of prerendered and cached pages stale, which refetches each entry once after hydration

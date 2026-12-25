@@ -1,7 +1,7 @@
 {
     "name": "@rasm/webhooks",
     "version": "0.1.0",
-    "description": "Signed webhooks over Effect HTTP with Standard Webhooks, RFC 9421, SSRF protection, and fan-out",
+    "description": "Signed webhooks over Effect HTTP: receiving, sending and fan-out under Standard Webhooks, RFC 9421 and provider signatures, with SSRF protection",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -15,33 +15,47 @@
         "./endpoint": "./endpoint.ts",
         "./errors": "./errors.ts",
         "./providers/cloudevents": "./providers/cloudevents.ts",
+        "./providers/cloudflare": "./providers/cloudflare.ts",
+        "./providers/cloudflare-stream": "./providers/cloudflare-stream.ts",
         "./providers/discord": "./providers/discord.ts",
         "./providers/doppler": "./providers/doppler.ts",
+        "./providers/github": "./providers/github.ts",
+        "./providers/gitlab": "./providers/gitlab.ts",
         "./providers/linear": "./providers/linear.ts",
         "./providers/paddle": "./providers/paddle.ts",
+        "./providers/pulumi": "./providers/pulumi.ts",
+        "./providers/shopify": "./providers/shopify.ts",
         "./providers/slack": "./providers/slack.ts",
         "./providers/stripe": "./providers/stripe.ts",
         "./providers/tailscale": "./providers/tailscale.ts",
+        "./providers/twilio": "./providers/twilio.ts",
         "./providers/vercel": "./providers/vercel.ts",
         "./receiver": "./receiver.ts",
         "./sender": "./sender.ts",
         "./signing/scheme": "./signing/scheme.ts",
+        "./signing/signature-scheme": "./signing/signature-scheme.ts",
         "./signing/twilio": "./signing/twilio.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
-        "@rasm/cloudevents": "workspace:*",
         "@rasm/errors": "workspace:*",
         "@rasm/http": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "whatwg-mimetype": "catalog:"
     },
     "devDependencies": {
+        "@rasm/cloudevents": "workspace:*",
         "@types/whatwg-mimetype": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
+        "@rasm/cloudevents": "workspace:^",
         "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@rasm/cloudevents": {
+            "optional": true
+        }
     }
 }

@@ -1,25 +1,27 @@
 {
     "name": "@rasm/vite",
     "version": "0.1.0",
-    "description": "Vite builds of Node single executables, build-time macros, emitting source files as assets, and failing the build on every Rolldown warning",
+    "description": "Vite plugins for Node single executables, build-time macros, files emitted as assets, builds failing on a warning, monorepo workspaces and Nx tasks",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
         "./checks": "./checks.ts",
         "./emit-files": "./emit-files.ts",
         "./macros": "./macros.ts",
-        "./ready-signal": "./ready-signal.ts",
+        "./nx-task": "./nx-task.ts",
         "./single-executable": "./single-executable.ts",
+        "./workspace": "./workspace.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@rasm/http": "workspace:*",
         "@rasm/process": "workspace:*",
-        "@rolldown/pluginutils": "catalog:",
         "unplugin-macros": "catalog:"
     },
     "devDependencies": {

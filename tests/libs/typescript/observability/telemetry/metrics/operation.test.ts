@@ -1,11 +1,11 @@
 import { assert, it, layer } from '@effect/vitest';
-import { Operation } from '@rasm/telemetry/metrics/operation';
+import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Cause, Effect, Exit, Fiber, Layer, Metric, Stream, Struct } from 'effect';
 import { TestClock } from 'effect/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const query = Operation.make({ duration: Operation.duration('query.duration', { min: '100 millis', max: '1 second', precision: 0.2 }), count: Metric.counter('query.count', { incremental: true, attributes: { unit: '{query}' } }) }, { limits: { table: 2 }, attributes: { system: 'postgresql', pool: 'default' } });
+const query = new OperationMetrics({ name: 'query.duration', boundaries: { min: '100 millis', max: '1 second', precision: 0.2 }, count: Metric.counter('query.count', { incremental: true, attributes: { unit: '{query}' } }), cardinalityLimits: { table: 2 }, attributes: { system: 'postgresql', pool: 'default' } });
 
 const recorded = (attributes: Metric.Metric.AttributeSet) => Effect.all([query.duration.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.pick(['count', 'sum']))), query.count.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.get('count')))]);
 
@@ -20,13 +20,13 @@ it.each([
     { failure: 'an interruption', cause: Cause.interrupt(1), expected: 'canceled' },
     { failure: 'an error beside an interruption', cause: Cause.combine(Cause.interrupt(1), Cause.fail({ _tag: 'NotFound' })), expected: 'NotFound' },
 ])('names $failure $expected', ({ cause, expected }) => {
-    assert.strictEqual(Operation.errorType(cause), expected);
+    assert.strictEqual(OperationMetrics.errorType(cause), expected);
 });
 
 layer(
     Layer.sync(Metric.MetricRegistry, () => new Map()),
     { buildPerTest: true },
-)('operation metrics', (suite) => {
+)('OperationMetrics', (suite) => {
     suite.effect(
         'records elapsed seconds under call attributes and returns the successful value',
         Effect.fnUntraced(function* () {

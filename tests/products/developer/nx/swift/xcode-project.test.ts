@@ -75,6 +75,20 @@ describe(XcodeProject.analyze, () => {
         expect(failures.map(({ error }) => error.message)).toStrictEqual([expect.stringMatching(failure)]);
     });
 
+    test('reads the value a setting states for the SDK of its target, and looks for no file below a base a setting of Xcode places', async ({ workspace, application }) => {
+        workspace.write({
+            ...application('Viewer.xcodeproj', {
+                project: { files: [{ path: '<USER:SHARED_SOURCES>/Shared', 'target-membership': ['Viewer'], children: [{ path: 'Shared.swift', 'target-membership': ['Viewer'] }] }, { path: 'App.swift', 'target-membership': ['Viewer'] }] },
+                target: { 'build-settings': { CODE_SIGN_ENTITLEMENTS: 'Missing.entitlements', 'CODE_SIGN_ENTITLEMENTS[sdk=macosx*]': 'Mac.entitlements', 'CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]': 'Phone.entitlements' } },
+            }),
+            'Mac.entitlements': '',
+        });
+
+        const { containers, failures } = await Runtime(XcodeProject.analyze(workspace.root, ['Viewer.xcodeproj/project.xcproj']));
+
+        expect({ failures, inputs: containers[0]?.inputs, buildFiles: containers[0]?.buildFiles }).toStrictEqual({ failures: [], inputs: ['Mac.entitlements'], buildFiles: ['App.swift', 'Sources'] });
+    });
+
     test.for([
         { case: 'an archive configuration skipping install', actions: '', archive: undefined },
         { case: 'an ArchiveAction choosing a configuration that installs', actions: '<ArchiveAction buildConfiguration="Debug" revealArchiveInOrganizer="YES"/>', archive: { configuration: 'Debug' } },

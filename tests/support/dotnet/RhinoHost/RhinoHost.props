@@ -22,11 +22,12 @@
 
     <PropertyGroup Label="Rhino Platform" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true' and '$(TargetFramework)' != ''">
         <_RhinoPlatform>$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))</_RhinoPlatform>
-        <_IsHostTargetFramework>$([MSBuild]::IsOSPlatform($([MSBuild]::ValueOrDefault('$(_RhinoPlatform)', 'OSX'))))</_IsHostTargetFramework>
+        <_IsHostTargetFramework>$([MSBuild]::IsOSUnixLike())</_IsHostTargetFramework>
+        <_IsHostTargetFramework Condition="'$(_RhinoPlatform)' != ''">$([MSBuild]::IsOSPlatform('$(_RhinoPlatform)'))</_IsHostTargetFramework>
         <RuntimeIdentifiers Condition="'$(_RhinoPlatform)' == ''">$(MacOSRuntimeIdentifier)</RuntimeIdentifiers>
         <RuntimeIdentifiers Condition="'$(_RhinoPlatform)' == 'windows'">$(WindowsRuntimeIdentifiers)</RuntimeIdentifiers>
-        <RuntimeIdentifier Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPlatform)' == ''">$(MacOSRuntimeIdentifier)</RuntimeIdentifier>
-        <RuntimeIdentifier Condition="'$(_IsHostTargetFramework)' == 'false'" />
+        <RuntimeIdentifier Condition="'$(_IsHostTargetFramework)' == 'false' or '$(_RhinoPlatform)' == ''" />
+        <RuntimeIdentifier Condition="'$(_RhinoPlatform)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">$(MacOSRuntimeIdentifier)</RuntimeIdentifier>
         <CopyLocalLockFileAssemblies Condition="'$(_IsHostTargetFramework)' == 'false'">false</CopyLocalLockFileAssemblies>
     </PropertyGroup>
 
@@ -42,6 +43,10 @@
         <RhinoApplication>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\McNeel\Rhinoceros\$(RhinoSdkMajor).0\Install', 'CoreDllPath', '', RegistryView.Registry64))</RhinoApplication>
     </PropertyGroup>
 
+    <PropertyGroup Label="Rhino for Linux" Condition="'$(RhinoApplication)' == '' and $([MSBuild]::IsOSPlatform(`Linux`))">
+        <RhinoApplication>/usr/lib/rhino3d</RhinoApplication> <!-- Folder of McNeel's rhino3d package, which Rhino.Compute's finder reads too -->
+    </PropertyGroup>
+
     <PropertyGroup Label="Rhino Installation" Condition="'$(RhinoApplication)' != ''">
         <_RhinoApplicationPath>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(RhinoApplication)'))</_RhinoApplicationPath>
     </PropertyGroup>
@@ -50,6 +55,10 @@
         <_RhinoFrameworks>$([MSBuild]::NormalizeDirectory('$(_RhinoApplicationPath)', 'Contents', 'Frameworks'))</_RhinoFrameworks>
         <_RhinoResources>$([MSBuild]::NormalizeDirectory('$(_RhinoFrameworks)', 'RhCore.framework', 'Resources'))</_RhinoResources>
         <_RhinoPropertyList>$([MSBuild]::NormalizePath('$(_RhinoApplicationPath)', 'Contents', 'Info.plist'))</_RhinoPropertyList>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino for Linux" Condition="'$(_RhinoApplicationPath)' != '' and $([MSBuild]::IsOSPlatform(`Linux`))">
+        <_RhinoResources>$([MSBuild]::EnsureTrailingSlash('$(_RhinoApplicationPath)'))</_RhinoResources>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino for Windows" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPlatform)' == 'windows' and '$(_RhinoApplicationPath)' != ''">
@@ -70,10 +79,11 @@
     <PropertyGroup Label="Configurations" Condition="'$(RhinoInProcess)' == 'true'">
         <Configurations>Interface;Headless;Debug;guard-malloc</Configurations>
         <NxPlatforms Condition="'$(Configuration)' == 'guard-malloc'">macOS</NxPlatforms>
-        <Configuration Condition="'$(Configuration)' == 'Release' and '$(IsTestApplication)' == 'true'">Interface</Configuration>
+        <NxPlatforms Condition="'$(Configuration)' == 'Interface'">macOS;Windows</NxPlatforms>
+        <Configuration Condition="'$(Configuration)' == 'Release' and '$(IsTestApplication)' == 'true' and !$([MSBuild]::IsOSPlatform(`Linux`))">Interface</Configuration> <!-- Rhino on Linux opens headless documents alone -->
         <Configuration Condition="'$(Configuration)' == 'Release'">Headless</Configuration> <!-- Root props default to Release, and a named dotnet format run states another configuration ahead of them -->
         <RhinoMode>Interface</RhinoMode>
-        <RhinoMode Condition="'$(Configuration)' == 'Headless'">Headless</RhinoMode>
+        <RhinoMode Condition="'$(Configuration)' == 'Headless' or $([MSBuild]::IsOSPlatform(`Linux`))">Headless</RhinoMode>
         <Optimize Condition="'$(Configuration)' == '$(RhinoMode)'">true</Optimize>
         <DebugSymbols>true</DebugSymbols>
     </PropertyGroup>

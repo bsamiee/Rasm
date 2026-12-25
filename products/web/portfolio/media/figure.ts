@@ -1,4 +1,4 @@
-import { ViewTransition } from '@rasm/web-motion/view-transition';
+import { TransitionPattern } from '@rasm/web-motion/transition-pattern';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Schema } from 'effect';
@@ -21,7 +21,7 @@ const MediaFigureMessage = UiSchema.TaggedEnum({ ChangedNearby: { nearby: Schema
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const transition = (owned: boolean) => (owned ? ViewTransition.style('container-transform', 'active-media') : {});
+const transition = (owned: boolean) => (owned ? TransitionPattern.style('container-transform', 'active-media') : {});
 
 const LazyPanzoom = Component.lazy('Panzoom', () => import('#/media/panzoom').then((module) => module.Panzoom));
 
@@ -83,10 +83,10 @@ const MediaFigure = Html.component({ name: 'MediaFigure', props: MediaFigureProp
                                                       .class('eyebrow')
                                                       .children(
                                                           h.span.attr('data-visually-hidden', '').children('Sheet '),
-                                                          h.span.class('accent').children(Labels.format.numeral(placement.page.number, placement.asset.pages.length)),
+                                                          h.span.class('accent').children(Labels.format.paddedNumber(placement.page.number, placement.asset.pages.length)),
                                                           h.span.attr('aria-hidden', 'true').children('/'),
                                                           h.span.attr('data-visually-hidden', '').children(' of '),
-                                                          h.span(Labels.format.numeral(placement.asset.pages.length)),
+                                                          h.span(Labels.format.paddedNumber(placement.asset.pages.length)),
                                                       ),
                                                   placement.page.label === undefined ? undefined : h.span(placement.page.label),
                                               )

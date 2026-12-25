@@ -1,7 +1,7 @@
 {
     "name": "@rasm/tui",
     "version": "0.1.0",
-    "description": "Terminal UI SDK over Effect UI and OpenTUI: host over a live renderer, theme solved from the detected terminal, key maps with scopes and leader keys, overlays that answer an effect, widgets, and test sessions",
+    "description": "Terminal UI SDK over Effect UI and OpenTUI: host over a live renderer, theme solved from the detected terminal, key maps, command tables, overlays that answer an effect, and widgets",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -12,21 +12,20 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./commands": "./commands.ts",
         "./errors": "./errors.ts",
         "./host": "./host.ts",
         "./keymap": "./keymap.ts",
         "./overlay": "./overlay.ts",
-        "./testing/mount-tui": "./testing/mount-tui.ts",
-        "./testing/play-tui": "./testing/play-tui.ts",
+        "./overlays/open-command-palette": "./overlays/open-command-palette.ts",
+        "./overlays/question": "./overlays/question.ts",
+        "./overlays/toasts": "./overlays/toasts.ts",
         "./theme": "./theme.ts",
-        "./widgets/command-palette": "./widgets/command-palette.ts",
         "./widgets/define-app-shell": "./widgets/define-app-shell.ts",
         "./widgets/define-form": "./widgets/define-form.ts",
         "./widgets/key-hints": "./widgets/key-hints.ts",
         "./widgets/list": "./widgets/list.ts",
         "./widgets/progress": "./widgets/progress.ts",
-        "./widgets/question": "./widgets/question.ts",
-        "./widgets/toaster": "./widgets/toaster.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

@@ -1,4 +1,4 @@
-import { Array, Effect, Match, Option, Predicate, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
+import { Array, Effect, Match, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -39,37 +39,40 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
         }),
     );
     static readonly parse = Schema.decodeEffect(Specifier.FromString);
+    static readonly root: Specifier = Specifier.make({ steps: [] });
     static readonly encodeReference = Schema.encodeOption(Specifier.Reference);
+
+    child(kind: string, selector?: number | Record.ReadonlyRecord<string, number | string>): Specifier {
+        const stated: Option.Option<typeof Selector.Type> = Predicate.isNumber(selector) ? Option.some(Selector.cases.Index.make({ index: selector })) : Option.map(Array.head(Record.toEntries(selector ?? {})), ([key, value]) => Selector.cases.Key.make({ key, value }));
+        return Specifier.make({ steps: [...this.steps, { separator: '/', kind, ...Record.getSomes({ selector: stated }) }] });
+    }
 
     get path(): string {
         return format(this);
     }
-    get root(): boolean {
-        return Array.isReadonlyArrayEmpty(this.steps);
+    get last(): Option.Option<typeof Step.Type> {
+        return Array.last(this.steps);
     }
-    get selector() {
-        return Option.flatMapNullishOr(Array.last(this.steps), Struct.get('selector'));
+    get parent(): Specifier {
+        return Specifier.make({ steps: Array.dropRight(this.steps, 1) });
     }
-    get parent(): string {
-        return formatSteps(Array.dropRight(this.steps, 1));
-    }
-    get withoutSelector(): string {
-        return formatSteps(Array.isReadonlyArrayNonEmpty(this.steps) ? Array.modifyLastNonEmpty(this.steps, Struct.omit(['selector'])) : this.steps);
-    }
-    get isProperty(): boolean {
-        return Option.exists(Array.last(this.steps), ({ kind }) => kind.startsWith('@'));
-    }
-    get name(): Option.Option<string> {
-        return Option.flatMap(this.selector, Selector.match({ Index: () => Option.none(), Key: ({ key, value }) => (key === 'name' ? Option.some(`${value}`) : Option.none()) }));
-    }
-    get idKind(): Option.Option<string> {
-        return Array.last(this.steps).pipe(
-            Option.filter(({ selector }) => this.end === undefined && Selector.guards.Key(selector) && selector.key === 'id'),
-            Option.map(Struct.get('kind')),
-        );
+    get collection(): Specifier {
+        return Option.match(this.last, { onNone: () => this, onSome: (last) => Specifier.make({ steps: [...this.parent.steps, Struct.omit(last, ['selector'])] }) });
     }
     get leaf(): string {
         return Array.map([this.steps, ...Array.fromNullishOr(this.end)], (steps) => Option.match(Array.last(steps), { onNone: () => '/', onSome: formatStep })).join(RANGE);
+    }
+    get isRoot(): boolean {
+        return Option.isNone(this.last);
+    }
+    get isProperty(): boolean {
+        return Option.exists(this.last, ({ kind }) => kind.startsWith('@'));
+    }
+    get isCollection(): boolean {
+        return this.end === undefined && !this.isProperty && Option.exists(this.last, ({ selector }) => selector === undefined);
+    }
+    key(name: string): Option.Option<string> {
+        return Option.flatMap(this.last, ({ selector }) => (this.end === undefined && Selector.guards.Key(selector) && selector.key === name ? Option.some(`${selector.value}`) : Option.none()));
     }
 }
 

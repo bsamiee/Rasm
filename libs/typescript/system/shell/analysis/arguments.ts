@@ -1,48 +1,26 @@
-import { Array, Data, Function, Match, Number, Option, Predicate, Record, String, Struct } from 'effect';
-import type { Word } from 'sh-syntax';
-import { Binding } from '#/evaluation/binding';
+import { Array, Data, Number, Option, String, Struct } from 'effect';
+import { CommandWord } from '#/analysis/command-word';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
+import { Parameter } from '#/evaluation/parameter';
 import { Scope } from '#/evaluation/scope';
-import { Usage, type UsageFlag, type UsageSlot } from '#/programs/usage';
+import { Usage } from '#/programs/usage';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const arities = { none: { attached: 0, following: 0 }, optional: { attached: 1, following: 0 }, one: { attached: 1, following: 1 }, rest: { attached: 1, following: globalThis.Number.POSITIVE_INFINITY } } as const;
-const counts = { one: { least: 1, most: 1 }, optional: { least: 0, most: 1 }, rest: { least: 0, most: globalThis.Number.POSITIVE_INFINITY } } as const;
-const effects = { reads: ['read', 'execute'], writes: ['write', 'create'], deletes: ['delete'] } as const;
-const valued = /^--?[^\-=][^=]*=/v;
+const arities = { none: { attached: 0, total: 0 }, optional: { attached: 1, total: 0 }, one: { attached: 1, total: 1 }, rest: { attached: 1, total: Infinity } } as const;
+const counts = { one: { minimum: 1, maximum: 1 }, optional: { minimum: 0, maximum: 1 }, rest: { minimum: 0, maximum: Infinity } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type WordInput = { readonly field: Field; readonly exact: boolean; readonly node: Option.Option<Word> };
-type Argument = { readonly slot: UsageSlot; readonly words: readonly CommandWord[] };
-type Occurrence = Pick<FlagBinding, 'spelling' | 'spelled'> & { readonly attached: Option.Option<CommandWord> };
-type Reading = Pick<Arguments, 'subcommands' | 'flags' | 'ambiguous'> & { readonly usage: Usage; readonly operands: readonly CommandWord[]; readonly dashed: Option.Option<number>; readonly ended: boolean; readonly doubted: boolean; readonly taking: number; readonly ends: readonly string[] };
+type UsageArgument = Usage['arguments'][number];
+type UsageFlag = Usage['flags'][number];
+type Bound = { readonly argument: UsageArgument; readonly words: readonly CommandWord[] };
+type Occurrence = { readonly spelling: string; readonly attached: Option.Option<CommandWord> };
+type Reading = Pick<Arguments, 'subcommands' | 'flags' | 'ambiguous'> & { readonly usage: Usage; readonly operands: readonly CommandWord[]; readonly dashed: Option.Option<number>; readonly isEnded: boolean; readonly next: number };
+type Source = { readonly from: Data.TaggedEnum<{ Text: { readonly text: Option.Option<string> }; File: { readonly path: Field }; Input: object }>; readonly isShell: boolean; readonly zero: Option.Option<CommandWord>; readonly operands: readonly CommandWord[] };
 
-class CommandWord extends Data.Class<WordInput> {
-    static of(text: string): CommandWord {
-        return new CommandWord({ field: Field.known(text), exact: true, node: Option.none() });
-    }
-
-    get text(): Option.Option<string> {
-        return this.exact ? this.field.text : Option.none();
-    }
-
-    get binding(): Binding {
-        return Binding.from(this.text, this.field.origins);
-    }
-
-    test(pattern: RegExp): boolean {
-        return Option.exists(this.text, (text) => pattern.test(text));
-    }
-
-    spells(...words: readonly string[]): boolean {
-        return Option.exists(this.text, (text) => words.includes(text));
-    }
-}
-
-class FlagBinding extends Data.Class<{ readonly spellings: UsageFlag['spellings']; readonly spelling: string; readonly spelled: CommandWord; readonly values: readonly CommandWord[]; readonly slot: Option.Option<UsageSlot>; readonly depth: number }> {
+class FlagBinding extends Data.Class<{ readonly spellings: UsageFlag['spellings']; readonly spelling: string; readonly spelled: CommandWord; readonly values: readonly CommandWord[]; readonly argument: Option.Option<UsageArgument>; readonly depth: number }> {
     spells(...names: readonly string[]): boolean {
         return this.spellings.some((spelling) => names.includes(spelling));
     }
@@ -52,113 +30,97 @@ class Arguments extends Data.Class<{
     readonly usage: Option.Option<Usage>;
     readonly subcommands: readonly CommandWord[];
     readonly flags: readonly FlagBinding[];
-    readonly positional: readonly Argument[];
+    readonly positional: readonly Bound[];
     readonly extras: readonly CommandWord[];
     readonly rest: readonly CommandWord[];
     readonly ambiguous: boolean;
     readonly cwd: Field;
 }> {
-    static word(input: string | WordInput): CommandWord {
-        return Predicate.isString(input) ? CommandWord.of(input) : toWord(input);
-    }
-
-    static parse(usage: Option.Option<Usage>, words: readonly WordInput[], cwd: Field): Arguments {
-        const read = words
-            .slice(1)
-            .map(toWord)
-            .reduce(
-                (prior: Reading, word): Reading => {
-                    const state = Struct.evolve(prior, { doubted: Function.constFalse, ambiguous: (ambiguous) => ambiguous || (prior.doubted && !word.test(/^-/v)) });
-                    const isLong = (name: string) => name.startsWith('--') || Option.exists(state.usage.flag(name), ({ spellings }) => spellings.includes(`-${name}`));
-                    const { text } = word;
-                    const prefix = Option.isNone(text) ? word.field.prefix : '';
-                    const longLead = Option.filter(Option.fromUndefinedOr(valued.exec(prefix)?.[0]), (opening) => isLong(opening.slice(0, -1)));
-                    const shortLead = Option.liftPredicate(prefix, (held) => Option.isNone(longLead) && held.startsWith('-') && !held.startsWith('--') && held.length > 1);
-                    const written = Option.getOrElse(Option.firstSomeOf([text, longLead, shortLead]), () => '');
-                    const cut = written.indexOf('=');
-                    const name = cut === -1 ? written : written.slice(0, cut);
-                    const attached = Option.map(longLead, (opening) => new CommandWord({ field: word.field.drop(opening.length), exact: false, node: Option.none() })).pipe(Option.orElse(() => (cut === -1 ? Option.none() : Option.some(CommandWord.of(written.slice(cut + 1))))));
-                    return Match.value({ taking: prior.taking > 0, flagged: !state.ended && written.startsWith('-') && written.length > 1, closing: written === '--', long: isLong(name), shortDynamic: Option.isSome(shortLead) }).pipe(
-                        Match.when({ taking: true }, () =>
-                            word.spells(...prior.ends)
-                                ? { ...prior, taking: 0 }
-                                : {
-                                      ...prior,
-                                      taking: prior.taking - 1,
-                                      flags: Option.getOrElse(
-                                          Array.modify(prior.flags, prior.flags.length - 1, (held) => new FlagBinding({ ...held, values: [...held.values, word] })),
-                                          () => prior.flags,
-                                      ),
-                                  },
-                        ),
-                        Match.when({ flagged: false }, () =>
-                            Option.match(Array.isReadonlyArrayEmpty(state.operands) && !state.ended ? Option.flatMap(text, (command) => state.usage.command(command)) : Option.none(), {
-                                onNone: () => ({ ...state, operands: [...state.operands, word], ended: state.ended || !Option.getOrElse(state.usage.interspersed, () => true) }),
-                                onSome: (child) => ({ ...state, usage: child, subcommands: [...state.subcommands, word] }),
-                            }),
-                        ),
-                        Match.when({ closing: true }, () => ({ ...state, ended: true, dashed: Option.some(state.operands.length) })),
-                        Match.when({ long: true }, () => Option.match(state.usage.flag(name), { onNone: () => doubt(state, { spelling: name, spelled: word, attached }), onSome: (flag) => open(state, flag, { spelling: name, spelled: word, attached }) })),
-                        Match.when({ shortDynamic: true }, () => uncluster(state, word)),
-                        Match.orElse(() => Option.match(state.usage.flag(written), { onNone: () => uncluster(state, word), onSome: (flag) => open(state, flag, { spelling: written, spelled: word, attached: Option.none() }) })),
-                    );
-                },
-                { usage: Option.getOrElse(usage, () => Usage.blank), subcommands: [], flags: [], operands: [], dashed: Option.none(), ended: false, ambiguous: false, doubted: false, taking: 0, ends: [] },
-            );
-        const slots = Option.getOrElse(read.usage.operands, () => []).filter(meets(read.flags));
-        const suffixes = Array.scanRight(slots, 0, (total, { count }) => total + counts[count].least);
-        const [consumed, positional] = Array.mapAccum(slots, 0, (from, slot, at) => {
-            const { least, most } = counts[slot.count];
-            const remaining = read.operands.length - from - (suffixes[at + 1] ?? 0);
-            const candidates = read.operands.slice(from, from + Number.clamp(remaining, { minimum: least, maximum: most }));
-            const accepted = slot.roles.includes('assignment') ? Array.takeWhile(candidates, (word) => word.test(Scope.assignment)) : candidates;
-            return [from + accepted.length, { slot, words: accepted }];
+    static parse(usage: Option.Option<Usage>, words: readonly CommandWord[], cwd: Field): Arguments {
+        const start: Reading = { usage: Option.getOrElse(usage, () => Usage.blank), subcommands: [], flags: [], operands: [], dashed: Option.none(), isEnded: false, ambiguous: false, next: 1 };
+        const { operands, dashed, ...read } = words.reduce(bind, start);
+        const declared = Option.getOrElse(read.usage.operands, () => []).filter(meets(read.flags));
+        const suffixes = Array.scanRight(declared, 0, (total, { count }) => total + counts[count].minimum);
+        const [consumed, positional] = Array.mapAccum(declared, 0, (from, argument, at) => {
+            const size = Number.clamp(operands.length - from - (suffixes[at + 1] ?? 0), counts[argument.count]);
+            const candidates = operands.slice(from, from + size);
+            const accepted = argument.roles.includes('assignment') ? Array.takeWhile(candidates, ({ text }) => Option.exists(text, (written) => Scope.assignment.test(written))) : candidates;
+            return [from + accepted.length, { argument, words: accepted }];
         });
-        return new Arguments({ usage: Option.as(usage, read.usage), subcommands: read.subcommands, flags: read.flags, positional, extras: read.operands.slice(consumed), rest: Option.map(read.dashed, (at) => read.operands.slice(at)).pipe(Option.getOrElse(Array.empty<CommandWord>)), ambiguous: read.ambiguous, cwd });
+        return new Arguments({ ...Struct.pick(read, ['subcommands', 'flags', 'ambiguous']), usage: Option.as(usage, read.usage), positional, extras: operands.slice(consumed), rest: Option.match(dashed, { onNone: () => [], onSome: (at) => operands.slice(at) }), cwd });
     }
 
     // --- [WORDS]
 
-    get operands(): readonly { readonly word: CommandWord; readonly roles: UsageSlot['roles'] }[] {
-        return [...this.positional.flatMap(({ slot, words }) => words.map((word) => ({ word, roles: slot.roles }))), ...this.extras.map((word) => ({ word, roles: [] }))];
+    readonly #bound: readonly Bound[] = [...this.positional, ...this.flags.flatMap(({ argument, values }) => Option.toArray(argument).map((declared) => ({ argument: declared, words: values })))];
+
+    get operands(): readonly { readonly word: CommandWord; readonly roles: UsageArgument['roles'] }[] {
+        return [...this.positional.flatMap(({ argument, words }) => words.map((word) => ({ word, roles: argument.roles }))), ...this.extras.map((word) => ({ word, roles: [] }))];
     }
 
-    get all(): readonly Argument[] {
-        return gather(this);
+    get input(): Option.Option<UsageArgument> {
+        const isFed = this.operands.some(({ word, roles }) => (roles.includes('read') && !word.spells('-')) || roles.includes('script') || roles.includes('shell'));
+        return isFed ? Option.none() : this.#stream('input');
     }
 
-    get input(): Option.Option<UsageSlot> {
-        const fed = this.operands.some(({ word, roles }) => (roles.includes('read') && !word.spells('-')) || roles.includes('script') || roles.includes('shell'));
-        return fed ? Option.none() : this.usage.pipe(Option.flatMap(Struct.get('input')), Option.filter(meets(this.flags)));
+    get output(): Option.Option<UsageArgument> {
+        return this.#stream('output');
     }
 
-    get output(): Option.Option<UsageSlot> {
-        return this.usage.pipe(Option.flatMap(Struct.get('output')), Option.filter(meets(this.flags)));
+    #stream(side: 'input' | 'output'): Option.Option<UsageArgument> {
+        return Option.filter(Option.flatMap(this.usage, Struct.get(side)), meets(this.flags));
     }
 
-    collect(...roles: UsageSlot['roles']): readonly { readonly slot: UsageSlot; readonly words: Array.NonEmptyReadonlyArray<CommandWord> }[] {
-        return this.all.flatMap(({ slot, words }) => (Array.isReadonlyArrayNonEmpty(words) && slot.roles.some((role) => roles.includes(role)) ? [{ slot, words }] : []));
+    collect(...roles: UsageArgument['roles']): readonly { readonly argument: UsageArgument; readonly words: Array.NonEmptyReadonlyArray<CommandWord> }[] {
+        return this.#bound.flatMap(({ argument, words }) => (Array.isReadonlyArrayNonEmpty(words) && argument.roles.some((role) => roles.includes(role)) ? [{ argument, words }] : []));
     }
 
-    follow(slot: UsageSlot): readonly CommandWord[] {
-        const at = this.positional.findIndex((argument) => argument.slot === slot);
+    #follow(argument: UsageArgument): readonly CommandWord[] {
+        const at = this.positional.findIndex((bound) => bound.argument === argument);
         return at === -1 ? [] : [...this.positional.slice(at + 1).flatMap(({ words }) => words), ...this.extras];
     }
 
     // --- [EFFECTS]
 
-    get effects(): Record.ReadonlyRecord<'reads' | 'writes' | 'deletes', readonly Field[]> {
-        return touch(this);
+    get reads(): readonly Field[] {
+        return this.#paths('read', 'execute');
+    }
+
+    get writes(): readonly Field[] {
+        return this.#paths('write', 'create');
+    }
+
+    get deletes(): readonly Field[] {
+        return this.#paths('delete');
+    }
+
+    #paths(...roles: UsageArgument['roles']): readonly Field[] {
+        return this.collect(...roles).flatMap(({ argument, words }) =>
+            words.flatMap(({ field }) => {
+                const path = field.resolve(this.cwd);
+                return [path, ...(argument.tree ? Option.toArray(path.subtree) : [])];
+            }),
+        );
     }
 
     get host(): Option.Option<CommandWord> {
-        return Option.flatMap(Array.head(this.collect('host')), ({ words }) => Array.head(words));
+        return Option.map(Array.head(this.collect('host')), ({ words: [host] }) => host);
+    }
+
+    get isolated(): boolean {
+        return this.#bound.some(({ argument, words }) => argument.roles.includes('unset') && words.length === 0);
+    }
+
+    get environment(): readonly (readonly [name: string, value: Parameter])[] {
+        const unset = this.collect('unset').flatMap(({ words }) => words.flatMap(({ text }) => Option.toArray(text)));
+        const assigned = Array.getSomes(this.collect('assignment').flatMap(({ words }) => words.map((word) => word.split())));
+        return [...unset.map((name) => [name, Parameter.unset] as const), ...assigned.flatMap(({ name, value }) => Option.toArray(value).map((parameter) => [name, parameter] as const))];
     }
 
     // --- [CODE]
 
     get opaque(): boolean {
-        return Option.isNone(this.usage) || this.ambiguous || Array.isReadonlyArrayNonEmpty(this.collect('code')) || Option.exists(this.input, ({ roles }) => roles.includes('command') || roles.includes('code'));
+        return Option.isNone(this.usage) || this.ambiguous || this.collect('code').length > 0 || Option.exists(this.input, ({ roles }) => roles.includes('command') || roles.includes('code'));
     }
 
     get code(): readonly CommandWord[] {
@@ -166,105 +128,88 @@ class Arguments extends Data.Class<{
     }
 
     get commands(): readonly (readonly CommandWord[])[] {
-        const placeholders = this.all.filter(({ slot }) => slot.roles.includes('placeholder'));
-        const named = [
-            ...placeholders.flatMap(({ slot }) => Option.toArray(slot.holes)).map(({ source }) => source),
-            ...placeholders
-                .flatMap(({ words }) => Array.getSomes(Array.map(words, ({ text }) => text)))
-                .filter(String.isNonEmpty)
-                .map(RegExp.escape),
-        ];
-        const origin = Origin.Input();
-        return this.collect('command').map(({ slot, words }) => {
-            const sources = [...Option.toArray(slot.holes).map(({ source }) => source), ...named];
-            const pattern = Array.isReadonlyArrayEmpty(sources) ? Option.none() : Option.some(new RegExp(sources.map((source) => `(?:${source})`).join('|'), 'gu'));
-            const expanded = words.map((word) => {
-                const pieces = Option.match(word.text, { onNone: () => word.field.pieces, onSome: (text) => Field.known(text).pieces });
-                const found = pieces.map((piece) => (piece._tag === 'Text' ? Option.match(pattern, { onNone: Array.empty<RegExpExecArray>, onSome: (regex) => piece.text.matchAll(regex).toArray() }) : []));
-                const hits = found.flat();
-                return {
-                    word: Array.isReadonlyArrayEmpty(hits)
-                        ? word
-                        : new CommandWord({
-                              field: new Field({ pieces: Array.zip(pieces, found).flatMap(([piece, matched]) => (piece._tag === 'Text' && Array.isReadonlyArrayNonEmpty(matched) ? Field.substitute(piece.text, matched, origin).pieces : [piece])), matching: Option.none() }),
-                              exact: word.exact,
-                              node: word.node,
-                          }),
-                    fed: hits.some(({ groups }) => groups?.['literal'] === undefined),
-                };
+        const tokens = this.#bound.filter(({ argument }) => argument.roles.includes('placeholder')).flatMap(({ argument, words }) => [...patternsOf(argument), ...words.flatMap(({ text }) => Option.toArray(Option.filter(text, String.isNonEmpty)).map(RegExp.escape))]);
+        const input = Origin.Input();
+        return this.collect('command').map(({ argument, words }) => {
+            const sources = [...patternsOf(argument), ...tokens];
+            const pattern = new RegExp(sources.length === 0 ? '(?!)' : sources.map((source) => `(?:${source})`).join('|'), 'gu');
+            const filled = words.map((word) => {
+                const { field, isFed } = Option.match(word.text, { onNone: () => word.field, onSome: Field.known }).fill(pattern, input);
+                return { word: new CommandWord({ ...word, field }), isFed };
             });
-            const filled = expanded.map(({ word }) => word);
-            const fed = expanded.some((item) => item.fed);
-            return fed || !slot.appends ? filled : [...filled, new CommandWord({ field: Field.unknown(origin), exact: false, node: Option.none() })];
+            return [...filled.map(Struct.get('word')), ...(argument.appends && !filled.some(Struct.get('isFed')) ? [CommandWord.inexact(Field.unknown(input))] : [])];
         });
     }
 
-    get scripts(): readonly { readonly text: Option.Option<string>; readonly shell: boolean; readonly zero: Option.Option<CommandWord>; readonly operands: readonly CommandWord[] }[] {
-        return this.collect('script', 'shell').map(({ slot, words }) => {
-            const shell = slot.roles.includes('shell');
-            const after = this.follow(slot);
-            return { text: Option.map(Option.all(words.map(({ text }) => text)), Array.join(' ')), shell, zero: shell ? Array.head(after) : Option.none(), operands: shell ? after.slice(1) : [] };
-        });
+    get files(): readonly { readonly word: CommandWord; readonly path: Field; readonly operands: readonly CommandWord[] }[] {
+        return this.collect('execute').map(({ argument, words: [word, ...operands] }) => ({ word, path: word.field.resolve(this.cwd), operands: [...operands, ...this.#follow(argument)] }));
     }
 
-    get files(): readonly { readonly path: Field; readonly shell: boolean; readonly zero: Option.Option<CommandWord>; readonly operands: readonly CommandWord[] }[] {
-        const shell = Option.exists(this.usage, ({ operands, values, input }) => [...Option.getOrElse(operands, Array.empty), ...Record.values(values), ...Option.toArray(input)].some(({ roles }) => roles.includes('shell')));
-        return this.collect('execute').map(({ slot, words }) => ({ path: Array.headNonEmpty(words).field.resolve(this.cwd), shell, zero: Option.some(Array.headNonEmpty(words)), operands: [...Array.tailNonEmpty(words), ...this.follow(slot)] }));
+    get sources(): readonly Source[] {
+        const isShell = Option.exists(this.usage, (usage) => usage.arguments.some(({ roles }) => roles.includes('shell')));
+        const written = this.collect('script', 'shell').map(({ argument, words }): Source => {
+            const [zero, ...operands] = argument.roles.includes('shell') ? this.#follow(argument) : [];
+            return { from: { _tag: 'Text', text: Option.map(Option.all(words.map(Struct.get('text'))), Array.join(' ')) }, isShell: argument.roles.includes('shell'), zero: Option.fromUndefinedOr(zero), operands };
+        });
+        const filed = isShell ? this.files.map(({ word, path, operands }): Source => ({ from: { _tag: 'File', path }, isShell, zero: Option.some(word), operands })) : [];
+        const fed = Option.toArray(this.input).flatMap(({ roles }): readonly Source[] => (roles.includes('script') || roles.includes('shell') ? [{ from: { _tag: 'Input' }, isShell: roles.includes('shell'), zero: Option.none(), operands: this.operands.map(({ word }) => word) }] : []));
+        return [...written, ...filed, ...fed];
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toWord = (input: WordInput): CommandWord => (input instanceof CommandWord ? input : new CommandWord(input));
 const meets = (flags: Arguments['flags']) => {
-    const spelled = (names: readonly string[]) => flags.some((bound) => bound.spells(...names));
-    return (slot: UsageSlot) => (Array.isReadonlyArrayEmpty(slot.when) || spelled(slot.when)) && !spelled(slot.unless);
+    const isGiven = (names: readonly string[]) => flags.some((bound) => bound.spells(...names));
+    return ({ when, unless }: UsageArgument) => (when.length === 0 || isGiven(when)) && !isGiven(unless);
 };
-const gather = Function.memoize((held: Arguments): readonly Argument[] => [...held.positional, ...held.flags.flatMap((bound) => Option.match(bound.slot, { onNone: Array.empty<Argument>, onSome: (slot) => [{ slot, words: bound.values }] }))]);
-const touch = Function.memoize((held: Arguments) =>
-    Record.map(effects, (roles) =>
-        held
-            .collect(...roles)
-            .flatMap(({ slot, words }) => Array.cartesian([slot], words))
-            .flatMap(([slot, word]) => {
-                const field = word.field.resolve(held.cwd);
-                return [field, ...Option.toArray(slot.tree ? field.subtree : Option.none())];
-            }),
-    ),
-);
-const open = (state: Reading, flag: UsageFlag, { spelling, spelled, attached }: Occurrence): Reading => {
-    const values = attached.pipe(Option.toArray, Array.take(arities[flag.arity].attached));
-    const slot = state.usage.value(flag);
-    const ends = Option.match(slot, { onNone: () => [], onSome: (held) => held.ends });
-    return { ...state, flags: [...state.flags, new FlagBinding({ spellings: flag.spellings, spelling, spelled, values, slot, depth: state.subcommands.length })], taking: arities[flag.arity].following - values.length, ends };
+const patternsOf = ({ placeholders }: UsageArgument) => Option.toArray(placeholders).map(({ source }) => source);
+
+// --- [FLAGS]
+
+const open = (reading: Reading, { spelling, attached }: Occurrence, words: readonly CommandWord[], at: number): Reading => {
+    const known = reading.usage.flag(spelling);
+    const { spellings, arity } = Option.getOrElse(known, (): UsageFlag => ({ spellings: [spelling], arity: 'optional' }));
+    const argument = reading.usage.value({ spellings });
+    const { ends } = Option.getOrElse(argument, () => ({ ends: [] }));
+    const inline = Option.toArray(attached).slice(0, arities[arity].attached);
+    const candidates = words.slice(at + 1, at + 1 + arities[arity].total - inline.length);
+    const following = Array.takeWhile(candidates, (word) => !word.spells(...ends));
+    const flag = new FlagBinding({ spellings, spelling, spelled: words[at] ?? CommandWord.of(spelling), values: [...inline, ...following], argument, depth: reading.subcommands.length });
+    const isDoubtful = Option.isNone(known) && inline.length === 0 && Option.exists(Array.get(words, at + 1), ({ text }) => !Option.exists(text, String.startsWith('-')));
+    return { ...reading, flags: [...reading.flags, flag], next: at + 1 + following.length + (following.length < candidates.length ? 1 : 0), ambiguous: reading.ambiguous || isDoubtful };
 };
-const doubt = (state: Reading, occurrence: Occurrence): Reading => ({ ...open(state, { spellings: Array.of(occurrence.spelling), arity: 'optional' }, occurrence), doubted: Option.isNone(occurrence.attached) });
-const uncluster = (state: Reading, spelled: CommandWord): Reading => {
-    const dynamic = Option.isNone(spelled.text);
-    const letters = Array.fromIterable(Option.getOrElse(spelled.text, () => spelled.field.prefix).slice(1));
-    const cluster = letters.reduce(
-        (reached, letter, at) =>
-            reached.open
-                ? Option.match(reached.read.usage.flag(`-${letter}`), {
-                      onNone: () => ({ read: doubt(reached.read, { spelling: `-${letters.slice(at).join('')}`, spelled, attached: Option.none() }), open: false }),
-                      onSome: (flag) => {
-                          const lone = arities[flag.arity].attached === 0;
-                          const value = letters.slice(at + 1).join('');
-                          const attached = Match.value({ lone, dynamic, empty: value === '' }).pipe(
-                              Match.when({ lone: true }, Option.none<CommandWord>),
-                              Match.when({ dynamic: true }, () => Option.some(new CommandWord({ field: spelled.field.drop(at + 2), exact: false, node: Option.none() }))),
-                              Match.when({ empty: true }, Option.none<CommandWord>),
-                              Match.orElse(() => Option.some(CommandWord.of(value))),
-                          );
-                          return { read: open(reached.read, flag, { spelling: `-${letter}`, spelled, attached }), open: lone };
-                      },
-                  })
-                : reached,
-        { read: state, open: true },
-    );
-    return dynamic && cluster.open ? doubt(cluster.read, { spelling: `-${letters.join('')}`, spelled, attached: Option.none() }) : cluster.read;
+const uncluster = (usage: Usage, word: CommandWord, written: string, at = 1): readonly Occurrence[] => {
+    const isDynamic = Option.isNone(word.text);
+    const letter = written.charAt(at);
+    const rest = written.slice(at + 1);
+    const literal = rest === '' ? Option.none() : Option.some(CommandWord.of(rest));
+    const unknown = letter === '' && !isDynamic ? [] : [{ spelling: `-${written.slice(letter === '' ? 1 : at)}`, attached: Option.none() }];
+    return Option.match(letter === '' ? Option.none() : usage.flag(`-${letter}`), {
+        onNone: () => unknown,
+        onSome: ({ arity }) => (arity === 'none' ? [{ spelling: `-${letter}`, attached: Option.none() }, ...uncluster(usage, word, written, at + 1)] : [{ spelling: `-${letter}`, attached: isDynamic ? Option.some(CommandWord.inexact(word.field.drop(at + 1))) : literal }]),
+    });
+};
+const occurrences = (usage: Usage, word: CommandWord): readonly Occurrence[] => {
+    const isLong = (name: string) => name.startsWith('--') || Option.exists(usage.flag(name), ({ spellings }) => spellings.includes(`-${name}`));
+    const written = Option.getOrElse(word.text, () => word.field.prefix);
+    const { name = '', equals } = /^(?<name>--?[^\-=][^=]*)(?<equals>=)?/v.exec(written)?.groups ?? {};
+    const value = Option.match(word.text, { onNone: () => CommandWord.inexact(word.field.drop(name.length + 1)), onSome: (text) => CommandWord.of(text.slice(name.length + 1)) });
+    const isWhole = Option.isSome(word.text) && Option.isSome(usage.flag(written));
+    const clustered = isWhole || !/^-[^\-]/v.test(written) ? [{ spelling: written, attached: Option.none() }] : uncluster(usage, word, written);
+    return isLong(name) && (equals !== undefined || Option.isSome(word.text)) ? [{ spelling: name, attached: equals === undefined ? Option.none() : Option.some(value) }] : clustered;
+};
+const bind = (reading: Reading, word: CommandWord, at: number, words: readonly CommandWord[]): Reading => {
+    const { usage, operands, isEnded, subcommands } = reading;
+    const written = Option.getOrElse(word.text, () => (/^-(?:[^\-]|-[^\-=][^=]*=)/v.test(word.field.prefix) ? word.field.prefix : ''));
+    const isFlag = !isEnded && written.startsWith('-') && written.length > 1;
+    const command = operands.length === 0 && !isEnded ? Option.flatMap(word.text, (text) => usage.command(text)) : Option.none();
+    const placed = Option.match(command, { onNone: () => ({ ...reading, operands: [...operands, word], isEnded: isEnded || Option.contains(usage.interspersed, false) }), onSome: (inner) => ({ ...reading, usage: inner, subcommands: [...subcommands, word] }) });
+    const flagged = () => (written === '--' ? { ...reading, isEnded: true, dashed: Option.some(operands.length) } : occurrences(usage, word).reduce((bound, occurrence) => open(bound, occurrence, words, at), reading));
+    const read = isFlag ? flagged : () => placed;
+    return at < reading.next ? reading : read();
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Arguments, type CommandWord, type FlagBinding };
+export { Arguments };

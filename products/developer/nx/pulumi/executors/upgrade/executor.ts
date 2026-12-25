@@ -14,6 +14,7 @@ const Options = Schema.Struct({ dryRun: executor.dryRun }).annotate({
 });
 
 const Manifest = Schema.fromJsonString(PulumiProject.Package);
+const Pins = Schema.Record(Schema.String, Schema.Struct({ url: Schema.TemplateLiteralParser(['https://github.com/', Schema.String, Schema.Literals(['/releases/download/v', '/releases/download/']), Schema.String, '/', Schema.String]) }));
 const decodeProvider = Schema.decodeUnknownResult(Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^\/]+\/)?[^\/]+\/[^\/]+$/v)), Schema.String]));
 const Discovery = Schema.Struct({ 'providers.v1': Schema.String });
 const Asset = Schema.Struct({ name: Schema.String, url: Schema.String, digest: Schema.String });
@@ -25,13 +26,14 @@ const decodeReleases = Schema.decodeEffect(
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
+const upgrade = executor(Options, function* ({ dryRun }, { parallel, project, root }) {
     const [fs, http] = yield* Effect.all([FileSystem.FileSystem, Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk)]);
     const files = { project: posix.join(project.data.root, PulumiProject.file), manifest: posix.join(project.data.root, 'package.json') };
     const [{ packages }, { nx }] = yield* Effect.all([NxWorkspace.decodeFile(PulumiProject.Document, files.project, { root }), NxWorkspace.decodeFile(Manifest, files.manifest, { root })]);
+    const assets = yield* NxWorkspace.decode<typeof Pins, unknown>(Pins, files.manifest)(nx.metadata.pulumi.assets);
     const github = [
         ...Record.collect(packages, (name, { source, version }) => ({ file: files.project, path: ['packages', name], from: version, subject: `pulumi/pulumi-${source}`, edits: (to: string) => [['version', to] as const] })),
-        ...Record.collect(nx.metadata.pulumi.assets, (key, { url: [, subject, , from, , name] }) => ({
+        ...Record.collect(assets, (key, { url: [, subject, , from, , name] }) => ({
             file: files.manifest,
             path: ['nx', 'metadata', 'pulumi', 'assets', key],
             from,
@@ -62,7 +64,7 @@ const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
     );
     const pins = Array.filterMap([...github, ...terraform], (pin) => Result.map(SemVer.parse(pin.from), (current) => ({ ...pin, current })));
     const sources = Record.fromIterableWith(pins, ({ subject, listing }) => [subject, listing]);
-    const [listings, failures] = Record.separate(yield* Effect.all(sources, { mode: 'result', concurrency: 16 }));
+    const [listings, failures] = Record.separate(yield* Effect.all(sources, { mode: 'result', concurrency: parallel }));
     const moves = pins.flatMap(({ file, path, subject, from, current, edits }) => {
         const versions = listings[subject] ?? [];
         const releases = Array.filterMap(versions, (release) => Result.map(SemVer.parse(release.version), (version) => ({ version, published: release.discovered, edits: edits(release.version, release.assets) }))).filter((release) => release.edits.length > 0);

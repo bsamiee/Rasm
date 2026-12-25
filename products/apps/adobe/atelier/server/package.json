@@ -25,8 +25,7 @@
         "@rasm/rpc": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*",
-        "effect": "catalog:",
-        "es5-shim": "catalog:"
+        "effect": "catalog:"
     },
     "devDependencies": {
         "@adobe/cc-ext-uxp-types": "catalog:",
@@ -35,20 +34,9 @@
         "@swc/wasm": "catalog:",
         "@types/node": "catalog:",
         "@types/photoshop": "catalog:",
+        "@typescript/native": "catalog:",
         "indesign-uxp-types": "catalog:",
         "types-for-adobe": "catalog:",
         "vite": "catalog:"
-    },
-    "nx": {
-        "targets": {
-            "build": {
-                "inputs": [
-                    "...",
-                    {
-                        "env": "AFTER_EFFECTS_REFERENCE"
-                    }
-                ]
-            }
-        }
     }
 }

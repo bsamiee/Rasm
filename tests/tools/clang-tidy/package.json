@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-clang-tidy",
     "private": true,
-    "description": "Custom .clang-tidy check and native alias ast-grep rule suites over temporary translation units",
+    "description": "Cases of the custom checks of .clang-tidy over temporary translation units",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
@@ -17,13 +17,8 @@
                 "inputs": [
                     "...",
                     "{workspaceRoot}/.clang-tidy",
-                    "{workspaceRoot}/sgconfig.yml",
-                    "{workspaceRoot}/tools/ast-grep/rules/cpp/no-type-alias-cpp.yml",
                     {
                         "runtime": "clang-tidy --version"
-                    },
-                    {
-                        "runtime": "ast-grep --version"
                     },
                     {
                         "env": "CMAKE_SYSTEM_ENVIRONMENT_ID"

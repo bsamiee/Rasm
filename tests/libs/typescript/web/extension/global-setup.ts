@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { chromeExtension } from '@rasm/web-extension/vite.node';
+import { extensionVite } from '@rasm/web-extension/vite.node';
 import { build, mergeConfig } from 'vite';
 import type { TestProject } from 'vitest/node';
 
@@ -15,7 +15,7 @@ declare module 'vitest' {
 
 const setup = async (project: TestProject) => {
     const outDir = join(project.tmpDir, 'unpacked');
-    await build(mergeConfig(chromeExtension(), { configFile: false, root: join(import.meta.dirname, 'drawing-tools'), logLevel: 'silent', build: { outDir } }));
+    await build(mergeConfig(extensionVite(), { configFile: false, root: join(import.meta.dirname, 'drawing-tools'), logLevel: 'silent', build: { outDir, emptyOutDir: true } }));
     project.provide('unpackedExtension', outDir);
 };
 

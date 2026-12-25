@@ -1,7 +1,7 @@
 {
     "name": "@rasm/schema-registry",
     "version": "0.1.0",
-    "description": "Confluent and Apicurio Schema Registry client, framing, rule executors, and JSON, Protobuf, and Avro codecs over Effect Schema",
+    "description": "Schema Registry client over Effect HTTP with typed codecs for Avro, JSON Schema, and Protobuf messages, Confluent and Apicurio wire formats, and encryption and data rules",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -12,22 +12,25 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./client": "./client.ts",
+        "./codec": "./codec.ts",
         "./errors": "./errors.ts",
+        "./format": "./format.ts",
         "./formats/avro": "./formats/avro.ts",
         "./formats/json": "./formats/json.ts",
         "./formats/protobuf": "./formats/protobuf.ts",
-        "./framing": "./framing.ts",
-        "./rules": "./rules.ts",
+        "./registry": "./registry.ts",
+        "./wire-format": "./wire-format.ts",
+        "./wire-formats/apicurio": "./wire-formats/apicurio.ts",
+        "./wire-formats/confluent": "./wire-formats/confluent.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@confluentinc/schemaregistry": "catalog:",
         "@rasm/errors": "workspace:*"
     },
     "devDependencies": {
         "@bufbuild/protobuf": "catalog:",
         "@bufbuild/protovalidate": "catalog:",
+        "@confluentinc/schemaregistry": "catalog:",
         "@types/node": "catalog:",
         "avsc": "catalog:",
         "effect": "catalog:"
@@ -35,6 +38,7 @@
     "peerDependencies": {
         "@bufbuild/protobuf": "catalog:peers",
         "@bufbuild/protovalidate": "catalog:peers",
+        "@confluentinc/schemaregistry": "catalog:peers",
         "@types/node": "catalog:peers",
         "avsc": "catalog:peers",
         "effect": "catalog:peers"

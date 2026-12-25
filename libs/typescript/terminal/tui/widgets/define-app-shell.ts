@@ -1,4 +1,5 @@
 import { OpenTui } from '@effect/ui-opentui';
+import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Array, Order, Schema } from 'effect';
 import { UiSchema, type View } from 'effect/ui';
 import { TuiKeymap } from '#/keymap';
@@ -15,7 +16,7 @@ const Pane = Schema.Struct({ title: Schema.optional(Schema.String), toggle: Sche
 const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>(names: Names) => {
     const Name = Schema.Literals(names);
     const Event = UiSchema.TaggedEnum({ Focused: { pane: Name }, Toggled: { pane: Name } });
-    const Props = Schema.Struct({ title: Schema.String, subtitle: Schema.optional(Schema.String), focus: Name, panes: Schema.optional(Schema.Record(Name, Schema.optional(Pane))), narrow: Schema.optional(Schema.Int) });
+    const Props = Schema.Struct({ title: Schema.String, subtitle: Schema.optional(Schema.String), focus: Name, panes: Schema.optional(Schema.Record(Name, Schema.optional(Pane))), narrow: Schema.optional(Schema.Int), bars: Schema.optional(ColorScheme.Ground) });
     const outlet = (name: Names[number] | 'header' | 'status'): View.Outlet => ({ _tag: 'Outlet', name });
     const arrange = ({ focus, panes }: (typeof Props)['Type']) => {
         const all = names.map((name: Names[number]) => {
@@ -59,11 +60,11 @@ const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>
         view: (h) => {
             const theme = TuiTheme.from(h.reads);
             const { viewport } = h.reads;
-            const { title, subtitle, narrow = theme.measure } = h.props;
+            const { title, subtitle, narrow = theme.measure, bars: ground = 'panel' } = h.props;
             const { all, shown, focused } = arrange(h.props);
             const placed = viewport.width < narrow ? [focused] : shown.map(({ name }) => name);
-            const bars = theme.on('panel');
-            const bar = { ...bars.stack('row', 'group'), ...bars.inset('inset'), ...bars.paint({ backgroundColor: 'panel' }), justifyContent: 'space-between', flexShrink: 0, overflow: 'hidden' } as const;
+            const bars = theme.on(ground);
+            const bar = { ...bars.stack('row', 'group'), ...bars.inset('inset'), ...bars.paint({ backgroundColor: ground }), justifyContent: 'space-between', flexShrink: 0, overflow: 'hidden' } as const;
             const line = { wrapMode: 'none', truncate: true } as const;
             return h.box.style({ flexDirection: 'column', ...viewport }).children(
                 h.box
@@ -85,7 +86,7 @@ const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>
                 h.box
                     .style(bar)
                     .onMount(TuiOverlay.reserve({ side: 'bottom' }))
-                    .children(h.box.style({ flexShrink: 0 }).children(outlet('status')), TuiTheme.Surface(h, { props: { ground: 'panel' }, view: () => KeyHints(h, {}) })),
+                    .children(h.box.style({ flexShrink: 0 }).children(outlet('status')), TuiTheme.Surface(h, { props: { ground }, view: () => KeyHints(h, {}) })),
             );
         },
     });

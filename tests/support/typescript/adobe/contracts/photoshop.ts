@@ -9,7 +9,7 @@ declare const resolve: (specifier: string) => Layer;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const photoshop = new HostContract({
+const photoshopContract = new HostContract({
     application: 'PHSP',
     module: 'photoshop',
     state: Schema.Struct({ document: Schema.Int, group: Schema.Int, layer: Schema.Int }),
@@ -52,4 +52,4 @@ const photoshop = new HostContract({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { photoshop };
+export { photoshopContract };

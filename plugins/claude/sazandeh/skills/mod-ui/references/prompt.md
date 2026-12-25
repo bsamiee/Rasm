@@ -15,12 +15,17 @@ Rows and cells around the prompt draw from `render` rows over the one state valu
 - Band Buttons take no `hotkey`, so a press is a click or Enter after `ctrl+x tab`
 - Overflow past the Buttons the row holds becomes one `+N` Button opening a pane of the whole list, and a row press opens that pane scrolled to it
 
-`Engine.Delivery.Band` and a render `AbovePrompt` row draw one site, and the render row sits outermost, so its `next()` is the band rows `Engine.Delivery.Band` delivered:
-- `Engine.Delivery.Band({ group, rows })` holds label rows keyed by press key, `band.press(key)` answers a press, and `rows: {}` clears a group
-- `band.press` failures log `message="element handler failed"` with `element`, `component`, `requestId`, and `surface`
-- `Engine.Delivery.Band` raises an OS notification per new row key and retracts it when the row goes, so it suits asks the person returns to
-- Standing rows of state are render rows
-- Render rows draw any element, read the state value, and raise no notification
+`Ui.band` holds rows of labels any hook sets, for a mod with no drawing of its own:
+
+```ts
+const ask = (id: string) => Ui.use(({ band }) => band('approvals', { [id]: { label: `approve ${id}`, onPress: approve(id) } }));
+```
+
+- `band(group, rows)` replaces a group whole, `{}` clears it, and every group draws as Buttons with nothing else declared, yielding to a survey
+- An `AbovePrompt` row of the mod draws around them, as its `next()` answers those Buttons
+- Each new row key raises an OS notification and takes it back when the row goes, so it suits asks the person returns to
+- `onPress` keeps the services of the hook that set the row, and its failure logs `message="element handler failed"`
+- Standing rows of state are render rows, which draw any element and raise no notification
 
 ## [02]-[STACK]
 
@@ -50,10 +55,11 @@ Rows and cells around the prompt draw from `render` rows over the one state valu
   - Main layout draws it on its own row under the footer
 - `StatusLine`: rows under the prompt from the `statusLine` setting; a mod writes no status line and no `$.ui.status`
 - `Spinner`: `next({ word, message, suffix })` names a wait the mod causes, raised on terminal, desktop, and VS Code
+- `Placeholder`: `next({ text })` replaces the dim example of an empty prompt, and an own tree fails
 
 ## [05]-[COMPOSER]
 
-`Ui.draft` reads and writes the composer and never submits it, as a model turn goes through `Engine.deliver(Engine.Delivery.Message)`:
+`Ui.draft` reads and writes the composer and never submits it, as a model turn goes through `Engine.session.send`:
 - `read` answers the composer's `text` and `cursor`
 - `fill({ text, mode, cursor })` places text with `replace`, `append`, or `insert`
 - Refused fills answer `isFilled: false` with a `refusal` (`dialog`, `no_composer`, `unanswered`)
@@ -61,5 +67,6 @@ Rows and cells around the prompt draw from `render` rows over the one state valu
 - `suggest({ text })` shows a dim suggestion in an empty composer that Tab or the right arrow takes, and the engine stamps `origin`
 - `suggest` answers `isShown: false` while the composer holds text or a turn runs
 - Hooks `prompt.fill`, `prompt.paint`, `prompt.suggest` rewrite or drop another plugin's composer calls, `{ isShown: false }` dropping a suggestion
-- `ui.offer` fires with `{ kind: 'suggestion', place: 'prompt' }` before the engine generates its own suggestion: `{ isShown: false }` declines it and saves the model request, asked anew each time
-- A `ui.offer` hook with no `match` hears toasts and suggestions alike: `hooks: { 'ui.offer': { match: { place: 'toast' }, run } }` hears toasts alone
+- `ui.offer` fires with `{ kind: 'suggestion', place: 'prompt' }` before the engine generates a suggestion, asked anew each time
+- `{ isShown: false }` on that offer declines the suggestion and saves its model request
+- `ui.offer` hooks with no matcher hear toasts and suggestions alike, and `{ place: 'toast' }` hears toasts alone

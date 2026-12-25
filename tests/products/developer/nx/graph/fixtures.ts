@@ -25,13 +25,11 @@ const [BEFORE_HEADERS = '', AFTER_HEADERS = ''] = Formatter.formatJson({
             ...Struct.Record(['testResults', 'assets', 'artifactsName'], ''),
             ...Struct.Record(['benchmarks', 'declared', 'references', 'imports', 'testInputs', 'supplied', 'assemblies', 'bases', 'packages', 'locks', 'restored', 'platforms', 'implicit', 'nativeAssets', 'nativeRuntimes', 'testPackages', 'environment', 'runtime', 'externalPaths', 'checks'], []),
             inputs: ['@headers@'],
+            lookups: Struct.Record(['missing', 'present', 'variables'], []),
         },
     ],
     solutions: {},
     failures: [],
-    missing: [],
-    present: [],
-    variables: [],
 }).split('"@headers@"');
 const dotnet = `case "$1" in --version) echo 10.0.100; exit ;; esac\ncd "$2" || exit\nprintf '%s' '${BEFORE_HEADERS}'\nfind native -name '*.h' | grep -q . && printf '"native/**/*.h"'\nprintf '%s' '${AFTER_HEADERS}'`;
 
@@ -45,8 +43,11 @@ const uvLock = (root: string, ...members: readonly (readonly [name: string, sour
         ),
     ].join('\n');
 
-const swiftDump = Formatter.formatJson({ name: 'Kit', platforms: [], products: [{ name: 'Kit', targets: ['Kit'], type: { library: ['automatic'] } }], dependencies: [], targets: [{ name: 'Kit', type: 'regular', exclude: [], resources: [], settings: [], dependencies: [] }] });
-const swift = { swift: `printf '%s' '${swiftDump}'`, xcrun: 'case "$*" in *--find*) command -v swift ;; *) printf \'{ "compilerVersion": "Apple Swift version 6.4.4 (swiftlang-6.4.4)" }\' ;; esac', 'xcode-select': 'pwd' };
+const swiftTools = (...targets: readonly { readonly name: string; readonly dependencies?: readonly unknown[]; readonly pluginUsages?: readonly unknown[] }[]) => ({
+    swift: `printf '%s' '${Formatter.formatJson({ name: 'Kit', platforms: [], products: [{ name: 'Kit', targets: ['Kit'], type: { library: ['automatic'] } }], dependencies: [], targets: targets.map((target) => ({ type: 'regular', exclude: [], resources: [], settings: [], dependencies: [], ...target })) })}'`,
+    xcrun: 'case "$*" in *--find*) command -v swift ;; *) printf \'{ "compilerVersion": "Apple Swift version 6.4.4 (swiftlang-6.4.4)" }\' ;; esac',
+    'xcode-select': 'pwd',
+});
 const SWIFT = { 'libs/kit/Package.swift': '// swift-tools-version: 6.4\nimport PackageDescription\n\nlet package = Package(name: "Kit", targets: [.target(name: "Kit")])\n', 'libs/kit/Sources/Kit/Kit.swift': 'public let kit = 1\n' };
 
 const fixtures: Record.ReadonlyRecord<
@@ -76,7 +77,7 @@ const fixtures: Record.ReadonlyRecord<
             'libs/overlay/test_overlay.py': 'def test_overlay():\n    pass\n',
         },
     },
-    '@rasm/nx-swift': { files: SWIFT, tools: swift },
+    '@rasm/nx-swift': { files: SWIFT, tools: swiftTools({ name: 'Kit' }) },
     '@rasm/nx-rust': {
         files: {
             'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["libs/*"]\n',
@@ -219,7 +220,19 @@ const fixtures: Record.ReadonlyRecord<
         variables: { PW_TARGET: 'serve' },
     },
     '@rasm/nx-docker': { files: { ...REPOSITORY, 'apps/suite/package.json': '{ "name": "suite", "private": true, "devDependencies": { "testcontainers": "12.2.2" } }\n', 'apps/image/project.json': '{ "name": "image" }\n', 'apps/image/Dockerfile': 'FROM alpine:3.24\n' } },
-    '@rasm/nx-metal': { options: { checks: ['**/*.metal'], includes: ['shared'], headers: ['shared/**/*.h'] }, files: { ...SWIFT, '.config/metal.cfg': '-ffp-contract=off\n', 'shared/primitives.h': 'struct primitive { int x; };\n', 'shared/shader.metal': '#include <metal_stdlib>\n' }, tools: swift },
+    '@rasm/nx-metal': {
+        options: { checks: ['**/*.metal'], includes: ['shared'], headers: ['shared/**/*.h'] },
+        files: {
+            ...SWIFT,
+            '.config/metal.cfg': '-ffp-contract=off\n',
+            'libs/kit/Sources/Kit/Metal/kit.metal': '#include "types.h"\n',
+            'libs/kit/Sources/KitTypes/include/types.h': 'struct type { int x; };\n',
+            'libs/kit/Sources/KitTypes/types.c': '#include "types.h"\n',
+            'shared/primitives.h': 'struct primitive { int x; };\n',
+            'shared/shader.metal': '#include <metal_stdlib>\n',
+        },
+        tools: swiftTools({ name: 'Kit', dependencies: [{ byName: ['KitTypes', null] }], pluginUsages: [{ plugin: ['MetalShaderPlugin', 'shaders'] }] }, { name: 'KitTypes' }),
+    },
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

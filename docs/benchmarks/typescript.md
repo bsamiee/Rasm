@@ -10,13 +10,13 @@ Vitest registers and reports benchmarks, and Rasm's provider measures them:
 | :-----: | :----------------------- | :------------------------ | :------------------------------------------------------------------------ |
 |  [01]   | `vitest`                 | Registration and reports  | `bench` fixture, `bench(...).run`, `benchmark.provider`                   |
 |  [02]   | `tinybench`              | Timing engine in provider | `Bench`, automatic host timestamps, `classifyTimerSaturation`             |
-|  [03]   | `node:v8`                | Heap measurement          | `startHeapProfile`, `getHeapStatistics().external_memory`                 |
-|  [04]   | `@rasm/darwin/processes` | Hardware counters         | `resourceUsage` over `proc_pid_rusage(RUSAGE_INFO_V6)` through `node:ffi` |
+|  [03]   | `node:v8`                | Allocated bytes           | `getHeapStatistics().total_allocated_bytes`                               |
+|  [04]   | `node:ffi`               | Retired instructions      | `perf_event_open` on Linux, `resourceUsage` of `@rasm/darwin` on a Mac    |
 |  [05]   | `hyperfine`              | Whole-process harnesses   | `--metrics`, `--export-json`                                              |
 |  [06]   | `@typescript/native`     | Type-check cost           | `Program.getStatistics` after its semantic diagnostics                    |
 |  [07]   | `effect`                 | Programs under measure    | `Layer.build`, `Effect.runPromiseWith`, `Effect.runSyncWith`              |
 
-Vitest runs `bench(name, options, fn)` registrations inside an `it` body and hands each group to the module named by `benchmark.provider`, which returns one tinybench-shaped `BenchResult` per registration. `BenchmarkProvider` is the one place that adds counters, allocation profiles, output digests, and host facts to every result.
+Vitest runs `bench(name, options, fn)` registrations inside an `it` body and hands each group to the module named by `benchmark.provider`, which returns one tinybench-shaped `BenchResult` per registration. `BenchmarkProvider` is the one place that adds counters, allocated bytes, output digests, and host facts to every result.
 
 ## [02]-[LAYOUT]
 
@@ -39,19 +39,21 @@ tests/
 └── support/typescript/bench/            # @rasm/bench, the harness every benchmark project imports
     ├── vitest.ts                        # benchConfig: Node and Chromium projects over @rasm/testing discovery
     ├── workload.ts                      # Workload.measure: registers, runs, verifies workloads
-    ├── sampler.ts                       # sample: batch calibration, timing, probe passes, digests
-    ├── provider.ts                      # nodeProvider: heap counters, host record, optional counter probe
-    ├── provider.config.ts               # Portable Node provider
+    ├── sample.ts                        # sample: batch calibration, timing, counters, digests
+    ├── node-provider.ts                 # nodeProvider: instructions, allocated bytes, host record
+    ├── open-instructions.ts             # openInstructions: retired instructions of the main thread on Linux
+    ├── provider.config.ts               # Node provider of every host, with no Mac framework
     ├── browser-provider.ts              # Chromium provider reading layout, style, script durations over CDP
-    ├── runner.ts                        # runBenchmarks: comparison of two checkouts by harnesses outside Vitest
-    └── subprocess.ts                    # measureCommands: hyperfine rows over a scratch folder and fixed environment
+    ├── cold-import.ts                   # coldImport: first import of a module in a fresh worker
+    ├── run-benchmarks.ts                # runBenchmarks: comparison of two checkouts by harnesses outside Vitest
+    └── measure-commands.ts              # measureCommands: hyperfine rows over a scratch folder and fixed environment
 ```
 
 Layout rules:
 - One project per category limits `nx affected -t bench` and each paired run to the categories a change reaches
 - Shared configuration retains each package's root and benchmark IDs, so changes select each affected package independently
 - `*.browser.bench.ts` files select a separate headless Chromium project with the browser provider, and Node excludes those files
-- `libraries/macos/provider.config.ts` records instruction counts and performance-core ratio. Benchmark targets own its code generation dependencies
+- `libraries/macos/provider.config.ts` records instruction counts and performance-core ratio for every suite run on a Mac
 - Hosts keep a top-level folder named for the host, with no `hosts/` level, and headless packages of a host stay in their category
 - Products keep one project each, as products differ in dependencies, fixtures, and harness kind
 - Harnesses outside Vitest export the `modes` they pass to `runBenchmarks`, and `@rasm/nx-typescript` infers one `bench` configuration per mode
@@ -77,13 +79,20 @@ Code members take one spelling across projects:
 
 ## [03]-[WORKLOADS]
 
-Benchmarks measure public Rasm operations over inputs shaped like production data:
+Benchmarks answer whether an event somebody waits on got slower:
+- Rows name what waits on an operation (a person after a keystroke, a build, an agent's call) and one edit to our code that turns them red
+- Engines and packages that decide a time (cryptography, a database, `Intl`, a vendor's model) leave no row, as no edit here moves it
+- Operations contained in a slower row leave none of their own, and each row holds one operation
+- Costs with a right answer known in advance (requests per list, reads per path, parts in flight) are cases of the package's suite
+- Rules and plugins one by one are a profiler's question, never a row each, as each judged metric adds pairs of processes to every other row
+
+Workloads measure public Rasm operations over inputs shaped like production data:
 - Each `work` calls a Rasm export, and a case timing a dependency alone has no row, as the dependency owns that cost
 - Catalog aliases resolving a dependency name to a Rasm build (`harfbuzzjs` to `@rasm/harfbuzz`) make its cases Rasm operations
 - Fixtures come from pinned `fixtures/` corpora (stylesheets, ICC profiles), catalog packages (Material Symbols, fonts), or domain-shaped generators
 - Corpora read from the live tree (`git ls-files`) change with every commit, so a refresh copies them into `fixtures/` and starts a new series
 - Benchmark config sets `seed: 'bench'`. Generators split the `random` fixture per input with `random.fork(<label>)`
-- Each family runs at least 2 sizes a decade apart, so fixed cost and growth show apart
+- Each family runs at least 2 sizes a decade apart, the larger one an input somebody has, so fixed cost and growth show apart. Time over sizes takes at least 4 where the curve itself is the question
 - Growth bounds a count can state are assertions in the subject's cached `test` suite, and drift between revisions is the paired comparison's job
 - Regimes that change an algorithm's path (Latin against Nastaliq shaping, holes against no holes) take separate families
 
@@ -94,57 +103,52 @@ Results stay observable so V8 keeps the work:
 - Executor compares digests across rounds, so an operation returning different output per process fails
 - Inputs live in closures built at registration, never literals V8 folds, and cheap pure operations rotate through a precomputed input array
 
-Short operations batch against a 100 µs target in Node and 1 ms in Chromium.
-- Batch size `k` is the power of ten selected from one calibration call. Latency samples divide by `k`
+Short operations batch against a target of 100 µs in Node and 10 ms in Chromium.
+- Batch size `k` is a power of ten, calibrated from calls filling 100 batches. Latency samples divide by `k`
 - Paired runs calibrate on the merge base and reuse its `k` on head, as V8 compiles a loop differently per batch size
 - `classifyTimerSaturation` over the batched samples refuses a benchmark, so no family needs a batch count in its name
 
 Setup stays outside the measured call:
 - Layers build once per `it` through `Layer.build` inside `Effect.scoped`, and `work` runs programs with `Effect.runPromiseWith(context)`
 - Load WASM modules, fonts, and connections in `it`. Reset with `beforeEach` and batch size 1 to exclude setup and cleanup from measurement
-- Cold starts run in a fresh worker or child process that measures its own load and returns `{ overriddenDuration }`, so process startup stays out
+- Work of a fresh worker or child process returns its own time as `{ overriddenDuration }`, a worker's without its startup
 - Node loads modules natively (`experimental.viteModuleRunner: false`), and Chromium loads its provider through Vitest's browser module runner
 
-Measured tasks use at least 250 ms and 25 iterations after 8 warmup iterations and 100 ms. A task with per-call hooks uses the iteration counts alone. Runs pass `--expose-gc`, `--hash-seed=1`, and `--random-seed=1` to Node, as V8 seeds string hashing, `Math.random`, and heap-profile sampling per process otherwise.
+Measured tasks use at least 250 ms and 3 iterations after 100 ms and 1 iteration of warmup, as each process gives a comparison one median. A task with per-call hooks uses 9 iterations after 3. Runs pass `--expose-gc`, `--hash-seed=1`, and `--random-seed=1` to Node, as V8 seeds string hashing and `Math.random` per process otherwise.
 
 ## [04]-[MEASUREMENTS]
 
-Provider measures each registration in separate passes, so no profiler runs while tinybench samples:
-1. Timing through tinybench, with `wall_ns` from its retained samples and `p_core_ratio` from `resourceUsage` around the pass
-2. Counter batch reading `resourceUsage` before and after, giving `instructions`
-3. Heap batch under `startHeapProfile` with `sampleInterval: 1`, `forceGC`, and objects collected by minor and major GC included
+One pass of tinybench measures time and costs, and no profiler runs in it:
+1. Counters are read before and after each batch, outside its clock, and divide by the batch's calls
+2. Allocated bytes are read once before and once after the pass, as one reading alone allocates 130 KB
+3. A pass of empty calls of equal length states what tinybench and the readings cost, and both counters leave that out
 
-| [INDEX] | [METRIC]              | [SOURCE]                                               | [CLASS] |
-| :-----: | :-------------------- | :----------------------------------------------------- | :------ |
-|  [01]   | `wall_ns`             | Tinybench latency samples divided by `k`               | Timing  |
-|  [02]   | `instructions`        | `ri_instructions` delta per operation, one per batch   | Sampled |
-|  [03]   | `alloc_bytes`         | Sum of heap-profile sample sizes per operation         | Sampled |
-|  [04]   | `alloc_count`         | Heap-profile sample count per operation                | Sampled |
-|  [05]   | `live_bytes`          | Workload's live samples after a forced collection      | Sampled |
-|  [06]   | `external_live_bytes` | `external_memory` growth after forced GC per operation | Sampled |
-|  [07]   | `wall_ns`             | `hyperfine` `time_wall_clock` per process              | Timing  |
-|  [08]   | `resident_peak_bytes` | `hyperfine` `memory_peak_resident` per process         | Sampled |
-|  [09]   | `type_instantiations` | `Program.getStatistics` `instantiationCount`           | Exact   |
-|  [10]   | `type_count`          | `Program.getStatistics` `typeCount`                    | Exact   |
-|  [11]   | `symbol_count`        | `Program.getStatistics` `symbolCount`                  | Exact   |
+| [INDEX] | [METRIC]              | [SOURCE]                                             | [CLASS] |
+| :-----: | :-------------------- | :--------------------------------------------------- | :------ |
+|  [01]   | `wall_ns`             | Tinybench latency samples divided by `k`             | Timing  |
+|  [02]   | `instructions`        | Instructions retired in user mode, per operation     | Sampled |
+|  [03]   | `alloc_bytes`         | Growth of `total_allocated_bytes` over the pass      | Sampled |
+|  [04]   | `wall_ns`             | `hyperfine` `time_wall_clock` per process            | Timing  |
+|  [05]   | `instructions`        | `hyperfine` `instructions` per process               | Sampled |
+|  [06]   | `resident_peak_bytes` | `hyperfine` `memory_peak_resident` per process       | Sampled |
+|  [07]   | `type_instantiations` | `Program.getStatistics` `instantiationCount`         | Exact   |
+|  [08]   | `type_count`          | `Program.getStatistics` `typeCount`                  | Exact   |
+|  [09]   | `symbol_count`        | `Program.getStatistics` `symbolCount`                | Exact   |
 
 Measurement rules:
-- `sampleInterval: 1` samples every allocation, and heap counts compare as sampled series, as V8 tiering moves per-operation allocation
-- `live_bytes` compares its worst observation with no tolerance, as a median can hide one leak
-- Heap batches call `fn` in a plain loop, as an Effect loop around each call allocates and those bytes join the operation's
-- `sampleInterval` default of 512 KiB samples nothing below a megabyte
-- Heap counts take allocations below the workload's own frames, so the harness, tinybench, and the profiler add nothing to them
-- Retention subtracts measurements at distinct batch sizes. For isolated calls, take the larger of 2 samples with a fresh reset each time
-- `getHeapStatistics().total_allocated_bytes` stays unused, as each reading pair adds allocation-buffer bias of hundreds of kilobytes
-- `used_heap_size` deltas stay unused, as `isLive` samples after `forceGC` give retention with its allocation sites
-- Typed array and `Buffer` contents sit outside the V8 heap, so `external_memory` holds them
-- `instructions` count every thread, and V8 tiering moves them by tens of percent, so they compare as round medians
-- `proc_pid_rusage` exists on macOS alone, so Linux suites hold no `instructions` series
-- `p_core_ratio` reads `ri_pcycles / ri_cycles` across the timing pass into a `context` metric, and cold-start worker cases skip its floor
-- Type-check counts repeat exactly only with a fresh `--tsBuildInfoFile`, as a composite project otherwise reuses its build info and checks nothing
-- Type-check harness excludes inherited bases and `files: []` solutions. Each program gets a fresh build info file
+- `total_allocated_bytes` counts every allocation of the isolate at any size of workload. A heap profile returns one string, which outgrows V8's limit
+- Both costs move by a few percent between processes, as V8 decides when to optimize, so they compare as medians of rounds under a tolerance
+- Linux counts the main thread and every thread and process it starts later, so V8's helper threads stay out, and a cold start's own work is in
+- Linux counters need `kernel.perf_event_paranoid` at 2 or below, and a host refusing them fails the run. Windows has none, so its runs judge time and allocation
+- Typed array and `Buffer` contents sit outside the V8 heap, so `alloc_bytes` leaves them out
+- V8 leaves a function unoptimized in some processes, which costs it up to 10 times the instructions, so a control of the counter hashes in native code
+- Cold starts report no `alloc_bytes`, as another isolate allocates, and tasks with hooks none, as V8 hands out more memory at a time than one call takes
+- Retention is a case of the subject's suite, as its right answer is zero
+- `p_core_ratio` reads `ri_pcycles / ri_cycles` across the timing pass on a Mac into a `context` metric, and cold starts skip its floor
+- Type-check harness builds one program per library and runtime config, with one checker and no Effect diagnostics
 - `Memory allocs` and `Check time` from `tsc` vary between runs and stay out of `Suite` metrics
-- Browser benchmarks require layout, style, and script durations from CDP `Performance.getMetrics` and record their deltas in test metadata
+- Browser benchmarks record layout, style, and script durations from CDP `Performance.getMetrics`
+- Nx writes plugin spans, a task trace and a CPU profile under `-c profile`, which explain a red row
 - Tinybench throughput goes to run context, as it derives per sample from latency
 
 ## [05]-[INTEGRATION]
@@ -161,7 +165,7 @@ Measurement rules:
 - `--suite` selects one suite, every suite running by default
 - `--mode` names an exported profile mode, which runs each suite once with no verdict
 - `--base` names the checkout to compare with, which the executor fills with the merge base. Without one each suite runs once
-- `nx` and `commands` export `profile`, writing Nx task profiles or Python import times under `.artifacts/bench/<ecosystem>/profiles`
+- `nx`, `commands` and `typecheck` export `profile`, writing Nx task profiles, Python import times or the checker's CPU profile under `.artifacts/bench/<ecosystem>/profiles`
 
 Raw samples reach the gate through one path:
 - Provider writes `{ host, benchmarks: { <name>: { digest, metrics } } }` into `test.meta`, and Vitest returns tinybench results with samples
@@ -176,7 +180,7 @@ Merge-base side:
 - Base checkouts install their own `node_modules`, as pnpm's relative workspace links in head's resolve back into head sources
 - One round is one fresh Vitest process per side over the project's cases, each case's value the median of its tinybench samples
 - Pairs with differing case lists, iteration counts, or batch size `k` are refused
-- `nx` and `adobe` pair one hyperfine call or host session per side per round, under the gate's process floor
+- `nx` starts one process per row, side and round, as each process gives one observation, and the gate decides the rounds
 
 Harnesses pass no thresholds, as the gate holds them and its process floor covers hyperfine and host rows.
 
@@ -231,53 +235,60 @@ Pass a generic function to `work` through an arrow (`(program) => run(program)`)
 
 ## [07]-[BREAKS]
 
-Each suite or case group names the production change that turns it red and the metric that change moves:
-- `bench-adobe` `@rasm/extendscript` lowering and bundling: pass added to `ExtendScript.lower`, `wrap`, or `bundleScript` (`wall_ns`, `alloc_bytes`)
-- `bench-adobe` `@rasm/object-model` paths and encoding: `resolve` walking past its index, or `encode` copying each node (`wall_ns`, `alloc_bytes`)
-- `bench-ai` `@rasm/automation-tools` locate: `InterfaceIndex.locate` indexing every element (`wall_ns`, `alloc_bytes`)
-- `bench-ai` `@rasm/mcp` tool calls: decode, encode, or queueing added per call to server dispatch (`wall_ns`, `alloc_bytes`)
-- `bench-data` `@rasm/database` index plans: `Catalog.plan` comparing more of each table than the new index reads (`wall_ns`)
-- `bench-data` `@rasm/database` insert and range select: `Table.insert` preparing per row, or `Table.select` decoding twice (`wall_ns`, `alloc_bytes`)
-- `bench-data` `@rasm/object-storage`: extra copy of object bytes in `put` or `get`, or a read per key in `list` (`wall_ns`, `alloc_bytes`)
-- `bench-data` `@rasm/quran`: slower row decoding in `Corpus.decode`, or text rebuilt per ayah in `corpus.text` (`wall_ns`, `alloc_bytes`)
-- `bench-data` `@rasm/search`: `SearchMatcher.rank` reading unchanged items again after a list changes, or splitting every item into words per keystroke (`wall_ns`, `alloc_bytes`)
-- `bench-documents` `@rasm/pdf` imposition: `Imposition.impose` or `Assembly.merge` copying page trees per page (`wall_ns`, `alloc_bytes`)
-- `bench-documents` `@rasm/pdf` signing: document digested more than once in `Signatures.sign` or `verify` (`wall_ns`)
-- `bench-documents` `@rasm/pdf` PDF/A: conversion re-encoding unchanged streams, or `Validation.validate` parsing twice (`wall_ns`, `alloc_bytes`)
-- `bench-documents` `@rasm/pdf` content: content streams parsed twice per page, or structure serialized per write (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/color` rasters and LUTs: pixel loops allocating per pixel, or a transform rebuilt per call (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/color` gamut, palettes, ICC, and pigments: extra samples, solver steps, or tag decoding per call (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/color` schemes, glass, and ASE: contrast solving or swatch encoding repeated per color (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/iconography`: symbol optimization, sprite packing, or rasterizing repeated per symbol or size (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/vector` path data, flattening, morph frames: command parsed twice, or work per segment beyond its points (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/vector` hit testing and spatial index: pointer move measuring marks farther than the nearest (`wall_ns`)
-- `bench-graphics` `@rasm/vector` booleans, offsets, Minkowski sums: sweep testing extra segment pairs, or offsets flattening kept curves (`wall_ns`)
-- `bench-graphics` `@rasm/vector` triangulation and medial axis: extra work per vertex (`wall_ns`)
-- `bench-macos` `@rasm/macos-automation` interface map: `interfaceMap.observe` matching each control against every other (`wall_ns`, `instructions`)
-- `bench-messaging` `@rasm/cloudevents`: batch codecs coding an event twice, or the stream decoder buffering all input (`wall_ns`, `alloc_bytes`)
-- `bench-messaging` `@rasm/schema-registry`: schema looked up or compiled per record in the Avro or Protobuf codec (`wall_ns`, `alloc_bytes`)
-- `bench-messaging` `@rasm/webhooks`: signature or body decoded more than once in `receiver.verify` (`wall_ns`, `alloc_bytes`)
-- `bench-network` `@rasm/http`: `decodeEvents` copying its buffer per chunk (`wall_ns`, `alloc_bytes`)
-- `bench-network` `@rasm/rpc`: per-call framing, serialization, or serial queueing added to the duplex client (`wall_ns`, `alloc_bytes`)
-- `bench-network` `@rasm/ssh`: smaller SFTP request windows or an extra copy per chunk (`wall_ns`)
-- `bench-system` `@rasm/shell`: parse, resolution, or expansion doing work per line or word beyond one pass (`wall_ns`, `alloc_bytes`)
-- `bench-terminal` `@rasm/tui`: list search ranking its items more than once, or drawing past its window (`wall_ns`, `alloc_bytes`)
-- `bench-typography` `harfbuzzjs`: `@rasm/harfbuzz` build slowing module load or `shape` (`wall_ns`, `alloc_bytes`)
-- `bench-typography` `icu`: build or baked data of `@rasm/icu` slowing load, segmentation, reordering, or case mapping (`wall_ns`, `alloc_bytes`)
-- `bench-typography` `@rasm/typography`: shaping, line breaking, or kerning repeated per run, line, or glyph (`wall_ns`, `alloc_bytes`)
-- `bench-typography` `@rasm/typography` faces and subsets: wOFF2 decoding or subsetting done more than once per face (`wall_ns`, `alloc_bytes`)
-- `bench-web` `@rasm/web-hosting`: `HtmlRenderer.render` doing work per row beyond writing it (`wall_ns`, `alloc_bytes`)
-- `bench-web` `@rasm/web-media`: image probe decoding more of the file than its header and placeholder need (`wall_ns`)
-- `bench-web` `@rasm/web-ui`: `FocusStrip` placing per step, or listbox reorder touching extra nodes (`wall_ns`, layout and style durations)
-- `bench-oxlint` `oxlint-plugin-taraz`: rule visiting more nodes or building a matcher per file (`wall_ns`)
-- `bench-stylelint` `stylelint-taraz`: entry importing more modules at load, or a rule doing more per declaration (`wall_ns`, `alloc_bytes`)
-- `bench-varaq` `@rasm/varaq` ranking: `Rank.recent` or `Rank.search` sorting or scanning beyond its order (`wall_ns`, `alloc_bytes`)
-- `bench-nx` `graph`: `createNodes` of an `@rasm/nx-*` plugin reading more files or missing its node cache (`wall_ns`)
-- `bench-nx` `affected`: target inputs widened, or a plugin graph step rehashing unchanged files (`wall_ns`)
-- `bench-nx` `sync`: sync generator of an `@rasm/nx-*` plugin doing work per project it leaves unchanged (`wall_ns`)
-- `bench-nx` `conformance`: rule in `tools/conformance/` walking the graph or files more than once (`wall_ns` of each rule)
-- `bench-nx` `cache`: target outputs or inputs widened, or an executor run the cache cannot restore (`wall_ns`)
-- `bench-nx` `batch`: batch implementation of an `@rasm/nx-*` executor doing setup per task (`wall_ns`)
-- `bench-nx` `hk`: step added or widened in `.config/hk.pkl`, or a tool's own cache missing on unchanged files (`wall_ns`, `step_<name>_ns`)
-- `bench-atelier` Adobe hosts: work added to Atelier's `execute_script` path or `view` render (`wall_ns` against `host_ns`)
-- `bench-typecheck` `typecheck`: type in a `libs/typescript` package raising compiler work (`type_instantiations`, `type_count`, `symbol_count`)
+Each row names who waits, and the production change that turns it red in `wall_ns`, `instructions` or `alloc_bytes`:
+
+| [INDEX] | [ROW]                                       | [WAITS]                                      | [BREAK]                                                         |
+| :-----: | :------------------------------------------ | :------------------------------------------- | :-------------------------------------------------------------- |
+|  [01]   | `ExtendScript.compile`                      | Each `execute_script` call of an agent       | Second pass over the source                                     |
+|  [02]   | `bundleScript`                              | Code generation of an Adobe package          | Module read or lowered twice                                    |
+|  [03]   | `interfaceOutline.find`                     | Agent naming a control in a large window     | Live and remembered controls each traced or searched twice      |
+|  [04]   | `interfaceMap.observe`                      | Every observation of an application          | Each control matched against every other                        |
+|  [05]   | `Database.plan`                              | Deploys and starts                           | Constraints or columns scanned again for each table             |
+|  [06]   | `Table.select`                              | Page loads                                   | Second decode per row                                           |
+|  [07]   | `Corpus.decode`                             | Start of a reader                            | Slower decode per verse                                         |
+|  [08]   | `rank new names`                            | Opening a command list                       | Second pass over the names                                      |
+|  [09]   | `rank names by word`, misspelling, initials | Each keystroke                               | Every item split into words per keystroke                       |
+|  [10]   | `Imposition.impose`                         | Person imposing a book                       | Page tree copied per page                                       |
+|  [11]   | `Assembly.merge`                            | Person merging a set                         | Document written twice                                          |
+|  [12]   | `Validation.validate`                       | Person checking a book                       | Engine run twice                                                |
+|  [13]   | `Text.pages`                                | Search over a drawing set                    | Page read twice                                                 |
+|  [14]   | `Inspection.inventory`                      | Preflight                                    | Page run once per kind of object                                |
+|  [15]   | `Comparison.text`                           | Comparing two issues of a set                | Document read twice                                             |
+|  [16]   | `Comparison.pixels`                         | Same, by picture                             | Callback per sample in place of one per pixel                   |
+|  [17]   | `Structure.write`                           | Tagging a book                               | Parent tree rebuilt per element                                 |
+|  [18]   | `raster.to`, `lut.apply`                    | Export and grade of an image                 | Transform built per pixel                                       |
+|  [19]   | `transform.apply`                           | Press conversion of an image                 | Lookup table rebuilt per call                                   |
+|  [20]   | `Lut.of`, `profile.gamut`                   | Preview of a grade, gamut warning            | Node solved twice                                               |
+|  [21]   | `dominantColors`                            | Colors of a dropped image                    | Second pass over the pixels                                     |
+|  [22]   | `Pigment.recipe`                            | Mixing a paint                               | Extra solver steps                                              |
+|  [23]   | `ColorScheme.derive`, `material`            | Start of a terminal or extension page        | Contrast solved per color                                       |
+|  [24]   | `SpriteSheet.create`, `renderer.png`        | Icon builds                                  | Symbol drawn twice, or a renderer opened per symbol             |
+|  [25]   | `Path.Svg`, `path.flatten`                  | Opening and drawing a plan                   | Command parsed twice, or allocation per segment                 |
+|  [26]   | `Path.morph frame`                          | Each frame of a chart in motion              | Paths matched again per frame                                   |
+|  [27]   | `marks.nearest`                             | Each pointer move over a chart               | Marks measured past the nearest                                 |
+|  [28]   | `Region.unionAll`, `minkowski`              | Boolean or offset over a plan                | Sweep testing extra pairs                                       |
+|  [29]   | `stroke.outline`, `Triangulation.of`        | Outline and fill of a drawing                | Extra work per vertex                                           |
+|  [30]   | `MedialAxis.of`, `SpatialIndex.of`          | Center lines and hit testing                 | Search repeated per vertex                                      |
+|  [31]   | `decodeEvents`                              | Long event stream                            | Buffer copied per chunk                                         |
+|  [32]   | `shell.read+script.invocations`             | Each command an agent types                  | Resolution repeated per line                                    |
+|  [33]   | `script.expand`                             | Same                                         | Word parsed again per expansion                                 |
+|  [34]   | `list.Queried+cleared`                      | Each keystroke in a terminal list            | Every row built in place of the visible ones                    |
+|  [35]   | `harfbuzz.import`, `icu.import`             | First line of text                           | Larger or slower module                                         |
+|  [36]   | `segmenter.segment`                         | Line breaking                                | Build flags or baked data of `@rasm/icu`                        |
+|  [37]   | `fontStack.runs+ShapedText.of`              | Each paragraph                               | Shaping repeated per run                                        |
+|  [38]   | `Paragraph.of`, `paragraph.compose`         | Each edit, resize and export of a text       | Breaks tried beyond the active set                              |
+|  [39]   | `opticalKerning.kerns`                      | Display type                                 | Outlines measured per pair                                      |
+|  [40]   | `Face.open`, `Subset.file`                  | First use of a face, site builds             | Second WOFF2 decode                                             |
+|  [41]   | `HtmlRenderer.render`                       | Visitor of a portfolio                       | Page rendered or serialized twice                               |
+|  [42]   | `ingestFile`                                | Person uploading a photograph                | Second decode of the whole picture                              |
+|  [43]   | `listbox.mount`, `listbox.setProps`         | Opening and reordering a list                | Nodes replaced in place of moved                                |
+|  [44]   | `Chart.of` as SVG, as canvas                | Dashboard whose data changed                 | Unchanged marks drawn again                                     |
+|  [45]   | `Chart.live`                                | Each frame a person watches a live price     | Scene compiled twice a frame                                    |
+|  [46]   | `switcher.open`, `switcher.type`            | Shortcut to drawn tabs, keystroke to results | Index rebuilt per keystroke, or cards drawn past the strip      |
+|  [47]   | `oxlint`, `stylelint`                       | Each save and check                          | Rule visiting more nodes, references read per sheet             |
+|  [48]   | `graph`, `affected`, `sync`                 | Every `nx` command                           | Plugin reading more files, or missing its cache                 |
+|  [49]   | `conformance`                               | Each check                                   | Rule walking the graph twice                                    |
+|  [50]   | `cache`, `batch`                            | Fresh checkouts and cold builds              | Outputs widened, copied twice, or setup repeated per task       |
+|  [51]   | `hk`                                        | Person after each edit                       | Step added or widened                                           |
+|  [52]   | `view` in Photoshop                         | Each look an agent takes at a document       | Frame encoded twice                                             |
+|  [53]   | `typecheck`                                 | Editor and check                             | Type that expands (`type_instantiations`)                       |

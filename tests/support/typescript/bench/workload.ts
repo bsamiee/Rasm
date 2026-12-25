@@ -5,16 +5,21 @@ import type { BenchFnOptions, BenchResult, BenchRunOptions } from 'vitest';
 
 class Workload<I> extends Data.Class<{ readonly run: (size: number, input: I) => Promise<BenchResult> }> {
     static readonly #projections = new WeakMap<object, { of(output: unknown): unknown }>();
-    static readonly project = (fn: object, output: unknown): unknown => UndefinedOr.getOrThrowWith(Workload.#projections.get(fn), () => new Error('Register the benchmark through Workload.measure, which verifies its output')).of(output);
+    static readonly stableOutput = (fn: object, output: unknown): unknown => UndefinedOr.getOrThrowWith(Workload.#projections.get(fn), () => new Error('Register the benchmark through Workload.measure, which verifies its output')).of(output);
 
     static readonly measure = async <Input>(
         bench: (name: string, options: BenchFnOptions, fn: () => unknown) => { readonly run: (options?: BenchRunOptions) => Promise<BenchResult> },
         inputs: readonly (readonly [size: number, input: Input])[],
-        cases: (workload: <A>(name: string, spec: BenchFnOptions & { readonly work: (input: Input) => A | PromiseLike<A>; readonly verify: (output: A, input: Input) => void; readonly digest?: (output: A, input: Input) => unknown }) => Workload<Input>) => readonly Workload<Input>[],
+        cases: (
+            workload: <A>(
+                name: string,
+                spec: Pick<BenchFnOptions, 'afterEach'> & { readonly beforeEach?: (input: Input) => void | Promise<void>; readonly work: (input: Input) => A | PromiseLike<A>; readonly verify: (output: A, input: Input) => void; readonly digest?: (output: A, input: Input) => unknown },
+            ) => Workload<Input>,
+        ) => readonly Workload<Input>[],
         options?: BenchRunOptions,
     ): Promise<void> => {
         const workloads = cases(
-            (name, { work, verify, digest = identity, ...hooks }) =>
+            (name, { work, verify, digest = identity, beforeEach, ...hooks }) =>
                 new Workload({
                     run: (size, input) => {
                         const fn = () => work(input);
@@ -24,7 +29,7 @@ class Workload<I> extends Data.Class<{ readonly run: (size: number, input: I) =>
                                 return digest(output, input);
                             },
                         });
-                        return bench(`${name} ${size}`, hooks, fn).run(options);
+                        return bench(`${name} ${size}`, { ...hooks, ...(beforeEach !== undefined && { beforeEach: () => beforeEach(input) }) }, fn).run(options);
                     },
                 }),
         );

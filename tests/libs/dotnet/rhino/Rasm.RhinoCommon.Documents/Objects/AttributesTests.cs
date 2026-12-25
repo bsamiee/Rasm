@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -16,6 +18,7 @@ public sealed class AttributesTests {
     // --- [EDITS]
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task SelectiveAttributeEditUpdatesAndRemovesKeysWithoutTouchingOtherObjects() {
         (Seq<Guid> changed, Guid target, string name, string? retired, string kept, string untouched) =
             await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>

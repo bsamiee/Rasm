@@ -1,6 +1,6 @@
 import { Array, Effect, Function, Option, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { CodePointMapData8, CodePointSetData, GeneralCategoryGroup, JoiningGroup, JoiningType, Script, ScriptWithExtensions } from 'icu';
-import { ScriptRun } from '#/text/script';
+import { ScriptRun } from '#/text/script-run';
 import { Span } from '#/text/span';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -14,7 +14,7 @@ const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const closeJoin = ({ offset, open }: { readonly offset: number; readonly open: Option.Option<number> }): Option.Option<Span> => Option.map(open, (start) => Span.make({ start, end: offset }));
+const closeJoin = ({ offset, open }: { readonly offset: number; readonly open: Option.Option<number> }): Option.Option<Span> => Option.map(open, (start) => Span.between(start, offset));
 const codePoints = Function.memoize((type: JoiningType): readonly number[] => Array.fromIterable(CodePointMapData8.createJoiningType().iterRangesForValue(type.toIntegerValue())));
 
 const Joining = {

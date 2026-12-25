@@ -2,8 +2,10 @@ import { Buffer } from 'node:buffer';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
-import { CurrentUser, RequireAllowed, RequireSignedIn } from '@rasm/web-hosting/auth/current-user';
+import { CurrentUser } from '@rasm/web-hosting/auth/current-user';
 import { Identity } from '@rasm/web-hosting/auth/identity';
+import { RequireAllowed } from '@rasm/web-hosting/auth/require-allowed';
+import { RequireSignedIn } from '@rasm/web-hosting/auth/require-signed-in';
 import { Session } from '@rasm/web-hosting/auth/session';
 import { HostingError } from '@rasm/web-hosting/errors';
 import { Array, ConfigProvider, Duration, Effect, Function, Layer, Option, Schema } from 'effect';
@@ -67,7 +69,8 @@ const makeWebApp = (options: { readonly allowedEmails: readonly [string, ...stri
         ),
     ]);
     const api = HttpApiBuilder.layer(ProbeApi).pipe(Layer.provide(ProbeHandlers));
-    const app = Layer.mergeAll(routes, api).pipe(Identity.provide({ allowedEmails: options.allowedEmails }, options.development === undefined ? undefined : { development: options.development }), Layer.provide(Layer.merge(HttpServer.layerServices, baseEnvLayer(options.config ?? {}))));
+    const identity = Identity.layer({ allowedEmails: options.allowedEmails }, options.development === undefined ? undefined : { development: options.development });
+    const app = Layer.merge(routes, api).pipe(HttpRouter.provideRequest(identity), Layer.provideMerge(identity), Layer.provide(Layer.merge(HttpServer.layerServices, baseEnvLayer(options.config ?? {}))));
     return Effect.acquireRelease(
         Effect.sync(() => HttpRouter.toWebHandler(app, { disableLogger: true })),
         ({ dispose }) => Effect.promise(dispose),

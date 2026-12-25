@@ -1,14 +1,10 @@
 {
     "name": "@rasm/bench-macos",
     "private": true,
-    "description": "Benchmarks of macOS interface map observation and pairing",
-    "os": [
-        "darwin"
-    ],
+    "description": "Benchmarks of macOS interface map observation and interface search",
     "type": "module",
     "devDependencies": {
         "@rasm/bench": "workspace:*",
-        "@rasm/benchmark": "workspace:*",
         "@rasm/darwin": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@types/node": "catalog:",

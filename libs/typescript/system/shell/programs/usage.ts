@@ -1,34 +1,46 @@
-import { Array, Effect, Equal, Filter, Function, HashMap, Option, Predicate, pipe, Record, Result, Schema, SchemaGetter, Struct, Trie } from 'effect';
+import { Array, Effect, Equal, Filter, Function, HashMap, Option, Predicate, pipe, Record, Result, Schema, SchemaGetter, String, Struct, Trie } from 'effect';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const marks = { none: '', one: '=', optional: '[=]', rest: '=...' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Encoded = Schema.Struct.Encoded<typeof fields> & { readonly commands?: readonly Encoded[] };
 
-const Default = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, value: S['Encoded'] & S['~type.make.in']) =>
-    schema.pipe(Schema.toEncoded, Schema.optionalKey, Schema.decodeTo(schema, { decode: SchemaGetter.withDefault(Effect.succeed(value)), encode: SchemaGetter.transformOptional(Option.filter((held) => !Equal.equals(held, value))) }), Schema.withConstructorDefault(Effect.succeed(value)));
-const List = <S extends Schema.Top>(item: S) => Default(Schema.Array(item), []);
+const Default = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, encoded: S['Encoded'], made: S['~type.make.in']) =>
+    Schema.optionalKey(Schema.toEncoded(schema)).pipe(Schema.decodeTo(schema.pipe(Schema.withConstructorDefault(Effect.succeed(made))), { decode: SchemaGetter.withDefault(Effect.succeed(encoded)), encode: SchemaGetter.transformOptional(Option.filter((written) => !Equal.equals(written, encoded))) }));
+const List = <S extends Schema.Top>(item: S) => Default(Schema.Array(item), [], []);
 const Optional = <S extends Schema.Top>(schema: S) => Schema.OptionFromOptionalKey(schema).pipe(Schema.withConstructorDefault(Effect.succeedNone));
-const Arity = Schema.Literals(['none', 'one', 'optional', 'rest']);
-class UsageSlot extends Schema.Opaque<UsageSlot>()(
-    Schema.Struct({
-        roles: List(Schema.Literals(['read', 'write', 'create', 'delete', 'execute', 'copy', 'directory', 'host', 'user', 'container', 'assignment', 'variable', 'unset', 'command', 'shell', 'script', 'code', 'placeholder'])),
-        count: Default(Arity.pick(['one', 'optional', 'rest']), 'one'),
-        ...Struct.Record(['tree', 'appends'], Default(Schema.Boolean, false)),
-        ...Struct.Record(['ends', 'when', 'unless'], List(Schema.String)),
-        holes: Optional(Schema.RegExp),
+const Argument = Schema.Struct({
+    roles: List(Schema.Literals(['read', 'write', 'create', 'delete', 'execute', 'copy', 'directory', 'host', 'user', 'container', 'assignment', 'variable', 'unset', 'command', 'shell', 'script', 'code', 'placeholder'])),
+    count: Default(Schema.Literals(['one', 'optional', 'rest']), 'one', 'one'),
+    ...Struct.Record(['tree', 'appends'], Default(Schema.Boolean, false, false)),
+    ...Struct.Record(['ends', 'when', 'unless'], List(Schema.String)),
+    placeholders: Optional(Schema.RegExp),
+});
+const Flag = Schema.Struct({ spellings: Schema.NonEmptyArray(Schema.String), arity: Schema.Literals(Struct.keys(marks)) });
+const Synopsis = Schema.String.check(Schema.isPattern(/^(?:-\S+(?: |$))*$/v)).pipe(
+    Schema.decodeTo(Schema.Array(Flag), {
+        decode: SchemaGetter.transform((synopsis) =>
+            Array.filter(synopsis.split(' '), String.isNonEmpty).map((written) => {
+                const arity = Option.getOrElse(
+                    Array.findFirst(['rest', 'optional', 'one'] as const, (counted) => written.endsWith(marks[counted])),
+                    () => 'none' as const,
+                );
+                return { spellings: String.split(written.slice(0, written.length - marks[arity].length), '|'), arity };
+            }),
+        ),
+        encode: SchemaGetter.transform((flags) => flags.map(({ spellings, arity }) => `${spellings.join('|')}${marks[arity]}`).join(' ')),
     }),
-) {}
-class UsageFlag extends Schema.Opaque<UsageFlag>()(Schema.Struct({ spellings: Schema.NonEmptyArray(Schema.String), arity: Arity })) {}
-const FlagFromTuple = Schema.TupleWithRest(Schema.Tuple([Arity, Schema.String]), [Schema.String]).pipe(
-    Schema.decodeTo(UsageFlag, { decode: SchemaGetter.transform(([arity, first, ...rest]) => ({ spellings: Array.make(first, ...rest), arity })), encode: SchemaGetter.transform(({ spellings, arity }) => [arity, ...spellings] as const) }),
 );
 const fields = {
     name: Schema.String,
     aliases: List(Schema.String),
-    ...Struct.Record(['flags', 'inherited'], List(FlagFromTuple)),
-    values: Default(Schema.Record(Schema.String, UsageSlot), {}),
-    operands: UsageSlot.pipe(Schema.Array, Optional),
-    ...Struct.Record(['input', 'output'], Optional(UsageSlot)),
+    ...Struct.Record(['flags', 'inherited'], Default(Synopsis, '', [])),
+    values: Default(Schema.Record(Schema.String, Argument), {}, {}),
+    operands: Argument.pipe(Schema.Array, Optional),
+    ...Struct.Record(['input', 'output'], Optional(Argument)),
     ...Struct.Record(['abbreviates', 'interspersed'], Optional(Schema.Boolean)),
 };
 
@@ -42,51 +54,40 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
 ) {
     static readonly blank = Usage.make({ name: '' });
 
-    static from({
-        name,
-        aliases = [],
-        flags = [],
-        inherited = [],
-        commands = [],
-    }: {
-        readonly name: string;
-        readonly aliases?: readonly string[] | undefined;
-        readonly flags?: readonly UsageFlag[] | undefined;
-        readonly inherited?: readonly UsageFlag[] | undefined;
-        readonly commands?: readonly Usage[] | undefined;
-    }): Usage {
+    static from({ flags = [], inherited = [], ...rest }: ConstructorParameters<typeof Usage>[0]): Usage {
         const persistent = overlay([], inherited, true);
-        return Usage.make({ name, aliases, flags: overlay([], flags, true).filter(disjoint(persistent)), inherited: persistent, commands });
+        return Usage.make({ ...rest, flags: overlay([], flags, true).filter(disjoint(persistent)), inherited: persistent });
     }
 
-    flag(spelling: string): Option.Option<UsageFlag> {
+    get arguments(): readonly (typeof Argument.Type)[] {
+        return [...Option.getOrElse(this.operands, () => []), ...Record.values(this.values), ...Option.toArray(this.input)];
+    }
+
+    flag(spelling: string): Option.Option<typeof Flag.Type> {
         const { spellings } = index(this);
-        const abbreviates = Option.contains(this.abbreviates, true) && spelling.startsWith('--');
-        return Trie.get(spellings, spelling).pipe(Option.orElse(() => (abbreviates ? pipe(Trie.valuesWithPrefix(spellings, spelling), Array.dedupe, Option.liftPredicate(Predicate.isTupleOf(1)), Option.map(Array.headNonEmpty)) : Option.none())));
+        const abbreviated = Option.contains(this.abbreviates, true) && spelling.startsWith('--') ? pipe(Trie.valuesWithPrefix(spellings, spelling), Array.dedupe, Option.liftPredicate(Predicate.isTupleOf(1)), Option.map(Array.headNonEmpty)) : Option.none();
+        return Option.orElse(Trie.get(spellings, spelling), () => abbreviated);
     }
 
     command(word: string): Option.Option<Usage> {
         const { commands, descend } = index(this);
-        return commands.pipe(HashMap.get(word), Option.map(descend));
+        return Option.map(HashMap.get(commands, word), descend);
     }
 
-    value(flag: Pick<UsageFlag, 'spellings'>): Option.Option<UsageSlot> {
-        return Array.findFirst(flag.spellings, (spelling) => Record.get(this.values, spelling));
+    value({ spellings }: Pick<typeof Flag.Type, 'spellings'>): Option.Option<typeof Argument.Type> {
+        return Array.findFirst(spellings, (spelling) => Record.get(this.values, spelling));
     }
 
     merge(over: Usage): Usage {
         const [local, persistent] = Array.partition(over.flags, Filter.fromPredicate(disjoint(this.inherited)));
+        const policies = Struct.pick(over, ['operands', 'input', 'output', 'abbreviates', 'interspersed']);
         return Usage.make({
-            name: this.name,
+            ...this,
+            ...Record.filter(policies, (policy) => Option.isSome<unknown>(policy)),
             aliases: Array.dedupe([...this.aliases, ...over.aliases]),
             flags: overlay(this.flags, local, false),
             inherited: overlay(this.inherited, [...persistent, ...over.inherited], false),
             values: { ...this.values, ...over.values },
-            operands: Option.firstSomeOf([over.operands, this.operands]),
-            input: Option.firstSomeOf([over.input, this.input]),
-            output: Option.firstSomeOf([over.output, this.output]),
-            abbreviates: Option.firstSomeOf([over.abbreviates, this.abbreviates]),
-            interspersed: Option.firstSomeOf([over.interspersed, this.interspersed]),
             commands: Record.collect(Array.groupBy([...this.commands, ...over.commands], Struct.get('name')), (_, rows) => rows.reduce((base, row) => base.merge(row))),
         });
     }
@@ -94,17 +95,17 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const disjoint = (flags: readonly UsageFlag[]) => {
+const disjoint = (flags: Usage['flags']) => {
     const taken = new Set(flags.flatMap(Struct.get('spellings')));
-    return ({ spellings }: UsageFlag) => taken.isDisjointFrom(new Set(spellings));
+    return ({ spellings }: Usage['flags'][number]) => taken.isDisjointFrom(new Set(spellings));
 };
 
-const overlay = (base: readonly UsageFlag[], over: readonly UsageFlag[], absorbs: boolean): readonly UsageFlag[] =>
+const overlay = (base: Usage['flags'], over: Usage['flags'], absorbs: boolean): Usage['flags'] =>
     over.reduce((flags, flag) => {
         const taken = new Set(flag.spellings);
-        const [cut, whole] = Array.partition(flags, (held) => {
-            const spellings = new Set(held.spellings);
-            return taken.isDisjointFrom(spellings) ? Result.fail(held) : Result.succeed({ arity: held.arity, spellings: [...spellings.difference(taken)] });
+        const [cut, whole] = Array.partition(flags, (given) => {
+            const spellings = new Set(given.spellings);
+            return taken.isDisjointFrom(spellings) ? Result.fail(given) : Result.succeed({ arity: given.arity, spellings: [...spellings.difference(taken)] });
         });
         const kept = cut.flatMap(({ arity, spellings }) => (Array.isArrayNonEmpty(spellings) ? [{ arity, spellings }] : []));
         return [...whole, ...(absorbs ? [{ arity: flag.arity, spellings: Array.appendAll(flag.spellings, kept.flatMap(Struct.get('spellings'))) }] : [...kept, flag])];
@@ -113,9 +114,9 @@ const overlay = (base: readonly UsageFlag[], over: readonly UsageFlag[], absorbs
 const index = Function.memoize((usage: Usage) => ({
     spellings: Trie.fromIterable([...usage.flags, ...usage.inherited].flatMap((flag) => Array.cartesian(flag.spellings, [flag]))),
     commands: HashMap.fromIterable(usage.commands.flatMap((command) => Array.cartesian([...command.aliases, command.name], [command]))),
-    descend: Function.memoize((child: Usage) => Usage.make({ ...child, inherited: overlay(usage.inherited.filter(disjoint(child.flags)), child.inherited, true), abbreviates: Option.firstSomeOf([child.abbreviates, usage.abbreviates]), interspersed: Option.firstSomeOf([child.interspersed, usage.interspersed]) })),
+    descend: Function.memoize((child: Usage) => Usage.make({ ...child, inherited: overlay(usage.inherited.filter(disjoint(child.flags)), child.inherited, true), abbreviates: Option.orElse(child.abbreviates, () => usage.abbreviates), interspersed: Option.orElse(child.interspersed, () => usage.interspersed) })),
 }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Usage, UsageFlag, UsageSlot };
+export { Usage };

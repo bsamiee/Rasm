@@ -1,6 +1,6 @@
 import { Messages } from '@rasm/web-ui/messages';
 import { Array, Effect, Function, Option, Schema, Struct } from 'effect';
-import { Mount } from 'effect/ui';
+import { Component, Mount } from 'effect/ui';
 import { Html, HtmlHead } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
 import { Rendition } from '#/rendition';
@@ -25,7 +25,7 @@ const Still = Schema.Struct({
     src: Schema.String,
     sources: Schema.Array(Schema.Struct({ ...Struct.pick(Rendition.fields, ['width', 'mime']), src: Schema.String })),
     alt: Alt,
-    focus: Schema.optionalKey(Rendition.Focus),
+    focalPoint: Schema.optionalKey(Rendition.FocalPoint),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -54,46 +54,47 @@ const sourced = ({ image, src, sources }: typeof Still.Type) => {
     };
 };
 
-const Ready = Mount.make('PictureReady', {}, (node: HTMLImageElement) =>
-    node.complete
-        ? Effect.tryPromise({ try: () => node.decode(), catch: () => Load.Message.FailedLoad() }).pipe(Effect.match({ onSuccess: () => Load.Message.Loaded(), onFailure: Function.identity }))
-        : Effect.callback<typeof Load.Message.Type>((resume, signal) => {
-              node.addEventListener('load', () => resume(Effect.succeed(Load.Message.Loaded())), { once: true, signal });
-              node.addEventListener('error', () => resume(Effect.succeed(Load.Message.FailedLoad())), { once: true, signal });
-          }),
+const preload = (still: typeof Still.Type, { sizes, fetchpriority }: { readonly sizes: string; readonly fetchpriority: 'high' | 'low' | undefined }) =>
+    sourced(still).preloads.map(({ media, mime, srcset }) => HtmlHead.link({ rel: 'preload', as: 'image', href: still.src, type: mime, media, imagesrcset: srcset, imagesizes: srcset === undefined ? undefined : sizes, fetchpriority, key: `${mime} ${media ?? 'all'} ${still.src}` }));
+
+const Settled = Mount.make('PictureSettled', {}, (node: HTMLImageElement) =>
+    Effect.succeed(node).pipe(
+        Effect.filterOrFail(Struct.get('complete'), () => Component.noop),
+        Effect.andThen(Effect.tryPromise({ try: () => node.decode(), catch: () => Load.Message.FailedLoad() })),
+        Effect.match({ onFailure: Function.identity, onSuccess: () => Load.Message.Loaded() }),
+    ),
 );
 
 const Picture = Object.assign(
-    Html.component({ name: 'MediaPicture', props: Schema.Struct({ ...Still.fields, sizes: Schema.NonEmptyString, priority: Priority }), model: Load, message: Load.Message, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
+    Html.component({ name: 'MediaPicture', props: Schema.Struct({ ...Still.fields, sizes: Schema.NonEmptyString, priority: Priority, retained: Schema.optionalKey(Schema.Boolean) }), model: Load, message: Load.Message, events: Load.Message, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
         init: () => Load.initial,
         onPropsChange: Load.reload(Struct.get('src')),
-        update: Load.update,
-        head: ({ props: { sizes, priority, ...still } }) =>
-            loads[priority].preload
-                ? sourced(still).preloads.map(({ media, mime, srcset }) =>
-                      HtmlHead.link({ rel: 'preload', as: 'image', href: still.src, type: mime, media, imagesrcset: srcset, imagesizes: srcset === undefined ? undefined : sizes, fetchpriority: loads[priority].fetchpriority, key: `${mime} ${media ?? 'all'} ${still.src}` }),
-                  )
-                : [],
+        update: ($, message) => $.evolve(Load.next($.model, message, $.props)).emit(message),
+        subscriptions: ({ model }) => [Load.reconnected(model)],
+        head: ({ props: { sizes, priority, ...still } }) => (loads[priority].preload ? preload(still, { sizes, fetchpriority: loads[priority].fetchpriority }) : []),
         view: (h, { attempt, status }) => {
-            const { image, src, alt, focus, sizes, priority } = h.props;
+            const { image, src, alt, focalPoint, sizes, priority } = h.props;
             const { lazy, fetchpriority, decoding } = loads[priority];
             const pending = status === 'pending';
+            const name = Alt.guards.Described(alt) ? alt.text : undefined;
             const sized = lazy ? `auto, ${sizes}` : sizes;
             return status === 'failed'
-                ? Load.failure(h, { kind: 'image', href: src, extent: image, locale: h.reads.locale })
+                ? Load.failure(h, { kind: 'image', name, href: src, extent: image, locale: h.reads.locale })
                 : h.picture
                       .key(`${attempt}`)
                       .attrs({ 'data-media-picture': '', 'data-status': status })
                       .children(
                           ...sourced(h.props).sources.map(({ media, mime, srcset }) => h.source.attrs({ media, type: mime, srcset, sizes: sized })),
                           h.img
-                              .attrs({ src, alt: Alt.match(alt, { Decorative: () => '', Described: ({ text }) => text }), width: `${image.width}`, height: `${image.height}`, loading: lazy ? 'lazy' : undefined, fetchpriority, decoding })
-                              .style({ '--media-focus': focus === undefined ? undefined : `${focus.x * 100}% ${focus.y * 100}%`, '--media-color': pending ? image.color : undefined, '--media-placeholder': pending && image.placeholder !== undefined ? `url("${image.placeholder.dataUrl()}")` : undefined })
-                              .onMount(Ready()),
+                              .attrs({ src, alt: name ?? '', width: `${image.width}`, height: `${image.height}`, loading: lazy ? 'lazy' : undefined, fetchpriority, decoding })
+                              .style({ '--media-focus': focalPoint === undefined ? undefined : `${focalPoint.x * 100}% ${focalPoint.y * 100}%`, '--media-color': pending ? image.color : undefined, '--media-placeholder': pending && image.placeholder !== undefined ? `url("${image.placeholder.dataUrl()}")` : undefined })
+                              .on('load', Load.Message.Loaded())
+                              .on('error', Load.Message.FailedLoad())
+                              .onMount(Settled()),
                       );
         },
     }),
-    { Priority, Still },
+    { Priority, Still, preload },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

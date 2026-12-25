@@ -1,0 +1,28 @@
+import { d, std } from 'typegpu';
+import { Program } from '#/shaders/program.gpu';
+import { Random } from '#/shaders/random.gpu';
+import { Site } from '#/shaders/site.gpu';
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const Rays = Program.field({
+    params: { origin: [-0.6, 0.62], angle: -50, spread: 46, softness: 0.7, density: 5, sharpness: 2.6, falloff: 0.7, speed: 0.1, haze: 0.12 },
+    quality: 0.6,
+    draw: (p, params) => {
+        'use gpu';
+        const from = p.sub(params.origin);
+        const far = std.length(from);
+        const bearing = from.div(std.max(far, 1e-4));
+        const aim = std.radians(params.angle);
+        const off = std.degrees(std.acos(std.clamp(std.dot(bearing, d.vec2f(std.cos(aim), std.sin(aim))), -1, 1)));
+        const cone = 1 - std.smoothstep(params.spread * (1 - params.softness), params.spread, off);
+        const slow = Random.gradient(d.vec3f(bearing.mul(params.density), Site.time() * params.speed));
+        const quick = Random.gradient(d.vec3f(bearing.mul(params.density * 2.3).add(9.1), -Site.time() * params.speed * 1.7));
+        const beam = std.pow(std.saturate(0.5 + 0.7 * slow + 0.4 * quick), params.sharpness);
+        return d.vec2f(cone * std.exp(-far * params.falloff) * std.mix(beam, 1, params.haze), 0.5 + 0.5 * slow);
+    },
+});
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Rays };

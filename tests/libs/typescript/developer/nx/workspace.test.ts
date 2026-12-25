@@ -2,7 +2,7 @@ import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Option, Schema } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,17 +52,16 @@ describe('NxWorkspace.normalizeRoot', () => {
     });
 });
 
-describe('NxWorkspace.platform', () => {
+describe('NxWorkspace.cacheRoot', () => {
     it.for([
-        { system: 'macOS', platform: 'darwin' },
-        { system: 'iOS', platform: 'darwin' },
-        { system: 'MacCatalyst', platform: 'darwin' },
-        { system: 'Linux', platform: 'linux' },
-        { system: 'Windows', platform: 'win32' },
-        { system: 'FreeBSD', platform: undefined },
-        { system: '', platform: undefined },
-    ])('reads $system as $platform', ({ system, platform }) => {
-        expect(NxWorkspace.platform(system)).toStrictEqual(Option.fromUndefinedOr(platform));
+        { source: 'the folder its settings name over the one CACHE_DIR names', variable: '/shared', settings: { cacheDirectory: '.cache/named' }, root: '.cache/named' },
+        { source: 'the folder CACHE_DIR names', variable: '.cache/builds', settings: {}, root: '.cache/builds' },
+        { source: 'a folder CACHE_DIR names outside the workspace', variable: '/shared', settings: { hostChannels: {} }, root: '../shared' },
+        { source: '.cache where neither names one', variable: undefined, settings: {}, root: '.cache' },
+    ])('takes $source', ({ variable, settings, root }) => {
+        vi.stubEnv('CACHE_DIR', variable);
+
+        expect(NxWorkspace.cacheRoot('/workspace', { pluginsConfig: { '@rasm/nx': settings } })).toBe(root);
     });
 });
 

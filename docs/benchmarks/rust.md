@@ -62,7 +62,7 @@ Suites group workloads by domain. Graph dependencies, layout and network analysi
 
 `@rasm/nx-rust` infers `bench` for packages holding a profile, each profile a configuration:
 - Timing runs Criterion rounds alternating with the merge base, with `counters` on macOS and `instructions` on Linux
-- `-c <profile>` runs one profile, and each run writes one report per target, `<outputDir>/<target>.json`
+- `-c <profile>` runs one profile, and each run writes one report per target, `<outputDir>/<project>-<target>.bench.json`
 - Merge-base builds share the workspace's Cargo build directory, so registry crates compile once
 - `instructions` need Linux and Valgrind. Each tree runs the `gungraun-runner` its `Cargo.lock` holds, which Cargo installs into its build folder
 - `counters` need a host with hardware counters, with `kernel.perf_event_paranoid` at 2 or below on Linux

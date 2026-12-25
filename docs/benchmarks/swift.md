@@ -48,7 +48,7 @@ tests/
 |  [05]   | `wallClock`, `cpuTotal`                             | `wall_ns`, `cpu_ns`                                     | `timed`        |
 |  [06]   | Custom GPU metrics                                  | `gpu_ns`, `encode_ns`, `gpu_*`, `pass_<label>_ns`       | Every phase    |
 
-- Each run clears `outputDir` and writes one report, `<project>.json`, naming entries of a suite other than the project `<suite>/<case>`
+- Each run removes the earlier `*.bench.json` files of its output folder and writes one report, `<project>.bench.json`, naming entries of a suite other than the project `<suite>/<case>`
 - Merge-base trees build in their own scratch path under `.cache/` of the merge-base checkout, reusing the user's SwiftPM downloads and build cache
 - Nx fails a run on a scaled export header, a missing or repeated metric, or a failure the benchmark output reports behind a clean exit
 - Swift counts depend on the compiler, so every count stays a paired metric and no case holds a counted assertion

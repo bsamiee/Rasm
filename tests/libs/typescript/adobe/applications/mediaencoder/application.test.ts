@@ -93,4 +93,15 @@ FakeMediaEncoder.suite('MediaEncoder', (it) => {
             assert.strictEqual(queue.listenerCount() + folder.listenerCount(), 0);
         }),
     );
+
+    it.effect(
+        'lists the presets of one format, or of every format, with their summary read',
+        Effect.fnUntraced(function* () {
+            assert.deepStrictEqual(yield* MediaEncoder.presets('QuickTime'), [{ id: 'QuickTime preset', format: 'QuickTime', summary: { width: 1920 } }]);
+            assert.deepStrictEqual(
+                (yield* MediaEncoder.presets()).map(({ format }) => format),
+                ['H.264', 'QuickTime'],
+            );
+        }),
+    );
 });

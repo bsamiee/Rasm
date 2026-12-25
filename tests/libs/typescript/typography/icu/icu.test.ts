@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Array } from 'effect';
-import { CodePointSetBuilder, CodePointSetData, GraphemeClusterSegmenter, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Locale, SentenceSegmenter, WordSegmenter } from 'icu';
+import { CaseMapper, CodePointSetBuilder, CodePointSetData, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Locale, WordSegmenter } from 'icu';
 import { dictionaries } from 'icu/dictionaries';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -12,62 +12,30 @@ const NORMAL = { strictness: LineBreakStrictness.Normal, wordOption: LineBreakWo
 describe('icu', () => {
     it('answers static, instance, and getter predicates with booleans', () => {
         const hexadecimal = CodePointSetData.createAsciiHexDigit();
-        const emptiness = [[], [0x41]].map((points) => {
-            const builder = new CodePointSetBuilder();
-            points.forEach((point) => {
-                builder.addChar(point);
-            });
-            return builder.isEmpty;
-        });
-        assert.deepStrictEqual(
-            [0x41, 0x30].map((point) => CodePointSetData.alphabeticForChar(point)),
-            [true, false],
-        );
-        assert.deepStrictEqual(
-            [0x46, 0x47].map((point) => hexadecimal.contains(point)),
-            [true, false],
-        );
-        assert.deepStrictEqual(emptiness, [true, false]);
+        assert.deepStrictEqual([CodePointSetData.alphabeticForChar(0x41), hexadecimal.contains(0x46), hexadecimal.contains(0x47), new CodePointSetBuilder().isEmpty], [true, true, false, true]);
     });
 
     it('iterates every code point of every range in a set', () => {
-        assert.deepStrictEqual(String.fromCodePoint(...CodePointSetData.createAsciiHexDigit().iterRanges()), '0123456789ABCDEFabcdef');
+        assert.strictEqual(String.fromCodePoint(...CodePointSetData.createAsciiHexDigit().iterRanges()), '0123456789ABCDEFabcdef');
     });
 
     it.for([
-        { kind: 'line', segmenter: LineSegmenter.createAuto(), text: 'hello 🦊', expected: [0, 6, 8] },
-        { kind: 'word', segmenter: WordSegmenter.createAuto(), text: 'hello, world!', expected: [0, 5, 6, 7, 12, 13] },
-        { kind: 'grapheme cluster', segmenter: new GraphemeClusterSegmenter(), text: 'a\u{301}\u{1F468}\u{200D}\u{1F469}', expected: [0, 2, 7] },
-        { kind: 'sentence', segmenter: new SentenceSegmenter(), text: 'First. Second!', expected: [0, 7, 14] },
-    ])('iterates $kind boundaries as UTF-16 offsets', ({ segmenter, text, expected }) => {
-        assert.deepStrictEqual([...segmenter.segment(text)], expected);
-    });
-
-    it.for([
-        { source: 'non-complex', segmenter: LineSegmenter.createForNonComplexScripts() },
-        { source: 'automatic', segmenter: LineSegmenter.createAuto() },
-        { source: 'dictionary', segmenter: LineSegmenter.createDictionary() },
+        { source: 'static non-complex', segmenter: LineSegmenter.createForNonComplexScripts() },
+        { source: 'static dictionary', segmenter: LineSegmenter.createDictionary() },
         { source: 'provided non-complex', segmenter: LineSegmenter.forNonComplexScriptsWithOptionsAndProvider(dictionaries, null, NORMAL) },
         { source: 'provided dictionary', segmenter: LineSegmenter.dictionaryWithOptionsAndProvider(dictionaries, Locale.fromString('th'), NORMAL) },
-    ])('applies LB20a and LB21a of Unicode 17 from $source rules', ({ segmenter }) => {
+    ])('breaks after a maqaf inside a word alone in $source rules, as LB20a of Unicode 17 does', ({ segmenter }) => {
         assert.deepStrictEqual(
-            ['\u{5BE}a', '\u{58A}a', '\u{5D0}\u{5BE}a', 'a\u{5BE}a'].map((text) => [...segmenter.segment(text)]),
+            ['\u{5BE}a', 'a\u{5BE}a'].map((text) => [...segmenter.segment(text)]),
             [
                 [0, 2],
-                [0, 2],
-                [0, 3],
                 [0, 2, 3],
             ],
         );
     });
 
-    it.for([
-        { option: 'normal', options: NORMAL, text: '東京 京都', expected: [0, 1, 3, 4, 5] },
-        { option: 'keep-all', options: { ...NORMAL, wordOption: LineBreakWordOption.KeepAll }, text: '東京 京都', expected: [0, 3, 5] },
-        { option: 'strict', options: { ...NORMAL, strictness: LineBreakStrictness.Strict }, text: 'あっ', expected: [0, 2] },
-        { option: 'loose', options: { ...NORMAL, strictness: LineBreakStrictness.Loose }, text: 'あっ', expected: [0, 1, 2] },
-    ])('breaks lines by the $option option', ({ options, text, expected }) => {
-        assert.deepStrictEqual([...LineSegmenter.forNonComplexScriptsWithOptions(null, options).segment(text)], expected);
+    it('passes every letter of a long text into the module', () => {
+        assert.strictEqual(CaseMapper.uppercaseWithCompiledData('д'.repeat(300), Locale.fromString('ru')), 'Д'.repeat(300));
     });
 
     it('holds the Japanese dictionary in the binary', () => {

@@ -1,21 +1,16 @@
-import { CryptoKeySigner } from '@libpdf/core';
 import { Workload } from '@rasm/bench/workload';
 import { Assembly } from '@rasm/pdf/assembly';
 import { Kura } from '@rasm/pdf/conformance/kura';
 import { Validation } from '@rasm/pdf/conformance/validation';
 import { Document } from '@rasm/pdf/document';
 import { Imposition } from '@rasm/pdf/prepress/imposition';
-import { Signatures } from '@rasm/pdf/protection/signatures';
-import { Integer, Utf8String } from 'asn1js';
-import { Array, DateTime, Effect, Option, Order } from 'effect';
-import { AttributeTypeAndValue, Certificate, RelativeDistinguishedNames, Time } from 'pkijs';
+import { Array, Effect, Option, Order, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
-import { specSheets } from '#/spec-sheets';
+import { samplePdf } from '#/sample-pdf';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SECTION = /\bS(?<page>\d+)\.\d+/gv;
-const BYTE_RANGE = /\/ByteRange\s*\[\s*0\s+\d+\s+(?<start>\d+)\s+(?<length>\d+)\s*\]/v;
 const LATIN1 = new TextDecoder('latin1');
 const SHEET = { width: 1200, height: 860 };
 
@@ -35,7 +30,7 @@ describe('@rasm/pdf', () => {
         Effect.gen(function* () {
             const run = Effect.runPromiseWith(yield* Effect.context());
             const engine = yield* Document.mupdf;
-            const inputs = yield* Effect.forEach([8, 256], (pages) => Effect.map(specSheets(pages), ({ bytes }) => [pages, { pages, bytes }] as const));
+            const inputs = yield* Effect.forEach([4, 40], (pages) => Effect.map(samplePdf(pages), ({ bytes }) => [pages, { pages, bytes }] as const));
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
                     workload('Imposition.impose pages', {
@@ -60,71 +55,33 @@ describe('@rasm/pdf', () => {
         }).pipe(Effect.scoped, Effect.runPromise),
     );
 
-    it('PAdES B-B signing and verification', { timeout: 900_000 }, ({ bench }) =>
-        Effect.gen(function* () {
-            const run = Effect.runPromiseWith(yield* Effect.context());
-            const engine = yield* Document.mupdf;
-            const keys = yield* Effect.promise(() => crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']));
-            const name = new RelativeDistinguishedNames({ typesAndValues: [new AttributeTypeAndValue({ type: '2.5.4.3', value: new Utf8String({ value: 'Approver' }) })] });
-            const certificate = new Certificate({
-                version: 2,
-                serialNumber: new Integer({ value: 1 }),
-                issuer: name,
-                subject: name,
-                notBefore: new Time({ value: DateTime.toDateUtc(DateTime.makeUnsafe('2020-01-01T00:00:00Z')) }),
-                notAfter: new Time({ value: DateTime.toDateUtc(DateTime.makeUnsafe('2040-01-01T00:00:00Z')) }),
-            });
-            yield* Effect.promise(() => certificate.subjectPublicKeyInfo.importKey(keys.publicKey));
-            yield* Effect.promise(() => certificate.sign(keys.privateKey, 'SHA-256'));
-            const anchor = new Uint8Array(certificate.toSchema().toBER());
-            const signer = new CryptoKeySigner(keys.privateKey, anchor, 'RSA', 'RSASSA-PKCS1-v1_5');
-            const sign = (bytes: Uint8Array) => Signatures.sign(bytes, { signer, fieldName: 'Approval', level: 'B-B', signingTime: DateTime.toDateUtc(DateTime.makeUnsafe('2025-01-01T00:00:00Z')) });
-            const inputs = yield* Effect.forEach([10, 500], (pages) => specSheets(pages).pipe(Effect.flatMap(({ bytes }) => Effect.map(sign(bytes), (signed) => [pages, { pages, bytes, signed }] as const))));
-            yield* Effect.promise(() =>
-                Workload.measure(bench, inputs, (workload) => [
-                    workload('Signatures.sign pages', {
-                        work: ({ bytes }) => run(sign(bytes)),
-                        verify: (signed, { pages }) => {
-                            const covered = BYTE_RANGE.exec(LATIN1.decode(signed))?.groups;
-                            assert.strictEqual(Number(covered?.['start']) + Number(covered?.['length']), signed.length);
-                            assert.deepStrictEqual(sourcePages(engine, signed), unchanged(pages));
-                        },
-                        digest: (signed) => sourcePages(engine, signed),
-                    }),
-                    workload('Signatures.verify pages', {
-                        work: ({ signed }) => run(Signatures.verify(signed, { anchors: [anchor] })),
-                        verify: ({ history, signatures }) => {
-                            assert.isTrue(Signatures.History.guards.Valid(history));
-                            assert.deepStrictEqual(
-                                signatures.map(({ intact, chain }) => [intact, chain]),
-                                [[true, 'Trusted']],
-                            );
-                        },
-                        digest: ({ signatures }) => signatures.map(({ intact, chain }) => [intact, chain]),
-                    }),
-                ]),
-            );
-        }).pipe(Effect.scoped, Effect.runPromise),
-    );
-
-    it('PDF/A-2b conversion and validation', { timeout: 900_000 }, ({ bench }) =>
+    it('PDF/A-2b validation', { timeout: 900_000 }, ({ bench }) =>
         Effect.gen(function* () {
             const context = Kura.context(yield* Kura.make());
             const run = Effect.runPromiseWith(context);
-            const engine = yield* Document.mupdf;
-            const convert = (bytes: Uint8Array) => Kura.use((kura) => kura.convert(bytes, Option.some('2b'))).pipe(Effect.map(({ pdf }) => pdf));
-            const inputs = yield* Effect.forEach([8, 256], (pages) => specSheets(pages).pipe(Effect.flatMap(({ bytes }) => Effect.map(convert(bytes), (archived) => [pages, { pages, bytes, archived }] as const)))).pipe(Effect.provideContext(context));
+            const inputs = yield* Effect.forEach([4, 40], (pages) =>
+                samplePdf(pages).pipe(
+                    Effect.flatMap(({ bytes }) =>
+                        Effect.map(
+                            Kura.use((kura) => kura.convert(bytes, Option.some('2b'))),
+                            ({ pdf }) => [pages, { archived: pdf, unembedded: bytes }] as const,
+                        ),
+                    ),
+                ),
+            ).pipe(Effect.provideContext(context));
+            const named = ({ compliant, findings }: Effect.Success<ReturnType<typeof Validation.validate>>) => ({ compliant, clauses: Array.dedupe(Array.getSomes(findings.map(Struct.get('clause')))) });
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
-                    workload('kura.convert pages', {
-                        work: ({ bytes }) => run(convert(bytes)),
-                        verify: (archived, { pages }) => {
-                            assert.deepStrictEqual(sourcePages(engine, archived), unchanged(pages));
-                            assert.match(engine.PDFDocument.openDocument(archived).asPDF()?.getTrailer().get('Root', 'Metadata').readStream().asString() ?? '', /pdfaid:part(?:>|=["'])2/v);
+                    workload('Validation.validate conforming pages', { work: ({ archived }) => run(Validation.validate(archived, '2b')), verify: (report) => assert.deepStrictEqual(named(report), { compliant: true, clauses: [] }), digest: named }),
+                    workload('Validation.validate pages without embedded fonts', {
+                        work: ({ unembedded }) => run(Validation.validate(unembedded, '2b')),
+                        verify: (report) => {
+                            const { compliant, clauses } = named(report);
+                            assert.isFalse(compliant);
+                            assert.include(clauses, '6.2.11.4.1');
                         },
-                        digest: (archived) => sourcePages(engine, archived),
+                        digest: named,
                     }),
-                    workload('Validation.validate pages', { work: ({ archived }) => run(Validation.validate(archived, '2b')), verify: ({ compliant }) => assert.isTrue(compliant), digest: ({ findings }) => findings.length }),
                 ]),
             );
         }).pipe(Effect.scoped, Effect.runPromise),

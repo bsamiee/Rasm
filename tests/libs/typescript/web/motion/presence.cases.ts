@@ -1,3 +1,4 @@
+import { LayoutTransition } from '@rasm/web-motion/layout-transition';
 import { Presence } from '@rasm/web-motion/presence';
 import { Array, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
@@ -8,6 +9,16 @@ import { Case } from 'effect/ui/testing';
 
 const Room = Schema.Struct({ id: Schema.String, title: Schema.String });
 
+const Props = Schema.Struct({
+    enter: Presence.Offset,
+    exit: Presence.Offset,
+    stagger: Schema.optionalKey(Schema.Literals(['first', 'last', 'center', 'edges'])),
+    wait: Schema.optionalKey(Schema.Boolean),
+    appear: Schema.optionalKey(Schema.Boolean),
+    collapse: Schema.optionalKey(Schema.Boolean),
+    rooms: Schema.optionalKey(Schema.Int),
+});
+
 const Message = UiSchema.TaggedEnum({ Closed: { id: Schema.String }, Opened: {}, Settled: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -16,13 +27,8 @@ const rooms = ['Entrance hall', 'Reading room', 'Courtyard', 'Archive', 'Worksho
 
 const Rooms = Presence.of({ item: Room, key: ({ id }) => id });
 
-const Directory = Html.component({
-    name: 'Directory',
-    props: Schema.Struct({ enter: Presence.Offset, exit: Presence.Offset, stagger: Schema.optionalKey(Schema.Boolean), wait: Schema.optionalKey(Schema.Boolean), appear: Schema.optionalKey(Schema.Boolean) }),
-    model: Schema.Struct({ open: Schema.Array(Room), settled: Schema.Int }),
-    message: Message,
-}).make({
-    init: () => ({ open: Array.take(rooms, 3), settled: 0 }),
+const Directory = Html.component({ name: 'Directory', props: Props, model: Schema.Struct({ open: Schema.Array(Room), settled: Schema.Int }), message: Message }).make({
+    init: ({ props }) => ({ open: props.rooms === undefined ? Array.take(rooms, 3) : Array.makeBy(props.rooms, (at) => ({ id: `${at}`, title: `Room ${at}` })), settled: 0 }),
     update: {
         Closed: ($, { id }) => $.evolve({ open: $.model.open.filter((room) => room.id !== id) }),
         Opened: ($) => {
@@ -32,24 +38,28 @@ const Directory = Html.component({
         Settled: ($) => $.evolve({ settled: (count) => count + 1 }),
     },
     view: (h, { open, settled }) => {
-        const { enter, exit, stagger = false, ...options } = h.props;
+        const { enter, exit, stagger, collapse = false, wait = false, appear = false } = h.props;
         return h.div(
             h.button.on('click', Message.Opened()).children('Open a room'),
             Rooms(h, {
-                props: { items: open, ...options },
+                props: { items: open, wait, appear },
                 onEmit: { Settled: () => Message.Settled() },
                 view: (presence) =>
-                    h.ul.style({ ...Presence.style({ enter, exit }), ...(stagger && { '--stagger': 'var(--motion-stagger)' }) }).children(
-                        presence.items.map((entry) =>
-                            presence.item(h.li.key(entry.key), entry).children(
-                                entry.item.title,
-                                h.button
-                                    .attr('aria-label', `Close ${entry.item.title}`)
-                                    .on('click', Message.Closed({ id: entry.key }))
-                                    .children('Close'),
+                    h.ul
+                        .style({ position: 'relative', ...Presence.style({ enter, exit }) })
+                        .attr('data-stagger', stagger)
+                        .onMount(LayoutTransition({ pin: collapse }))
+                        .children(
+                            presence.items.map((entry) =>
+                                presence.item(h.li.key(entry.key).attr('data-collapse', collapse ? '' : undefined), entry).children(
+                                    entry.item.title,
+                                    h.button
+                                        .attr('aria-label', `Close ${entry.item.title}`)
+                                        .on('click', Message.Closed({ id: entry.key }))
+                                        .children('Close'),
+                                ),
                             ),
                         ),
-                    ),
             }),
             h.output(`${settled}`),
         );
@@ -59,11 +69,16 @@ const Directory = Html.component({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const PresenceCases = Case.make(Directory, {
-    fade: { props: { enter: {}, exit: {} } },
-    slide: { props: { enter: { x: '-2rem' }, exit: { x: '2rem' } } },
-    grow: { props: { enter: { scale: 0.8, filter: 'blur(6px)' }, exit: { scale: 1.1 } } },
-    appear: { props: { enter: { y: '1rem' }, exit: {}, appear: true, stagger: true } },
-    wait: { props: { enter: { y: '1rem' }, exit: { y: '-1rem' }, wait: true } },
+    fade: { props: Props.make({ enter: {}, exit: {} }) },
+    slide: { props: Props.make({ enter: { x: '-2rem' }, exit: { x: '2rem' } }) },
+    grow: { props: Props.make({ enter: { scale: 0.8, filter: 'blur(6px)' }, exit: { scale: 1.1 } }) },
+    appear: { props: Props.make({ enter: { y: '1rem' }, exit: {}, appear: true, stagger: 'first' }) },
+    collapse: { props: Props.make({ enter: {}, exit: {}, collapse: true }) },
+    long: { props: Props.make({ enter: { y: '1rem' }, exit: {}, appear: true, stagger: 'first', rooms: 40 }) },
+    fromLast: { props: Props.make({ enter: {}, exit: {}, appear: true, stagger: 'last', rooms: 5 }) },
+    fromCenter: { props: Props.make({ enter: {}, exit: {}, appear: true, stagger: 'center', rooms: 5 }) },
+    fromEdges: { props: Props.make({ enter: {}, exit: {}, appear: true, stagger: 'edges', rooms: 5 }) },
+    wait: { props: Props.make({ enter: { y: '1rem' }, exit: { y: '-1rem' }, wait: true }) },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

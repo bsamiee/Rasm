@@ -1,5 +1,5 @@
 {
-    "name": "@rasm/atelier-indesign-plugin",
+    "name": "@rasm/atelier-indesign",
     "private": true,
     "description": "UXP plugin linking InDesign to Atelier's MCP server with document tools",
     "type": "module",
@@ -9,7 +9,6 @@
     "dependencies": {
         "@rasm/indesign": "workspace:*",
         "@rasm/mcp": "workspace:*",
-        "@rasm/object-model": "workspace:*",
         "@rasm/typography": "workspace:*",
         "@rasm/uxp": "workspace:*",
         "effect": "catalog:"

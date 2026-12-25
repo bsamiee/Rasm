@@ -14,7 +14,7 @@ declare const SaveOptions: { readonly DONOTSAVECHANGES: unknown };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const illustrator = new HostContract({
+const illustratorContract = new HostContract({
     application: 'ILST',
     module: 'illustrator',
     state: Schema.Struct({ document: Schema.String, item: Schema.String }),
@@ -58,4 +58,4 @@ const illustrator = new HostContract({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { illustrator };
+export { illustratorContract };

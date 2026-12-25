@@ -90,6 +90,7 @@
         "@effect/platform-node": "catalog:",
         "@myriaddreamin/typst-ts-node-compiler": "catalog:",
         "@rasm/vite": "workspace:*",
+        "@rasm/web-motion": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "@typescript/native": "catalog:",
@@ -109,6 +110,7 @@
         "@effect/platform-node": "catalog:peers",
         "@myriaddreamin/typst-ts-node-compiler": "catalog:peers",
         "@rasm/vite": "workspace:^",
+        "@rasm/web-motion": "workspace:^",
         "@rasm/web-ui": "workspace:^",
         "@types/node": "catalog:peers",
         "effect": "catalog:peers",
@@ -132,6 +134,9 @@
             "optional": true
         },
         "@rasm/vite": {
+            "optional": true
+        },
+        "@rasm/web-motion": {
             "optional": true
         },
         "@rasm/web-ui": {

@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { expect, type Frame, type Locator, type Page, type Worker } from '@playwright/test';
 import { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
 import { Formatter, Schema } from 'effect';
@@ -5,7 +6,7 @@ import { Formatter, Schema } from 'effect';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class SwitcherPage {
-    static readonly test = ChromeExtension.test.extend<{ readonly switcher: SwitcherPage }>({ switcher: ({ page, extension }, use) => use(new SwitcherPage(page, extension)) });
+    static readonly test = ChromeExtension.test(join(import.meta.dirname, '../../../../../.artifacts/vite/@rasm/varaq')).extend<{ readonly switcher: SwitcherPage }>({ switcher: ({ page, extension }, use) => use(new SwitcherPage(page, extension)) });
 
     readonly page: Page;
     readonly #extension: ChromeExtension;
@@ -27,14 +28,14 @@ class SwitcherPage {
         await this.page.bringToFront();
     }
 
-    async site(url: string, title: string) {
+    async openTab(url: string, title: string) {
         const tab = await this.page.context().newPage();
         await new SwitcherPage(tab, this.#extension, this.#split).open({ url, title, body: `<h1>${title}</h1>` });
         return tab;
     }
 
     async #worker() {
-        return this.#split ?? this.#extension.liveWorker();
+        return this.#split ?? this.#extension.startWorker();
     }
 
     tabs(url: string) {
@@ -44,11 +45,6 @@ class SwitcherPage {
     async activeUrl() {
         const worker = await this.#worker();
         return worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => tab?.url));
-    }
-
-    async popupPath() {
-        const worker = await this.#worker();
-        return worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => browser.action.getPopup({ tabId: tab?.id })));
     }
 
     dispatch<A>(run: (dispatch: (command: string, tab: chrome.tabs.Tab | undefined) => Promise<unknown>, argument: A) => Promise<unknown>, argument: A) {
@@ -97,22 +93,20 @@ class SwitcherPage {
         return frame;
     }
 
-    async press(command = 'cycle-forward') {
-        await this.#extension.command(command, this.page);
+    async pressShortcut(command = 'cycle-forward') {
+        await this.#extension.dispatchCommand(command, this.page);
         const panel = await this.panel();
         await expect(panel.locator('.query-input')).toBeFocused();
         return panel;
     }
 
-    async act() {
-        await expect.poll(() => this.popupPath()).toBe('');
-        await this.#extension.act(this.page);
+    async triggerAction() {
+        await this.#extension.triggerAction(this.page);
         return this.panel();
     }
 
-    async popup() {
-        await expect.poll(() => this.popupPath()).toBe(`chrome-extension://${this.#extension.id}/popup.html`);
-        return this.#extension.popup(this.page);
+    openPopup(press = () => this.#extension.triggerAction(this.page)) {
+        return Promise.all([this.page.context().waitForEvent('page'), press()]).then(([popup]) => popup);
     }
 
     async dismiss() {

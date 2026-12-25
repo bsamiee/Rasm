@@ -49,6 +49,7 @@ _RECORDER_NAME = "preview-recorder"
 _REMOTE = ("desktop", "vscode", "mobile")
 _SURFACES = ("terminal", *_REMOTE)
 _REPLY = "PREVIEW-REPLY"
+_KEY = "preview"
 _QUIET = 0.5
 _ANSWER = 10.0
 _ATTRS = frozendict({1: "bold", 2: "dim", 3: "italic", 4: "underline", 5: "blink", 6: "blink2", 7: "reverse", 8: "conceal", 9: "strike", 21: "underline2", 51: "frame", 52: "encircle", 53: "overline"})
@@ -58,6 +59,7 @@ _LOG_BOUNDARY = re.compile(r"\n(?=\d{4}-\d\d-\d\dT)")
 _ENTRY = re.compile(r'\d{4}-\d\d-\d\dT\S+ \[(?P<level>[A-Z]+)\] (?:(?P<quoted>"(?:[^"\\]|\\.)*")\n?$|(?P<text>.*))', re.DOTALL)
 _RECORD = re.compile(rf"\[{_RECORDER_NAME}\] \$\.ui\.log \(to debug\): PREVIEW \d+ (?P<more>[01]) (?P<chunk>.*)", re.DOTALL)
 _MODULE = re.compile(r"hooks module (?P<plugin>\S+)@inline (?P<verdict>(?:loaded|failed to load|reloaded).*)", re.DOTALL)
+_RAISED = re.compile(r"Raised on (?:every attached surface|the (?P<surfaces>[a-z, ]+?) surfaces? only)\.\s*\*/\s*(?P<component>\w+)\??:")
 _BROKE = re.compile(r"\b(?:skipped|refused|threw|failed|did not load)\b")
 _MEASURES = re.compile(r" in \d+(?:\.\d+)?ms|\(\d+ more times?\)|plugin-toast-\S+")
 _ENCODE_JSON = msgspec.json.Encoder()
@@ -732,14 +734,15 @@ def _reported(name: str, began: float, facts: tuple[_Fact, ...], /) -> int:
 
 @asynccontextmanager
 async def _workspace(name: str, /) -> AsyncGenerator[Path]:
-    async def purged(path: anyio.Path, /) -> None:
+    """Makes the folder of one run, holding a config of its own, and removes it with the folders killed runs left."""
+
+    async def removed(path: anyio.Path, /) -> None:
         with anyio.CancelScope(shield=True):
-            await anyio.run_process(("claude", "purge", str(path), "--yes"), check=False)
             await anyio.to_thread.run_sync(catch(shutil.rmtree, exception=FileNotFoundError), path)
 
     root = await anyio.Path(await anyio.gettempdir()).resolve() / "mod-preview"
     await anyio.gather(*[
-        purged(left)
+        removed(left)
         async for left in root.glob("*")
         for _, dash, token in (left.name.rpartition("-"),)
         if dash and token.isascii() and token.isdecimal()
@@ -747,11 +750,13 @@ async def _workspace(name: str, /) -> AsyncGenerator[Path]:
         if pid <= 0 or not psutil.pid_exists(pid)
     ])
     work = root / f"{name}-{os.getpid()}"
-    await work.mkdir(parents=True)
+    await (work / "config").mkdir(parents=True)
+    profile = {"hasCompletedOnboarding": True, "theme": "dark", "customApiKeyResponses": {"approved": [_KEY]}, "projects": {str(work): {"hasTrustDialogAccepted": True}}}
+    await (work / "config" / ".claude.json").write_bytes(_ENCODE_JSON.encode(profile))
     try:
         yield Path(work)
     finally:
-        await purged(work)
+        await removed(work)
 
 
 @asynccontextmanager
@@ -882,11 +887,10 @@ async def _conversed(
         _Fact(
             f"session: pushes={len(session.pushes)} seconds={anyio.current_time() - began:.1f}",
             (
-                *(() if plan.raised else (_Fact("types: none in the bundle, refusals not counted"),)),
                 *map(_Fact, dict.fromkeys(filter(None, map(described, session.pushes)))),
                 *_grouped(ended, fault=True),
                 *_grouped(rewrites),
-                *_grouped(refused, fault=bool(plan.raised)),
+                *_grouped(refused, fault=True),
                 *_engine(entries.entries, name),
             ),
         ),
@@ -974,9 +978,6 @@ async def preview(
         return _reported(name, began, (validated,))
 
     hooks = validation.hooks
-    types = await anyio.to_thread.run_sync(catch(partial(Path.read_text, encoding="utf-8"), exception=FileNotFoundError), source / ".claude-plugin" / "types" / "claude-code" / "index.d.ts")
-    pattern = r"Raised on (?:every attached surface|the (?P<surfaces>[a-z, ]+?) surfaces? only)\.\s*\*/\s*(?P<component>\w+)\??:"
-    raised = frozendict({hit["component"]: tuple(s for s in _SURFACES if hit["surfaces"] is None or s in hit["surfaces"]) for hit in re.finditer(pattern, types.default_value(""))})
     settings = {
         "remoteControlAtStartup": False,
         "spinnerTipsEnabled": False,
@@ -988,8 +989,7 @@ async def preview(
     login = {key: os.environ[key] for key in ("HOME", "LANG", "LOGNAME", "PATH", "SHELL", "TMPDIR", "USER") if key in os.environ}
     recorder = (await anyio.Path(__file__).resolve()).parent / _RECORDER_NAME
     async with _workspace(name) as work, _model() as (model, bodies):
-        environment = frozendict({"LANG": "en_US.UTF-8", **login, "CLAUDE_CODE_SANDBOXED": "1", "CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP": "1", "ANTHROPIC_BASE_URL": model})
-        plan = _Plan(work, name, step, size, limit, watch, outside, environment, hooks, raised)
+        environment = frozendict({"LANG": "en_US.UTF-8", **login, "CLAUDE_CODE_SANDBOXED": "1", "CLAUDE_CONFIG_DIR": str(work / "config"), "ANTHROPIC_API_KEY": _KEY, "ANTHROPIC_BASE_URL": model})
         await anyio.gather(
             anyio.to_thread.run_sync(shutil.copytree, source, work / "copy"),
             anyio.to_thread.run_sync(shutil.copytree, recorder, work / _RECORDER_NAME),
@@ -997,6 +997,14 @@ async def preview(
             (anyio.Path(work) / "settings.json").write_bytes(_ENCODE_JSON.encode(settings)),
             *((_hosted(watch, outside),) if watch else ()),
         )
+        await anyio.run_process(
+            ("claude", "--init-only", "--setting-sources", "project", "--strict-mcp-config", "--plugin-dir", str(work / _RECORDER_NAME)),
+            cwd=work,
+            env={**environment, "CLAUDE_CODE_PLUGIN_DIR_WATCH": "1"},
+        )
+        types = await (anyio.Path(work) / _RECORDER_NAME / ".claude-plugin" / "types" / "claude-code" / "index.d.ts").read_text(encoding="utf-8")
+        raised = frozendict({hit["component"]: tuple(s for s in _SURFACES if hit["surfaces"] is None or s in hit["surfaces"]) for hit in _RAISED.finditer(types)})
+        plan = _Plan(work, name, step, size, limit, watch, outside, environment, hooks, raised)
         live = await anyio.amap(plan.live, tuple(_Layout) if layout is None else tuple(dict.fromkeys(layout)))
         records = tuple(*batch for _, batch in live)
         renders = tuple(record for record in records if record.event == "ui.render")

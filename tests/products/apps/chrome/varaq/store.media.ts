@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { expect, type Frame, type Page } from '@playwright/test';
 import type { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
 import { storeMedia } from '@rasm/testing/playwright/store-media';
@@ -96,7 +97,7 @@ const staged = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) => 
                     yield* Effect.promise(() =>
                         expect
                             .poll(async () => {
-                                const worker = await extension.liveWorker();
+                                const worker = await extension.startWorker();
                                 return worker.evaluate((targetUrl) => {
                                     const opened = Promise.withResolvers<IDBDatabase>();
                                     const openDb = indexedDB.open('keyval-store');
@@ -119,7 +120,7 @@ const staged = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) => 
                 }),
             { discard: true },
         );
-        const [panel] = yield* Effect.all([Effect.promise(() => page.waitForEvent('framenavigated', (frame) => frame.url().startsWith(`chrome-extension://${extension.id}/`))), Effect.promise(() => extension.command('cycle-forward', page))], { concurrency: 'unbounded' });
+        const [panel] = yield* Effect.all([Effect.promise(() => page.waitForEvent('framenavigated', (frame) => frame.url().startsWith(`chrome-extension://${extension.id}/`))), Effect.promise(() => extension.dispatchCommand('cycle-forward', page))], { concurrency: 'unbounded' });
         yield* Effect.promise(() => expect(panel.locator('.query-input')).toBeFocused());
         yield* Effect.promise(() => expect(panel.locator('.telemetry-count')).toContainText(`/${SITES.length}`));
         yield* drive(panel, page);
@@ -130,7 +131,7 @@ const staged = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) => 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-storeMedia({ color: varaq.config.brand, font: FONT }, [
+storeMedia({ folder: join(import.meta.dirname, '../../../../../.artifacts/vite/@rasm/varaq'), mark: join(import.meta.dirname, '../../../../../products/apps/chrome/varaq/icons/mark.svg'), color: varaq.config.brand, font: FONT }, [
     { ...stage, name: 'switch', after: staged(() => Effect.void) },
     {
         ...stage,

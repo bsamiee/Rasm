@@ -84,13 +84,47 @@ FakePremierePro.suite('PremierePro', (suite) => {
         }),
     );
 
+    suite.effect(
+        'exports the marked range of a sequence to a file, or queues the whole of it in Media Encoder, and fails when the application refuses either',
+        Effect.fnUntraced(function* () {
+            const {
+                manager,
+                sequences: [, final],
+            } = yield* FakePremierePro;
+            const target = yield* Specifier.parse('/project/sequence[@guid="b2"]');
+            yield* PremierePro.encode(target, WRITTEN, { preset: '/presets/h264.epr', area: 'IN_TO_OUT' });
+            yield* PremierePro.encode(target, WRITTEN, { queued: true });
+            assert.deepStrictEqual(manager.exportSequenceWithArea.mock.calls, [
+                [final, 2, { outputFile: WRITTEN.nativePath, exportArea: 0, presetFile: '/presets/h264.epr' }],
+                [final, 0, { outputFile: WRITTEN.nativePath, exportArea: 1 }],
+            ]);
+            manager.exportSequenceWithArea.mockResolvedValue(false);
+            assert.include(yield* Effect.flip(PremierePro.encode(target, WRITTEN)), { _tag: 'ObjectModelError', subject: 'export of sequence Final to /plugin-temp/rendered.png' });
+        }),
+    );
+
+    suite.effect(
+        'writes the timeline of a sequence in the format asked for',
+        Effect.fnUntraced(function* () {
+            const {
+                ProjectConverter,
+                sequences: [assembly],
+            } = yield* FakePremierePro;
+            const target = yield* Specifier.parse('/project/sequence[0]');
+            yield* PremierePro.exportTimeline(target, { nativePath: '/cut.otio' });
+            yield* PremierePro.exportTimeline(target, { nativePath: '/cut.xml' }, 'FinalCutProXML');
+            assert.deepStrictEqual(ProjectConverter.exportAsOpenTimelineIO.mock.calls, [[assembly, '/cut.otio', true]]);
+            assert.deepStrictEqual(ProjectConverter.exportAsFinalCutProXML.mock.calls, [[assembly, '/cut.xml', true]]);
+        }),
+    );
+
     // --- [EVENTS]
 
     suite.effect(
         'reports every project and sequence event by its name, then stops listening',
         Effect.fnUntraced(function* () {
             const { emitter, Constants } = yield* FakePremierePro;
-            const names = [...Object.values(Constants.ProjectEvent), ...Object.values(Constants.SequenceEvent)];
+            const names = [...Object.values(Constants.ProjectEvent), Constants.SequenceEvent.ACTIVATED, Constants.SequenceEvent.CLOSED];
             const reported = yield* PremierePro.events.pipe(Stream.take(names.length), Stream.runCollect, Effect.forkScoped);
             yield* emitter.ready;
             names.forEach((name) => {
@@ -101,6 +135,30 @@ FakePremierePro.suite('PremierePro', (suite) => {
                 names.map((name) => ({ name, target: Option.none(), detail: Option.none() })),
             );
             assert.strictEqual(emitter.listenerCount(), 0);
+        }),
+    );
+
+    suite.effect(
+        'reports an event of one object to its listener alone, and stops listening to it',
+        Effect.fnUntraced(function* () {
+            const [
+                {
+                    emitter,
+                    sequences: [, { events }],
+                },
+                { Constants },
+                final,
+            ] = yield* Effect.all([FakePremierePro, PremierePro, Effect.flatMap(Specifier.parse('/project/sequence[1]'), PremierePro.sequence)]);
+            const name = Constants.SequenceEvent.SELECTION_CHANGED;
+            const reported = yield* PremierePro.listen([name], final).pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped);
+            yield* events.ready;
+            assert.strictEqual(emitter.listenerCount(), 0);
+            events.dispatchEvent(new Event(`${name}`));
+            assert.deepStrictEqual(
+                (yield* Fiber.join(reported)).map((each) => each.name),
+                [name],
+            );
+            assert.strictEqual(events.listenerCount(), 0);
         }),
     );
 

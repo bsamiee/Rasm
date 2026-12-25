@@ -14,7 +14,7 @@ const LISTING = { category: 'Tools', description: 'Copies the tab link', purpose
 const manifest = (version: string, name?: string) => `${Formatter.formatJson({ manifest_version: 3, name: 'Clipper', version, key: 'dGVzdA==', ...(name !== undefined && { version_name: name }) }, { space: 4 })}\n`;
 const revision = (state: string, version: string) => ({ state, distributionChannels: [{ crxVersion: version }] });
 
-const test = Workspace.it.extend('versioned', ({ workspace }) => async (held: string, store?: { readonly item?: string }) => {
+const test = Workspace.it.extend('versioned', ({ workspace }) => async (held: string, store?: { readonly itemId?: string }) => {
     const project = 'clipper';
     const file = posix.join(project, 'manifest.json');
     vi.stubEnv('CHROME_WEB_STORE_TOKEN', 'access-9');
@@ -60,12 +60,12 @@ test.for([
         const asked = [method, url, headers.get('authorization')].join(' ');
         return Promise.resolve(asked === `GET https://chromewebstore.googleapis.com/v2/publishers/publisher-7/items/${ITEM}:fetchStatus Bearer access-9` ? Response.json(status) : Response.json({ error: asked }, { status: 404 }));
     });
-    const { tree, actions } = await versioned(held, { item: ITEM });
+    const { tree, actions } = await versioned(held, { itemId: ITEM });
 
     await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toHaveProperty('currentVersion', current);
 });
 
-test.for([{ listing: 'no store.json' }, { listing: 'a store.json naming no item', store: {} }])('reads no registry version for $listing, asking the Web Store nothing', async ({ store }, { versioned }) => {
+test.for([{ listing: 'no store.json' }, { listing: 'a store.json naming no item ID', store: {} }])('reads no registry version for $listing, asking the Web Store nothing', async ({ store }, { versioned }) => {
     const asked = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ error: 'unexpected request' }, { status: 404 }));
     const { tree, actions } = await versioned(manifest('1.0.0'), store);
 

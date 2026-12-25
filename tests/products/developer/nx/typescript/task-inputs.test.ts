@@ -4,14 +4,13 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import plugin from '@rasm/nx-typescript';
 import { build } from '@rasm/nx-typescript/executors/build/executor';
+import { runCommands } from '@rasm/nx/executors/run/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { assert, expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const { it } = Workspace;
 
 const LIB = {
     'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }] }',
@@ -20,6 +19,7 @@ const LIB = {
     'package-lock.json': '',
     'libs/lib/package.json': '{"name":"lib"}',
 };
+const UP = { name: 'up', exports: { './*': './*.ts' }, dependencies: { base: 'workspace:*' }, nx: { implicitDependencies: ['base'] } };
 const LAYERED = {
     ...LIB,
     'tsconfig.node.json': '{ "extends": ["./tsconfig.base.json", "preset/tsconfig.preset.json"], "include": ["libs"] }',
@@ -31,7 +31,7 @@ const LAYERED = {
     'libs/base/client.d.ts': 'declare const client: string;\n',
     'libs/base/index.ts': "import size from './size.json';\n\nexport const width: number = size.width;\n",
     'libs/base/notes.md': '# base\n',
-    'libs/up/package.json': '{ "name": "up", "exports": { "./*": "./*.ts" }, "dependencies": { "base": "workspace:*" }, "nx": { "implicitDependencies": ["base"] } }',
+    'libs/up/package.json': Formatter.formatJson(UP),
     'libs/up/index.ts': "import { width } from 'base/index';\n\nexport const up = (value: number): number => value + width;\n",
     'libs/lib/package.json': '{ "name": "lib", "dependencies": { "up": "workspace:*" }, "nx": { "implicitDependencies": ["up"] } }',
     'libs/lib/client.d.ts': 'declare const local: string;\n',
@@ -39,6 +39,7 @@ const LAYERED = {
     'libs/apart/package.json': '{ "name": "apart" }',
     'libs/apart/index.ts': 'export const apart = 1;\n',
 };
+const listing = (...exclude: readonly string[]) => Formatter.formatJson({ extends: ['./tsconfig.base.json', 'preset/tsconfig.preset.json'], include: ['libs'], exclude });
 const RULES = ['x', 'y', 'z'].map((name) => `eslint-plugin-${name}`);
 const PLUGINS = Record.fromEntries(
     RULES.flatMap((name) => [
@@ -54,6 +55,18 @@ const layered = (workspace: Workspace) =>
         .write(LAYERED)
         .install(...['preset', 'base', 'up'].map((name) => pathToFileURL(join(workspace.root, 'libs', name, 'package.json')).href));
 
+const MANIFEST_FIELDS = ['name', 'type', 'exports', 'imports', 'main', 'module', 'types', 'typings', 'typesVersions'];
+
+const it = Workspace.it.extend('checked', { scope: 'file' }, async ({ fileWorkspace }) => {
+    layered(fileWorkspace).write({ 'nx.json': Formatter.formatJson({ namedInputs: { manifest: [{ json: '{projectRoot}/package.json', fields: MANIFEST_FIELDS }] } }) });
+    const hashed = async () => {
+        const graph = await fileWorkspace.graph(plugin);
+        await fileWorkspace.batch(build, { graph, projects: ['base'], target: 'check--typescript' });
+        return fileWorkspace.hashed({ graph, project: 'lib', target: 'check--typescript' });
+    };
+    return { workspace: fileWorkspace, hashed, before: await hashed() };
+});
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('hashes the sources and configs a project compiles under, the declarations its dependencies write at any depth, and no source of another project', async ({ workspace }) => {
@@ -68,43 +81,33 @@ it('hashes the sources and configs a project compiles under, the declarations it
     expect(depOutputs.toSorted()).toStrictEqual(['.cache/tsc/base/dist/index.d.ts', '.cache/tsc/up/dist/index.d.ts']);
 });
 
-it.for([
-    { edit: 'a body', text: "import size from './size.json';\n\nexport const width: number = size.width * 2;\n", changes: false },
-    { edit: 'an exported type', text: "import size from './size.json';\n\nexport const width: number | undefined = size.width;\n", changes: true },
-])('hashes check of a dependent apart after an edit to $edit two packages up: $changes', async ({ text, changes }, { workspace }) => {
-    const hashed = async () => {
-        const graph = await workspace.graph(plugin);
-        await workspace.batch(build, { graph, projects: ['base'], target: 'check--typescript' });
-        return workspace.hashed({ graph, project: 'lib', target: 'check--typescript' });
-    };
-    layered(workspace);
-    const first = await hashed();
+it.for<{ readonly edit: string; readonly file: keyof typeof LAYERED; readonly text: string; readonly changes: boolean }>([
+    { edit: 'a body two packages up', file: 'libs/base/index.ts', text: "import size from './size.json';\n\nexport const width: number = size.width * 2;\n", changes: false },
+    { edit: 'an exported type two packages up', file: 'libs/base/index.ts', text: "import size from './size.json';\n\nexport const width: number | undefined = size.width;\n", changes: true },
+    { edit: 'the editor settings of the compiler plugin', file: 'libs/preset/tsconfig.preset.json', text: '{ "compilerOptions": { "allowUnreachableCode": false, "plugins": [{ "name": "service" }] } }', changes: false },
+    { edit: 'the files a config lists of a project apart', file: 'tsconfig.node.json', text: listing('libs/apart/index.ts'), changes: false },
+    { edit: 'the files a config lists of the project', file: 'tsconfig.node.json', text: listing('libs/lib/client.d.ts'), changes: true },
+    { edit: 'the files a config lists of a project two packages up', file: 'tsconfig.node.json', text: listing('libs/base/client.d.ts'), changes: true },
+    { edit: 'the files a config lists by their names in every project', file: 'tsconfig.node.json', text: listing('**/client.d.ts'), changes: true },
+    { edit: 'a compiler option', file: 'libs/preset/tsconfig.preset.json', text: '{ "compilerOptions": { "allowUnreachableCode": false, "strict": false } }', changes: true },
+    { edit: 'the description of an upstream manifest, which the manifest named input leaves out', file: 'libs/up/package.json', text: Formatter.formatJson({ ...UP, description: './edited.js' }), changes: false },
+    { edit: 'the exports of an upstream manifest', file: 'libs/up/package.json', text: Formatter.formatJson({ ...UP, exports: './edited.js' }), changes: true },
+])('hashes check of a dependent apart after an edit to $edit: $changes', async ({ file, text, changes }, { checked: { workspace, hashed, before } }) => {
+    workspace.write({ [file]: text });
+    const after = await hashed();
+    workspace.write({ [file]: LAYERED[file] });
 
-    workspace.write({ 'libs/base/index.ts': text });
-
-    expect((await hashed()) !== first).toBe(changes);
+    expect(after !== before).toBe(changes);
 });
 
-it.for([
-    { field: 'description', named: 'declares', nx: { namedInputs: { manifest: [{ json: '{projectRoot}/package.json', fields: ['name', 'type', 'exports', 'imports', 'main', 'module', 'types', 'typings', 'typesVersions'] }] } }, changes: false },
-    { field: 'exports', named: 'declares', nx: { namedInputs: { manifest: [{ json: '{projectRoot}/package.json', fields: ['name', 'type', 'exports', 'imports', 'main', 'module', 'types', 'typings', 'typesVersions'] }] } }, changes: true },
-    { field: 'description', named: 'leaves out', nx: {}, changes: true },
-])('hashes check of a dependent apart after an edit to the $field of an upstream manifest where nx.json $named a manifest named input: $changes', async ({ field, nx, changes }, { workspace }) => {
-    layered(workspace).write({ 'nx.json': Formatter.formatJson(nx) });
+it('hashes check of a dependent apart after an edit to the description of an upstream manifest where nx.json declares no manifest named input', async ({ workspace }) => {
+    layered(workspace);
     const hashed = async () => workspace.hashed({ graph: await workspace.graph(plugin), project: 'lib', target: 'check--typescript' });
-    const first = await hashed();
+    const before = await hashed();
 
-    workspace.write({ 'libs/up/package.json': Formatter.formatJson({ name: 'up', dependencies: { base: 'workspace:*' }, nx: { implicitDependencies: ['base'] }, exports: { './*': './*.ts' }, [field]: './edited.js' }) });
+    workspace.write({ 'libs/up/package.json': Formatter.formatJson({ ...UP, description: './edited.js' }) });
 
-    expect((await hashed()) !== first).toBe(changes);
-});
-
-it('keeps the check hash through an edit to the editor settings of the compiler plugin, and changes it with any other option', async ({ workspace }) => {
-    layered(workspace);
-    const edited = async (options: string) => workspace.write({ 'libs/preset/tsconfig.preset.json': `{ "compilerOptions": { "allowUnreachableCode": false${options} } }` }).hashed({ graph: await workspace.graph(plugin), project: 'lib', target: 'check--typescript' });
-    const first = await edited('');
-
-    expect([(await edited(', "plugins": [{ "name": "service" }]')) === first, (await edited(', "strict": false')) === first]).toStrictEqual([true, false]);
+    await expect(hashed()).resolves.not.toBe(before);
 });
 
 it.for([
@@ -196,4 +199,19 @@ it('hashes the files Knip reads, and no file of a framework Knip never loads', a
     const { files } = await workspace.planned({ graph, target: 'check--knip', project: 'root' });
 
     expect(files.toSorted()).toStrictEqual(['.config/knip.json', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'package-lock.json', 'package.json']);
+});
+
+it('lets Knip load a configuration through a CommonJS package that holds the source of a module as text', async ({ workspace }) => {
+    const graph = await workspace
+        .install(Workspace.typescript, ...['knip', 'vitest'].map((name) => new URL('../package.json', import.meta.resolve(name)).href))
+        .write({
+            ...ROOT,
+            'package.json': '{ "name": "root", "type": "module", "scripts": { "test": "vitest run" }, "devDependencies": { "runtime": "1.0.0", "vitest": "1.0.0" } }',
+            'node_modules/runtime/package.json': '{ "name": "runtime", "version": "1.0.0" }',
+            'node_modules/runtime/index.js': "const from = (loaded) => Object.assign(Object.create(Object.getPrototypeOf(loaded)), loaded.__esModule ? {} : { default: loaded });\nexports.folder = from(require('node:path')).default.join('a', 'b');\nexports.worker = `\nexport default {};\n`;\n",
+            'vitest.config.ts': "import { folder } from 'runtime';\n\nexport default { test: { dir: folder } };\n",
+        })
+        .graph(plugin, {});
+
+    await expect(workspace.execute(runCommands, { graph, project: 'root', target: 'check--knip' })).resolves.toMatchObject({ success: true });
 });

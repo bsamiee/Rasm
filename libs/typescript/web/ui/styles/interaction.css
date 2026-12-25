@@ -5,10 +5,8 @@
         display: grid;
         place-items: center;
         overflow: clip;
-        touch-action: pan-x pan-y;
 
         &[data-pannable] {
-            touch-action: none;
             cursor: grab;
 
             &:active { cursor: grabbing; }

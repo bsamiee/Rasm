@@ -8,7 +8,7 @@ Use `assets/iconography/<host>/README.md` for each host's native icons, captures
 
 Packages keep image sources as SVG masters in `icons/` at their package root:
 - `icons/` holds one flat file per glyph, named by what it stands for or by its typed key, with no raster or copy
-- Optical sizes of a glyph sit beside it as `<name>-<px>.svg`, and `Icon` renders each target width from the master drawn for it
+- Optical sizes of a glyph sit beside it as `<name>-<px>.svg`, and `IconFamily` renders each target width from the master drawn for it
 - Host formats no SVG states (`.ghicon`, Blender `.dat`) sit in `icons/` as their host reads them
 - `icons/mark.svg` is a product's mark, one master for its plugin, extension, package, and site icons
 - Masters draw in `currentColor`, and class `accent` marks parts each theme fills apart
@@ -20,11 +20,19 @@ Packages keep image sources as SVG masters in `icons/` at their package root:
 
 Builds derive every host form from masters into build output, and no painted or raster form is tracked:
 - `resvg` rasterizes and `usvg` writes themed SVG
-- Build theming writes each host tone over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
-- `@rasm/iconography` loads `Master`/`Icon`, styles `Theme`/`Frame`, and renders `@rasm/color/image/raster` via `ResvgRenderer`
-- `@rasm/iconography` writes `Ico`, `Icns`, `IconFont` (`containers/*`), and `SpriteSheet` (`sprite/sheet`)
-- Tones come from `UxpManifest.hosts` (`@rasm/uxp/manifest`), `Rasm.RhinoCommon.props`, `ColorScheme` (`@rasm/color/theme/scheme`), or `config.brand`
-- `WebIcons` (`@rasm/iconography/platforms/web`) renders `favicon.ico`, adaptive `icon.svg`, `apple-touch-icon.png`, and manifest icons
+- Build theming writes each host color over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
+- `IconFamily` of `@rasm/iconography` loads a drawing with the optical sizes beside it (`IconFamily.load`) or a folder as one family per stem (`IconFamily.library`)
+- `IconTheme` and `Frame` style and place an icon, and `Renderer` draws it as PNG, bitmap, SVG or vector ink over `Resvg.layer`
+- Themes hold a light and a dark color per paint, `mode` draws one of them, and an SVG drawn without a mode follows the page
+- `Renderer.driver` turns any program's own drawing functions into a `Renderer`, as `resvg-napi/helpers` in a browser, which no package here builds
+- Programs drawing icons depend on `resvg-napi`, and those writing icon fonts on `opentype.js`
+- Frames with `snap` fit strokes and edges to whole pixels
+- `opacity` of a rendition fades a drawing as a whole, where an alpha in its color counts twice wherever two shapes overlap
+- `Ico.render` and `Icns.render` draw each size a container holds, and `iconFont` writes one font with a palette per mode
+- `SpriteSheet.create` writes one symbol per icon, its ids renamed and its styles in an `@scope` of that symbol
+- `SpriteSheet.create` with `url` makes each `SpriteSymbol.href` name the file its sheet is served from
+- Colors come from `UxpManifest.hosts` (`@rasm/uxp/manifest`), `Rasm.RhinoCommon.props`, `ColorScheme` (`@rasm/color/theme/scheme`), or `config.brand`
+- `webIcons` (`@rasm/iconography/platforms/web`) renders `favicon.ico`, adaptive `icon.svg`, `apple-touch-icon.png`, and manifest icons
 - Maskable icons inscribe ink in the W3C safe zone, a centered circle of radius 2/5, and monochrome entries reuse `any` files
 - `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size
 - Hosts theming at run time (Blender preview tint, Apple template rendering) read an untinted master
@@ -39,16 +47,16 @@ Each host form, its build owner, and files it writes:
 |  [04]   | Grasshopper 2 | `Rasm.Grasshopper.targets`                           | Embedded `<TypeName>.ghicon` and `mark.ghicon`         |
 |  [05]   | Blender       | `rasm.editors.resources.icons`                       | Previews tinted per place, turned variants             |
 |  [06]   | Chrome        | `@rasm/web-extension/vite.node`                      | Manifest PNG sizes                                     |
-|  [07]   | Web           | `@rasm/web-hosting/vite/site-icons.node`            | ICO, adaptive SVG, touch and manifest PNGs, links      |
+|  [07]   | Web           | `@rasm/web-hosting/vite/site-icons.node`             | ICO, adaptive SVG, touch and manifest PNGs, links      |
 
 ## [03]-[APPLE]
 
 Apple targets compile asset catalogs at their target root, where Xcode's app template places them, and Icon Composer documents from build output:
 - `AppIcon.icon` is the Icon Composer document `ASSETCATALOG_COMPILER_APPICON_NAME` names, read from `.artifacts/swift/<project>/`
 - Inferred `codegen` targets write it from `icons/mark.svg` at the project root before each target compiling the app
-- `IconComposer.build` (`@rasm/iconography/platforms/apple`) writes the ink as filled layer `Assets/mark.svg`, as `actool` reads plain fills
+- `IconComposer.create` (`@rasm/iconography/formats/icon-composer`) writes the ink as filled layer `Assets/mark.svg`, as `actool` reads plain fills
 - Layers stroke at `stroke` of their canvas, every stroke scaled from the master's one width, and a master of mixed widths fails
-- Layers span `extent` of the document's 1024 points with the ink centroid on the canvas center, and each theme tone fills its own layer
+- Layers span `extent` of the document's 1024 points with the ink centroid on the canvas center, and each theme color fills its own layer
 - `@rasm/nx-swift/icons` defaults `stroke` and `extent` to repository rules no Apple source states
 - `Assets.xcassets` holds glyphs views draw, each imageset read through its generated `ImageResource` member
 - Imagesets reading a mark hold a relative Git symlink to its master, and imagesets of a brand glyph hold its file
@@ -60,7 +68,7 @@ UXP plugins draw every icon in Spectrum 2 outline, whatever set a host's own gly
 - Glyphs are `currentColor` outlines at one 1.5-unit stroke, round caps and joins, and 1.5-unit corner rounding, with no fill, color, plate, or text
 - Stroke centerlines sit on quarter units, the subdivision Spectrum 2 states for its 1.5-pixel stroke
 - Marks draw on Spectrum 2's 20-unit canvas inside its 1-unit safe area, panel glyphs on the host's 23-unit grid around it
-- `UxpManifest.grid` sets bounds per species; `@rasm/uxp/vite.node` fails builds on `Grid.audit` (`@rasm/iconography/rendition/grid`) findings
+- `UxpManifest.grid` sets bounds per species; `@rasm/uxp/vite.node` fails builds on `IconGrid.verify` (`@rasm/iconography/rendering/grid`) findings
 - Plugin list icons are `pluginList` PNGs at 24 and 48 pixels of the mark, its 20-unit canvas centred at 1 and 2 pixels per unit
 - Panel icons are `toolbar` PNGs at 23 and 46 pixels from `icons/<entrypoint id>.svg` of the plugin package, and a panel without one fails its build
 - Icons paint black on light and white on dark at each host's glyph opacity, declared in `UxpManifest.hosts` of `@rasm/uxp/manifest`

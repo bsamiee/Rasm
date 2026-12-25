@@ -55,6 +55,7 @@ constexpr std::size_t cache_line_bytes = 128U;
 constexpr std::size_t cache_line_bytes = 64U;
 #endif
 constexpr std::size_t words_per_line = cache_line_bytes / sizeof(std::uint64_t);
+constexpr std::size_t overhead_probes = 64U;
 constexpr std::size_t unreported_cache_floor_bytes = std::size_t{128U} << 20U;
 
 constexpr std::array beside{Metric{.name = "invalid", .sampling = Sampling::context}, Metric{.name = "oracle", .sampling = Sampling::context}, Metric{.name = "wall_ns", .unit = Unit::nanoseconds}};
@@ -321,8 +322,11 @@ struct Measurement::Session {
 
         std::function<Reading()> sample{thread_meter()};
         Reading overhead{[this] {
-            const auto baseline = sample();
-            return Reading::none().after(baseline, sample(), Reading::none());
+            const auto probe = [this] {
+                const auto baseline = sample();
+                return Reading::none().after(baseline, sample(), Reading::none());
+            };
+            return std::ranges::fold_left(std::views::indices(overhead_probes), probe(), [&probe](const Reading& held, std::size_t) { return held.least(probe()); });
         }()};
         std::optional<Thermal> thermal{Hosting::thermal()};
         bool interrupted{false};

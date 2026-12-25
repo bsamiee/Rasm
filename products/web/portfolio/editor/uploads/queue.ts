@@ -85,7 +85,7 @@ const Uploads = <Msg>(
             .class('uploads')
             .attr('data-stack', 'xs')
             .children(
-                h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Array.map(Asset.mediaTypes, (type) => Mime.getExtension(type))).map(String.toUpperCase), 'disjunction'), `Up to ${Labels.format.bytes(Asset.limit)} per file`])),
+                h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Array.map(Asset.mediaTypes, (type) => Mime.getExtension(type))).map(String.toUpperCase), { type: 'disjunction' }), `Up to ${Labels.format.bytes(Asset.limit)} per file`])),
                 FileDrop(h, {
                     key: 'portfolio-file-drop',
                     props: { accept: [...Asset.mediaTypes], multiple: true, maxSize: Asset.limit },

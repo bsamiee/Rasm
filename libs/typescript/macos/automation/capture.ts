@@ -7,7 +7,7 @@ import { InterfaceElement } from '#/interface/element';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const LongestSide = Schema.Int.check(Schema.isGreaterThan(0));
-const Frame = Schema.Struct({
+const Image = Schema.Struct({
     png: Schema.Uint8Array,
     width: Schema.Int,
     height: Schema.Int,
@@ -37,9 +37,9 @@ class Capture extends Schema.Opaque<Capture>()(
         }),
     }),
 ) {
-    static readonly Frame = Frame;
+    static readonly Image = Image;
     static readonly LongestSide = LongestSide;
-    static readonly Outcome = Schema.Struct({ frames: Schema.Array(AutomationError.Result(Frame)), restored: Schema.optionalKey(AutomationError.Json) });
+    static readonly Outcome = Schema.Struct({ frames: Schema.Array(AutomationError.Result(Image)), restored: Schema.optionalKey(AutomationError.Json) });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

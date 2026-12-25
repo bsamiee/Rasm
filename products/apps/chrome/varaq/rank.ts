@@ -89,7 +89,6 @@ const Rank = {
     Replacement,
     Entry,
     Change,
-    grammar,
     TAB_GROUP_ID_NONE,
     SPLIT_VIEW_ID_NONE,
     canSplit: (host: SplitCandidate, target: SplitCandidate): boolean => host.id !== target.id && host.splitViewId === SPLIT_VIEW_ID_NONE && target.splitViewId === SPLIT_VIEW_ID_NONE && splitTraits.every((key) => host[key] === target[key]),

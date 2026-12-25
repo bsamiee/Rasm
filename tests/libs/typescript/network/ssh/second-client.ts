@@ -7,17 +7,20 @@ import { Array, Console, Effect, Layer, Option, Schema, Stdio } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const PeerRequest = Object.assign(Schema.fromJsonString(Schema.Struct({ folder: Schema.String, host: Destination, forward: Schema.OptionFromOptionalKey(Forward), calls: Schema.Int, remote: Schema.NonEmptyArray(Schema.String) })), { response: Schema.String.pipe(Schema.Array, Schema.fromJsonString) });
+const SecondClientRequest = Object.assign(Schema.fromJsonString(Schema.Struct({ folder: Schema.String, host: Schema.toEncoded(Destination), forward: Schema.OptionFromOptionalKey(Forward), calls: Schema.Int, remote: Schema.NonEmptyArray(Schema.String) })), {
+    response: Schema.String.pipe(Schema.Array, Schema.fromJsonString),
+});
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const program = Effect.gen(function* () {
     const args = yield* Effect.flatMap(Stdio.Stdio, (stdio) => stdio.args);
-    const { folder, host, forward, calls, remote } = yield* Array.last(args).pipe(Effect.fromOption, Effect.flatMap(Schema.decodeEffect(PeerRequest)));
+    const { folder, host, forward, calls, remote } = yield* Array.last(args).pipe(Effect.fromOption, Effect.flatMap(Schema.decodeEffect(SecondClientRequest)));
     const ssh = yield* SshClient.make(folder);
-    yield* Option.map(forward, (spec) => ssh.forward(host, spec)).pipe(Effect.transposeOption);
-    const results = yield* Effect.forEach(Array.range(1, calls), () => ssh.run(host, remote), { concurrency: 'unbounded' });
-    return yield* Effect.flatMap(Schema.encodeEffect(PeerRequest.response)(results), Console.log);
+    const connection = yield* ssh.connect(host);
+    yield* Option.map(forward, connection.forward).pipe(Effect.transposeOption);
+    const results = yield* Effect.forEach(Array.range(1, calls), () => connection.run(remote), { concurrency: 'unbounded' });
+    return yield* Effect.flatMap(Schema.encodeEffect(SecondClientRequest.response)(results.map(({ stdout }) => stdout)), Console.log);
 });
 
 if (import.meta.main) {
@@ -26,4 +29,4 @@ if (import.meta.main) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { PeerRequest };
+export { SecondClientRequest };

@@ -7,7 +7,7 @@ import { Array, Number, Record, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const SURFACES = Record.map({ light: { gray: 0.95, lightness: { minimum: 0.43, maximum: 0.61 } }, dark: { gray: 0.06, lightness: { minimum: 0.59, maximum: 0.7 } } }, ({ gray, lightness }) => ({ backdrops: Array.of(Color.of(spaces.sRGB, [gray, gray, gray])), lightness }));
+const SURFACES = Record.map({ light: 0.95, dark: 0.06 }, (gray) => ({ backdrops: Array.of(Color.of(spaces.sRGB, [gray, gray, gray])) }));
 
 const PROTANOPIA = Deficiency.cases.Anomaly.make({ cone: 'L', severity: 1 });
 

@@ -1,6 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { encode } from '@rasm/object-model/encode.es5';
 import { Arbitrary, Schema } from 'effect';
+import { vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -93,6 +94,23 @@ describe(encode, () => {
             [label, label],
         ]);
         assert.deepStrictEqual(encode(host, { replace: (value) => replacements.get(value) }), { tint: null, label: 'label' });
+    });
+
+    it('reads each field and list item of a host value once', () => {
+        const fields = ['title', 'swatches', '0', 'tint', '1', 'ink'];
+        const read = vi.fn<(field: string) => void>();
+        const watched = <T extends object>(target: T): T =>
+            new Proxy(target, {
+                get: (held, field, receiver) => {
+                    read(String(field));
+                    return Reflect.get(held, field, receiver);
+                },
+            });
+        encode(watched({ title: 'Cover', swatches: watched([watched({ tint: 40 }), watched({ ink: 'Teal' })]) }));
+        assert.sameMembers(
+            read.mock.calls.flat().filter((field) => fields.includes(field)),
+            fields,
+        );
     });
 
     it('omits a property that throws when read', () => {

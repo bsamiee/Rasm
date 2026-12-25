@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-swift",
     "version": "0.1.0",
-    "description": "Standalone Nx plugin inferring SwiftPM packages, Xcode projects, and Xcode workspaces with Apple delivery",
+    "description": "Nx plugin inferring SwiftPM packages, Xcode projects, and Xcode workspaces with Apple delivery",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -22,8 +22,9 @@
         "./generators.json": "./generators.json",
         "./generators/*/generator": "./generators/*/generator.ts",
         "./icons": "./icons.ts",
-        "./version-actions": "./version-actions.ts",
         "./swift-package": "./swift-package.ts",
+        "./version-actions": "./version-actions.ts",
+        "./xcconfig": "./xcconfig.ts",
         "./xcode-project": "./xcode-project.ts",
         "./package.json": "./package.json"
     },
@@ -32,7 +33,9 @@
         "@rasm/iconography": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
+        "@rgrove/parse-xml": "catalog:",
         "effect": "catalog:",
+        "resvg-napi": "catalog:",
         "which": "catalog:"
     },
     "devDependencies": {

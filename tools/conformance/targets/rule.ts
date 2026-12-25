@@ -2,16 +2,19 @@ import { type ConformanceViolation, createConformanceRule } from '@nx/conformanc
 import { type ExecutorContext, readNxJson, readProjectsConfigurationFromProjectGraph, readTargetOptions } from '@nx/devkit';
 import { createTaskId, expandDependencyConfigSyntaxSugar, normalizeDependencyConfigDefinition } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Ajv } from 'ajv';
-import { Array, Formatter, Predicate, Record, Result, Struct } from 'effect';
+import { Array, Formatter, Option, Predicate, Record, Result, Struct } from 'effect';
 import projectSchema from 'nx/schemas/project-schema.json' with { type: 'json' };
+import { findClosestMatches } from 'nx/src/utils/string-similarity';
+import { refuseBySchema } from '#/refuse-by-schema';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const RELEASE_PUBLISH_EXECUTORS = new Set([`${NxWorkspace.library.name}:release-publish`, '@nx/js:release-publish']);
 
-const PROJECT_VALIDATOR = new Ajv({ strict: false, allErrors: true });
-const VALIDATE_PROJECT = PROJECT_VALIDATOR.compile(projectSchema);
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const refuseProject = refuseBySchema(projectSchema, 'project');
+const suggest = (input: string, candidates: readonly string[]) => findClosestMatches(input, candidates, 1).map((name) => `, did you mean ${name}?`).join('');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -25,27 +28,27 @@ const rule = createConformanceRule({
         const targets = nodes.flatMap(({ name, data }) => Record.collect(data.targets ?? {}, (target, configuration) => ({ name, target, configuration })));
         const targetNames = Array.dedupe(targets.map(Struct.get('target')));
         const violations: ConformanceViolation[] = [
-            ...Array.filterMap(nodes, ({ name, data }) => (VALIDATE_PROJECT(data) ? Result.failVoid : Result.succeed({ sourceProject: name, message: PROJECT_VALIDATOR.errorsText(VALIDATE_PROJECT.errors, { dataVar: 'project' }) }))),
+            ...nodes.flatMap(({ name, data }) => Option.toArray(refuseProject(data)).map((message) => ({ sourceProject: name, message }))),
             ...targets
                 .filter(({ configuration }) => configuration.executor !== undefined || configuration.command !== undefined)
                 .flatMap(({ name, target, configuration }) =>
-                    Array.filterMap([undefined, ...Record.keys(configuration.configurations ?? {})], (named) =>
-                        Result.try((): unknown => readTargetOptions({ project: name, target, configuration: named ?? '' }, executorContext)).pipe(
+                    Array.filterMap([undefined, ...Record.keys(configuration.configurations ?? {})], (configurationName) =>
+                        Result.try((): unknown => readTargetOptions({ project: name, target, configuration: configurationName ?? '' }, executorContext)).pipe(
                             Result.flip,
-                            Result.map((cause) => ({ sourceProject: name, message: `${createTaskId(name, target, named)} ${Error.isError(cause) ? cause.message : Formatter.format(cause)}` })),
+                            Result.map((cause) => ({ sourceProject: name, message: `${createTaskId(name, target, configurationName)} ${Error.isError(cause) ? cause.message : Formatter.format(cause)}` })),
                         ),
                     ),
                 ),
-            ...targets
-                .filter(({ configuration }) => configuration.defaultConfiguration !== undefined && !Record.has(configuration.configurations ?? {}, configuration.defaultConfiguration))
-                .map(({ name, target, configuration }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} defaultConfiguration ${Formatter.formatJson(configuration.defaultConfiguration)} is not defined in configurations` })),
+            ...targets.flatMap(({ name, target, configuration: { defaultConfiguration, configurations = {} } }) =>
+                defaultConfiguration === undefined || Record.has(configurations, defaultConfiguration)
+                    ? []
+                    : [{ sourceProject: name, message: `${createTaskId(name, target, undefined)} defaultConfiguration ${Formatter.formatJson(defaultConfiguration)} is not defined in configurations${suggest(defaultConfiguration, Record.keys(configurations))}` }],
+            ),
             ...targets.flatMap(({ name, target, configuration }) =>
                 (configuration.dependsOn ?? [])
-                    .filter((entry) => {
-                        const stated = expandDependencyConfigSyntaxSugar(entry, projectGraph, name);
-                        return stated.projects !== undefined && !normalizeDependencyConfigDefinition(stated, name, projectGraph, targetNames).some((selected) => selected.projects.some((project) => Record.has(projectGraph.nodes[project]?.data.targets ?? {}, selected.target)));
-                    })
-                    .map((entry) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${Formatter.formatJson(entry)} names no target, name an existing one or drop it` })),
+                    .map((entry) => ({ entry, dependency: expandDependencyConfigSyntaxSugar(entry, projectGraph, name) }))
+                    .filter(({ dependency }) => dependency.projects !== undefined && !normalizeDependencyConfigDefinition(dependency, name, projectGraph, targetNames).some((selected) => selected.projects.some((project) => Record.has(projectGraph.nodes[project]?.data.targets ?? {}, selected.target))))
+                    .map(({ entry, dependency }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${Formatter.formatJson(entry)} names no target${suggest(dependency.target, targetNames) || ', name an existing one or drop it'}` })),
             ),
             ...targets
                 .filter(({ configuration }) => configuration.executor === 'nx:noop' && [configuration, configuration.options, ...Record.values<string, unknown>(configuration.configurations ?? {})].some(Predicate.or(Predicate.hasProperty('command'), Predicate.hasProperty('commands'))))

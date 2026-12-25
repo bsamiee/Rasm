@@ -1,12 +1,11 @@
 import { ClickhouseClient } from '@effect/sql-clickhouse';
 import { assert, layer } from '@effect/vitest';
-import { Catalog } from '@rasm/database/catalog';
+import { Database } from '@rasm/database/database';
 import { Clickhouse } from '@rasm/database/dialects/clickhouse';
-import { Column } from '@rasm/database/schema/column';
 import { Table } from '@rasm/database/schema/table';
 import { containerImages } from '@rasm/testing/container-images';
 import { ClickHouseContainer, type StartedClickHouseContainer } from '@testcontainers/clickhouse';
-import { Array, BigDecimal, Context, DateTime, Effect, Layer, Number, Option, Predicate, Record, Ref, Schema, Stream, Struct } from 'effect';
+import { Array, BigDecimal, Context, DateTime, Effect, Layer, Logger, Number, Option, Predicate, Queue, Record, Ref, References, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
 import { reconciliationCases } from '#/reconciliation-cases';
 
@@ -16,20 +15,20 @@ const person = { id: Schema.String, label: Schema.String, rank: Schema.Int };
 const people = Table.make('people', person);
 const numbered = Table.make('people', { ...person, label: Schema.Int }, { retype: ['label'] });
 const measures = Table.make('measures', {
-    id: Column.Uuid,
+    id: Table.Uuid,
     label: Schema.String,
     count: Schema.Int,
     amount: Schema.BigDecimalFromString.check(Schema.isGreaterThanBigDecimal(BigDecimal.fromBigInt(0n))),
     ratio: Schema.Finite,
     flag: Schema.BooleanFromBit,
     at: Schema.DateTimeUtcFromString,
-    bytes: Column.Bytes,
+    bytes: Table.Bytes,
     note: Schema.NullOr(Schema.String),
     body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })),
     tags: Schema.String.pipe(Schema.Array, Schema.fromJsonString),
     weights: Schema.fromJsonString(Schema.Record(Schema.String, Schema.Finite)),
     points: Schema.Struct({ name: Schema.String, score: Schema.Finite }).pipe(Schema.Array, Schema.fromJsonString),
-    uuids: Column.Uuid.pipe(Schema.Array, Schema.fromJsonString),
+    uuids: Table.Uuid.pipe(Schema.Array, Schema.fromJsonString),
     items: Schema.Struct({ name: Schema.String, tag: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.fromJsonString),
     maybe: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.fromJsonString),
     tuple: Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Int]).pipe(Schema.fromJsonString),
@@ -38,8 +37,8 @@ const measures = Table.make('measures', {
     required: Schema.NonEmptyArray(Schema.String).pipe(Schema.fromJsonString),
 });
 const reading = { id: Schema.String, at: Schema.DateTimeUtcFromString, version: Schema.Int, value: Schema.Finite };
-const readings = Table.make('readings', reading, { mergeTree: { expires: { column: 'at', after: '30 days' }, version: 'version', codecs: { value: ['Gorilla', 'ZSTD(3)'] } } });
-const relaxed = Table.make('readings', reading, { mergeTree: { expires: { column: 'at', after: '7 days' }, version: 'version' } });
+const readings = Table.make('readings', reading, { mergeTree: { ttl: { column: 'at', after: '30 days' }, version: 'version', codecs: { value: ['Gorilla', 'ZSTD(3)'] } } });
+const relaxed = Table.make('readings', reading, { mergeTree: { ttl: { column: 'at', after: '7 days' }, version: 'version' } });
 const visit = { id: Schema.String, tenant: Schema.Int, at: Schema.DateTimeUtcFromString, email: Schema.String, version: Schema.Int };
 const versioned = { version: 'version' } as const;
 const visits = Table.make('visits', visit, { mergeTree: versioned });
@@ -51,6 +50,7 @@ const sought = Table.make('visits', visit, {
         { columns: ['email'], method: 'gin' },
     ],
 });
+const released = Table.make('visits', { id: Schema.String, at: Schema.DateTimeUtcFromString, revision: Schema.Int, ratio: Schema.Finite }, { mergeTree: { ttl: { column: 'at', after: '30 days' }, version: 'revision', codecs: { ratio: ['Gorilla', 'ZSTD(3)'] } }, indexes: [{ columns: ['at'], method: 'brin' }] });
 const unsought = Table.make('visits', visit, {
     mergeTree: versioned,
     indexes: [{ columns: ['tenant', 'at'], include: ['email'] }],
@@ -60,7 +60,7 @@ const unsought = Table.make('visits', visit, {
     ],
 });
 const metrics = Table.make('metricEvents', {
-    id: Column.Uuid,
+    id: Table.Uuid,
     groupName: Schema.String,
     count: Schema.Int,
     bigCount: Schema.NullOr(Schema.BigIntFromString),
@@ -68,13 +68,14 @@ const metrics = Table.make('metricEvents', {
     active: Schema.NullOr(Schema.BooleanFromBit),
     createdAt: Schema.DateTimeUtcFromString,
     updatedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
-    rawBytes: Column.Bytes,
-    maybeBytes: Schema.NullOr(Column.Bytes),
+    rawBytes: Table.Bytes,
+    maybeBytes: Schema.NullOr(Table.Bytes),
     tags: Schema.String.pipe(Schema.Array, Schema.fromJsonString),
     weights: Schema.fromJsonString(Schema.Record(Schema.String, Schema.Finite)),
     points: Schema.Struct({ name: Schema.String, score: Schema.Finite }).pipe(Schema.Array, Schema.fromJsonString),
     note: Schema.NullOr(Schema.String),
 });
+const plans = Table.make('plans', { id: Table.Uuid, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })), plan: Schema.String }, { generated: { plan: { from: 'body', path: ['plan'] } } });
 class Server extends Context.Service<Server, { readonly container: StartedClickHouseContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/dialects/clickhouse.test/Server') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -160,6 +161,10 @@ const metricBatch = Array.make({ id: '01900000-0000-7000-8000-000000000001', gro
     points: [{ name: 'q', score: 3 }],
     note: 'other',
 });
+const releasedStatements = [
+    `CREATE TABLE "visits" ("id" String NOT NULL COMMENT '{"origin":"id","generation":0,"digest":"38015a354e8020ec405d43ba88a6b94ca6bc6b2d4368bab6077510d249becfbb"}',"at" DateTime64(3) NOT NULL COMMENT '{"origin":"at","generation":0,"digest":"4011be4376147f85665bf1f83e95c3389702ac60e8bb0ff7b068d81e21ebe32e"}',"revision" Int64 NOT NULL COMMENT '{"origin":"revision","generation":0,"digest":"9369e03ad52ac6fc2e3070135e5d1221b76c69dd97a2478db033d3157d810a45"}',"ratio" Float64 NOT NULL COMMENT '{"origin":"ratio","generation":0,"digest":"8ce0038d7d503ee95a6ad71c817676b300a8a761173a2e32452f5aabbdcc4de7"}',CONSTRAINT "revision_check" CHECK ifNull("revision" BETWEEN -9007199254740991 AND 9007199254740991, 1),CONSTRAINT "ratio_check" CHECK ifNull(isFinite("ratio"), 1),INDEX "at_brin" ("at") TYPE minmax,PRIMARY KEY ("id")) ENGINE = ReplacingMergeTree("revision") PARTITION BY toDate("at") TTL toDateTime("at") + INTERVAL 2592000 SECOND SETTINGS deduplicate_merge_projection_mode = 'rebuild',ttl_only_drop_parts = 1 COMMENT '{"origin":"visits","generation":0,"mergeTree":{"key":["id"],"version":"revision","partition":"at"},"expires":2592000,"codecs":{"ratio":["Gorilla","ZSTD(3)"]},"parts":[{"kind":"CONSTRAINT","name":"revision_check","columns":["revision"],"digest":"63af58f99f893489d0b7c6ccfdae9cd4ab05014aec364301165c8fc4feb15b15"},{"kind":"CONSTRAINT","name":"ratio_check","columns":["ratio"],"digest":"74e4df0fc8a7c7e39e7d18f1e841a91c272e8a29f9598dc903a21c85d18c36fe"},{"name":"at_brin","columns":["at"],"kind":"INDEX","digest":"41295c0e07591f6e70ee79ecae8f1288bd3231d85214edf5301efa8144234eb2"}]}'`,
+    'ALTER TABLE "visits" MODIFY COLUMN "ratio" CODEC(Gorilla, ZSTD(3))',
+];
 const server = Effect.gen(function* () {
     const container = yield* Effect.acquireDisposable(Effect.promise(() => new ClickHouseContainer(containerImages.clickhouse).withTmpFs({ '/var/lib/clickhouse': 'rw' }).start()));
     const admin = Context.get(yield* Layer.build(ClickhouseClient.layer(container.getClientOptions())), SqlClient.SqlClient);
@@ -190,7 +195,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
             'stores each schema kind in the ClickHouse type that holds every value of it, collections included',
             Effect.fnUntraced(function* () {
                 const [sql, client] = yield* Effect.all([SqlClient.SqlClient, ClickhouseClient.ClickhouseClient]);
-                yield* Catalog.reconcile(Catalog.make({ tables: [measures] }));
+                yield* Database.make({ tables: [measures] }).reconcile();
                 yield* client.insertQuery({ table: 'measures', values: [measured] });
                 assert.deepStrictEqual(yield* Effect.all({ types: sql`SELECT name, type FROM system.columns WHERE database = currentDatabase() AND table = 'measures' ORDER BY position`, stored: sql`SELECT * FROM measures` }), {
                     types: [
@@ -226,7 +231,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                 const sql = yield* SqlClient.SqlClient;
                 const widthTables = Array.map(integers, ({ name, minimum, maximum }) => Table.make(name, { id: Schema.String, value: Schema.BigIntFromString.check(Schema.isBetweenBigInt({ minimum, maximum })) }));
                 const narrowed = Table.make('narrowed', { id: Schema.String, value: Schema.BigIntFromString.check(Schema.isBetweenBigInt({ minimum: 10n, maximum: 200n })) });
-                yield* Catalog.reconcile(Catalog.make({ tables: [narrowed, ...widthTables] }));
+                yield* Database.make({ tables: [narrowed, ...widthTables] }).reconcile();
                 const checked = yield* Effect.forEach(integers, ({ name, minimum, maximum }) =>
                     Effect.gen(function* () {
                         yield* clickhouse.command(
@@ -248,7 +253,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
             'builds a table as MergeTree keyed and sorted by its key, and versions, expiry, partitions, and codecs as declared',
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
-                yield* Catalog.reconcile(Catalog.make({ tables: [people, readings] }));
+                yield* Database.make({ tables: [people, readings] }).reconcile();
                 yield* Effect.forEach(
                     [
                         { id: 'a', at: '2099-01-01 00:00:00.000', version: 2, value: 2.5 },
@@ -267,17 +272,38 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
         );
 
         it.effect(
+            'plans nothing over a table release 0.1.0 wrote',
+            Effect.fnUntraced(function* () {
+                const sql = yield* SqlClient.SqlClient;
+                yield* Effect.forEach(releasedStatements, (statement) => clickhouse.command(sql.unsafe(statement)), { discard: true });
+                const { statements, undeclared } = yield* Database.make({ tables: [released] }).plan();
+                assert.deepStrictEqual({ statements, undeclared }, { statements: [], undeclared: { tables: [], columns: [], indexes: [], references: [] } });
+            }),
+        );
+
+        it.effect(
+            'passes the line its client writes on a refused statement to the loggers of the program, below the error it returns',
+            Effect.fnUntraced(function* () {
+                const { container } = yield* Server;
+                const lines = yield* Queue.unbounded<unknown>();
+                const logging = Layer.merge(Logger.layer([Logger.make(({ logLevel, fiber }) => Queue.offerUnsafe(lines, [logLevel, fiber.getRef(References.CurrentLogAnnotations)['module']]))]), Layer.succeed(References.MinimumLogLevel, 'Debug'));
+                const refused = yield* SqlClient.SqlClient.use((sql) => sql`SELECT missing`).pipe(Effect.flip, Effect.provide(Layer.provide(Clickhouse.layer(container.getClientOptions()), logging)));
+                assert.deepStrictEqual<unknown>({ refused: clickhouse.fault(refused), lines: yield* Queue.clear(lines) }, { refused: '47', lines: [['Debug', 'Connection']] });
+            }),
+        );
+
+        it.effect(
             'changes an expiry and removes a codec in place, keeping rows',
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
                 const row = { id: 'a', at: '2099-01-01 00:00:00.000', version: 1, value: 1.5 };
-                yield* Catalog.reconcile(Catalog.make({ tables: [readings] }));
+                yield* Database.make({ tables: [readings] }).reconcile();
                 yield* clickhouse.command(sql`INSERT INTO readings ${sql.insert(row)}`);
                 const before = yield* surviving([10]);
-                yield* Catalog.reconcile(Catalog.make({ tables: [relaxed] }));
+                yield* Database.make({ tables: [relaxed] }).reconcile();
                 const changed = yield* described('readings');
                 assert.deepStrictEqual(
-                    { before, codecs: changed.codecs, after: yield* surviving([5]), stored: yield* sql`SELECT * FROM readings WHERE id = 'a'`, pending: yield* Effect.map(Catalog.plan(Catalog.make({ tables: [relaxed] })), Struct.pick(['statements', 'concurrent'])) },
+                    { before, codecs: changed.codecs, after: yield* surviving([5]), stored: yield* sql`SELECT * FROM readings WHERE id = 'a'`, pending: yield* Effect.map(Database.make({ tables: [relaxed] }).plan(), Struct.pick(['statements', 'concurrent'])) },
                     { before: ['10 days', 'a'], codecs: [], after: ['5 days', 'a'], stored: [row], pending: { statements: [], concurrent: [] } },
                 );
             }),
@@ -288,13 +314,13 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
                 const row = { id: 'a', tenant: 1, at: '2026-01-01 00:00:00.000', email: 'a@example.com', version: 1 };
-                yield* Catalog.reconcile(Catalog.make({ tables: [visits] }));
+                yield* Database.make({ tables: [visits] }).reconcile();
                 yield* clickhouse.command(sql`INSERT INTO visits ${sql.insert(row)}`);
-                yield* Catalog.reconcile(Catalog.make({ tables: [sought] }));
+                yield* Database.make({ tables: [sought] }).reconcile();
                 const added = yield* Effect.map(described('visits'), Struct.pick(['skipping', 'projections']));
-                yield* Catalog.reconcile(Catalog.make({ tables: [unsought] }));
+                yield* Database.make({ tables: [unsought] }).reconcile();
                 assert.deepStrictEqual(
-                    { added, retired: yield* Effect.map(described('visits'), Struct.pick(['skipping', 'projections'])), stored: yield* sql`SELECT * FROM visits`, pending: yield* Effect.map(Catalog.plan(Catalog.make({ tables: [unsought] })), Struct.pick(['statements', 'concurrent'])) },
+                    { added, retired: yield* Effect.map(described('visits'), Struct.pick(['skipping', 'projections'])), stored: yield* sql`SELECT * FROM visits`, pending: yield* Effect.map(Database.make({ tables: [unsought] }).plan(), Struct.pick(['statements', 'concurrent'])) },
                     {
                         added: {
                             skipping: [
@@ -316,11 +342,11 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
                 const row = { id: 'p', label: 'Parent', rank: 1 };
-                yield* Catalog.reconcile(Catalog.make({ tables: [people] }));
+                yield* Database.make({ tables: [people] }).reconcile();
                 yield* clickhouse.command(sql`INSERT INTO people ${sql.insert(row)}`);
-                const failed = yield* Effect.flip(Catalog.reconcile(Catalog.make({ tables: [numbered] })));
+                const failed = yield* Effect.flip(Database.make({ tables: [numbered] }).reconcile());
                 const left = yield* sql`SELECT * FROM people`;
-                yield* Catalog.reconcile(Catalog.make({ tables: [people] }));
+                yield* Database.make({ tables: [people] }).reconcile();
                 assert.deepStrictEqual({ failed: clickhouse.fault(failed), left, settled: yield* Effect.all({ tables: clickhouse.tables, stored: sql`SELECT * FROM people` }) }, { failed: '6', left: [row], settled: { tables: ['people'], stored: [row] } });
             }),
         );
@@ -328,15 +354,15 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
         it.effect(
             'inserts, gets, filters by bytes and arrays, and streams typed ClickHouse rows',
             Effect.fnUntraced(function* () {
-                yield* Catalog.reconcile(Catalog.make({ tables: [metrics] }));
-                const inserted = yield* Table.insert(metrics, metricBatch);
+                yield* Database.make({ tables: [metrics] }).reconcile();
+                const inserted = yield* metrics.insert(metricBatch);
                 assert.deepStrictEqual(
                     {
                         inserted,
-                        fetched: yield* Table.get(metrics, { id: second.id }),
-                        byBytes: (yield* Table.select(metrics, { rawBytes: [binary] })).map(Struct.get('count')),
-                        byTags: (yield* Table.select(metrics, { tags: [['x', 'y']] })).map(Struct.get('count')),
-                        streamed: yield* Stream.runCollect(Table.stream(metrics, {}, { order: ['count'] })),
+                        fetched: yield* metrics.get({ id: second.id }),
+                        byBytes: (yield* metrics.select({ rawBytes: [binary] })).map(Struct.get('count')),
+                        byTags: (yield* metrics.select({ tags: [['x', 'y']] })).map(Struct.get('count')),
+                        streamed: yield* Stream.runCollect(metrics.stream({}, { order: ['count'] })),
                     },
                     { inserted: metricBatch, fetched: Option.some(second), byBytes: [1], byTags: [1], streamed: metricBatch },
                 );
@@ -344,16 +370,26 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
         );
 
         it.effect(
+            'returns the computed columns of the rows it inserts',
+            Effect.fnUntraced(function* () {
+                yield* Database.make({ tables: [plans] }).reconcile();
+                const offered = Array.map(['pro', 'free'] as const, (plan, index) => ({ id: `01900000-0000-7000-8000-00000000000${index}`, body: { plan } }));
+                const inserted = offered.map((row) => ({ ...row, plan: row.body.plan }));
+                assert.deepStrictEqual({ inserted: yield* plans.insert(offered), stored: yield* plans.select({}, { order: ['id'] }) }, { inserted, stored: inserted });
+            }),
+        );
+
+        it.effect(
             'selects rows by null, excluded, and ranged values',
             Effect.fnUntraced(function* () {
-                yield* Catalog.reconcile(Catalog.make({ tables: [metrics] }));
-                yield* Table.insert(metrics, metricBatch);
+                yield* Database.make({ tables: [metrics] }).reconcile();
+                yield* metrics.insert(metricBatch);
                 assert.deepStrictEqual(
                     yield* Effect.all({
-                        nullNotes: Table.select(metrics, { note: [null] }, { order: ['count'] }),
-                        nullOrKeep: Table.select(metrics, { note: [null, 'keep'] }, { order: ['count'] }),
-                        excluded: Table.select(metrics, { groupName: { not: ['b'] }, note: { not: [null] } }, { order: ['count'] }),
-                        ranged: Table.select(metrics, { createdAt: { between: [DateTime.add(start, { seconds: 5 }), DateTime.add(start, { seconds: 25 })] }, active: [null, false] }, { order: ['count'] }),
+                        nullNotes: metrics.select({ note: [null] }, { order: ['count'] }),
+                        nullOrKeep: metrics.select({ note: [null, 'keep'] }, { order: ['count'] }),
+                        excluded: metrics.select({ groupName: { not: ['b'] }, note: { not: [null] } }, { order: ['count'] }),
+                        ranged: metrics.select({ createdAt: { between: [DateTime.add(start, { seconds: 5 }), DateTime.add(start, { seconds: 25 })] }, active: [null, false] }, { order: ['count'] }),
                     }).pipe(Effect.map(Record.map(Array.map(Struct.get('count'))))),
                     { nullNotes: [1], nullOrKeep: [1, 2], excluded: [2], ranged: [2, 3] },
                 );
@@ -363,16 +399,16 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
         it.effect(
             'pages, keeps the first rows of each group, counts, and tells whether a row matches',
             Effect.fnUntraced(function* () {
-                yield* Catalog.reconcile(Catalog.make({ tables: [metrics] }));
-                yield* Table.insert(metrics, metricBatch);
+                yield* Database.make({ tables: [metrics] }).reconcile();
+                yield* metrics.insert(metricBatch);
                 assert.deepStrictEqual(
                     yield* Effect.all({
-                        paged: Table.select(metrics, {}, { order: [{ descending: 'count' }], limit: 1, offset: 1 }),
-                        skipped: Table.select(metrics, {}, { order: ['count'], offset: 1 }),
-                        perGroup: Table.select(metrics, {}, { order: [{ descending: 'count' }], limit: 1, per: 'groupName' }),
-                        total: Table.count(metrics),
-                        exists: Table.exists(metrics, { count: { gt: 2 } }),
-                        absent: Table.exists(metrics, { count: { gt: 10 } }),
+                        paged: metrics.select({}, { order: [{ descending: 'count' }], limit: 1, offset: 1 }),
+                        skipped: metrics.select({}, { order: ['count'], offset: 1 }),
+                        perGroup: metrics.select({}, { order: [{ descending: 'count' }], limit: 1, per: 'groupName' }),
+                        total: metrics.count(),
+                        exists: metrics.exists({ count: { gt: 2 } }),
+                        absent: metrics.exists({ count: { gt: 10 } }),
                     }).pipe(Effect.map(Struct.evolve({ paged: Array.map(Struct.get('count')), skipped: Array.map(Struct.get('count')), perGroup: Array.map(Struct.get('count')) }))),
                     { paged: [2], skipped: [2, 3], perGroup: [2, 3], total: 3, exists: true, absent: false },
                 );

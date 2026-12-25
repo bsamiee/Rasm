@@ -1,9 +1,6 @@
-import { Array, Bytes, ByteSize, Chunk, type Config, DateTime, Effect, Exit, Option, Predicate, Record, Stream, Tuple, UndefinedOr } from 'effect';
-import { r2Store } from 'partial-content/r2';
+import { Array, Effect, Exit, Option, Predicate, Record, Stream, Struct, UndefinedOr } from 'effect';
 import { ObjectStorageError } from '#/errors';
-import { Presigned } from '#/presigned';
-import { Provider } from '#/providers/provider';
-import { SigV4 } from '#/providers/sigv4';
+import type { SignatureV4 } from '#/signature-v4';
 import { ObjectStorage } from '#/storage';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -12,91 +9,76 @@ const MAX_KEYS = 1000;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fail = ObjectStorageError.classify({ '10007': 'NotFound', '10020': 'InvalidKey', '10024': 'NotFound', '10031': 'PreconditionFailed', '10039': 'RangeNotSatisfiable', '10058': 'Throttled' }, (cause) => ({ code: Predicate.hasProperty(cause, 'code') && Predicate.isNumber(cause.code) ? `${cause.code}` : undefined }));
-const toObjectInfo = (object: R2Object) => ({
-    key: object.key,
-    size: ByteSize.bytes(object.size),
-    contentType: object.httpMetadata?.contentType,
-    etag: object.httpEtag,
-    lastModified: Option.getOrUndefined(DateTime.make(object.uploaded)),
-    contentEncoding: object.httpMetadata?.contentEncoding,
-    digest: UndefinedOr.map(object.checksums.sha256, (sha256) => new Uint8Array(sha256).toBase64()),
-    metadata: object.customMetadata,
-});
-const toHeaders = (fields: Record.ReadonlyRecord<string, unknown>) => new Headers(Record.filter(fields, Predicate.isString));
+const fail = ObjectStorageError.classify({ '10007': 'NotFound', '10020': 'InvalidKey', '10024': 'NotFound', '10031': 'PreconditionFailed', '10039': 'RangeNotSatisfiable', '10058': 'Throttled' }, (cause) => ({ code: Predicate.isError(cause) ? /\((?<code>\d+)\)$/v.exec(cause.message)?.groups?.['code'] : undefined }));
+const request = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: fail });
+const describe = ({ key, size, httpMetadata, httpEtag, uploaded, checksums, customMetadata }: R2Object) => ({ ...httpMetadata, key, size, etag: httpEtag, digest: UndefinedOr.map(checksums.sha256, (sha256) => new Uint8Array(sha256).toBase64()), lastModified: uploaded, metadata: customMetadata });
+const required =
+    (reason: 'NotFound' | 'PreconditionFailed') =>
+    <A>(found: A | null) =>
+        Effect.fromOption(Option.fromNullOr(found), () => ({ _tag: reason }));
+const onlyIf = (conditions: Record.ReadonlyRecord<string, string | undefined>) => new Headers(Record.filter(conditions, Predicate.isNotUndefined));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const R2 = Provider.layers(({ bucket, name, signing }: { readonly bucket: R2Bucket; readonly name: string; readonly signing?: Config.Success<typeof ObjectStorage.awsEnvConfig> | undefined }) =>
-    ObjectStorage.make({
-        objects: r2Store({ bucket, reservedPrefix: '' }),
-        ...UndefinedOr.map(signing, (config) => SigV4.make(name, config)),
-        head: (key) => Effect.tryPromise({ try: () => bucket.head(key), catch: fail('head', key) }).pipe(Effect.map((found) => Option.map(Option.fromNullOr(found), toObjectInfo))),
-        get: Effect.fnUntraced(function* (key, { range, ifMatch }) {
-            const conditions = toHeaders({ range: UndefinedOr.map(range, Provider.rangeHeader), 'if-match': ifMatch });
-            const object = yield* Effect.tryPromise({ try: () => bucket.get(key, { range: conditions, onlyIf: conditions }), catch: fail('get', key) }).pipe(
-                Effect.flatMap((result) => Effect.fromOption(Option.fromNullOr(result), ObjectStorageError.of({ _tag: 'NotFound' }, 'get', key))),
+const R2 = ObjectStorage.driver(({ bucket, signature }: { readonly bucket: R2Bucket; readonly signature?: SignatureV4 | undefined }) =>
+    Effect.succeed({
+        head: (key) => request(() => bucket.head(key)).pipe(Effect.flatMap(required('NotFound')), Effect.map(describe)),
+        get: (key, { range, ifMatch }) =>
+            request(() => bucket.get(key, { onlyIf: onlyIf({ 'if-match': ifMatch }), ...(range !== undefined && { range: { offset: range.start, ...(range.end !== undefined && { length: range.end - range.start + 1 }) } }) })).pipe(
+                Effect.flatMap(required('NotFound')),
                 Effect.filterOrFail(
-                    (candidate) => 'body' in candidate,
-                    () => ObjectStorageError.of({ _tag: 'PreconditionFailed' }, 'get', key)(),
+                    (found) => 'body' in found,
+                    () => ({ _tag: 'PreconditionFailed' as const }),
                 ),
-            );
-            const { info } = yield* Provider.resolveRead(toObjectInfo(object), { range }).pipe(Effect.onError(() => Effect.ignore(Effect.tryPromise({ try: () => object.body.cancel(), catch: fail('get', key) }))));
-            return { info, stream: Stream.fromReadableStream<Uint8Array, ObjectStorageError>({ evaluate: () => object.body, onError: fail('get', key) }) };
-        }),
-        put: Effect.fnUntraced(function* (key, stream, options) {
-            const headers = toHeaders({ 'content-type': options.contentType, 'content-encoding': options.contentEncoding, 'cache-control': options.cacheControl, 'if-match': options.ifMatch, 'if-none-match': options.ifNoneMatch });
-            const partSize = ByteSize.toNumberUnsafe(Presigned.multipart.partSize);
+                Effect.map((object) => ({ info: describe(object), range: UndefinedOr.map(range, ({ start, end = object.size - 1 }) => ({ start, end: Math.min(end, object.size - 1) })), stream: Stream.fromReadableStream<Uint8Array, ReturnType<typeof fail>>({ evaluate: () => object.body, onError: fail }) })),
+            ),
+        list: {
+            entries: (scope, pageSize) =>
+                Stream.paginate(undefined, (cursor: string | undefined) =>
+                    Effect.map(
+                        request(() => bucket.list({ ...scope, include: ['httpMetadata', 'customMetadata'], limit: Math.min(pageSize, MAX_KEYS), ...(cursor !== undefined && { cursor }) })),
+                        (page) => [[...page.objects.map(describe), ...page.delimitedPrefixes], page.truncated ? Option.some(page.cursor) : Option.none()] as const,
+                    ),
+                ),
+        },
+        put: Effect.fnUntraced(function* (key, stream, { attributes: { metadata, ...httpMetadata }, size, partSize, concurrency, condition }) {
+            const described = { httpMetadata, customMetadata: { ...metadata } };
             const context = yield* Effect.context<never>();
-            return yield* UndefinedOr.match(options.size, {
-                onDefined: (size) =>
-                    Effect.tryPromise({ try: (signal) => bucket.put(key, Stream.toReadableStreamWith(stream, context, { signal }).pipeThrough(new FixedLengthStream(ByteSize.toBigInt(size))), { httpMetadata: headers, onlyIf: headers, customMetadata: { ...options.metadata } }), catch: fail('put', key) }).pipe(
-                        Effect.flatMap((stored) => Effect.fromOption(Option.map(Option.fromNullOr(stored), toObjectInfo), ObjectStorageError.of({ _tag: 'PreconditionFailed' }, 'put', key))),
+            return yield* UndefinedOr.match(size, {
+                onDefined: (length) =>
+                    Effect.tryPromise({ try: (signal) => bucket.put(key, Stream.toReadableStreamWith(stream, context, { signal }).pipeThrough(new FixedLengthStream(length)), { ...described, onlyIf: onlyIf({ 'if-match': condition.ifMatch, 'if-none-match': condition.ifNoneMatch }) }), catch: fail }).pipe(
+                        Effect.flatMap(required('PreconditionFailed')),
+                        Effect.map(describe),
                     ),
                 onUndefined: () =>
-                    options.ifMatch === undefined && options.ifNoneMatch === undefined
+                    Array.isReadonlyArrayEmpty(Struct.keys(condition))
                         ? Effect.gen(function* () {
-                              const upload = yield* Effect.acquireRelease(Effect.tryPromise({ try: () => bucket.createMultipartUpload(key, { httpMetadata: headers, customMetadata: { ...options.metadata } }), catch: fail('put', key) }), (opened, exit) =>
-                                  Exit.isFailure(exit) ? Effect.tryPromise({ try: () => opened.abort(), catch: fail('abort', key) }).pipe(Effect.ignore) : Effect.void,
+                              const upload = yield* Effect.acquireRelease(
+                                  request(() => bucket.createMultipartUpload(key, described)),
+                                  (opened, exit) => (Exit.isFailure(exit) ? Effect.ignore(request(() => opened.abort())) : Effect.void),
                               );
-                              const parts = yield* stream.pipe(
-                                  Stream.filter(({ byteLength }) => byteLength > 0),
-                                  Stream.mapAccum(
-                                      () => ({ pending: Chunk.empty<Uint8Array>(), bytes: 0 }),
-                                      ({ pending, bytes }, piece) => {
-                                          const queued = Chunk.append(pending, piece);
-                                          const total = bytes + piece.byteLength;
-                                          const count = Math.floor(total / partSize);
-                                          return count === 0
-                                              ? Tuple.make({ pending: queued, bytes: total }, Array.empty<Uint8Array<ArrayBuffer>>())
-                                              : queued.pipe(Chunk.toReadonlyArray, Bytes.concat, (joined) => {
-                                                    const tail = joined.slice(count * partSize);
-                                                    return Tuple.make(
-                                                        { pending: Chunk.of(tail), bytes: tail.byteLength },
-                                                        Array.makeBy(count, (index) => joined.subarray(index * partSize, (index + 1) * partSize)),
-                                                    );
-                                                });
-                                      },
-                                      { onHalt: ({ pending, bytes }) => (bytes > 0 ? [pending.pipe(Chunk.toReadonlyArray, Bytes.concat)] : []) },
+                              const reader = yield* Effect.acquireRelease(
+                                  Effect.sync(() => Stream.toReadableStreamWith(stream, context).pipeThrough(new IdentityTransformStream()).getReader({ mode: 'byob' })),
+                                  (held) => Effect.ignore(request(() => held.cancel())),
+                              );
+                              const parts = yield* Stream.paginate(1, (partNumber) =>
+                                  Effect.map(
+                                      request(() => reader.readAtLeast(partSize, new Uint8Array(partSize))),
+                                      ({ value = new Uint8Array() }) => [partNumber > 1 && value.byteLength === 0 ? [] : [{ partNumber, value }], value.byteLength === partSize ? Option.some(partNumber + 1) : Option.none()] as const,
                                   ),
-                                  Stream.orElseIfEmpty(() => Stream.make(new Uint8Array(0))),
-                                  Stream.mapEffect((part, index) => Effect.tryPromise({ try: () => upload.uploadPart(index + 1, part), catch: fail('put', key) })),
+                              ).pipe(
+                                  Stream.mapEffect(({ partNumber, value }) => request(() => upload.uploadPart(partNumber, value)), { concurrency }),
                                   Stream.runCollect,
                               );
-                              return toObjectInfo(yield* Effect.tryPromise({ try: () => upload.complete([...parts]), catch: fail('put', key) }));
+                              return describe(yield* request(() => upload.complete([...parts])));
                           }).pipe(Effect.scoped)
-                        : ObjectStorageError.of({ _tag: 'Unsupported' }, 'put', key)(),
+                        : Effect.fail({ _tag: 'Unsupported' as const }),
             });
         }),
-        delete: (key) => Effect.tryPromise({ try: () => bucket.delete(key), catch: fail('delete', key) }),
-        deleteMany: (keys) => Effect.forEach(Array.chunksOf(keys, MAX_KEYS), (chunk) => Effect.tryPromise({ try: () => bucket.delete([...chunk]), catch: fail('delete') }), { discard: true }),
-        list: ({ prefix, delimiter, limit }) =>
-            Stream.paginate(undefined, (cursor: string | undefined) =>
-                Effect.tryPromise({ try: () => bucket.list({ include: ['httpMetadata', 'customMetadata'], limit: Math.min(limit, MAX_KEYS), ...Record.filter({ prefix, delimiter, cursor }, Predicate.isString) }), catch: fail('list', prefix) }).pipe(
-                    Effect.map((page) => [[...page.objects.map(toObjectInfo), ...page.delimitedPrefixes], page.truncated ? Option.some(page.cursor) : Option.none()] as const),
-                ),
-            ),
-        abortUpload: (key, uploadId) => Effect.tryPromise({ try: () => bucket.resumeMultipartUpload(key, uploadId).abort(), catch: fail('abort', key) }).pipe(Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.void)),
+        delete: { limit: MAX_KEYS, run: (keys) => request(() => bucket.delete([...keys])) },
+        abortUpload: (key, uploadId) => request(() => bucket.resumeMultipartUpload(key, uploadId).abort()),
+        endpoint: signature?.bucketUrl,
+        sign: signature?.sign,
     }),
 );
 

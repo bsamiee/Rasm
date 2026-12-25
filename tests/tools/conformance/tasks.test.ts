@@ -187,6 +187,7 @@ describe('tasks', () => {
         ['one path of a folder nothing wrote yet', ['{workspaceRoot}/.artifacts/out/*/types'], ['{workspaceRoot}/.artifacts/out/lib/*']],
         ['a descendant', ['{workspaceRoot}/.artifacts/out/**/*.d.ts'], ['{workspaceRoot}/.artifacts/out/lib']],
         ['a folder a link leads to', ['{workspaceRoot}/.artifacts/linked/lib'], ['{workspaceRoot}/.artifacts/out/lib']],
+        ['the names an exclusion of one leaves in', ['{workspaceRoot}/.artifacts/out/[a-z]*.js', '!{workspaceRoot}/.artifacts/out/a*'], ['{workspaceRoot}/.artifacts/out/[a-z]*.js']],
     ])('refuses outputs sharing %s', async ([, first, second], { workspace }) => {
         mkdirSync(join(workspace.root, '.artifacts/out'), { recursive: true });
         symlinkSync('out', join(workspace.root, '.artifacts/linked'));

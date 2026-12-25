@@ -1,8 +1,8 @@
 import { Cause, Effect, Equal, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
-import { MediaError } from '#/errors';
-import { Encoder } from '#/ingest/encoder';
+import { WebMediaError } from '#/errors';
+import { DecodedImage } from '#/ingest/decoded-image';
 import { Alt } from '#/view/alt';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,11 +16,11 @@ const Message = UiSchema.TaggedEnum({ Loaded: {}, FailedLoad: {}, Reloaded: {} }
 const Rendering = Mount.makeStream('BitmapCanvasRendering', { args: { source: Source, subject: Schema.NonEmptyString } }, (node: HTMLCanvasElement, _args, changes) =>
     Stream.unwrap(
         Effect.gen(function* () {
-            const context = yield* Effect.acquireRelease(Effect.mapError(Effect.fromNullishOr(node.getContext('bitmaprenderer')), MediaError.from({ _tag: 'Unsupported' }, 'bitmaprenderer')), (held) => Effect.sync(() => held.transferFromImageBitmap(null)));
+            const context = yield* Effect.acquireRelease(Effect.mapError(Effect.fromNullishOr(node.getContext('bitmaprenderer')), WebMediaError.from({ _tag: 'Unsupported' }, 'bitmaprenderer')), (held) => Effect.sync(() => held.transferFromImageBitmap(null)));
             return Stream.switchMap(changes, ({ source, subject }) =>
                 Stream.fromEffect(
-                    Encoder.decode(source instanceof Blob ? source : new Blob([source]), subject).pipe(
-                        Effect.flatMap((bitmap) =>
+                    DecodedImage.decode(source instanceof Blob ? source : new Blob([source]), subject).pipe(
+                        Effect.flatMap(({ bitmap }) =>
                             Effect.try({
                                 try: () => {
                                     node.width = bitmap.width;
@@ -28,7 +28,7 @@ const Rendering = Mount.makeStream('BitmapCanvasRendering', { args: { source: So
                                     context.transferFromImageBitmap(bitmap);
                                     return Message.Loaded();
                                 },
-                                catch: MediaError.from({ _tag: 'Unreadable' }, subject),
+                                catch: WebMediaError.from({ _tag: 'Unreadable' }, subject),
                             }),
                         ),
                         Effect.scoped,

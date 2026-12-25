@@ -1,8 +1,8 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/index.css';
 import { assert, expect, it } from '@effect/vitest';
-import { Accessibility } from '@rasm/testing/web/accessibility';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Overlay, OverlayConfirm } from '@rasm/web-ui/overlay/host';
 import { Effect, Fiber, Layer, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
@@ -30,7 +30,8 @@ it.effect(
         const confirmed = yield* Effect.forkChild(OverlayConfirm.open({ title: 'Remove sheet?', body: 'This cannot be undone', accept: 'Delete', reject: 'Keep', destructive: true }));
         const confirmation = page.getByRole('alertdialog', { name: 'Remove sheet?' });
         yield* Effect.promise(() => expect.element(confirmation).toBeVisible());
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([{ rule: 'aria-hidden-focus', outcome: 'incomplete', target: 'button[aria-hidden="true"]', reasons: ['Check that focusable elements are not tabbable in the current state'] }]);
 
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Delete' })));
         assert.isTrue(yield* Fiber.join(confirmed));
@@ -48,7 +49,8 @@ it.live(
         yield* toaster.add({ id: 'saved', title: 'Drawing saved', description: 'A-102.pdf' });
         const toast = page.getByRole('dialog', { name: 'Drawing saved' });
         yield* Effect.promise(() => expect.element(toast).toBeVisible());
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
 
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Close' })));
         yield* Effect.promise(() => expect.element(toast).not.toBeInTheDocument());

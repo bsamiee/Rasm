@@ -1,11 +1,10 @@
 import { Photoshop } from '@rasm/photoshop/application';
-import { photoshop } from '@rasm/testing-adobe/contracts/photoshop';
-import { Layer } from 'effect';
+import { photoshopContract } from '@rasm/testing-adobe/contracts/photoshop';
 import { FakePhotoshop } from '#/fake-photoshop';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-photoshop.onDouble(Layer.effect(Photoshop, Photoshop.make).pipe(Layer.provideMerge(Layer.effect(FakePhotoshop, FakePhotoshop.make))), {
+photoshopContract.onFake(FakePhotoshop.layer, {
     execute: Photoshop.execute,
     state: FakePhotoshop.useSync(({ app, document }) => {
         const group = new app.Layer(12, document);

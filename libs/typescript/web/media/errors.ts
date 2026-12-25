@@ -2,8 +2,8 @@ import { ReasonError } from '@rasm/errors/reason';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class MediaError extends ReasonError.tagged<MediaError>()('MediaError', { Unreadable: {}, Unsupported: {}, Unavailable: {} }, { severity: { Unreadable: 'Info', Unsupported: 'Info', Unavailable: 'Warn' } }) {}
+class WebMediaError extends ReasonError.tagged<WebMediaError>()('WebMediaError', { Unreadable: {}, Unsupported: {}, Unavailable: {} }, { severity: { Unreadable: 'Info', Unsupported: 'Info', Unavailable: 'Warn' } }) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { MediaError };
+export { WebMediaError };

@@ -1,13 +1,15 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { type } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { platform } from 'node:process';
 import { ZipFile } from 'node:zlib';
 import plugin from '@rasm/nx-unreal';
 import { unreal } from '@rasm/nx-unreal/executors/unreal/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Schema } from 'effect';
-import { describe, expect } from 'vitest';
+import { Formatter, Record, Schema } from 'effect';
+import { describe, expect, vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -142,6 +144,24 @@ describe('install', () => {
         });
 
         expect([...workspace.files('.artifacts')].filter((file) => file.includes('Marker.dylib')).toSorted()).toStrictEqual(['Present/Plugins/Marker/Binaries/Mac/Marker.dylib']);
+    });
+
+    it('hands a caller of its own system the commands that place the package in the checkout there, out of Git', async ({ workspace, running }) => {
+        const commands = join(workspace.root, 'hand-back');
+        vi.stubEnv('CALLER_PLATFORM', platform);
+        vi.stubEnv('BOATPARTY_HAND_BACK', commands);
+        await running('install', { 'Game/Plugins/Marker/Removed.txt': 'earlier', [join(packaged, 'Binaries/Mac/Marker.dylib')]: 'library' });
+        const kept = existsSync(join(workspace.root, 'Game/Plugins/Marker/Removed.txt'));
+
+        workspace.commands({ boatparty: 'test -d kept/"$2" && mkdir -p "$(dirname "$3")" && mv kept/"$2" "$3"' }).write({ [join('kept', packaged, 'Binaries/Mac/Marker.dylib')]: 'fetched' });
+        workspace.committed();
+        execFileSync(...workspace.spawned('sh', [commands]));
+
+        expect({ kept, placed: Record.map({ library: 'Binaries/Mac/Marker.dylib', ignored: '.gitignore' }, (file) => readFileSync(join(workspace.root, 'Game/Plugins/Marker', file), 'utf-8')), removed: existsSync(join(workspace.root, 'Game/Plugins/Marker/Removed.txt')) }).toStrictEqual({
+            kept: true,
+            placed: { library: 'fetched', ignored: '*\n' },
+            removed: false,
+        });
     });
 });
 

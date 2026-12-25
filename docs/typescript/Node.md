@@ -13,8 +13,10 @@ Node strips TypeScript type annotations by default and loads workspace source mo
 - Nx resolves workspace plugin executors from source before `executors.json` `./dist/...` paths (`schema-utils.js` `resolveImplementation`)
 - Nx loads plugin `.ts` through native stripping, so `./dist/` paths serve only the published tarball and no setup build exists
 - [Nx pack executor](../TypeScript.md#05-publishing) points package exports and imports at compiled modules
-- `.node.ts`, `.es5.ts`, and `.worker.ts` belong only in multi-runtime packages (`./logs.node` -> `./logs.node.ts`)
+- `.node.ts`, `.es5.ts`, and `.worker.ts` belong only in multi-runtime packages (`./package.node` -> `./package.node.ts`)
+- Modules reading files through Effect's `FileSystem` and `Path` alone take no `.node` suffix, as each host supplies both services
 - Folders `.config/typescript/node.json` lists whole omit runtime suffixes
+- Imports `with { type: 'text' }` load a file as a string without a flag, and warn once per process
 
 ## [02]-[RUNTIME_PRIMITIVES]
 
@@ -47,6 +49,7 @@ Node V8 globals run only in Node targets (`*.node.ts`, Nx plugins, CLIs, Node se
 
 Runtime selection rules:
 - Shared, browser, and Worker packages use `effect` `DateTime`, `Duration`, `Array.zip`, and `effect/encoding` `Zip`
+- Programs state a value their own process holds (`process.version`, `os.release()`) in place of starting Node to print it
 - Node plugins and scripts use `Temporal.Instant`, `Map.getOrInsertComputed`, `Iterator.zip`, and `mkdtempDisposableSync`
 
 ## [04]-[BUILTINS_AND_ARCHIVES]
@@ -55,7 +58,7 @@ Node built-in modules and archive standardization across hosts:
 
 | [INDEX] | [MODULE]      | [STABILITY]  | [CAPABILITIES]                                                                        |
 | :-----: | :------------ | :----------- | :------------------------------------------------------------------------------------ |
-|  [01]   | `node:sqlite` | Stable       | `Database` (`DatabaseSync` alias), `Statement`, `StatementSync`, `Session`, `backup`  |
+|  [01]   | `node:sqlite` | Stable       | `DatabaseSync`, `StatementSync`, `Session`, `backup`                                  |
 |  [02]   | `node:ffi`    | Experimental | `DynamicLibrary`, `dlopen`, `dlsym`, `dlclose`, typed reads (`--allow-ffi`)           |
 |  [03]   | `node:vfs`    | Experimental | `VirtualFileSystem`, `MemoryProvider`, `RealFSProvider`, `ZipProvider`, `--vfs-load`  |
 |  [04]   | `node:bench`  | Experimental | `bench`, `suite`, `describe`, `doNotOptimize`, `createRunner`, `--experimental-bench` |
@@ -64,12 +67,14 @@ Node built-in modules and archive standardization across hosts:
 
 Built-in usage rules:
 - `effect/encoding` `Zip` handles ZIP archives across hosts (`Zip.encode()` / `Zip.decode()`), replacing `zip` subprocesses and third-party packages
-- `node:sqlite` emits no `ExperimentalWarning`, backs `@effect/sql-sqlite-node`, and aliases sync `Database` and `Statement` (`backup` async)
+- `node:sqlite` emits no `ExperimentalWarning`, backs `@effect/sql-sqlite-node`, and is synchronous apart from `backup`
+- `node:sqlite` renamed its classes `Database` and `Statement`, and `@types/node` declares `DatabaseSync` and `StatementSync` alone
 - `node:ffi` replaces spawned macOS shell tools (`defaults`, `sw_vers`, Cocoa queries) via one service over a `DynamicLibrary` symbol image
 - `node:fs` `mkdtempDisposableSync` integrates with `using` and `Effect.acquireDisposable` to delete temporary test directories automatically
 - `node:module` `findPackageJSON` and `node:crypto` `hash` replace custom manifest walks and third-party hashing packages on Node
-- `@rasm/vite/single-executable` packs VFS via `node:zlib` `ZipEntry`, builds via `--build-sea`, and signs macOS binaries
-- `@rasm/vite/single-executable` outputs embed V8 code cache for each VFS module (`useCodeCache`, `useVfs`), `execArgv` holding `--enable-source-maps`
+- `@rasm/vite/single-executable` packs VFS via `effect/encoding` `Zip`, builds via `--build-sea`, and signs macOS binaries
+- `useCodeCache` with `useVfs` embeds compiled code Node never reads at startup, so `@rasm/vite/single-executable` leaves it out
+- Its executables call `enableCompileCache()` first, keeping compiled code between starts in `NODE_COMPILE_CACHE` or the temporary folder
 
 ## [05]-[FLAGS_AND_DIAGNOSTICS]
 
@@ -84,7 +89,7 @@ Diagnostics in workspace runs:
 - Vitest defaults to isolated forks, and each `vitest.config.ts` calls a preset from `@rasm/testing/vitest` or `@rasm/bench/vitest`
 - Passing `--config-file` inside `NODE_OPTIONS` fails (`--config-file= is not allowed in NODE_OPTIONS`); pass it as a direct CLI flag
 - `node inspect --probe` attaches to a launched script, `--pid <pid>`, or `--host`/`--port` inspector without pausing in a REPL
-- Node names original positions in every stack it formats, logged ones included, for modules loaded after `--enable-source-maps` or `module.setSourceMapsSupport(true)`
+- Node names original positions in every stack it formats for modules loaded after `--enable-source-maps` or `module.setSourceMapsSupport(true)`
 - Bundled Node outputs set `--enable-source-maps` in launch flags (SEA `execArgv`), and type-stripped `.ts` needs no map, as stripping keeps positions
 
 ## [06]-[TYPES_PATCH]

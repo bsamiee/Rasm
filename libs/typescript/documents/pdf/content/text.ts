@@ -1,5 +1,5 @@
 import { Locale } from '@rasm/format/locale';
-import { BidiInfo } from '@rasm/typography/text/bidi';
+import { BidiLevels } from '@rasm/typography/text/bidi-levels';
 import { TextDirection } from '@rasm/typography/text/direction';
 import { Span } from '@rasm/typography/text/span';
 import { Box } from '@rasm/vector/primitives/box';
@@ -122,9 +122,9 @@ class TextLine extends Schema.Class<TextLine, { readonly brand: unique symbol }>
             (cluster) => ({ cluster, text: cluster.map(Struct.get('c')).join('') }),
         );
         const text = clusters.map(Struct.get('text')).join('');
-        const levels = BidiInfo.of(text, base).line(Span.of(text));
+        const levels = BidiLevels.of(text, { direction: Option.getOrUndefined(base) }).line(Span.of(text));
         const [, placed] = Array.mapAccum(clusters, 0, (start, cluster) => [start + cluster.text.length, { ...cluster, level: Array.getUnsafe(levels, start) }] as const);
-        const logical = BidiInfo.reorder(placed).flatMap(({ cluster, level }) => cluster.map((character) => ({ ...character, direction: TextDirection.ofLevel(level) })));
+        const logical = BidiLevels.reorder(placed).flatMap(({ cluster, level }) => cluster.map((character) => ({ ...character, direction: TextDirection.ofLevel(level) })));
         const groups = Array.isReadonlyArrayNonEmpty(logical) ? Array.groupWith(logical, Equivalence.Struct({ direction: Equivalence.String, color: Equivalence.Number, alpha: Equivalence.Number, font: Equivalence.Struct({ name: Equivalence.String, size: Equivalence.Number }) })) : [];
         return TextLine.make({
             bounds: bbox,
@@ -430,12 +430,12 @@ const READING = {
             cut(
                 blocks,
                 Option.getOrElse(base, () =>
-                    BidiInfo.base(
+                    BidiLevels.of(
                         blocks
                             .flatMap(passages)
                             .flatMap((lines) => lines.map((line) => line.text()))
                             .join(' '),
-                    ),
+                    ).base(),
                 ),
             ),
     },

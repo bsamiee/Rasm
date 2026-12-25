@@ -1,14 +1,9 @@
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
-import { Decoration } from '@rasm/typography/composition/decoration';
-import { Paragraph } from '@rasm/typography/composition/paragraph';
-import { Face } from '@rasm/typography/font/face';
-import { FontStack } from '@rasm/typography/font/stack';
-import { CharacterStyle } from '@rasm/typography/style/character';
-import { ParagraphStyle } from '@rasm/typography/style/paragraph';
-import { Span } from '@rasm/typography/text/span';
-import { Array, Effect, Layer, Option } from 'effect';
-import { Digest } from 'effect/crypto';
+import { sampleFont } from '@rasm/testing/sample-font';
+import { decoration } from '@rasm/typography/composition/decoration';
+import { Fonts } from '@rasm/typography/fonts';
+import { Paragraph } from '@rasm/typography/paragraph';
+import { Array, Effect } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -21,40 +16,40 @@ const GLYPHS = [
     { name: 'numbersign', unicode: 0x23, advance: 500, right: 400, top: 700 },
     { name: 'bullet', unicode: 0x20_22, advance: 500, left: 125, bottom: 250, right: 375, top: 500 },
 ];
-const FONT = syntheticFont(
-    { glyphs: GLYPHS },
-    { tables: { hhea: [1, 0, 750, -250, 0, 1000, 0, 0, 1000, 1, new Uint8Array(14), GLYPHS.length + 1], 'OS/2': [0, 0, 400, 5, 0, new Uint8Array(16), 125, 375, new Uint8Array(28), 'NONE', 0x40, 0x20, 0x4e_00, 750, -250, 0, 750, 250], post: [3, 0, 0, 0, -125, 125, new Uint8Array(20)] } },
-);
+const FONT = sampleFont({
+    glyphs: GLYPHS,
+    tables: { hhea: [1, 0, 750, -250, 0, 1000, 0, 0, 1000, 1, new Uint8Array(14), GLYPHS.length + 1], 'OS/2': [0, 0, 400, 5, 0, new Uint8Array(16), 125, 375, new Uint8Array(28), 'NONE', 0x40, 0x20, 0x4e_00, 750, -250, 0, 750, 250], post: [3, 0, 0, 0, -125, 125, new Uint8Array(20)] },
+});
 
 const lineOf = Effect.fnUntraced(function* (runs: Array.NonEmptyReadonlyArray<readonly [text: string, size: number]>) {
-    const face = yield* Face.open(Face.Source.make({ data: FONT }));
-    const [, styled] = Array.mapAccum(runs, 0, (start, [text, size]) => [start + text.length, Paragraph.Styled.Text({ span: Span.make({ start, end: start + text.length }), style: CharacterStyle.make({ size }), font: FontStack.of([face]) })] as const);
-    const paragraph = yield* Paragraph.of(runs.map(([text]) => text).join(''), ParagraphStyle.make({}), styled);
+    const face = yield* Fonts.use((fonts) => fonts.open(FONT));
+    const content = Array.map(runs, ([text, size]) => ({ _tag: 'Text' as const, text, character: { size } }));
+    const paragraph = yield* Paragraph.of(content, { families: [[face]] });
     const [line] = paragraph.compose(100);
     return { paragraph, line };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTestServices: true })('Decoration', (methods) => {
+it.layer(Fonts.layer, { excludeTestServices: true })('decoration', (methods) => {
     methods.effect.each([
-        { text: 'ApA', name: 'underline', kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }), skipInk: 'none' as const, segments: [{ start: 0, end: 12, position: -1.5, thickness: 1 }] },
+        { text: 'ApA', name: 'underline', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 }, skipInk: 'none' as const, segments: [{ start: 0, end: 12, position: -1.5, thickness: 1 }] },
         {
             text: 'ApA',
             name: 'underline',
-            kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }),
+            kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 },
             skipInk: 'auto' as const,
             segments: [
                 { start: 0, end: 4, position: -1.5, thickness: 1 },
                 { start: 8, end: 12, position: -1.5, thickness: 1 },
             ],
         },
-        { text: 'ApA', name: 'line-through', kind: Decoration.Kind.LineThrough({ offset: 0 }), skipInk: 'all' as const, segments: [{ start: 0, end: 12, position: 2.5, thickness: 1 }] },
-        { text: '\u4E00', name: 'underline', kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }), skipInk: 'auto' as const, segments: [{ start: 0, end: 8, position: -1.5, thickness: 1 }] },
+        { text: 'ApA', name: 'line-through', kind: { _tag: 'LineThrough' as const, offset: 0 }, skipInk: 'all' as const, segments: [{ start: 0, end: 12, position: 2.5, thickness: 1 }] },
+        { text: '\u4E00', name: 'underline', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 }, skipInk: 'auto' as const, segments: [{ start: 0, end: 8, position: -1.5, thickness: 1 }] },
         {
             text: '\u4E00',
             name: 'underline',
-            kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }),
+            kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 },
             skipInk: 'all' as const,
             segments: [
                 { start: 0, end: 2, position: -1.5, thickness: 1 },
@@ -65,17 +60,17 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
         'draws the $name of $text with text-decoration-skip-ink $skipInk, leaving one thickness of gap on each side of crossed ink',
         Effect.fnUntraced(function* ({ text, kind, skipInk, segments }) {
             const { line } = yield* lineOf([[text, 8]]);
-            assert.deepStrictEqual(Decoration.of(line, { kind, thickness: Option.none(), skipInk }), segments);
+            assert.deepStrictEqual(decoration(line, { kind, skipInk }), segments);
         }),
     );
 
     methods.effect.each([
-        { name: 'from-font underline', kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }), stated: Option.none(), position: -3.75, thickness: 2.5 },
-        { name: 'from-font underline with text-underline-offset 2', kind: Decoration.Kind.Underline({ position: 'from-font', offset: 2 }), stated: Option.none(), position: -5.75, thickness: 2.5 },
-        { name: 'from-font underline with text-decoration-thickness 2', kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }), stated: Option.some(2), position: -3.5, thickness: 2 },
-        { name: 'alphabetic underline', kind: Decoration.Kind.Underline({ position: 'alphabetic', offset: 0 }), stated: Option.none(), position: -1.25, thickness: 2.5 },
-        { name: 'under underline', kind: Decoration.Kind.Underline({ position: 'under', offset: 0 }), stated: Option.none(), position: -7.25, thickness: 2.5 },
-        { name: 'overline', kind: Decoration.Kind.Overline({ offset: 0 }), stated: Option.none(), position: 19.25, thickness: 2.5 },
+        { name: 'from-font underline', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 }, stated: undefined, position: -3.75, thickness: 2.5 },
+        { name: 'from-font underline with text-underline-offset 2', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 2 }, stated: undefined, position: -5.75, thickness: 2.5 },
+        { name: 'from-font underline with text-decoration-thickness 2', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 }, stated: 2, position: -3.5, thickness: 2 },
+        { name: 'alphabetic underline', kind: { _tag: 'Underline' as const, position: 'alphabetic' as const, offset: 0 }, stated: undefined, position: -1.25, thickness: 2.5 },
+        { name: 'under underline', kind: { _tag: 'Underline' as const, position: 'under' as const, offset: 0 }, stated: undefined, position: -7.25, thickness: 2.5 },
+        { name: 'overline', kind: { _tag: 'Overline' as const, offset: 0 }, stated: undefined, position: 19.25, thickness: 2.5 },
     ])(
         'draws one $name at $position across runs of 8 and 24 px weighted by their advances',
         Effect.fnUntraced(function* ({ kind, stated, position, thickness }) {
@@ -83,7 +78,7 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
                 ['A', 8],
                 ['A', 24],
             ]);
-            assert.deepStrictEqual(Decoration.of(line, { kind, thickness: stated, skipInk: 'none' }), [
+            assert.deepStrictEqual(decoration(line, { kind, ...(stated !== undefined && { thickness: stated }), skipInk: 'none' }), [
                 { start: 0, end: 4, position, thickness },
                 { start: 4, end: 16, position, thickness },
             ]);
@@ -97,7 +92,7 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
                 ['A', 8],
                 ['A', 24],
             ]);
-            assert.deepStrictEqual(Decoration.of(line, { kind: Decoration.Kind.LineThrough({ offset: 0 }), thickness: Option.none(), skipInk: 'none' }), [
+            assert.deepStrictEqual(decoration(line, { kind: { _tag: 'LineThrough' as const, offset: 0 }, skipInk: 'none' }), [
                 { start: 0, end: 4, position: ((375 - 125 / 2) / 1000) * 8, thickness: (125 / 1000) * 8 },
                 { start: 4, end: 16, position: ((375 - 125 / 2) / 1000) * 24, thickness: (125 / 1000) * 24 },
             ]);
@@ -111,9 +106,9 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
     ])(
         'centers a half-size text-emphasis mark $position each grapheme of "$text" except separators and punctuation other than symbols',
         Effect.fnUntraced(function* ({ text, position, xs, y }) {
-            const { paragraph, line } = yield* lineOf([[text, 8]]);
+            const { line } = yield* lineOf([[text, 8]]);
             assert.deepStrictEqual(
-                Decoration.emphasis(paragraph, line, { mark: '\u2022', position }).map(({ x, mark }) => ({ x, size: mark.size, offsets: mark.glyphs.map(({ xOffset, yOffset }) => [xOffset, yOffset]) })),
+                line.emphasize('\u2022', position).map(({ x, mark }) => ({ x, size: mark.size, offsets: mark.glyphs.map(({ xOffset, yOffset }) => [xOffset, yOffset]) })),
                 xs.map((x) => ({ x, size: 4, offsets: [[((-500 / 1000) * 4) / 2, y]] })),
             );
         }),

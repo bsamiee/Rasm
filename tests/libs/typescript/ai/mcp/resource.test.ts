@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { Resource } from '@rasm/mcp/resource';
+import { Server } from '@rasm/mcp/server';
 import { Array, Cause, Effect, Filter, Layer, Number, Queue, Ref, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { McpSchema, McpServer, type McpTest } from 'effect/ai';
 import { SampleServer } from '#/sample-server';
@@ -82,12 +82,7 @@ describe('resource and prompt contracts', () => {
     it.live(
         'lists a structured resource as JSON under the description of its schema, and a text resource with no media type of its own',
         Effect.fnUntraced(function* () {
-            const registrations = Layer.effectDiscard(
-                Effect.gen(function* () {
-                    yield* Resource.register({ name: 'described-json', schema: Schema.Struct({ count: Schema.Int }).annotate({ description: 'Described count' }), changes: Stream.empty, content: Effect.succeed({ count: 3 }) });
-                    yield* Resource.register({ name: 'plain-text', schema: Schema.String, changes: Stream.empty, content: Effect.succeed('raw') });
-                }),
-            );
+            const registrations = Layer.merge(Server.resource({ name: 'described-json', schema: Schema.Struct({ count: Schema.Int }).annotate({ description: 'Described count' }), content: Effect.succeed({ count: 3 }) }), Server.resource({ name: 'plain-text', schema: Schema.String, content: Effect.succeed('raw') }));
             const { client } = yield* SampleServer.connect(registrations);
             const listed = yield* client.listResources();
             const described = listed.resources.find(({ uri }) => uri === 'test://described-json');
@@ -99,15 +94,12 @@ describe('resource and prompt contracts', () => {
     it.live(
         'completes a template argument from the decoded arguments beside it, a malformed one read as absent',
         Effect.fnUntraced(function* () {
-            const registrations = Layer.effectDiscard(
-                Resource.register`group/${McpSchema.param('group', Schema.Int)}/item/${McpSchema.param('name', Schema.String)}`({
-                    name: 'group item',
-                    schema: Schema.String,
-                    changes: Stream.empty,
-                    completion: { name: (_, given) => Effect.succeed(Siblings.get(given.group) ?? []) },
-                    content: (_, group, name) => Effect.succeed(`${group}:${name}`),
-                }),
-            );
+            const registrations = Server.resource`group/${McpSchema.param('group', Schema.Int)}/item/${McpSchema.param('name', Schema.String)}`({
+                name: 'group item',
+                schema: Schema.String,
+                completion: { name: (_, given) => Effect.succeed(Siblings.get(given.group) ?? []) },
+                content: (_, group, name) => Effect.succeed(`${group}:${name}`),
+            });
             const { client } = yield* SampleServer.connect(registrations);
             const reference = { type: 'ref/resource', uri: 'test://group/{group}/item/{name}' } as const;
             const [selected, other, malformed, absent] = yield* Effect.all([
@@ -141,18 +133,16 @@ describe('resource and prompt contracts', () => {
         SampleServer.supervised(
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
                 const [present, reads] = yield* Effect.all([SubscriptionRef.make(true), Ref.make(0)]);
-                const registrations = Layer.effectDiscard(
-                    Resource.register`sample/${McpSchema.param('id', Schema.String)}`({
-                        name: 'sample',
-                        schema: Schema.String,
-                        changes: SubscriptionRef.changes(present),
-                        content: (_, id) =>
-                            Ref.update(reads, Number.increment).pipe(
-                                Effect.andThen(SubscriptionRef.get(present)),
-                                Effect.flatMap((exists) => (exists ? Effect.succeed(id) : Effect.fail(new Cause.NoSuchElementError()))),
-                            ),
-                    }),
-                );
+                const registrations = Server.resource`sample/${McpSchema.param('id', Schema.String)}`({
+                    name: 'sample',
+                    schema: Schema.String,
+                    changes: SubscriptionRef.changes(present),
+                    content: (_, id) =>
+                        Ref.update(reads, Number.increment).pipe(
+                            Effect.andThen(SubscriptionRef.get(present)),
+                            Effect.flatMap((exists) => (exists ? Effect.succeed(id) : Effect.fail(new Cause.NoSuchElementError()))),
+                        ),
+                });
                 const { client } = yield* SampleServer.connect(registrations);
                 const uri = 'test://sample/one';
                 yield* client.subscribe({ uri });

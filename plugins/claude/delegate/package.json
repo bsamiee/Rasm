@@ -7,8 +7,11 @@
         "workflows/**"
     ],
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
-        "@rasm/claude-harness": "workspace:*",
+        "@rasm/claude-mods": "workspace:*",
         "@rasm/format": "workspace:*",
         "@rasm/process": "workspace:*",
         "@types/node": "catalog:",

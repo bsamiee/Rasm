@@ -2,10 +2,9 @@ import { createRequire, findPackageJSON } from 'node:module';
 import { availableParallelism, homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from 'node:path';
 import process, { platform } from 'node:process';
-import { escapeGlob, normalizePath } from '@nx/devkit';
+import { escapeGlob, type NxJsonConfiguration, normalizePath } from '@nx/devkit';
 import type { PackageJsonDependencySection } from '@nx/devkit/internal';
 import detectIndent from 'detect-indent';
-import { detectNewlineGraceful } from 'detect-newline';
 import { Array, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { applyEdits, type JSONPath, type ModificationOptions, modify } from 'jsonc-parser';
@@ -61,12 +60,8 @@ const UNPLACED = Schema.decodeSync(Placement)({});
 const decodePackageManifest = Schema.decodeUnknownResult(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.optionalKey(Schema.String) }));
 const decodePlatform = Schema.decodeUnknownOption(Platform);
 const decodePlacement = Schema.decodeUnknownOption(Placement);
-const calling = () =>
-    Option.all({
-        system: decodePlatform(process.env['CALLER_PLATFORM']),
-        remote: Option.some(Array.getSomes((process.env['REMOTE_PLATFORMS'] ?? '').split(' ').map((name) => decodePlatform(name)))),
-        commands: Option.fromUndefinedOr(process.env['BOATPARTY_HAND_BACK']),
-    });
+const decodeSettings = Schema.decodeUnknownSync(Schema.Struct({ cacheDirectory: Schema.optionalKey(Schema.NonEmptyString) }));
+const calling = () => Option.all({ system: decodePlatform(process.env['CALLER_PLATFORM']), remote: Option.some(Array.getSomes((process.env['REMOTE_PLATFORMS'] ?? '').split(' ').map((name) => decodePlatform(name)))), commands: Option.fromUndefinedOr(process.env['BOATPARTY_HAND_BACK']) });
 
 Reflect.deleteProperty(process.env, 'BOATPARTY_ROUTE');
 
@@ -120,7 +115,7 @@ const NxWorkspace = {
         return `!${isContained(within) ? posix.join('{projectRoot}', within) : posix.join('{workspaceRoot}', glob)}`;
     },
     filesIn: (folder: string): readonly [files: string, markdown: string] => [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`],
-    cacheRoot: (workspaceRoot: string): string => NxWorkspace.relativize(workspaceRoot, resolve(workspaceRoot, process.env['CACHE_DIR'] ?? '.cache')),
+    cacheRoot: (workspaceRoot: string, { pluginsConfig }: Pick<NxJsonConfiguration, 'pluginsConfig'>): string => NxWorkspace.relativize(workspaceRoot, resolve(workspaceRoot, decodeSettings(pluginsConfig?.[NxWorkspace.library.name] ?? {}).cacheDirectory ?? process.env['CACHE_DIR'] ?? '.cache')),
     parallel: (): number => readParallelFromArgsAndEnv({}) ?? availableParallelism(),
     projectAt: (root: string): string => `directory:${escapeGlob(root)}`,
     slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),
@@ -201,7 +196,7 @@ const NxWorkspace = {
     decodeOptionalFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) => NxWorkspace.read(join(root, file)).pipe(Effect.flatMap(flow(Option.map(decode<S, string>(schema, file, decoding)), Effect.transposeOption))),
     editJson: (text: string, edits: readonly (readonly [path: Readonly<JSONPath>, value: unknown])[], options: Omit<ModificationOptions, 'formattingOptions'> = {}): string => {
         const { type, amount } = detectIndent(text);
-        const formattingOptions = { insertSpaces: type !== 'tab', tabSize: amount, eol: detectNewlineGraceful(text) };
+        const formattingOptions = { insertSpaces: type !== 'tab', tabSize: amount };
         return Array.reduce(edits, text, (edited, [path, value]) => applyEdits(edited, modify(edited, [...path], value, { ...options, formattingOptions })));
     },
 } as const;

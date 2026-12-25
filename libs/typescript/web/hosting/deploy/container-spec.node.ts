@@ -3,6 +3,7 @@ import process from 'node:process';
 import { Config, Duration, Effect, Formatter, Match, Record, Result, Schema, SemVer, String, Struct } from 'effect';
 import { HttpStatus } from 'effect/http';
 import { App } from '#/app';
+import { Reserved } from '#/app/reserved';
 import { HostingError } from '#/errors';
 import manifest from '#/package.json' with { type: 'json' };
 
@@ -56,7 +57,7 @@ const containerSpec = Effect.fn('containerSpec')(function* ({
         ),
         { concurrency: 'unbounded' },
     );
-    const mounts = Record.map(Record.filter(app.env, App.isStored), (_, variable) => ({ name: app.resourceName(environment, variable), target: join(MOUNT, variable), protect }));
+    const mounts = Record.map(Record.filter(app.env, Reserved.isStored), (_, variable) => ({ name: app.resourceName(environment, variable), target: join(MOUNT, variable), protect }));
     const volumes = Record.values(mounts);
     const release = `node-${version}-linux`;
     const readiness = [
@@ -95,7 +96,7 @@ const containerSpec = Effect.fn('containerSpec')(function* ({
             context: { location: bundle },
         },
         readiness: { path: App.probes.readiness, command: ['CMD', ...readiness] as const },
-        env: { ...Record.map(mounts, ({ target }) => join(target, 'database.sqlite')), ...bucketNames, ...secretVariables, PORT: `${port}`, [App.variables.environment]: environment },
+        env: { ...Record.map(mounts, ({ target }) => join(target, 'database.sqlite')), ...bucketNames, ...secretVariables, PORT: `${port}`, [Reserved.variables.environment]: environment },
         volumes,
         buckets: Record.mapEntries(bucketEntries, ({ abortMultipartUpload, expire = {}, cors = [] }, variable) => [app.storageName(environment, variable, storage), { protect, abortMultipartUpload, expire: expire[environment] ?? {}, cors }]),
     };

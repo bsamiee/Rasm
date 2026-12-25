@@ -1,9 +1,8 @@
-import { parse, posix, resolve } from 'node:path';
+import { dirname, posix, resolve } from 'node:path';
+import type { AdaptiveColor } from '@rasm/color/theme/adaptive';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { CacheControl } from '@rasm/http/message/cache-control';
-import { MasterFile } from '@rasm/iconography/source/master-file';
 import { Array, Cause, Duration, Effect, Exit, Function, Layer, Option, Record, Schema, String, Struct } from 'effect';
-import { Digest } from 'effect/crypto';
 import { Mime } from 'effect/http';
 import { normalizePath, type Plugin, type ResolvedConfig, type ViteDevServer } from 'vite';
 import type { WebAppManifest } from 'web-app-manifest';
@@ -11,38 +10,29 @@ import { HostingError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SIZES = { favicon: [48], touch: 180, any: [64, 192, 512], maskable: [512], monochrome: [512] } as const;
 const BODIES: Record.ReadonlyRecord<string, (bytes: Uint8Array) => Uint8Array | undefined> = { GET: Function.identity, HEAD: Function.constUndefined };
 const cacheControl = CacheControl.make({ 'no-cache': true }).header;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeManifest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const parseIconName = Schema.decodeUnknownOption(MasterFile.Name);
-const decodeIconName = Schema.decodeUnknownEffect(MasterFile.Name);
 
-const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: typeof ColorScheme.Adaptive.Type; readonly background: typeof ColorScheme.Adaptive.Type; readonly icon: typeof MasterFile.Name.Encoded; readonly manifest?: Omit<WebAppManifest, 'icons'> & { readonly name: string } }): Plugin => {
-    const iconFile = parse(icon);
+const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: AdaptiveColor; readonly background: AdaptiveColor; readonly icon: `${string}.svg`; readonly manifest?: Omit<WebAppManifest, 'icons'> & { readonly name: string } }): Plugin => {
     const colors = { light: { fill: fill.light, background: background.light }, dark: { fill: fill.dark, background: background.dark } };
     const hex = Record.map(colors, (pair) => Record.map(pair, (color) => color.toHex()));
     const state: { config?: ResolvedConfig; watched: ReadonlySet<string>; watcher?: ViteDevServer['watcher'] } = { watched: new Set() };
-    const named = parseIconName(iconFile.base);
-    const isMaster = (root: string, file: string) => posix.dirname(file) === normalizePath(resolve(root, iconFile.dir)) && Option.exists(Option.all([named, parseIconName(posix.basename(file))]), ([source, changed]) => source.stem === changed.stem);
+    const isDrawing = (root: string, file: string, event: 'create' | 'update' | 'delete') => state.watched.has(file) || (event === 'create' && posix.dirname(file) === normalizePath(resolve(root, dirname(icon))) && posix.extname(file) === '.svg');
     const [built, invalidate] = Effect.runSync(
         Effect.gen(function* () {
             const config = yield* Effect.fromNullishOr(state.config);
             const invalid = HostingError.from({ _tag: 'Invalid' }, icon);
-            const base = config.base.endsWith('/') ? config.base : `${config.base}/`;
-            const [{ Icon }, { ResvgRenderer }, { Theme }, { WebIcons }] = yield* Effect.tryPromise({
-                try: () => Promise.all([import('@rasm/iconography/icon'), import('@rasm/iconography/rendition/renderer.node'), import('@rasm/iconography/rendition/theme'), import('@rasm/iconography/platforms/web')]),
+            const { base } = config;
+            const [{ IconFamily }, { Resvg }, { IconTheme }, { webIcons }] = yield* Effect.tryPromise({
+                try: () => Promise.all([import('@rasm/iconography/family'), import('@rasm/iconography/rendering/resvg.node'), import('@rasm/iconography/rendering/theme'), import('@rasm/iconography/platforms/web')]),
                 catch: HostingError.from({ _tag: 'Unavailable' }, icon),
             });
-            const themes = Record.map(colors, (pair) => Theme.make({ color: pair.fill }));
-            const family = yield* decodeIconName(iconFile.base).pipe(
-                Effect.flatMap(({ stem }) => Icon.fromDirectory(resolve(config.root, iconFile.dir), stem)),
-                Effect.mapError(invalid),
-            );
-            const web = yield* WebIcons.build(family, { theme: hex.light.fill === hex.dark.fill ? themes.light : themes, background: colors.light.background, sizes: SIZES, base }).pipe(Effect.provide(ResvgRenderer.layer), Effect.mapError(invalid));
+            const family = yield* Effect.mapError(IconFamily.load(resolve(config.root, icon)), invalid);
+            const web = yield* webIcons(family, { theme: IconTheme.of(fill), background: colors.light.background, base }).pipe(Effect.provide(Resvg.layer()), Effect.mapError(invalid));
             const published = yield* Effect.forEach(Array.fromNullishOr(manifest), (declared) =>
                 encodeManifest({ short_name: declared.name, display: 'standalone', start_url: base, theme_color: hex.light.background, background_color: hex.light.background, ...declared, icons: web.manifest }).pipe(
                     Effect.map((json) => ({ name: 'manifest.webmanifest', bytes: new TextEncoder().encode(json) })),
@@ -55,7 +45,7 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: typeof
                     Effect.orDie,
                 ),
             );
-            const links = [...web.links.map(({ rel, href, type, sizes }) => ({ rel, href, ...Record.getSomes({ type, sizes }) })), ...published.map(({ name }) => ({ rel: 'manifest', href: `${base}${name}` }))];
+            const links = [...web.links, ...published.map(({ name }) => ({ rel: 'manifest', href: `${base}${name}` }))];
             const referenced = new Set([...links.map(Struct.get('href')), ...published.flatMap(() => web.manifest.map(Struct.get('src')))]);
             const metas =
                 hex.light.background === hex.dark.background
@@ -92,9 +82,8 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: typeof
                 this.addWatchFile(file);
             });
         },
-        watchChange(id) {
-            const file = normalizePath(id);
-            Effect.runSync(invalidate.pipe(Effect.when(Effect.sync(() => isMaster(this.environment.config.root, file) || state.watched.has(file)))));
+        watchChange(id, { event }) {
+            Effect.runSync(invalidate.pipe(Effect.when(Effect.sync(() => isDrawing(this.environment.config.root, normalizePath(id), event)))));
         },
         configureServer: ({ middlewares, watcher }) => {
             state.watcher = watcher;
@@ -120,9 +109,9 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: typeof
                 });
             });
         },
-        hotUpdate({ file, modules }) {
+        hotUpdate({ type, file, modules }) {
             const { config, hot } = this.environment;
-            return Effect.sync(() => hot.send({ type: 'full-reload', path: '*', triggeredBy: file })).pipe(Effect.as(Array.empty<(typeof modules)[number]>()), Effect.when(Effect.sync(() => isMaster(config.root, file) || state.watched.has(file))), Effect.map(Option.getOrElse(() => modules)), Effect.runSync);
+            return Effect.sync(() => hot.send({ type: 'full-reload', path: '*', triggeredBy: file })).pipe(Effect.as(Array.empty<(typeof modules)[number]>()), Effect.when(Effect.sync(() => isDrawing(config.root, file, type))), Effect.map(Option.getOrElse(() => modules)), Effect.runSync);
         },
         generateBundle() {
             return Effect.gen({ self: this }, function* () {
@@ -141,7 +130,7 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: typeof
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const services = Layer.unwrap(Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: HostingError.from({ _tag: 'Unavailable' }, '@effect/platform-node/NodeServices') }).pipe(Effect.map(({ layer }) => Layer.merge(layer, Digest.layerWebCrypto))));
+const services = Layer.unwrap(Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: HostingError.from({ _tag: 'Unavailable' }, '@effect/platform-node/NodeServices') }).pipe(Effect.map(({ layer }) => layer)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

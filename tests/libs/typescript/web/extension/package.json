@@ -11,10 +11,13 @@
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@playwright/test": "catalog:",
+        "@rasm/process": "workspace:*",
         "@rasm/web-extension": "workspace:*",
         "@types/chrome": "catalog:",
         "@types/node": "catalog:",
+        "chrome-devtools-mcp": "catalog:",
         "effect": "catalog:",
+        "sharp": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     },

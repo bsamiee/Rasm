@@ -13,7 +13,7 @@ interface Document {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const acrobat = new HostContract({
+const acrobatContract = new HostContract({
     application: 'com.adobe.Acrobat.Pro',
     state: Schema.Struct({ title: Schema.String }),
     open: (app: { readonly activeDocs: readonly Document[]; readonly alert: (message: string, icon: number, type: number) => number; readonly newDoc: () => Document & { disclosed: boolean } }) => {
@@ -55,4 +55,4 @@ const acrobat = new HostContract({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { acrobat };
+export { acrobatContract };

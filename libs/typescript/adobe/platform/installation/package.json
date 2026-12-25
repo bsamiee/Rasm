@@ -1,23 +1,24 @@
 {
     "name": "@rasm/adobe-installation",
     "private": true,
-    "description": "Installed Adobe applications with their registry product, channel, and build, settings folders, curated tools, and shortcut notation",
+    "description": "What Adobe keeps on a Mac about an installed application (registry entry, settings files, tool names, logs), shortcut notation, and the record a product states about itself",
     "type": "module",
     "sideEffects": false,
     "imports": {
         "#/*": "./*.ts"
     },
     "exports": {
-        "./preferences-folder": "./preferences-folder.ts",
-        "./product-registry": "./product-registry.ts",
+        "./installation": "./installation.ts",
+        "./product": "./product.ts",
         "./shortcut-notation": "./shortcut-notation.ts",
-        "./tool-catalog": "./tool-catalog.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
         "@effect/sql-sqlite-node": "catalog:",
         "@rasm/database": "workspace:*",
-        "@rasm/macos-automation": "workspace:*"
+        "@rasm/extendscript": "workspace:*",
+        "@rasm/macos-automation": "workspace:*",
+        "@rasm/object-model": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "catalog:",

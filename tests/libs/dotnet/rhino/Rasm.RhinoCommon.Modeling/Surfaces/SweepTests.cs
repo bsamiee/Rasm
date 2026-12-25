@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -93,6 +95,7 @@ public sealed class SweepTests {
     // --- [STATIONS]
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task StationsOnADocumentEdgeAreEvaluatedOnRhinosThreadEvenFromAWorker() {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 4, 6, 8)).ToBrep();
         Assert.NotNull(box);

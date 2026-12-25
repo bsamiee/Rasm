@@ -13,7 +13,6 @@ packages:
 
 catalogMode: strict
 minimumReleaseAge: 0 # Allows pnpm to select same-day prereleases during resolution
-modulesCacheMaxAge: 0 # Reclaims orphaned packages from the modules directory on install
 saveExact: true
 verifyDepsBeforeRun: error
 virtualStoreType: global # One copy of each package per machine, linked into every checkout
@@ -33,6 +32,7 @@ catalog:
     ag-psd: 34.2.9 # Photoshop action descriptor reader for settings files
     core-js: 3.52.0 # Web APIs UXP lacks, URL.canParse that Effect's URL schemas call
     es5-shim: 4.6.7 # ECMAScript 5 built-ins for the ES3 ExtendScript engine that swc helpers call
+    extendscript-compat: 1.2.1 # Source edits around syntax the ExtendScript parser reads wrongly
     indesign-uxp-types: 2.0.0
     types-for-adobe: 7.2.6 # ExtendScript core, ScriptUI, and XMPScript globals
 
@@ -43,6 +43,7 @@ catalog:
 
     # --- [BUILD]
 
+    '@rgrove/parse-xml': 5.2.0
     '@rolldown/pluginutils': 1.1.2
     '@vitejs/devtools': 0.9.2
     '@vitejs/devtools-oxc': 0.9.2
@@ -52,13 +53,19 @@ catalog:
     postcss: 8.5.35
     tsdown: 0.23.12
     unplugin-macros: 0.23.6
+    unplugin-typegpu: 0.12.9 # Reads `'use gpu'` functions as Node loads them, so a generator can resolve them
     vite: 8.4.6
+
+    # --- [CHARTS]
+
+    '@tanstack/charts': 1.6.1 # Marks, scales and axes compiled to a scene of plain values
+    '@types/d3-scale': 4.0.9
+    d3-scale: 4.0.3 # Color ramps by step, threshold and quantile
 
     # --- [CHAT]
 
     '@effect/chat-discord': 4.2.2
     '@effect/chat-slack': 4.2.2
-    '@effect/chat-teams': 4.2.2
     '@effect/chat-telegram': 4.2.2
     '@effect/chat-whatsapp': 4.2.2
     dfx: 1.1.2
@@ -96,10 +103,8 @@ catalog:
     '@effect/sql-sqlite-wasm': 4.2.2
     '@effect/wa-sqlite': 0.2.1
     '@electric-sql/pglite': 0.6.4 # PostgreSQL compiled to WebAssembly, for browsers and tests with no server
-    '@pgsql/traverse': 18.8.18
-    '@pgsql/types': 18.0.0
     idb-keyval: 6.3.0
-    pgsql-parser: 18.4.11
+    postgres-date: 2.1.2 # Timestamps of every era and offset PostgreSQL prints
     sqlite3-parser: 0.7.1 # Pure TypeScript SQLite 3.53 DDL parser and tokenizer
 
     # --- [DEBUGGING]
@@ -113,7 +118,6 @@ catalog:
     '@myriaddreamin/typst-ts-node-compiler': 0.8.0-rc4 # Typst 0.15.1 typesetting to tagged PDF, PDF/A, and PDF/UA-1 on Node
     '@neslinesli93/qpdf-wasm': 0.3.1 # qpdf linearization and structural check on Node and in browsers
     '@u1f992/gs-wasm': 0.5.0 # Ghostscript separations, trapping, and pdfwrite distilling on Node and in browsers
-    asn1js: 4.1.0 # ASN.1 structures used by the signature fixtures
     kura-pdf: 1.4.1 # PDF/X and PDF/A conversion and preflight
     kura-pdf-wasm: 1.4.1
     mupdf: 1.28.6 # PDF painted object walk and bounds
@@ -121,7 +125,7 @@ catalog:
     onnxruntime-web: 1.33.0-dev.20261112-74f861c52 # ONNX Runtime on WebAssembly and WebGPU running the PaddleOCR models in browsers and workers
     papersizes-guide: 1.1.1 # Named paper formats with their standards
     pdfjs-dist: 6.5.438
-    pdfnative: 1.9.0 # PDF/X-4 check, page boxes, printer marks
+    pdfnative: 1.9.0 # Page boxes and printer marks
     pkijs: 4.0.1 # CMS signature and RFC 3161 timestamp verification with certificate path building
     playwright-core: 1.67.0-alpha-2026-12-24 # Chromium printing HTML, SVG, and web pages to tagged PDF with an outline, at the @playwright/test release
     ppu-paddle-ocr: 6.12.0 # PaddleOCR page orientation, layout, tables, formulas, and script readers recognizing scanned pages
@@ -170,7 +174,12 @@ catalog:
     # --- [GRAPHICS]
 
     '@google/model-viewer': 4.4.0
+    '@typegpu/color': 0.12.2 # Conversions between RGB and OKLab as shader functions
+    '@typegpu/gl': 0.12.11 # GLSL ES 3.0 generator for shader functions written in TypeGPU
+    '@typegpu/sdf': 0.12.2 # Distance fields of lines, boxes and smooth unions as shader functions
     three: 0.188.0
+    twgl.js: 7.0.6 # WebGL 2 programs linked in the background, nested uniforms, textures and framebuffers
+    typegpu: 0.12.12 # Typed shader functions in TypeScript, resolved to WGSL or GLSL
 
     # --- [HOSTING]
 
@@ -195,7 +204,7 @@ catalog:
     '@material-symbols/svg-400': 0.51.0 # Material Symbols SVG masters, the glyph set Chrome's own UI draws
     lucide: 1.96.0
     resvg-napi: 0.15.2 # In-process resvg 0.50 and usvg native bindings for SVG theming, measurement, and rasterization
-    svgo: 4.1.0 # SVG icon optimization and sprite symbol ID prefixing
+    svgo: 4.1.0 # SVG icon optimization, script removal, and paint normalization
 
     # --- [IMAGING]
 
@@ -203,10 +212,10 @@ catalog:
     '@jsquash/avif': 2.1.1 # AVIF encoding through libavif on WebAssembly where a canvas returns PNG for image/avif
     '@jsquash/jxl': 1.3.0 # JPEG XL encoding through libjxl on WebAssembly, as no canvas encodes image/jxl
     '@jsquash/webp': 1.5.0 # WebP encoding through libwebp on WebAssembly where a canvas returns PNG for image/webp
+    '@mediabunny/mp3-encoder': 1.66.8 # MP3 writing for mediabunny through LAME on WebAssembly, as no browser encodes MP3
     '@napi-rs/canvas': 1.2.1 # Skia-backed Node canvas for image test fixtures
     '@uswriting/exiftool': 1.0.9 # ExifTool on WebAssembly, rewriting image and video metadata without touching pixel data
-    fast-png: 8.0.0 # Strict PNG signature, CRC, deflate, and IEND validation and decoding
-    image-size: 2.4.0 # Image width and height read from encoded bytes
+    fast-png: 8.0.0 # PNG signature test, encoding, and decoding with CRC checks
     mediabunny: 1.66.8 # Media container tracks, codecs, extents, and durations parsed in plain TypeScript, so workers read them where no media element exists
     pixelmatch: 8.0.0 # Pixel difference of two equal-size RGBA images by OKLab HyAB distance, skipping anti-aliased pixels and drawing a diff mask
     sharp: 0.35.6
@@ -238,7 +247,7 @@ catalog:
     '@csstools/selector-resolve-nested': 4.0.2 # Spec-compliant CSS Nesting selector resolution
     '@csstools/stylelint-no-invalid-at-import-rules-when-bundling': 5.0.0
     '@double-great/stylelint-a11y': 3.8.4 # Stylelint accessibility rules for focus, reduced motion, and readable typography
-    '@e18e/eslint-plugin': 0.8.1
+    '@e18e/eslint-plugin': 0.9.0-pre.0
     '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown': 4.0.0
     '@oxlint/plugins': 1.99.0
     '@projectwallace/stylelint-plugin': 1.1.1
@@ -254,8 +263,6 @@ catalog:
     stylelint-config-recess-order: 7.10.2
     stylelint-config-standard: 41.1.0
     stylelint-declaration-block-no-ignored-properties: 3.1.0
-    stylelint-gamut: 2.0.2 # Enforces color-gamut media queries around wide-gamut colors
-    stylelint-high-performance-animation: 2.1.0 # Forbids animating layout-triggering properties inside @keyframes and transitions
     stylelint-order: 9.0.0
     stylelint-plugin-defensive-css: 3.0.0-rc.3
     tsrs: 7.1.0 # Type-aware oxlint backend, pinned to the newest release `@effect/tsgo` patches
@@ -302,8 +309,8 @@ catalog:
     acorn-walk: 8.3.5 # ESTree syntax tree walker
     css-tree: 3.2.1
     detect-indent: 8.0.0 # Indentation a text states, for edits inserting in its style
-    detect-newline: 4.0.1 # Line ending a text states, for edits inserting in its style
     jsonc-parser: 4.0.0-next.2 # JSON edits keeping layout
+    magic-string: 1.5.0 # Edits of a source by position
     oxc-parser: 0.164.0
     sh-syntax: 0.8.7 # mvdan/sh shell parser compiled to WebAssembly, typed syntax trees of POSIX, Bash, mksh, Bats, and Zsh
     whatwg-mimetype: 5.0.0 # WHATWG MIME type parser, the algorithm Node MIMEType implements, for runtimes with no node:util
@@ -316,7 +323,8 @@ catalog:
 
     # --- [QURAN]
 
-    '@quran.ws/tajwid-annotations': 0.1.0 # Tajweed spans pinned to a Mushaf edition
+    '@quran.ws/tajweed': 0.4.0 # Tajweed rulings found in any text of the Hafs riwayah
+    '@quran.ws/tajweed-rules': 0.3.0 # Rule corpus the tajweed engine compiles
     '@quran.ws/text': 0.1.0 # Mushaf text, marks, pages, lines, and words
     quran-meta: 7.1.0 # Quran divisions per riwayah
 
@@ -330,7 +338,7 @@ catalog:
 
     '@bufbuild/protobuf': 2.17.0
     '@bufbuild/protovalidate': 1.3.2
-    '@solana/codecs': 8.8.0-canary-20261223171427 # Bidirectional binary format declarations for Adobe palette exchange
+    '@solana/codecs': 8.8.0-canary-20261223171427 # Bidirectional binary format declarations for Adobe palettes and ICO, ICNS, and PNG headers
     avsc: 6.0.0-alpha.15
 
     # --- [SSH]
@@ -356,6 +364,7 @@ catalog:
     '@vitest/ui': 5.2.0-beta.3
     ajv: 8.20.0 # JSON Schema validation of resolved Nx project configuration against Nx's own schema
     axe-core: 4.14.1
+    chrome-devtools-mcp: 1.17.0 # `chrome-devtools`, the command that drives a running Chrome
     html-validate: 11.30.0
     testcontainers: 12.2.3
     tinybench: 6.2.6 # High-resolution hrtimeNow timing engine and timer-overhead calibration for custom Vitest benchmark providers
@@ -383,10 +392,11 @@ catalog:
     '@fontsource-variable/noto-naskh-arabic': 5.3.1
     '@fontsource-variable/noto-nastaliq-urdu': 5.3.1
     '@fontsource-variable/source-serif-4': 5.3.2
+    '@ot-builder/io-bin-sfnt': 1.8.1 # Tables of an OpenType file read and written with their checksums
     '@types/emscripten': 1.41.6
     '@types/opentype.js': 1.3.10
     harfbuzzjs: 'workspace:@rasm/harfbuzz@*' # HarfBuzz text shaping and glyph extents compiled to WebAssembly, AAT and legacy kern included
-    icu: 'workspace:@rasm/icu@*' # ICU4X properties, segmenters, locales, and case mapping compiled to WebAssembly over baked data, Southeast Asian dictionaries left to LSTM models
+    icu: 'workspace:@rasm/icu@*' # ICU4X properties, segmenters, locales, and case mapping compiled to WebAssembly over baked data, Southeast Asian dictionaries in a blob loaded on first import
     justif: 0.10.0 # Justified total-fit line breaking with protrusion, expansion, and tracking
     opentype.js: 2.0.2 # OpenType CFF font writing with COLRv0 layers, CPAL palettes, and GSUB ligatures
     utopia-core: 1.6.0 # Fluid viewport type and space scales
@@ -399,8 +409,11 @@ catalog:
     '@effect/ui-opentui': 4.2.2
     '@opentui/core': 0.9.19
     '@opentui/keymap': 0.9.19
+    '@tanstack/hotkeys': 1.1.0 # Shortcut matching across layouts, Caps Lock and AltGr, with scopes and labels per system
+    focus-trap: 8.2.6 # Tab order inside a region drawn in place, shadow roots and nested regions included
     motion-dom: 15.0.3 # Springs, inertia, press, pan and pinch
     motion-utils: 15.0.0 # Bezier curves evaluated in script
+    tabbable: 6.5.3 # Elements the Tab key reaches in a region, in its order
 
     # --- [VERSIONING]
 
@@ -423,10 +436,11 @@ catalogs:
         '@bufbuild/protovalidate': ^1.3.0
         '@cloudflare/build-output-utils': ^1.0.5
         '@cloudflare/config': ^1.3.1
+        '@cloudflare/vite-plugin': ^2.2.3
         '@cloudflare/workers-types': ^5.20261223.1
+        '@confluentinc/schemaregistry': ^1.11.0
         '@effect/chat-discord': ^4.2.2
         '@effect/chat-slack': ^4.2.2
-        '@effect/chat-teams': ^4.2.2
         '@effect/chat-telegram': ^4.2.2
         '@effect/chat-whatsapp': ^4.2.2
         '@effect/opentelemetry': ^4.2.2
@@ -443,7 +457,6 @@ catalogs:
         '@effect/sql-sqlite-node': ^4.2.2
         '@effect/sql-sqlite-wasm': ^4.2.2
         '@effect/ui-opentui': ^4.2.2
-        '@effect/vitest': ^4.2.2
         '@electric-sql/pglite': ^0.6.4
         '@google-cloud/storage': ^9.1.0
         '@google/model-viewer': ^4.4.0
@@ -468,12 +481,19 @@ catalogs:
         '@pulumi/docker': ^5.4.0-0
         '@pulumi/docker-build': ^0.1.0-0
         '@pulumi/pulumi': ^3.284.0-0
+        '@tanstack/charts': ^1.6.1
+        '@typegpu/gl': ^0.12.11
         '@types/chrome': ^0.3.10
         '@types/node': ^26.6.12
         '@types/photoshop': ^27.11.0
+        '@typescript/native': npm:typescript@^7.2.0-0
         '@uswriting/exiftool': ^1.0.9
         '@videojs/html': ^10.10.0
         '@vitest/browser-playwright': ^5.2.0-0
+        ag-psd: ^34.2.9
+        '@vscode/debugadapter': ^1.68.0
+        '@vscode/debugprotocol': ^1.68.0
+        acorn-loose: ^8.5.2
         avsc: ^6.0.0-0
         axe-core: ^4.14.1
         dfx: ^1.1.2
@@ -489,16 +509,22 @@ catalogs:
         nx: ~24.2.0
         onnxruntime-node: ^1.33.0-0
         onnxruntime-web: ^1.33.0-0
+        opentype.js: ^2.0.2
         oxlint: ^1.99.0
+        parse5: ^8.1.1
         pdfjs-dist: ^6.0.0
         playwright-core: ^1.67.0-0
         postcss: ^8.5.35
         ppu-paddle-ocr: ^6.12.0
         publint: ^0.3.25
+        sharp: ^0.35.6
+        resvg-napi: ^0.15.2
         stylelint: ^18.0.0
         three: ^0.188.0
         tinybench: ^6.2.6
         tsrs: ^7.1.0
+        types-for-adobe: ^7.2.6
+        typegpu: ^0.12.12
         vite: ^8.4.6
         vitest: ^5.1.2 || ^5.2.0-0
 
@@ -511,16 +537,18 @@ catalogs:
 
 patchesDir: .config/patches/pnpm
 patchedDependencies:
-    '@cloudflare/vite-plugin@2.2.3': .config/patches/pnpm/@cloudflare__vite-plugin@2.2.3.patch # `skipFsCheck` on the Worker module runner's hot channel, a transport no network client reaches, so Worker modules `cloudflare.config.ts` also imports load past the `server.fs.deny` rows the plugin adds for every config dependency, until the plugin's `createHotChannel` sets it
     '@effect/platform-node-shared@4.2.2': .config/patches/pnpm/@effect__platform-node-shared@4.2.2.patch # `ENAMETOOLONG` mapped to the `BadResource` reason `ENOTDIR` and `ELOOP` take, until `handleErrnoException` maps it in a release
     '@effect/tsgo@0.80.0': .config/patches/pnpm/@effect__tsgo@0.80.0.patch # `patch` staging each replacement beside its target and swapping it in one rename, so installs of several checkouts patch a package they share at once, until upstream does
     '@google/model-viewer@4.4.0': .config/patches/pnpm/@google__model-viewer@4.4.0.patch # A failed glTF load dropped from the loader cache instead of kept as an empty model, so a retry of its URL fetches again, until a release ships merged google/model-viewer#5212
     '@grpc/proto-loader@0.8.1': .config/patches/pnpm/@grpc__proto-loader@0.8.1.patch # `build/src/index.d.ts` without its reference to Node's types, which gave every importer Node globals, until the package drops the directive
     '@libpdf/core@0.5.4': .config/patches/pnpm/@libpdf__core@0.5.4.patch # `SignOptions.certification` writing the DocMDP signature reference (ISO 32000-2 Table 257) and the catalog `/Perms /DocMDP` entry, refusing a document already signed, until `sign()` certifies upstream; `ContentStreamParser` exported with its token and operation types and the `Op` type, its tokenizer position marking each operation's end, until the package exports the parser its text extraction and flattening read
-    '@projectwallace/stylelint-plugin@1.1.1': .config/patches/pnpm/@projectwallace__stylelint-plugin@1.1.1.patch # `no-unused-custom-properties` counts `style()` queries (values and `@container` preludes) and `@property` shorthand/list names, and `no-unused-layers` resolves nested `@layer` paths and caches reference roots, until a release handles style queries, `@property` syntax, and nested layers upstream
+    '@projectwallace/stylelint-plugin@1.1.1': .config/patches/pnpm/@projectwallace__stylelint-plugin@1.1.1.patch # `no-unused-custom-properties` counts `style()` queries (values and `@container` preludes), names `transition` and `will-change` list, and `@property` shorthand/list names, and `no-unused-layers` resolves nested `@layer` paths and caches reference roots, until a release handles style queries, listed names, `@property` syntax, and nested layers upstream
     '@types/node@26.6.12': .config/patches/pnpm/@types__node@26.6.12.patch # `ListenOptions.fd`, number arguments for 64-bit FFI types, and `ZipFile` disposal, until the declarations reach Node 27
     '@types/opentype.js@1.3.10': .config/patches/pnpm/@types__opentype.js@1.3.10.patch # Members of opentype.js 2.0 the icon font writer and its suites read (`Font.palettes`, `Font.layers`, `Path.fromSVG`, ligature substitution), without the reference to the DOM library, until the declarations reach the 2.0 sources
+    '@types/whatwg-mimetype@5.0.0': .config/patches/pnpm/@types__whatwg-mimetype@5.0.0.patch # `MIMEType.toString`, which serializes the type, until the declarations state the member their own example calls
     '@vitest/browser@5.2.0-beta.3': .config/patches/pnpm/@vitest__browser@5.2.0-beta.3.patch # Custom benchmark providers need `TestRunner.moduleRunner` until `BrowserTestRunner` assigns it upstream
+    avsc@6.0.0-alpha.15: .config/patches/pnpm/avsc@6.0.0-alpha.15.patch # Entries of a map named `__proto__` read and cloned as data, where assignment handed them to the prototype setter and lost them, until upstream defines them
+    axe-core@4.14.1: .config/patches/pnpm/axe-core@4.14.1.patch # Content a frame cuts off (`overflow: hidden` or `clip`) covers nothing outside that frame, and elements beside `<body>` have a background, where axe left the contrast of text by a zoomed drawing and in an extension's toast undecided, until a release maps both
     clipper2-ts@3.0.1: .config/patches/pnpm/clipper2-ts@3.0.1.patch # `InternalClipper` value read without the deprecation the `UInt128Struct` type namespace merged into it, until the declarations tag only the namespace member
     colorjs.io@0.7.1: .config/patches/pnpm/colorjs.io@0.7.1.patch # `ColorSpace` `hueId` and `hueIndex` getters, until the package's `ColorSpace.d.ts` declares the getters its source defines, and `types.d.ts` without its reference to the DOM library
     effect@4.2.2: .config/patches/pnpm/effect@4.2.2.patch # Single-pass O(n) `Array.chunksOf` and `Array.groupWith`, and `Schema.isPattern` exporting JSON Schema `pattern` for u-compatible `/v` regexes, until upstream fixes the quadratic loops and `/v` pattern export
@@ -541,22 +569,24 @@ overrides:
     '@google/model-viewer@4.4.0>three:peer': '^0.183.0 || ^0.188.0' # Loads, renders, and captures glTF models on Three.js 0.188
     '@opentelemetry/api': 'catalog:' # `@pulumi/pulumi` and the OpenTelemetry packages under it hold an older API, and a second copy splits every `vitest` snapshot
     '@pulumi/pulumi': 'catalog:'
+    '@tanstack/charts>d3-scale': 'catalog:' # One copy of each beside the ones charts and their applications import
+    '@tanstack/charts>d3-shape': 'catalog:'
     '@types/node': 'catalog:' # Single patched Node 27 declaration copy across transitive deps (apache-arrow, @types/ssh2)
     'bun-ffi-structs@0.3.1>typescript:peer': '^5 || ^6' # Its declarations type-check with the catalog's TypeScript 6 compiler alias
-    colorjs.io: 'catalog:' # Single patched colorjs.io copy across transitive deps (stylelint-gamut)
     rimraf@5: 'catalog:'
     # Workers runners hold no browser or UI projects, so the workspace's beta plugins stay out of their dependency graph
     'vitest@~5.1.2>@vitest/browser-playwright:peer': '-'
     'vitest@~5.1.2>@vitest/ui:peer': '-'
 
+packageExtensions:
+    '@confluentinc/schemaregistry':
+        dependencies:
+            '@hapi/wreck': ^18.1.3 # `dist/oauth/oauth-client-azure-imds.js` requires it undeclared, which a store without hoisting refuses, until the package declares it
+
 # --- [BUILDS] ---------------------------------------------------------------------------
 
 dangerouslyAllowAllBuilds: true
 permissions:
-    '@pulumi/docker':
-        build: false
-    '@pulumi/docker-build':
-        build: false
     core-js:
         build: false
     cpu-features:

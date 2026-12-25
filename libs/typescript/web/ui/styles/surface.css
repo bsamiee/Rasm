@@ -18,13 +18,13 @@
         &[data-surface='inverse'] { --surface-color: var(--color-neutral-on-fill); --surface-bg: var(--color-neutral-fill); }
 
         &[data-surface='glass'] {
-            color: var(--glass-ink, var(--color-neutral-text));
-            background: linear-gradient(var(--glass-start, var(--color-elevated)), var(--glass-end, var(--color-panel)));
+            color: var(--color-neutral-text);
+            background: var(--glass-fill, linear-gradient(var(--color-elevated), var(--color-panel)));
             border: 1px solid var(--glass-hairline, var(--color-separator-strong));
             box-shadow: inset 0 1px 0 0 var(--glass-specular, var(--color-separator)), var(--shadow-3);
             backdrop-filter: blur(var(--glass-blur, 24px)) saturate(var(--glass-saturate, 1.75));
 
-            @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { background: var(--glass-opaque, var(--color-elevated)); backdrop-filter: none; }
+            @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { background: var(--color-canvas); backdrop-filter: none; }
 
             @media (prefers-contrast: more) { border-color: var(--color-neutral-border); }
 

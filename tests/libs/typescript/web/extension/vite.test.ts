@@ -3,8 +3,8 @@ import { createContext, runInContext } from 'node:vm';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { ExtensionError } from '@rasm/web-extension/errors';
-import { chromeExtension } from '@rasm/web-extension/vite.node';
-import { Effect, FileSystem, Option, Record, Schema, Stream } from 'effect';
+import { extensionVite } from '@rasm/web-extension/vite.node';
+import { Effect, FileSystem, Option, Queue, Record, Schema, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { build, mergeConfig, type PluginOption } from 'vite';
 
@@ -34,7 +34,7 @@ const writeExtension = Effect.fnUntraced(function* (manifest: unknown, files: Re
 
 const buildExtension = Effect.fnUntraced(function* (root: string, plugins: readonly PluginOption[] = []) {
     const outDir = join(root, 'unpacked');
-    yield* ExtensionError.call(root, () => build(mergeConfig(chromeExtension({ plugins }), { configFile: false, root, logLevel: 'silent', build: { outDir } })));
+    yield* ExtensionError.call(root, () => build(mergeConfig(extensionVite({ plugins }), { configFile: false, root, logLevel: 'silent', build: { outDir } })));
     return outDir;
 });
 
@@ -47,7 +47,7 @@ const runWorker = Effect.fnUntraced(function* (outDir: string) {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(layer, { excludeTestServices: true })('chromeExtension.entries', (suite) => {
+it.layer(layer, { excludeTestServices: true })('extensionVite.entries', (suite) => {
     suite.effect.each([
         { role: 'module worker', declared: { background: { service_worker: 'scripts/worker.js', type: 'module' } }, source: 'scripts/worker.ts' },
         { role: 'action popup', declared: { action: { default_popup: '/page.html' } }, source: 'page.html' },
@@ -63,7 +63,7 @@ it.layer(layer, { excludeTestServices: true })('chromeExtension.entries', (suite
         'finds the source of a $role',
         Effect.fnUntraced(function* ({ declared, source }) {
             const root = yield* writeExtension({ ...MANIFEST, ...declared }, { [source]: '', 'guide.txt': '' });
-            const entries = yield* chromeExtension.entries(root);
+            const entries = yield* extensionVite.entries(root);
             assert.deepStrictEqual(
                 Option.map(entries, (paths) => paths.map((path) => relative(root, path))),
                 Option.some([source]),
@@ -76,7 +76,7 @@ it.layer(layer, { excludeTestServices: true })('chromeExtension.entries', (suite
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
             const roots = yield* Effect.all([fs.makeTempDirectoryScoped(), writeExtension({ name: 'Website' }), writeExtension(MANIFEST)]);
-            assert.deepStrictEqual(yield* Effect.forEach(roots, chromeExtension.entries), [Option.none(), Option.none(), Option.some([])]);
+            assert.deepStrictEqual(yield* Effect.forEach(roots, extensionVite.entries), [Option.none(), Option.none(), Option.some([])]);
         }),
     );
 
@@ -87,7 +87,7 @@ it.layer(layer, { excludeTestServices: true })('chromeExtension.entries', (suite
         'refuses $refused',
         Effect.fnUntraced(function* ({ manifest }) {
             const root = yield* writeExtension(manifest);
-            assert.instanceOf(yield* Effect.flip(chromeExtension.entries(root)), Schema.SchemaError);
+            assert.instanceOf(yield* Effect.flip(extensionVite.entries(root)), Schema.SchemaError);
         }),
     );
 
@@ -95,12 +95,12 @@ it.layer(layer, { excludeTestServices: true })('chromeExtension.entries', (suite
         'names a declared page whose source is missing',
         Effect.fnUntraced(function* () {
             const root = yield* writeExtension({ ...MANIFEST, options_page: 'missing.html' });
-            assert.deepInclude(yield* Effect.flip(chromeExtension.entries(root)), { _tag: 'ExtensionError', reason: { _tag: 'Unavailable' }, subject: 'missing.html' });
+            assert.deepInclude(yield* Effect.flip(extensionVite.entries(root)), { _tag: 'ExtensionError', reason: { _tag: 'Unavailable' }, subject: 'missing.html' });
         }),
     );
 });
 
-it.layer(layer, { excludeTestServices: true })('chromeExtension', (suite) => {
+it.layer(layer, { excludeTestServices: true })('extensionVite', (suite) => {
     suite.effect(
         'writes the manifest, its messages, and its entries where the manifest declares them',
         Effect.fnUntraced(function* () {
@@ -152,10 +152,10 @@ it.layer(layer, { excludeTestServices: true })('chromeExtension', (suite) => {
     );
 
     suite.effect(
-        'imports each export of an injection as a function that needs nothing outside itself',
+        'imports each export of a module as a function that needs nothing outside itself',
         Effect.fnUntraced(function* () {
             const root = yield* writeExtension(WORKER_MANIFEST, {
-                'worker.ts': 'import label, { area } from "./label.ts?injection"; console.log(JSON.stringify([label, area].map((run) => (0, eval)(`(${run})`)(4, 7))));',
+                'worker.ts': 'import label, { area } from "./label.ts?function"; console.log(JSON.stringify([label, area].map((run) => (0, eval)(`(${run})`)(4, 7))));',
                 'label.ts': 'import { unit } from "virtual:units"; import { join } from "./join"; export default (width: number, height: number) => join(width, height) + unit; export const area = (width: number, height: number) => width * height;',
                 'join.ts': 'export const join = (width: number, height: number) => `${width} x ${height} `;',
             });
@@ -184,22 +184,52 @@ it.layer(layer, { excludeTestServices: true })('chromeExtension', (suite) => {
     );
 
     suite.effect(
-        'refuses a script outside its root',
+        'writes scripts of one name from two folders apart, one of them outside its root',
         Effect.fnUntraced(function* () {
-            const parent = yield* writeExtension(MANIFEST, { 'outside.ts': '', 'extension/manifest.json': yield* Schema.encodeEffect(Json)(WORKER_MANIFEST), 'extension/worker.ts': 'import { path } from "../outside.ts?script"; console.log(path);' });
-            const { cause } = yield* Effect.flip(buildExtension(join(parent, 'extension')));
-            assert.instanceOf(cause, Error);
-            assert.include(cause.message, `${join(parent, 'outside.ts')} must be inside root ${join(parent, 'extension')}`);
+            const fs = yield* FileSystem.FileSystem;
+            const parent = yield* writeExtension(MANIFEST, {
+                'ruler.ts': 'globalThis.drawn.push("outside");',
+                'extension/manifest.json': yield* Schema.encodeEffect(Json)(WORKER_MANIFEST),
+                'extension/worker.ts': 'import { path as outside } from "../ruler.ts?script"; import { path as inside } from "./ruler.tsx?script"; console.log(JSON.stringify([outside, inside]));',
+                'extension/ruler.tsx': 'globalThis.drawn.push("inside");',
+            });
+            const outDir = yield* buildExtension(join(parent, 'extension'));
+            const paths = yield* Effect.flatMap(runWorker(outDir), Schema.decodeUnknownEffect(Schema.Array(Schema.String)));
+            const page = createContext({ drawn: [] });
+            const scripts = yield* Effect.forEach(paths, (path) => fs.readFileString(join(outDir, path)));
+            scripts.forEach((script) => {
+                runInContext(script, page);
+            });
+            assert.deepStrictEqual({ ...page }, { drawn: ['outside', 'inside'] });
         }),
     );
 
     suite.effect(
-        'refuses two scripts written to one path',
+        'writes a script again when a watched build runs for an edit elsewhere',
         Effect.fnUntraced(function* () {
-            const root = yield* writeExtension(WORKER_MANIFEST, { 'worker.ts': 'import { path as ts } from "./ruler.ts?script"; import { path as tsx } from "./ruler.tsx?script"; console.log(ts, tsx);', 'ruler.ts': 'globalThis.ts = 1;', 'ruler.tsx': 'globalThis.tsx = 1;' });
-            const { cause } = yield* Effect.flip(buildExtension(root));
-            assert.instanceOf(cause, Error);
-            assert.include(cause.message, 'collision on scripts/ruler.js');
-        }),
+            const fs = yield* FileSystem.FileSystem;
+            const source = (greeting: string) => `import { path } from "./ruler.ts?script"; console.log(JSON.stringify(["${greeting}", path]));`;
+            const root = yield* writeExtension(WORKER_MANIFEST, { 'worker.ts': source('first'), 'ruler.ts': 'globalThis.drawn.push("ruler");' });
+            const outDir = join(root, 'unpacked');
+            const built = yield* Queue.unbounded<string>();
+            const watcher = yield* Effect.acquireRelease(
+                Effect.promise(() => build(mergeConfig(extensionVite(), { configFile: false, root, logLevel: 'silent', build: { outDir, watch: {} } }))),
+                (held) => Effect.promise(async () => ('close' in held ? held.close() : undefined)),
+            );
+            ('on' in watcher ? watcher : undefined)?.on('event', ({ code }) => {
+                Queue.offerAllUnsafe(
+                    built,
+                    ['END', 'ERROR'].filter((ended) => ended === code),
+                );
+            });
+            assert.strictEqual(yield* Queue.take(built), 'END');
+            yield* fs.remove(outDir, { recursive: true });
+            yield* fs.writeFileString(join(root, 'worker.ts'), source('second'));
+            assert.strictEqual(yield* Queue.take(built), 'END');
+            const [greeting, path] = yield* Effect.flatMap(runWorker(outDir), Schema.decodeUnknownEffect(Schema.Tuple([Schema.String, Schema.String])));
+            const page = createContext({ drawn: [] });
+            runInContext(yield* fs.readFileString(join(outDir, path)), page);
+            assert.deepStrictEqual([greeting, { ...page }], ['second', { drawn: ['ruler'] }]);
+        }, Effect.scoped),
     );
 });

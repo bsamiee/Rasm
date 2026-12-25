@@ -1,11 +1,10 @@
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DEFAULT_WORKER_DIRECTORY_NAME } from '@cloudflare/build-output-utils';
-import { getOrganization, getProject, output, StackReference } from '@pulumi/pulumi';
+import { getOrganization, getProject, StackReference } from '@pulumi/pulumi';
 import { App } from '@rasm/web-hosting/app';
 import { deployCloudflare } from '@rasm/web-hosting/deploy/cloudflare.node';
 import { deployDocker } from '@rasm/web-hosting/deploy/docker.node';
-import { Array, Cause, Data, Effect, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
+import { Array, Cause, Data, Effect, Option, Predicate, Record, Schema } from 'effect';
 import { DockerHost } from '#/docker-host';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -19,16 +18,13 @@ class HostedApp extends Data.Class<{ readonly root: string; readonly app: App }>
 
     static readonly webhook = Effect.fnUntraced(function* (files: readonly string[]) {
         const apps = yield* Effect.forEach(files, HostedApp.load, { concurrency: 'unbounded' });
-        const bindings = apps.flatMap(({ app, root }) => Record.collect(Record.filter(app.env, App.Binding.$is('Webhook')), (variable, { path }) => ({ root, variable, path })));
-        const [{ root, variable, path }] = yield* Effect.fromOption(
+        const bindings = apps.flatMap(({ app }) => Record.collect(Record.filter(app.env, App.Binding.$is('Webhook')), (variable, { path }) => ({ domains: app.domains, name: app.name, variable, path })));
+        const [{ domains, name, variable, path }] = yield* Effect.fromOption(
             Option.liftPredicate(bindings, (entries) => Predicate.isTupleOf(entries, 1)),
             () => new Cause.NoSuchElementError('The tailnet requires exactly one hosted webhook'),
         );
-        const described = join(root, 'package.json');
-        const {
-            default: { homepage },
-        } = yield* Effect.tryPromise({ try: () => import(pathToFileURL(described).href, { with: { type: 'json' } }), catch: (cause) => new Cause.UnknownError(cause, `${described} does not load`) }).pipe(Effect.flatMap(decodeManifest));
-        return { variable, url: new URL(path, homepage).href };
+        const domain = yield* Effect.fromOption(Array.head(domains), () => new Cause.NoSuchElementError(`${name} declares no domain`));
+        return { variable, url: new URL(path, `https://${domain}`).href };
     });
 
     cloudflareStack(environment: keyof typeof App.environments, infrastructure: string) {
@@ -37,8 +33,8 @@ class HostedApp extends Data.Class<{ readonly root: string; readonly app: App }>
             name: `${app.resourceName(environment)}.cloudflare`,
             resources: Effect.gen(function* () {
                 const secrets = Record.some(app.env, App.Binding.$is('Webhook')) ? new StackReference(`${getOrganization()}/${getProject()}/${infrastructure}`).requireOutput('webhooks') : {};
-                const workers = yield* deployCloudflare({ app, environment, root, secrets });
-                return { ...workers, origin: output(workers[DEFAULT_WORKER_DIRECTORY_NAME]).apply((worker) => UndefinedOr.map(worker?.domains[0], (domain) => `https://${domain}`) ?? worker?.url) };
+                const { origin, workers } = yield* deployCloudflare({ app, environment, root, secrets });
+                return { ...workers, origin };
             }),
         };
     }
@@ -66,7 +62,6 @@ class HostedApp extends Data.Class<{ readonly root: string; readonly app: App }>
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeConfig = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.declare((declared): declared is App => declared instanceof App, { expected: 'App' }) }));
-const decodeManifest = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.Struct({ homepage: Schema.URLFromString }) }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

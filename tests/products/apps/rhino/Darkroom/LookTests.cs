@@ -85,7 +85,8 @@ public sealed class LookTests(Fixtures fixtures) {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task ApplyingALookCreatesOneNamedUndoRecordForBothTheStackAndTheSelection() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Look.Stack first = new(Guid.NewGuid(), "Dawn", LookPlace.Document, EffectCatalog.Standard.Initial);
+        Look.Stack first = new(Guid.NewGuid(), "Dawn", LookPlace.Document,
+            EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(EffectSamples.Entry(Posterize.Default))).ThrowIfFail());
         Effect<FilmGrain> grain = EffectSamples.Entry(FilmGrain.Default with { Intensity = 0.25f });
         Look.Stack next = new(Guid.NewGuid(), "Evening", LookPlace.Document, first.Effects.Applied(new EffectEdit.Insert(grain)).ThrowIfFail());
         const string Name = "Look Evening";

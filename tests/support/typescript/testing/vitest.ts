@@ -3,17 +3,18 @@ import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import type { Page } from '@playwright/test';
 import { playwright } from '@vitest/browser-playwright';
-import { Duration, Effect, Record, Schema, Struct } from 'effect';
+import { Duration, Effect, Record, Schema } from 'effect';
 import { searchForWorkspaceRoot } from 'vite';
 import { defaultExclude, mergeConfig, type Plugin, type TestProjectInlineConfiguration, type ViteUserConfig } from 'vitest/config';
-import type { BrowserCommand, BrowserInstanceOption } from 'vitest/node';
+import type { BrowserCommand } from 'vitest/node';
 import { containerImages } from '#/container-images';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BASE_TIMEOUT = Duration.toMillis('30 seconds');
+const EXCLUDE = [...defaultExclude, '**/*.spec.ts'];
 const DISCOVERY_EXCLUDE = [...defaultExclude, '**/.*/**', '**/fixtures/**'];
-const ENGINES = ['chromium', 'firefox'] as const;
+const ENGINES = ['chromium', 'firefox', 'webkit'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,6 +23,8 @@ const locate = (root: string, cache: string) => {
     const { name, os } = decodeManifest(readFileSync(join(root, 'package.json'), 'utf-8'));
     return { root, name, cacheDir: join(cache, 'vite', 'node_modules', name), supported: os.includes(process.platform) || os.every((system) => system.startsWith('!') && system !== `!${process.platform}`) };
 };
+
+const browserInstances = ENGINES.map((browser) => ({ browser, exclude: [...EXCLUDE, ...ENGINES.filter((other) => other !== browser).map((other) => `**/!(*.${browser}).${other}.browser.test.ts`)] }));
 
 const browserOutputs = (artifacts: string, declared: TestProjectInlineConfiguration): TestProjectInlineConfiguration =>
     declared.test?.browser === undefined
@@ -46,7 +49,7 @@ const vitestConfig = (
     folder: string,
     suites:
         | { readonly packages: string; readonly benchmarks?: (member: ReturnType<typeof locate>) => readonly TestProjectInlineConfiguration[] }
-        | { readonly browser?: Omit<TestProjectInlineConfiguration, 'test'> & { readonly engines?: readonly BrowserInstanceOption['browser'][] }; readonly workers?: Plugin; readonly parts?: Record.ReadonlyRecord<string, TestProjectInlineConfiguration> },
+        | { readonly browser?: Omit<TestProjectInlineConfiguration, 'test'>; readonly workers?: Plugin; readonly parts?: Record.ReadonlyRecord<string, TestProjectInlineConfiguration> },
 ): ViteUserConfig => {
     const workspace = searchForWorkspaceRoot(folder);
     const cache = resolve(workspace, process.env['CACHE_DIR'] ?? '.cache');
@@ -61,9 +64,7 @@ const vitestConfig = (
                   {
                       ...((suites.browser !== undefined || suites.workers !== undefined) && { node: {} }),
                       ...(suites.workers !== undefined && { workers: { plugins: [suites.workers], test: { include: ['**/*.workers.test.ts'] } } }),
-                      ...(suites.browser !== undefined && {
-                          browser: mergeConfig(Struct.omit(suites.browser, ['engines']), { optimizeDeps: { entries: ['**/*.browser.test.ts'], force: true }, test: { include: ['**/*.browser.test.ts'], browser: { enabled: true, instances: (suites.browser.engines ?? ENGINES).map((browser) => ({ browser })) } } }),
-                      }),
+                      ...(suites.browser !== undefined && { browser: mergeConfig(suites.browser, { optimizeDeps: { force: true }, test: { include: ['**/*.browser.test.ts'], browser: { enabled: true, instances: browserInstances } } }) }),
                   },
                   suites.parts ?? {},
               );
@@ -88,7 +89,7 @@ const vitestConfig = (
         cacheDir: suite.cacheDir,
         test: {
             name: suite.name,
-            exclude: [...defaultExclude, '**/*.spec.ts'],
+            exclude: EXCLUDE,
             allowOnly: false,
             update: 'none',
             testTimeout: benchmarks === undefined ? BASE_TIMEOUT : Duration.toMillis('10 minutes'),

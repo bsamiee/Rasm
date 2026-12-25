@@ -14,9 +14,14 @@
     "exports": {
         "./containment": "./containment.ts",
         "./declaration": "./declaration.ts",
+        "./declaration-catalog": "./declaration-catalog.ts",
         "./encode.es5": "./encode.es5.ts",
         "./errors": "./errors.ts",
         "./host-object": "./host-object.ts",
+        "./is-record.es5": "./is-record.es5.ts",
+        "./listen": "./listen.ts",
+        "./model": "./model.ts",
+        "./preserve": "./preserve.ts",
         "./specifier": "./specifier.ts",
         "./typescript-declarations.node": "./typescript-declarations.node.ts",
         "./vite.node": "./vite.node.ts",
@@ -24,13 +29,13 @@
     },
     "dependencies": {
         "@rasm/errors": "workspace:*",
-        "@rasm/search": "workspace:*",
-        "@typescript/native": "catalog:"
+        "@rasm/search": "workspace:*"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
+        "@typescript/native": "catalog:",
         "effect": "catalog:",
         "typescript": "catalog:",
         "vite": "catalog:"
@@ -38,6 +43,7 @@
     "peerDependencies": {
         "@effect/platform-node": "catalog:peers",
         "@rasm/vite": "workspace:^",
+        "@typescript/native": "catalog:peers",
         "effect": "catalog:peers",
         "vite": "catalog:peers"
     },
@@ -46,6 +52,9 @@
             "optional": true
         },
         "@rasm/vite": {
+            "optional": true
+        },
+        "@typescript/native": {
             "optional": true
         },
         "vite": {

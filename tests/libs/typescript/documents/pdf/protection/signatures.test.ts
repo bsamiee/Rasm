@@ -57,6 +57,30 @@ describe('document signatures', () => {
     );
 
     it.effect(
+        'stays intact through one edit after another of a document saved with no mode named',
+        Effect.fnUntraced(function* () {
+            const { root, chained } = yield* signers;
+            const signed = yield* Signatures.sign(yield* samplePdf({}, {}, {}), { signer: chained, fieldName: 'Approval' });
+            const document = yield* Document.open(signed);
+            const outcomes = yield* Effect.forEach(
+                [0, 1, 2],
+                Effect.fnUntraced(function* (page) {
+                    yield* Assembly.rotate(document, [page], 90);
+                    const bytes = yield* Document.save(document);
+                    const read = yield* qpdf(bytes);
+                    const { signatures } = yield* Signatures.verify(bytes, { anchors: [root] });
+                    return [Bytes.Equivalence(bytes.subarray(0, signed.length), signed), signatures.map(({ intact }) => intact), [0, 1, 2].map((index) => read('pages', index, 'object', '/Rotate') ?? 0)];
+                }),
+            );
+            assert.deepStrictEqual(outcomes, [
+                [true, [true], [90, 0, 0]],
+                [true, [true], [90, 90, 0]],
+                [true, [true], [90, 90, 90]],
+            ]);
+        }),
+    );
+
+    it.effect(
         'refuses to certify a document that is already signed',
         Effect.fnUntraced(function* () {
             const { chained } = yield* signers;

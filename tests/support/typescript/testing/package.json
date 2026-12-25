@@ -1,7 +1,7 @@
 {
     "name": "@rasm/testing",
     "private": true,
-    "description": "Shared test configs and environments for Vitest, Playwright, container images, temporary folders, web pages, and synthetic fonts",
+    "description": "Shared test configs and environments for Vitest, Playwright, container images, temporary folders, web pages, and sample fonts",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -10,32 +10,39 @@
     },
     "exports": {
         "./container-images": "./container-images.ts",
-        "./playwright/accessibility": "./playwright/accessibility.ts",
         "./playwright/chrome-extension": "./playwright/chrome-extension.ts",
         "./playwright/config": "./playwright/config.ts",
         "./playwright/layout-shift": "./playwright/layout-shift.ts",
         "./playwright/store-media": "./playwright/store-media.ts",
+        "./playwright/test": "./playwright/test.ts",
         "./provide-scoped": "./provide-scoped.ts",
-        "./synthetic-font": "./synthetic-font.ts",
+        "./sample-font": "./sample-font.ts",
+        "./ssh/fake-control-master": "./ssh/fake-control-master.ts",
         "./temporary-folder": "./temporary-folder.ts",
         "./vitest": "./vitest.ts",
-        "./web/accessibility": "./web/accessibility.ts",
         "./web/animations-of": "./web/animations-of.ts",
         "./web/attach-element": "./web/attach-element.ts",
+        "./web/count-layouts": "./web/count-layouts.ts",
+        "./web/device-input": "./web/device-input.ts",
         "./web/emulate-media": "./web/emulate-media.ts",
+        "./web/open-case": "./web/open-case.ts",
         "./web/pixels-of": "./web/pixels-of.ts",
+        "./web/scan-accessibility": "./web/scan-accessibility.ts",
         "./web/start-app": "./web/start-app.ts",
+        "./web/start-worker": "./web/start-worker.ts",
         "./web/validate-html": "./web/validate-html.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
+        "@ot-builder/io-bin-sfnt": "catalog:",
+        "@peculiar/ssh": "catalog:",
         "opentype.js": "catalog:"
     },
     "devDependencies": {
-        "@effect/platform-node": "catalog:",
-        "@effect/vitest": "catalog:",
-        "@nx/devkit": "catalog:",
+        "@cloudflare/build-output-utils": "catalog:",
+        "@cloudflare/vite-plugin": "catalog:",
         "@playwright/test": "catalog:",
+        "@rasm/web-extension": "workspace:*",
         "@types/node": "catalog:",
         "@types/opentype.js": "catalog:",
         "@vitest/browser-playwright": "catalog:",
@@ -46,10 +53,10 @@
         "vitest": "catalog:"
     },
     "peerDependencies": {
-        "@effect/platform-node": "catalog:peers",
-        "@effect/vitest": "catalog:peers",
-        "@nx/devkit": "catalog:peers",
+        "@cloudflare/build-output-utils": "catalog:peers",
+        "@cloudflare/vite-plugin": "catalog:peers",
         "@playwright/test": "catalog:peers",
+        "@rasm/web-extension": "workspace:^",
         "@vitest/browser-playwright": "catalog:peers",
         "axe-core": "catalog:peers",
         "effect": "catalog:peers",
@@ -58,16 +65,16 @@
         "vitest": "catalog:peers"
     },
     "peerDependenciesMeta": {
-        "@effect/platform-node": {
+        "@cloudflare/build-output-utils": {
             "optional": true
         },
-        "@effect/vitest": {
-            "optional": true
-        },
-        "@nx/devkit": {
+        "@cloudflare/vite-plugin": {
             "optional": true
         },
         "@playwright/test": {
+            "optional": true
+        },
+        "@rasm/web-extension": {
             "optional": true
         },
         "@vitest/browser-playwright": {

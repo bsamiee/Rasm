@@ -1,9 +1,7 @@
-import type { ESTree, SourceCode } from '@oxlint/plugins';
+import type { ESTree } from '@oxlint/plugins';
 import { type Expression, parseExpressionAt } from 'acorn';
-import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
-import { Pipes } from '#/ast/pipes';
-import { Scopes } from '#/ast/scopes';
+import type { Program } from '#/ast/program';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -14,7 +12,7 @@ const matchers = new Map<string, Matcher>();
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Captures = Readonly<Record<string, ESTree.Node>>;
-type Matcher = (sourceCode: SourceCode, value: unknown, held: Captures) => Captures | undefined;
+type Matcher = (program: Program, value: unknown, held: Captures) => Captures | undefined;
 type Piece = { readonly start: number; readonly end: number; readonly text: string };
 type Syntax = { readonly type: string; readonly start: number; readonly end: number; readonly operator?: string };
 
@@ -27,52 +25,52 @@ const name = (node: unknown): string | undefined => {
     return typeof held === 'string' ? held : undefined;
 };
 const refine =
-    (holds: (sourceCode: SourceCode, node: ESTree.Node) => boolean): Matcher =>
-    (sourceCode, value, held) =>
-        Nodes.isNode(value) && holds(sourceCode, value) ? held : undefined;
+    (holds: (program: Program, node: ESTree.Node) => boolean): Matcher =>
+    (program, value, held) =>
+        Nodes.isNode(value) && holds(program, value) ? held : undefined;
 const sequence =
     (matches: readonly Matcher[]): Matcher =>
-    (sourceCode, values, held) =>
-        Array.isArray(values) && values.length === matches.length ? matches.reduce<Captures | undefined>((captures, match, index) => (captures === undefined ? undefined : match(sourceCode, values[index], captures)), held) : undefined;
+    (program, values, held) =>
+        Array.isArray(values) && values.length === matches.length ? matches.reduce<Captures | undefined>((captures, match, index) => (captures === undefined ? undefined : match(program, values[index], captures)), held) : undefined;
 
 const FORMS: readonly ((pattern: Syntax) => Matcher | undefined)[] = [
     (pattern) => {
         const label = name(pattern);
         return label?.startsWith('$') === true
-            ? (sourceCode, value, held) => {
+            ? (program, value, held) => {
                   const node = Nodes.isNode(value) && value.type !== 'SpreadElement' ? value : undefined;
                   const bound = held[label];
-                  const repeated = node !== undefined && bound !== undefined && Scopes.same(sourceCode, bound, node) ? held : undefined;
+                  const repeated = node !== undefined && bound !== undefined && program.same(bound, node) ? held : undefined;
                   return node === undefined || bound !== undefined ? repeated : { ...held, [label]: node };
               }
             : undefined;
     },
     (pattern) => {
         const label = Templates.global(pattern);
-        return label === undefined ? undefined : refine((sourceCode, node) => Scopes.isGlobal(sourceCode, node, label));
+        return label === undefined ? undefined : refine((program, node) => program.isGlobal(node, label));
     },
     (pattern) => {
         const [module, operation] = Templates.member(pattern) ?? [];
         const selector = module === undefined || operation === undefined ? undefined : { [module]: [operation] };
         const inputs = pattern.type === 'CallExpression' ? compile(read(pattern, 'arguments')) : undefined;
-        const named = selector === undefined ? undefined : refine((sourceCode, node) => Members.is(sourceCode, node, selector));
+        const named = selector === undefined ? undefined : refine((program, node) => program.is(node, selector));
         return selector === undefined || inputs === undefined
             ? named
-            : (sourceCode, value, held) => {
-                  const stage = Nodes.isNode(value) ? (Pipes.steps(sourceCode, value).at(-1) ?? value) : undefined;
+            : (program, value, held) => {
+                  const stage = Nodes.isNode(value) ? (program.steps(value).at(-1) ?? value) : undefined;
                   const callee = Nodes.head(stage);
-                  const step = callee !== undefined && Members.is(sourceCode, callee, selector) ? Pipes.applied(sourceCode, callee) : undefined;
+                  const step = callee !== undefined && program.is(callee, selector) ? program.applied(callee) : undefined;
                   const isWhole = step?.node === stage && (stage?.type !== 'CallExpression' || !stage.optional);
-                  return step !== undefined && isWhole ? inputs(sourceCode, step.subject === undefined ? [] : [step.subject, ...step.rest], held) : undefined;
+                  return step !== undefined && isWhole ? inputs(program, step.subject === undefined ? [] : [step.subject, ...step.rest], held) : undefined;
               };
     },
     (pattern) => {
         const params = pattern.type === 'ArrowFunctionExpression' ? read(pattern, 'params') : undefined;
         const body = compile(read(pattern, 'body'));
         return Array.isArray(params) && params.length === 0
-            ? (sourceCode, value, held) => {
-                  const callable = Nodes.isNode(value) && Nodes.isCallable(value) && !value.async && !value.generator && value.params.every(({ type }) => type === 'Identifier') && Scopes.isUnread(sourceCode, value) ? value : undefined;
-                  return callable === undefined ? undefined : body(sourceCode, Nodes.returned(callable), held);
+            ? (program, value, held) => {
+                  const callable = Nodes.isNode(value) && Nodes.isCallable(value) && !value.async && !value.generator && value.params.every(({ type }) => type === 'Identifier') && program.isUnread(value) ? value : undefined;
+                  return callable === undefined ? undefined : body(program, Nodes.returned(callable), held);
               }
             : undefined;
     },
@@ -81,21 +79,21 @@ const FORMS: readonly ((pattern: Syntax) => Matcher | undefined)[] = [
         const values = sequence((fields ?? []).map(({ match }) => match));
         return fields === undefined
             ? undefined
-            : (sourceCode, value, held) => {
+            : (program, value, held) => {
                   const given = Nodes.isNode(value) && value.type === 'ObjectExpression' && value.properties.length === fields.length ? fields.map(({ key }) => Nodes.property(value, key)) : undefined;
-                  return values(sourceCode, given, held);
+                  return values(program, given, held);
               };
     },
     (pattern) => {
         const keys = Object.keys(pattern).filter((key) => !DERIVED.has(key));
         const label = read(pattern, 'computed') === false ? name(read(pattern, 'property')) : undefined;
         const fields = sequence(keys.map((key) => (key === 'property' && label !== undefined ? (_, value, held) => (name(value) === label ? held : undefined) : compile(read(pattern, key)))));
-        return (sourceCode, value, held) => {
+        return (program, value, held) => {
             const node = Nodes.isNode(value) && value.type === 'TSAsExpression' && Nodes.isConst(value.typeAnnotation) ? value.expression : value;
-            const isShaped = Nodes.isNode(node) && node.type === pattern.type && (sourceCode.visitorKeys[node.type] ?? []).every((key) => key in pattern || [read(node, key) ?? []].flat().length === 0);
+            const isShaped = Nodes.isNode(node) && node.type === pattern.type && (program.source.visitorKeys[node.type] ?? []).every((key) => key in pattern || [read(node, key) ?? []].flat().length === 0);
             return isShaped
                 ? fields(
-                      sourceCode,
+                      program,
                       keys.map((key) => read(node, key)),
                       held,
                   )
@@ -134,9 +132,10 @@ const Templates = {
     global: (pattern: Syntax): string | undefined => name(pattern) ?? (name(read(pattern, 'object')) === 'globalThis' ? name(read(pattern, 'property')) : undefined),
     root: (text: string): string => {
         const syntax = Templates.parse(text);
-        return Templates.member(syntax)?.join('.') ?? syntax.type;
+        const owner = read(read(syntax, 'callee'), 'object');
+        return Templates.member(syntax)?.join('.') ?? `globalThis.${isSyntax(owner) ? Templates.global(owner) : ''}`;
     },
-    match: (sourceCode: SourceCode, text: string, node: ESTree.Node): Captures | undefined => matchers.getOrInsertComputed(text, () => compile(Templates.parse(text)))(sourceCode, node, {}),
+    match: (program: Program, text: string, node: ESTree.Node): Captures | undefined => matchers.getOrInsertComputed(text, () => compile(Templates.parse(text)))(program, node, {}),
     render: (text: string, replace: (node: Syntax, parent: Syntax | null, slot: string | undefined) => Piece | undefined): string => {
         const pieces = (node: Syntax, parent: Syntax | null, slot?: string): readonly Piece[] => {
             const piece = replace(node, parent, slot);

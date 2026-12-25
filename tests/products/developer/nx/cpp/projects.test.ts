@@ -69,10 +69,17 @@ describe('projects', () => {
         expect(Record.keys(nodes).toSorted()).toStrictEqual(Record.keys(ROOTS).toSorted());
     });
 
-    test('refuses presets files that include each other', async ({ workspace }) => {
-        workspace.write({ ...TREE, 'CMakePresets.json': '{ "version": 10, "include": ["other.json"] }', 'other.json': '{ "version": 10, "include": ["CMakePresets.json"] }' });
+    test.for([
+        { case: 'files that include each other', files: { 'CMakePresets.json': '{ "version": 10, "include": ["other.json"] }', 'other.json': '{ "version": 10, "include": ["CMakePresets.json"] }' }, refusal: /cyclic include/iv },
+        {
+            case: 'a job pool of no number of jobs, naming the preset',
+            files: { 'CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'default', ...BINARY, cacheVariables: { CMAKE_JOB_POOLS: 'link=2;compile=two', CMAKE_JOB_POOL_COMPILE: 'compile' } }] }) },
+            refusal: /CMAKE_JOB_POOLS of configure preset default.*compile/sv,
+        },
+    ])('refuses presets of $case', async ({ files, refusal }, { workspace }) => {
+        workspace.write({ ...TREE, ...files });
 
-        await expect(workspace.graph(cpp)).rejects.toSatisfy(matchError(/cyclic include/iv));
+        await expect(workspace.graph(cpp)).rejects.toSatisfy(matchError(refusal));
     });
 });
 

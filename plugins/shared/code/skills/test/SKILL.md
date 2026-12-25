@@ -145,6 +145,7 @@ Happy path is one partition. Faults sit at limits, empty inputs, and error paths
 |  [07]   | Setup asserts it reached its partition (change made before rollback)  | Empty result equals empty expectation                  |
 |  [08]   | Silence has a control: one changed input, and the event is seen       | Nothing happened, and nothing could have               |
 |  [09]   | Failure injected at each step in turn until a run completes untouched | One failure point picked by hand                       |
+|  [10]   | Option left out has a row of its own                                  | Every row states the option, its default never read    |
 
 Assert message text only when code under test owns it and users read it.
 

@@ -39,7 +39,7 @@ FakeAfterEffects.suite('AfterEffects', (it) => {
             const [own, foreign] = yield* Effect.all([Specifier.parse('/project/item[@id=17]/layer[@id=25]'), Specifier.parse('/project/item[@id=17]/layer[@id=49]')]);
             assert.strictEqual(yield* containment.resolve(own), comp.layers[1]);
             const failed = yield* Effect.flip(containment.resolve(foreign));
-            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.query], ['Missing', 'layer', Option.some(foreign.path)]);
+            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.query], ['Missing', 'layer', foreign.path]);
         }),
     );
 
@@ -112,19 +112,19 @@ FakeAfterEffects.suite('AfterEffects', (it) => {
     it.effect(
         'reads the tool it selected',
         Effect.fnUntraced(function* () {
-            yield* AfterEffects.toolbar.select('Tool_Arrow');
-            assert.strictEqual((yield* AfterEffects.toolbar.current).id, 'Tool_Arrow');
+            yield* AfterEffects.selectTool('Tool_Arrow');
+            assert.strictEqual((yield* AfterEffects.activeTool).id, 'Tool_Arrow');
         }),
     );
 
     it.effect(
         'refuses a tool the application does not declare and keeps the selected one',
         Effect.fnUntraced(function* () {
-            const selected = yield* AfterEffects.toolbar.current;
-            const failed = yield* Effect.flip(AfterEffects.toolbar.select('Tool_Hand'));
+            const selected = yield* AfterEffects.activeTool;
+            const failed = yield* Effect.flip(AfterEffects.selectTool('Tool_Hand'));
             assert.instanceOf(failed, SearchError);
             assert.strictEqual(failed.reason._tag, 'Missing');
-            assert.deepStrictEqual(yield* AfterEffects.toolbar.current, selected);
+            assert.deepStrictEqual(yield* AfterEffects.activeTool, selected);
         }),
     );
 
@@ -133,7 +133,7 @@ FakeAfterEffects.suite('AfterEffects', (it) => {
         Effect.fnUntraced(function* () {
             const { app } = yield* FakeAfterEffects;
             Object.assign(app.project, { toolType: 8 });
-            assert.strictEqual((yield* Effect.flip(AfterEffects.toolbar.current)).reason._tag, 'Missing');
+            assert.strictEqual((yield* Effect.flip(AfterEffects.activeTool)).reason._tag, 'Missing');
         }),
     );
 });

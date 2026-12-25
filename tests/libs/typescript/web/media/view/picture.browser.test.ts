@@ -1,7 +1,7 @@
 import '@rasm/web-media/view/picture.css';
 import { assert, expect, it } from '@effect/vitest';
-import { Accessibility } from '@rasm/testing/web/accessibility';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Alt } from '@rasm/web-media/view/alt';
 import { Picture } from '@rasm/web-media/view/picture';
 import { Effect } from 'effect';
@@ -27,7 +27,8 @@ it.effect(
         assert(image instanceof HTMLImageElement);
 
         assert.deepStrictEqual([image.naturalWidth, image.naturalHeight], [240, 160]);
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
     }),
 );
 
@@ -39,7 +40,8 @@ it.effect(
 
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Try again' })).toBeVisible());
         yield* Effect.promise(() => expect.element(page.getByRole('link', { name: 'Open original file' })).toHaveAttribute('href', 'data:image/png;base64,AAAA'));
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
     }),
 );
 

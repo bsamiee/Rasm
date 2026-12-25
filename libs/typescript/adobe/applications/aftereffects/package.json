@@ -5,31 +5,37 @@
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*": "./*.ts"
+        "#/*": "./*.ts",
+        "#/dist/*": "./dist/*.js"
     },
     "exports": {
         "./application": "./application.ts",
-        "./declarations.node": "./declarations.node.ts",
+        "./interface": "./interface.ts",
+        "./product.node": "./product.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@effect/platform-node": "catalog:",
-        "@rasm/macos-automation": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@rasm/adobe-installation": "workspace:*",
+        "@rasm/macos-automation": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
         "@adobe-uxp-types/uxp": "catalog:peers",
+        "@rasm/macos-automation": "workspace:^",
         "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
         "@adobe-uxp-types/uxp": {
+            "optional": true
+        },
+        "@rasm/macos-automation": {
             "optional": true
         }
     }

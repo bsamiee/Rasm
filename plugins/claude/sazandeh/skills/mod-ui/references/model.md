@@ -4,40 +4,40 @@ Everything a mod draws reaches the person alone, and the model reads only hook a
 
 ## [01]-[ASK]
 
-`Ui.ask(question)` from `@rasm/claude-harness/session/ui` opens the engine's AskUserQuestion dialog and answers the plugin alone:
+`Ui.ask(question)` from `@rasm/claude-mods/session/ui` opens the engine's AskUserQuestion dialog and answers the plugin alone:
 - `question` is the dialog's text, `header` its chip of at most 12 characters, `multiSelect` optional
 - `options` is a tuple of 2 to 4 `{ label, description?, preview? }`
-- `Ui.Answer.$match` folds tagged enum `Ui.Answer`: `Picked` (`labels`, `other`, `notes`), `Other` (`text`, `notes`), `Noted` (`notes`), `Declined`
+- `Answer.$match` from `@rasm/claude-mods/session/answer` folds each case:
+  - `Picked` (`labels`, `other`, `notes`), `Other` (`text`, `notes`), `Noted` (`notes`), `Declined`
 - Engines list `Type something.` (answering `Other`) and `Chat about this` (answering `Declined`) under the options
 - Terminal single-select questions holding a `preview` drop `Type something.`, and notes on `n` answer `Picked` or `Noted`
 - Refusals the hook returns draw as `⎿ Error: <deny>` on the call row
 - `ui.ask(...).pipe(Effect.timeoutOption(<duration>))` takes the dialog down when its moment passed, as interruption aborts the call
-- `Declined` answers a dismissal, a refused call, and a question answered in chat, and a tool error fails with `HarnessError` reason `Refused`
-- Hooks fold every arm and the failure, as `templates/ask.ts` refuses the model's call on each
-- Asks run from a hook, a press, or a forked fiber alike, each calling the engine through `Engine.callTool`
-- Engines refuse `$.tool.call` of AskUserQuestion
+- `Declined` answers a dismissal, a refused call, and a question answered in chat, and a dialog that failed fails with `ModError`
+- Hooks fold every arm, and `.catch` on the registration refuses the call where the ask failed, as in `templates/ask.ts`
+- Asks run from a hook, a press, or a forked fiber alike
+- Answers that hold for later calls (a host, a folder) go in the mod's own service, so the person decides once
 - Answers reach the model only through a channel the hook then uses: a `deny` naming what the person chose, or `next(e)` running the call
 - `render.AskUserQuestion` decorates the dialog with the evidence (`Box[evidence, next()]`), in at most 12 rows on the terminal and 48 elsewhere
-- Every plugin's and the model's dialogs raise `AskUserQuestion`, so the row gates on the mod's own state
+- Every plugin's and the model's dialogs raise `AskUserQuestion`, so the row matches `e.props.questions` against the mod's own questions
 
-## [02]-[DELIVERIES]
+## [02]-[MESSAGES]
 
-`Engine.deliver(delivery)` sends one `Engine.Delivery` case, each picked by who reads it, how long it lasts, and whether it interrupts:
+Each call sends one message, picked by who reads it, how long it lasts, and whether it interrupts:
 
-| [INDEX] | [CASE]         | [READER] | [LIFETIME]                          | [USE_WHEN]                                    |
-| :-----: | :------------- | :------- | :---------------------------------- | :-------------------------------------------- |
-|  [01]   | `Toast`        | Person   | 4 s, hover holds, click removes     | Outcome nobody acts on                        |
-|  [02]   | `Notification` | Person   | OS banner until `text: none` by key | Ask or alarm for a person who may be away     |
-|  [03]   | `Band`         | Person   | Until the group's rows go           | Row the person presses, one notification each |
-|  [04]   | `Note`         | Model    | Next request of its loop            | Fact for an agent, busy or idle               |
-|  [05]   | `Message`      | Model    | Starts a turn when idle             | Work an agent must start now                  |
+| [INDEX] | [CALL]                          | [READER] | [LIFETIME]                               | [USE_WHEN]                                    |
+| :-----: | :------------------------------ | :------- | :--------------------------------------- | :-------------------------------------------- |
+|  [01]   | `Ui.toast(text, options)`       | Person   | 4 s, hover holds, click removes          | Outcome nobody acts on                        |
+|  [02]   | `Ui.notify(key, text, options)` | Person   | OS banner until `Option.none()` for key  | Ask or alarm for a person who may be away     |
+|  [03]   | `Ui.band(group, rows)`          | Person   | Until the group's rows go                | Row the person presses, one notification each |
+|  [04]   | `ui.log(text)`            | Person   | Transcript row, debug log with no screen | Outcome worth scrolling back to               |
+|  [05]   | `Engine.session.append(text, agentId)`  | Model    | Next request of its loop                 | Fact for an agent, busy or idle               |
+|  [06]   | `Engine.session.send(text, agentId)`    | Model    | Starts a turn, queued behind a busy one  | Work an agent must start now                  |
 
-- `Notification` with `text: Option.none()` retracts by key
-- Notification sends finding no channel log `message="notification skipped"` with `key` and `reason`
-- `auto` channel finds none under Zellij
-- `Note` appends a user row the model reads on its loop's next request and the person never sees as typed
-- `Message` to a busy agent becomes a `Note`, to an idle main a submitted prompt, to an idle subagent a `session.send`
-- Delivered `Message` cases are queued, never read
+- `Ui.toast` and `Ui.notify` take an `Option`, and `Option.none()` with the same key takes the message back
+- Notifications finding no channel log `message="notification skipped"` with `key` and `reason`, as the `auto` channel does under Zellij
+- `Engine.session.append` and `Engine.session.send` go to the main loop without an `agentId`, and `append` rows never show as typed
+- `Engine.session.send` settles once the message is queued, never once it is read, and a refusal fails with `ModError` reason `Refused`
 - Toasts outside fullscreen draw as one notification-bar line, and a shown `holdToasts` pane queues them undrawn
 
 ## [03]-[MODEL_CHANNELS]
@@ -56,8 +56,8 @@ Hook answers the model reads, each with what the screen shows of it:
 |  [08]   | `tool.describe`, `agent.offer` | Nothing                               | Tool descriptions, agent listing           |
 
 - Rewrites of `UserMessage`, `AssistantMessage`, `ToolResult`, and `CommandOutput` rows change the drawing alone, and the model reads the stored row
-- `context` on a plugin's own `Engine.callTool` answer is dropped, so a tool body passes context it needs on in its own answer
-- `prompt.context` blocks stay until `Engine.invalidate('prompt.context')`, compaction, or `/clear`
+- `context` on a mod's own `Engine.agent.call` answer is dropped, so a tool body passes it on through `CurrentToolCall.extend`
+- `prompt.context` blocks stay until `ui.invalidate('prompt.context')`, compaction, or `/clear`
 - Invalidates ask every hook again, so one runs only when the facts changed
 
 ## [04]-[TEXT]

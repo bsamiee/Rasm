@@ -1,4 +1,4 @@
-import { ContentUi } from '@rasm/web-extension/content-ui';
+import { ExtensionOverlay } from '@rasm/web-extension/overlay';
 import { MutableRef, Option } from 'effect';
 import { Defaults } from '#/defaults';
 import type { Message } from '#/message';
@@ -10,28 +10,28 @@ const GUARD = Symbol.for(Defaults.ports.overlay);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const mountPanel = (ui: ContentUi<'div'>, { src, title, panelBlock, reveal }: typeof Message.HostIn.cases.Open.Type, emit: (_tag: (typeof Message.HostOut.Type)['_tag']) => void) => {
-    const { surface } = ui;
+const mountPanel = (overlay: ExtensionOverlay<'div'>, { src, title, panelBlock, reveal }: typeof Message.HostIn.cases.Open.Type, emit: (_tag: (typeof Message.HostOut.Type)['_tag']) => void) => {
+    const { popover } = overlay;
     const listening = new AbortController();
     const options = { capture: true, signal: listening.signal };
     const frame = Object.assign(document.createElement('iframe'), { src, title, allow: 'keyboard-map' } satisfies Partial<HTMLIFrameElement>);
-    const resize = (block: number): void => surface.style.setProperty('--panel-block', `${block}px`);
+    const resize = (block: number): void => popover.style.setProperty('--panel-block', `${block}px`);
     resize(panelBlock);
-    surface.replaceChildren(frame);
-    surface.addEventListener('pointerdown', ({ target }) => (target === surface ? emit('Dismissed') : undefined), options);
+    popover.replaceChildren(frame);
+    popover.addEventListener('pointerdown', ({ target }) => (target === popover ? emit('Dismissed') : undefined), options);
     release.listen(listening.signal, () => emit('Released'));
     (reveal ? frame : undefined)?.focus();
     emit('Mounted');
     return {
         Close: () => {
             listening.abort();
-            ui.close();
+            overlay.close();
         },
         Reveal: () => {
-            ui.reveal();
+            overlay.reveal();
             frame.contentWindow?.focus();
         },
-        Theme: ({ css }: typeof Message.HostIn.cases.Theme.Type) => ui.style(css),
+        Theme: ({ css }: typeof Message.HostIn.cases.Theme.Type) => overlay.style(css),
         Resize: (message: typeof Message.HostIn.cases.Resize.Type) => resize(message.panelBlock),
     } as const;
 };
@@ -45,12 +45,12 @@ const mountPanel = (ui: ContentUi<'div'>, { src, title, panelBlock, reveal }: ty
         Open: (open) => {
             const emit = (_tag: (typeof Message.HostOut.Type)['_tag']): void => port.postMessage({ _tag, key: open.key });
             close();
-            Option.match(document.hasFocus() ? ContentUi.open({ tag: Defaults.ports.overlay, surface: 'div', css: open.css, zoom: open.zoom, deferred: !open.reveal }) : Option.none(), {
+            Option.match(document.hasFocus() ? ExtensionOverlay.open({ tag: Defaults.ports.overlay, popover: 'div', css: open.css, zoom: open.zoom, deferred: !open.reveal }) : Option.none(), {
                 onNone: () => {
                     emit('Blurred');
                     port.disconnect();
                 },
-                onSome: (ui) => MutableRef.set(panel, mountPanel(ui, open, emit)),
+                onSome: (overlay) => MutableRef.set(panel, mountPanel(overlay, open, emit)),
             });
         },
         Close: close,

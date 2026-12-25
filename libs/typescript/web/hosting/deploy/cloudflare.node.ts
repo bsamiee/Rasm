@@ -27,6 +27,7 @@ import { type CustomResourceOptions, type Input, invokeOutputOptionsFromResource
 import { Array, Config, Duration, Effect, Equal, FileSystem, flow, Hash, identity, Match, Number, Option, Order, Path, pipe, Predicate, Record, Redacted, Result, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { App } from '#/app';
+import { Reserved } from '#/app/reserved';
 import { Identity } from '#/auth/identity';
 import { Session } from '#/auth/session';
 import { createR2BucketRules } from '#/deploy/create-r2-bucket-rules.node';
@@ -116,10 +117,10 @@ const stageWorkerVersion = Effect.fnUntraced(function* ({ config, bundleDir, ass
     const writeModule = (destination: string, write: ReturnType<FileSystem.FileSystem['writeFile']>) => fs.makeDirectory(path.dirname(destination), { recursive: true }).pipe(Effect.andThen(write));
     const unavailableModules = HostingError.from({ _tag: 'Unavailable' }, modulesDir);
     const assets = assetsDir === undefined ? undefined : { directory: yield* stageAssets(assetsDir, assetsDestination), config: config.assets };
-    const headers = yield* Effect.filter(Array.fromNullishOr(UndefinedOr.map(assetsDir, (directory) => path.join(directory, App.workerAssets.headers))), (file) => fs.exists(file));
+    const headers = yield* Effect.filter(Array.fromNullishOr(UndefinedOr.map(assetsDir, (directory) => path.join(directory, Reserved.workerAssets.headers))), (file) => fs.exists(file));
     const files = [
         ...(UndefinedOr.map(bundleDir, (directory) => Record.collect(config.manifest?.modules ?? {}, (name, { type }) => ({ name, contentType: MODULE_CONTENT_TYPES[type], source: path.join(directory, name), contentFile: modulePath(name) }))) ?? []),
-        ...headers.map((source) => ({ name: App.workerAssets.headers, contentType: MODULE_CONTENT_TYPES.text, source, contentFile: modulePath(App.workerAssets.headers) })),
+        ...headers.map((source) => ({ name: Reserved.workerAssets.headers, contentType: MODULE_CONTENT_TYPES.text, source, contentFile: modulePath(Reserved.workerAssets.headers) })),
     ];
     yield* fs.remove(modulesDir, { recursive: true, force: true }).pipe(Effect.andThen(Effect.forEach(files, ({ source, contentFile }) => writeModule(contentFile, fs.copyFile(source, contentFile)), { concurrency: 'unbounded', discard: true })), Effect.mapError(unavailableModules));
     const migrate = Effect.fnUntraced(function* ([prior, ...descendants]: readonly Record.ReadonlyRecord<string, unknown>[]) {
@@ -224,7 +225,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
             () => HostingError.of({ _tag: 'Unsupported', fields: ['containers'] }, app.name),
         ),
     );
-    const systemBindings: Record.ReadonlyRecord<string, BindingSpec> = { [App.variables.environment]: { type: 'plain_text', text: environment }, ...Record.fromEntries(hyperdrive) };
+    const systemBindings: Record.ReadonlyRecord<string, BindingSpec> = { [Reserved.variables.environment]: { type: 'plain_text', text: environment }, ...Record.fromEntries(hyperdrive) };
     const configs = Record.values(buildOutput.workers).map(Struct.get('config'));
     const configured = configs.flatMap(({ env = {} }) => Record.values(env));
     const r2Bindings = configured.filter((binding) => binding.type === 'r2');
@@ -348,7 +349,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
                                           opts,
                                       );
                                       const access = output({ _tag: 'CloudflareAccess' as const, teamDomain: getZeroTrustOrganizationOutput({ accountId }, invokeOpts).authDomain, audience: application.aud }).apply((provider) => Effect.runPromiseWith(context)(Identity.encodeEnv(provider)));
-                                      return { [App.variables.identityProvider]: { type: 'plain_text', text: access[App.variables.identityProvider] } };
+                                      return { [Reserved.variables.identityProvider]: { type: 'plain_text', text: access[Reserved.variables.identityProvider] } };
                                   },
                               }),
                           }
@@ -516,7 +517,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
         ),
     );
     yield* Effect.forEach(declared, ({ variable, binding, bucket }) => Effect.sync(() => createR2BucketRules(app.resourceName(environment, variable), bucket, { ...binding, expire: binding.expire?.[environment] }, opts)), { discard: true });
-    return workers;
+    return { origin: output(workers[DEFAULT_WORKER_DIRECTORY_NAME]).apply((worker) => UndefinedOr.map(worker?.domains[0], (domain) => `https://${domain}`) ?? worker?.url), workers };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

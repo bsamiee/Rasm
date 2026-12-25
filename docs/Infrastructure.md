@@ -40,6 +40,8 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - T3 Code tunnels previews from the engine host's loopback
 - Containers use the engine's default log driver
 - Apps state CPU and memory as `limits` and shutdown time as `gracefulShutdownTimeout` in their hosting config
+- Containers keep each SQLite, key-value, queue, workflow and Durable Object binding in one SQLite file on a volume of its own
+- `Images` bindings and `infrequentAccess` rules need Cloudflare, so an app declaring either fails before its image builds
 - Packages declaring a Docker client and .NET projects resolving `Testcontainers` hold `containers` in `metadata.channels`
 - `containers` opens its channel to each suite and benchmark such a project runs
 - Suites with the channel run on their engine's machine, where its socket, mapped ports and bind paths resolve
@@ -57,7 +59,7 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EXPORTER_OTLP_ENDPOINT` states to its programs. The collector names the host, queues on disk while Derby is out of reach, and stores the metrics a Grafana panel reads. A new metric needs its panel in Forge first. Derby's collector also receives OTLP at public route `otlp` without a credential, from Boat's export of sandbox and account figures and from machines that run no collector.
 
 - `nix run .#install -- <host>` provisions a new identity, and connection errors on existing hosts stop the install
-- Replacement with `--force-wipe` erases the disk, Atuin records included, and no backup is made
+- Replacement with `--force-wipe` erases every disk of the host's row, Atuin records included, and no backup is made
 - To recover Derby without its builder, check out the Forge revision containing its final SSH identities
 - Run `nix eval --raw .#hydraJobs.x86_64-linux.recovery` there. The last part of the printed path names the recovery archive
 - Fetch it with `gh run download --name <name> --dir <store>`, or join and extract the `<name>.zip.*` files of a Forge release
@@ -80,11 +82,12 @@ Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EX
 - Derby's Nx cache removes the results read longest ago when they outgrow the free disk space
 - Machines reach that cache at `nx-cache` directly, and GitHub runners at `nx-cache-ci` through Cloudflare, as some cannot connect to Derby's provider
 - Cloudflare refuses entries above 100 MB, which `nx-cache` accepts
-- Reads of the Nx cache take no token. Writes take `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`, which Linux hosts and sandboxes hold, and Nx uploads nothing without it
+- Reads of the Nx cache take no token
+- Writes take `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`, which Linux hosts and sandboxes hold, and Nx uploads nothing without it
 - Compilers, clang-tidy and vcpkg share results at `compiler-cache` on Derby's disk, behind every machine's own disk cache
 - Reads of `compiler-cache` take no token, writes take the Nx cache token as `SCCACHE_WEBDAV_PASSWORD`, and results leave 3 days after their last read
 - Machines key compiles alike: Rust profiles set `trim-paths = "all"`, and Linux builders name Cargo's home `/usr/local/cargo`
-- Each compiling shell names Cargo's home, its Rust toolchain and the checkout root as sccache base directories, and Forge's sccache adds Cargo's build folder
+- Compiling shells name Cargo's home, Rust toolchain and checkout root as sccache base directories, and Forge's sccache adds the build folder
 - Repositories share Rust results with Rasm once their profiles, `rustflags` and Forge pin equal Rasm's, wherever each keeps its `build-dir`
 - `--message-format` leaves the keys of dependencies equal, as rustc prints no lint of a crate under `--cap-lints allow`
 - Boat sandboxes read these caches without a secret, the base builder included. Members write with the token their Boat environment holds

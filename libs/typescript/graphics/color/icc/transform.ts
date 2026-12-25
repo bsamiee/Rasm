@@ -1,5 +1,5 @@
 import { type ColorSpace, spaces } from 'colorjs.io/fn';
-import { Array, Data, Formatter, Match, Option, Result, Schema, UndefinedOr } from 'effect';
+import { Array, Data, Formatter, Option, Result, Schema, UndefinedOr } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
@@ -8,41 +8,76 @@ import { Raster } from '#/image/raster';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const PATHS = { device: { buildLut: false, roundOutput: false }, int8: { buildLut: true }, int16: { buildLut: true } } as const satisfies Partial<Record<jsColorEngine.DataFormat, jsColorEngine.TransformOptions>>;
+const { Opaque, Straight, Premultiplied } = Raster.Channels.cases;
 
-const DEPTHS = { Uint8Array: 'int8', Uint8ClampedArray: 'int8', Uint16Array: 'int16' } as const satisfies Record<jsColorEngine.AlphaArray[typeof Symbol.toStringTag], keyof typeof PATHS>;
-
-const LAYOUT = { Opaque: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }), Straight: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), Premultiplied: Raster.Channels.cases.Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }) } as const satisfies {
-    readonly [K in Raster['channels']['_tag']]: Extract<Raster['channels'], { readonly _tag: K }>;
-};
+const CHANNELS = { Opaque: Opaque.make({ order: ['r', 'g', 'b'] }), Straight: Straight.make({ order: ['r', 'g', 'b', 'a'] }), Premultiplied: Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }) } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Build = (dataFormat: keyof typeof PATHS) => Result.Result<jsColorEngine.Transform, ColorError>;
+type Build = (options: jsColorEngine.TransformOptions & { readonly dataFormat: jsColorEngine.DataFormat }) => Result.Result<jsColorEngine.Transform, ColorError>;
+
 type Spaces = { readonly input: Option.Option<ColorSpace>; readonly output: Option.Option<ColorSpace> };
-type Marks = Pick<jsColorEngine.TransformOptions, 'lutGamutMode' | 'lutGamutLimit' | 'lutGamutMapScale' | 'lutGamutColor' | 'bakeLutGamut'>;
+
+type LutGamut = Pick<jsColorEngine.TransformOptions, 'lutGamutMode' | 'lutGamutLimit' | 'lutGamutMapScale' | 'lutGamutColor' | 'bakeLutGamut'>;
 
 type Alpha = Data.TaggedEnum<{ Added: object; Flattened: { readonly background: Color } }>;
 
 const Integer = Schema.Union([Schema.Uint8Array, Schema.instanceOf<abstract new () => Uint8ClampedArray>(Uint8ClampedArray), Schema.instanceOf<abstract new () => Uint16Array>(Uint16Array)]);
 
-const Device = Schema.TaggedStruct('Device', { channels: Schema.Int.check(Schema.isGreaterThan(0)), data: Integer });
+const DeviceBuffer = Schema.TaggedStruct('DeviceBuffer', { channels: Schema.Int.check(Schema.isGreaterThan(0)), data: Integer });
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
-const GamutCheck = Schema.TaggedUnion({ None: {}, Replace: { limit: Positive, color: Color }, Measure: { scale: Positive }, Overlay: { scale: Positive, color: Color } });
+const GamutCheck = Schema.TaggedUnion({ Replace: { limit: Positive, color: Color }, Measure: { scale: Positive }, Overlay: { scale: Positive, color: Color } });
 
 class IccTransform implements Disposable {
     readonly #build: Build;
     readonly #device: jsColorEngine.Transform;
     readonly #spaces: Spaces;
-    readonly #luts = new Map<keyof typeof PATHS, Result.Result<jsColorEngine.Transform, ColorError>>();
+    readonly #luts = new Map<'int8' | 'int16', ReturnType<Build>>();
 
     private constructor(build: Build, device: jsColorEngine.Transform, ends: Spaces) {
         this.#build = build;
         this.#device = device;
         this.#spaces = ends;
     }
+
+    static readonly Alpha = Data.taggedEnum<Alpha>();
+
+    static readonly DeviceBuffer = DeviceBuffer;
+
+    static readonly GamutCheck = GamutCheck;
+
+    static readonly #make = (build: Build, ends: Spaces, buildLut = false) =>
+        Result.flatMap(build({ dataFormat: 'device', buildLut: false, roundOutput: false }), (device) => {
+            const transform = new IccTransform(build, device, ends);
+            return buildLut ? Result.map(transform.#lut('int8'), () => transform) : Result.succeed(transform);
+        });
+
+    static readonly of = (
+        profiles: Array.NonEmptyReadonlyArray<IccProfile>,
+        { intent = 'relative', proofingIntent = 'relative', buildLut, gamut, ...options }: jsColorEngine.TransformOptions & { readonly [K in keyof LutGamut]?: never } & Partial<Record<'intent' | 'proofingIntent', keyof typeof jsColorEngine.eIntent>> & { readonly gamut?: typeof GamutCheck.Type | undefined } = {},
+    ) =>
+        Result.flatMap(Result.all(Array.map(profiles, (profile) => profile.load())), ([first, ...rest]) => {
+            const chain = [first, ...rest.flatMap((profile, stage) => [jsColorEngine.eIntent[stage === 0 ? intent : proofingIntent], profile])];
+            const checked = UndefinedOr.map(gamut, lutGamut);
+            return IccTransform.#make(
+                (format) =>
+                    Result.try({
+                        try: () => {
+                            const transform = new jsColorEngine.Transform({ ...options, ...checked, ...format });
+                            transform.createMultiStage(chain);
+                            return transform;
+                        },
+                        catch: ColorError.from({ _tag: 'Transform' }, 'ICC transform'),
+                    }),
+                { input: Array.headNonEmpty(profiles).space, output: Array.lastNonEmpty(profiles).space },
+                buildLut,
+            );
+        });
+
+    static readonly fromPortableLut = (json: string, options?: { readonly verify?: boolean }) =>
+        IccTransform.#make(({ dataFormat }) => Result.try({ try: () => jsColorEngine.Transform.fromJSON(json, { ...options, dataFormat }), catch: ColorError.from({ _tag: 'Transform' }, 'portable LUT') }), { input: Option.none(), output: Option.none() });
 
     get inputChannels(): number {
         return this.#device.inputChannels;
@@ -60,56 +95,15 @@ class IccTransform implements Disposable {
         return this.#device.hasLut() || this.#luts.values().some((lut) => Result.isSuccess(lut) && lut.success.hasLut());
     }
 
-    static readonly Alpha = Data.taggedEnum<Alpha>();
+    // --- [CONVERSIONS]
 
-    static readonly Device = Device;
-
-    static readonly GamutCheck = GamutCheck;
-
-    static readonly #make = (build: Build, ends: Spaces, buildLut?: boolean) =>
-        Result.flatMap(build('device'), (device) => {
-            const transform = new IccTransform(build, device, ends);
-            return buildLut === true ? Result.map(transform.#luts.getOrInsertComputed('int8', build), () => transform) : Result.succeed(transform);
-        });
-
-    static readonly of = (
-        profiles: Array.NonEmptyReadonlyArray<IccProfile>,
-        { intent = 'relative', proofingIntent = 'relative', buildLut, gamut, ...options }: jsColorEngine.TransformOptions & { readonly [K in keyof Marks]?: never } & Partial<Record<'intent' | 'proofingIntent', keyof typeof jsColorEngine.eIntent>> & { readonly gamut?: typeof GamutCheck.Type | undefined } = {},
-    ) =>
-        Result.gen(function* () {
-            const [first, ...rest] = yield* Result.all(Array.map(profiles, (profile) => profile.engine()));
-            const chain = [first, ...rest.flatMap((profile, stage) => [jsColorEngine.eIntent[stage === 0 ? intent : proofingIntent], profile])];
-            const marks = UndefinedOr.match(gamut, { onUndefined: (): Marks => ({}), onDefined: marksOf });
-            return yield* IccTransform.#make(
-                (dataFormat) =>
-                    Result.try({
-                        try: () => {
-                            const transform = new jsColorEngine.Transform({ ...options, ...marks, dataFormat, ...PATHS[dataFormat] });
-                            transform.createMultiStage(chain);
-                            return transform;
-                        },
-                        catch: ColorError.from({ _tag: 'Transform' }, 'ICC transform'),
-                    }),
-                { input: Array.headNonEmpty(profiles).space, output: Array.lastNonEmpty(profiles).space },
-                buildLut,
-            );
-        });
-
-    static readonly fromPortableLut = (json: string, options?: { readonly verify?: boolean }) =>
-        IccTransform.#make((dataFormat) => Result.try({ try: () => jsColorEngine.Transform.fromJSON(json, { ...options, dataFormat }), catch: ColorError.from({ _tag: 'Transform' }, 'portable LUT') }), { input: Option.none(), output: Option.none() });
-
-    convert(color: Color): Result.Result<Color, ColorError> {
-        return Option.match(Option.all(this.#spaces), {
-            onNone: () => Result.fail(ColorError.of({ _tag: 'Transform' }, color.space.id)),
-            onSome: ({ input, output }) =>
-                this.convertChannels(color.to(input).coords.map((coord) => coord ?? 0)).pipe(
-                    Result.flatMap((channels) => Result.mapError(decodeCoordinates(channels), ColorError.from({ _tag: 'Transform' }, color.space.id))),
-                    Result.map((coords) => Color.of(output, coords, color.alpha)),
-                ),
-        });
+    apply(input: Color): Result.Result<Color, ColorError>;
+    apply(input: Raster, alpha?: Alpha): Result.Result<Raster, ColorError>;
+    apply(input: Color | Raster, alpha?: Alpha): Result.Result<Color | Raster, ColorError> {
+        return isRaster(input) ? this.#applyRaster(input, alpha) : this.#applyColor(input);
     }
 
-    convertChannels(channels: readonly number[]): Result.Result<readonly number[], ColorError> {
+    applyChannels(channels: readonly number[]): Result.Result<readonly number[], ColorError> {
         return Result.flatMap(
             Result.liftPredicate(
                 channels,
@@ -120,102 +114,89 @@ class IccTransform implements Disposable {
         );
     }
 
-    convertBuffer(input: Raster | typeof Device.Type, output?: Alpha): Result.Result<Raster | typeof Device.Type, ColorError> {
+    toDevice(input: Raster | typeof DeviceBuffer.Type, alpha?: Alpha): Result.Result<typeof DeviceBuffer.Type, ColorError> {
         return Result.gen(this, function* () {
-            const preserved = Raster.Channels.match({
-                Opaque: (channels) => Result.succeed({ channels, run: (lut: jsColorEngine.Transform, data: typeof Integer.Type) => lut.array<Uint8ClampedArray | Uint16Array>(data, false, false) }),
-                Straight: (channels) => Result.succeed({ channels, run: (lut: jsColorEngine.Transform, data: typeof Integer.Type) => lut.array<Uint8ClampedArray | Uint16Array>(data, true, true) }),
-                Premultiplied: (channels) =>
-                    Result.map(requireRgb(this.outputChannels), () => ({ channels, run: (lut: jsColorEngine.Transform, data: typeof Integer.Type, pixels: number) => jsColorEngine.alpha.premultiply(lut.array<Uint8ClampedArray | Uint16Array>(jsColorEngine.alpha.unpremultiply(data, pixels), true, true), pixels) })),
-            });
-            const layout = yield* Match.value(input).pipe(
-                Match.when(isRaster, (raster) =>
-                    Result.gen(this, function* () {
-                        yield* requireRgb(this.inputChannels);
-                        yield* Result.liftPredicate(
-                            raster.space,
-                            (space) => Option.match(this.#spaces.input, { onNone: () => true, onSome: (bound) => bound === space }),
-                            (space) => ColorError.of({ _tag: 'Profile' }, space.id),
-                        );
-                        const channels = LAYOUT[raster.channels._tag];
-                        const data = yield* Result.liftPredicate(raster.reorder(channels.order).data, isIntegerArray, (held: Raster['data']) => ColorError.of({ _tag: 'Transform' }, held[Symbol.toStringTag]));
-                        return { channels, data, pixels: raster.width * raster.height, space: Option.some(raster.space), raster: Option.some(raster) };
-                    }),
-                ),
-                Match.orElse(({ channels, data }) =>
-                    Array.get([LAYOUT.Opaque, LAYOUT.Straight], channels - this.inputChannels).pipe(
-                        Result.fromOption(ColorError.from({ _tag: 'Range', expected: this.inputChannels, received: channels }, 'channels')),
-                        Result.map((held) => ({ channels: held, data, pixels: data.length / channels, space: this.#spaces.input, raster: Option.none<Raster>() })),
-                    ),
-                ),
+            const { channels, data } = isRaster(input) ? yield* this.#samplesOf(input) : input;
+            const covered = yield* Result.liftPredicate(
+                channels - this.inputChannels,
+                (extra) => extra === 0 || extra === 1,
+                () => ColorError.of({ _tag: 'Range', expected: this.inputChannels, received: channels }, 'channels'),
             );
-            const plan = yield* UndefinedOr.match(output, {
-                onUndefined: () => preserved(layout.channels),
+            const { samples, reads, writes } = yield* UndefinedOr.match(alpha, {
+                onUndefined: () => Result.succeed({ samples: data, reads: covered === 1, writes: covered === 1 }),
                 onDefined: IccTransform.Alpha.$match({
-                    Added: () => Raster.Channels.matchOrElse(layout.channels, { Opaque: () => Result.succeed({ channels: LAYOUT.Straight, run: (lut: jsColorEngine.Transform, data: typeof Integer.Type) => lut.array<Uint8ClampedArray | Uint16Array>(data, false, true) }) }, preserved),
-                    Flattened: ({ background }) =>
-                        Raster.Channels.matchOrElse(layout.channels, { Opaque: preserved }, (channels) =>
-                            Result.gen(this, function* () {
-                                yield* requireRgb(this.inputChannels);
-                                const space = yield* Result.fromOption(layout.space, ColorError.from({ _tag: 'Profile' }, 'buffer'));
-                                const scale = Raster.scale(layout.data);
-                                const fill = background.toGamut({ space }).coords.map((coord) => (coord ?? 0) * scale);
-                                return {
-                                    channels: LAYOUT.Opaque,
-                                    run: (lut: jsColorEngine.Transform, data: typeof Integer.Type, pixels: number) => lut.array<Uint8ClampedArray | Uint16Array>(jsColorEngine.alpha.flatten(data, pixels, { background: fill, premultiplied: Raster.Channels.guards.Premultiplied(channels) }), false, false),
-                                };
-                            }),
-                        ),
+                    Added: () => Result.succeed({ samples: data, reads: covered === 1, writes: true }),
+                    Flattened: ({ background }) => Result.map(covered === 1 ? flattened(data, background, isRaster(input) ? Option.some(input.space) : this.#spaces.input) : Result.succeed(data), (opaque) => ({ samples: opaque, reads: false, writes: false })),
                 }),
             });
-            const lut = yield* this.#luts.getOrInsertComputed(DEPTHS[layout.data[Symbol.toStringTag]], this.#build);
-            const data = yield* Result.try({ try: () => plan.run(lut, layout.data, layout.pixels), catch: ColorError.from({ _tag: 'Transform' }, 'buffer') });
-            return Option.match(Option.all({ raster: layout.raster, space: this.#spaces.output }), {
-                onNone: (): Raster | typeof Device.Type => Device.make({ channels: this.outputChannels + plan.channels.order.length - LAYOUT.Opaque.order.length, data }),
-                onSome: ({ raster: { width, height }, space }) => Raster.make({ width, height, space, channels: plan.channels, data }),
-            });
+            const lut = yield* this.#lut(data instanceof Uint16Array ? 'int16' : 'int8');
+            return yield* Result.try({ try: () => DeviceBuffer.make({ channels: this.outputChannels + (writes ? 1 : 0), data: lut.array<Uint8ClampedArray | Uint16Array>(samples, reads, writes) }), catch: ColorError.from({ _tag: 'Transform' }, 'buffer') });
         });
     }
 
     toPortableLut(options?: { readonly dataType?: 'u8' | 'u16' }) {
-        return Result.flatMap(this.#luts.getOrInsertComputed('int16', this.#build), (lut) => Result.try({ try: () => Formatter.formatJson(lut.toJSON(options)), catch: ColorError.from({ _tag: 'Transform' }, 'portable LUT') }));
+        return Result.flatMap(this.#lut('int16'), (lut) => Result.try({ try: () => Formatter.formatJson(lut.toJSON(options)), catch: ColorError.from({ _tag: 'Transform' }, 'portable LUT') }));
     }
 
     [Symbol.dispose](): void {
-        this.#device.releaseWasmMemory();
-        this.#luts
-            .values()
-            .filter(Result.isSuccess)
-            .forEach(({ success }) => {
-                success.releaseWasmMemory();
-            });
+        [Result.succeed(this.#device), ...this.#luts.values()].filter(Result.isSuccess).forEach(({ success }) => {
+            success.releaseWasmMemory();
+        });
         this.#luts.clear();
+    }
+
+    #lut(dataFormat: 'int8' | 'int16') {
+        return this.#luts.getOrInsertComputed(dataFormat, () => this.#build({ dataFormat, buildLut: true }));
+    }
+
+    #applyColor(color: Color): Result.Result<Color, ColorError> {
+        return Result.gen(this, function* () {
+            const { input, output } = yield* Result.fromOption(Option.all(this.#spaces), ColorError.from({ _tag: 'Profile' }, color.space.id));
+            return Color.fromPlain({ space: output, coords: yield* this.applyChannels(color.components(input)), alpha: color.alpha });
+        });
+    }
+
+    #applyRaster(raster: Raster, alpha?: Alpha): Result.Result<Raster, ColorError> {
+        return Result.gen(this, function* () {
+            const { width, height, channels: own } = raster;
+            const space = yield* Result.fromOption(this.#spaces.output, ColorError.from({ _tag: 'Profile' }, raster.space.id));
+            const { channels: count, data } = yield* this.toDevice(raster, alpha);
+            const channels = count === this.outputChannels ? CHANNELS.Opaque : Raster.Channels.matchOrElse(own, { Premultiplied: () => CHANNELS.Premultiplied }, () => CHANNELS.Straight);
+            return Raster.make({ width, height, space, channels, data: Raster.Channels.guards.Premultiplied(channels) ? jsColorEngine.alpha.premultiply(data, width * height) : data }).arrange({ channels: channels._tag === own._tag ? own : channels });
+        });
+    }
+
+    #samplesOf(raster: Raster) {
+        const channels = CHANNELS[raster.channels._tag];
+        return Result.liftPredicate(
+            raster,
+            ({ space }) => Option.match(this.#spaces.input, { onNone: () => this.inputChannels === CHANNELS.Opaque.order.length, onSome: (bound) => bound === space }),
+            ({ space }) => ColorError.of({ _tag: 'Profile' }, space.id),
+        ).pipe(
+            Result.flatMap((held) => Result.liftPredicate(held.arrange({ channels }).data, isIntegerArray, (samples: Raster['data']) => ColorError.of({ _tag: 'Transform' }, samples[Symbol.toStringTag]))),
+            Result.map((data) => ({ channels: channels.order.length, data: Raster.Channels.guards.Premultiplied(channels) ? jsColorEngine.alpha.unpremultiply(data, raster.width * raster.height) : data })),
+        );
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const marksOf = GamutCheck.match({
-    None: (): Marks => ({ lutGamutMode: 'none' }),
-    Replace: ({ limit, color }): Marks => ({ lutGamutMode: 'color', lutGamutLimit: limit, lutGamutColor: labOf(color) }),
-    Measure: ({ scale }): Marks => ({ lutGamutMode: 'map', lutGamutMapScale: scale }),
-    Overlay: ({ scale, color }): Marks => ({ lutGamutMode: 'colorMap', lutGamutMapScale: scale, lutGamutColor: labOf(color) }),
+const lutGamut = GamutCheck.match({
+    Replace: ({ limit, color }): LutGamut => ({ lutGamutMode: 'color', lutGamutLimit: limit, lutGamutColor: labOf(color) }),
+    Measure: ({ scale }): LutGamut => ({ lutGamutMode: 'map', lutGamutMapScale: scale }),
+    Overlay: ({ scale, color }): LutGamut => ({ lutGamutMode: 'colorMap', lutGamutMapScale: scale, lutGamutColor: labOf(color) }),
 });
 
-const labOf = (color: Color) => {
-    const [L = 0, a = 0, b = 0] = color.to(spaces.Lab).coords.map((coord) => coord ?? 0);
-    return jsColorEngine.color.Lab(L, a, b);
-};
+const labOf = (color: Color) => jsColorEngine.color.Lab(...color.components(spaces.Lab));
 
-const requireRgb = (channels: number) =>
-    Result.liftPredicate(
-        channels,
-        (count) => count === LAYOUT.Opaque.order.length,
-        (received) => ColorError.of({ _tag: 'Range', expected: LAYOUT.Opaque.order.length, received }, 'channels'),
-    );
+const flattened = (data: typeof Integer.Type, background: Color, held: Option.Option<ColorSpace>) =>
+    Result.map(Result.fromOption(held, ColorError.from({ _tag: 'Profile' }, 'background')), (space) => {
+        const fill = background.toGamut({ space }).components(space);
+        return jsColorEngine.alpha.flatten(data, data.length / (fill.length + 1), { background: fill.map((component) => component * Raster.maxSample(data)), premultiplied: false });
+    });
 
-const decodeCoordinates = Schema.decodeUnknownResult(Color.fields.coords);
 const isRaster = Schema.is(Raster);
+
 const isIntegerArray = Schema.is(Integer);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

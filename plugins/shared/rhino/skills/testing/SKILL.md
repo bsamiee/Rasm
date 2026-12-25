@@ -29,12 +29,13 @@ Templates test a placeholder project `Library` (`Slabs.Extrude`, `Slabs.Place`, 
 
 Pick host by platform and by what the code under test touches:
 
-| [INDEX] | [HOST]             | [PLATFORMS]    | [FRAMEWORK] | [USE]                                                     |
-| :-----: | :----------------- | :------------- | :---------- | :-------------------------------------------------------- |
-|  [01]   | Template host      | Windows, macOS | `xunit.v3`  | Documents, plug-ins, Grasshopper 2, per-test Rhino checks |
-|  [02]   | Rhino.Testing      | Windows, Linux | `NUnit`     | McNeel's in-process NUnit fixture and host settings       |
-|  [03]   | Rhino-free project | Any            | Any         | Logic whose calls reach no native Rhino code              |
-|  [04]   | Running Rhino      | Windows, macOS | None        | Commands, views, dialogs, and anything needing user input |
+| [INDEX] | [HOST]             | [PLATFORMS]           | [FRAMEWORK] | [USE]                                                     |
+| :-----: | :----------------- | :-------------------- | :---------- | :-------------------------------------------------------- |
+|  [01]   | Template host      | Windows, macOS        | `xunit.v3`  | Documents, plug-ins, Grasshopper 2, per-test Rhino checks |
+|  [02]   | Shared harness     | Windows, macOS, Linux | `xunit.v3`  | Template host, and `Headless` suites on Rhino for Linux   |
+|  [03]   | Rhino.Testing      | Windows, Linux        | `NUnit`     | McNeel's in-process NUnit fixture and host settings       |
+|  [04]   | Rhino-free project | Any                   | Any         | Logic whose calls reach no native Rhino code              |
+|  [05]   | Running Rhino      | Windows, macOS        | None        | Commands, views, dialogs, and anything needing user input |
 
 Logic whose calls reach no native Rhino code belongs in a Rhino-free project tested everywhere, managed RhinoCommon values and enums included, and Rhino-bound tests stay few and deep. Running Rhino through `rhino:host` suits interactive checks alone.
 
@@ -171,12 +172,29 @@ Boot on Windows:
 - `DoEvents` dispatches only while a Rhino window is active, and Eto `RunIteration` returns with a wake message still posted
 - Loops around `DoEvents` and `RunIteration` therefore never wait, skip `DoIdle`, and leave operations below `Background` unrun
 
+Boot on Linux:
+- `Resolver.Initialize` takes `/usr/lib/rhino3d`, the folder of McNeel's `rhino3d` package
+- Rhino.Inside searches no `Plug-ins/<name>` folder there, so the host resolves plug-in assemblies (Grasshopper 2) from `Plug-ins`
+- `RHINO_TOKEN` licenses `RhinoCore`, which starts headless alone
+- Main thread waits for the run to complete, as Rhino has no event loop there
+- Tests run on the .NET runtime of the system, as the package includes none
+
 Headless Rhino for Mac behaves in ways tests meet:
 - Every document is headless, `RhinoDoc.Create` included, so static `RhinoDoc` events stay silent
 - `new EventWatcher(includeHeadlessDocuments: true)` receives events of headless documents, on any thread
 - Commands prompting in a headless document crash the process or block the main thread, so tests call the code a command calls
 - `PlugIn.LoadPlugIn(<path>)` registers the plug-in in the Rhino profile for later sessions, `PlugIn.LoadPlugIn(<guid>)` loads an installed one
 - Startup prints `Could not find <assembly>` and `3DconnexionNavlib` lines that change nothing
+
+Rhino on Linux behaves in ways tests meet:
+- Every document is headless, `RhinoDoc.Create` included, and `Eto.Forms.Application.Instance` is null
+- `RhinoApp.InvokeOnUiThread` runs its work on the calling thread, so hosts serialize Rhino work themselves
+- `new Skin()` throws `EntryPointNotFoundException`, so a session binds a plug-in or no owner
+- `RhinoApp.Version` ends in a revision of its own, below a Windows build of one day
+- `doc.Export` to `.stp`, `.fbx`, `.pdf`, and `.svg` returns true and writes a 3dm file, and `Mesh.QuadRemesh` returns null
+- `ViewCapture.CaptureToBitmap` returns a blank or null image, and `ViewCapture.CaptureToSvg` aborts the process
+- Grasshopper 2 objects reaching `Grasshopper2.Eto.Drawing.StandardFonts` throw `TypeInitializationException`
+- Attribute arguments of a type Linux lacks (an AppKit or Metal enum in `InlineData`) fail their whole class, so such rows sit in a member
 
 ### [02.3]-[PROFILE]
 
@@ -255,7 +273,11 @@ In workspaces using `RhinoHost.props` and `RhinoHost.targets`, run suites locall
 - Import the parent `Directory.Build.props` before `RhinoHost.props` so the harness can set `Configuration` before the SDK reads it
 - `CustomBeforeMicrosoftCSharpTargets` loads `RhinoHost.targets`, which selects the test or benchmark entry point
 - Keep both in-process frameworks unless the plug-in runs on one OS only. NuGet combines their runtime identifiers in one lock
-- Mac builds run the plain framework and Windows builds the Windows framework, and the matching build alone selects a `RuntimeIdentifier`
+- Mac and Linux builds run the plain framework and Windows builds the Windows framework
+- Matching builds on macOS and Windows select a `RuntimeIdentifier`, and Linux builds keep none, so the lock holds no Linux target
+- Suites on Linux run `Headless` on the system .NET, without plug-in references, benchmarks, or inserted libraries
+- `Interface` runs on macOS and Windows alone, through `NxPlatforms`
+- Tests Rhino on Linux cannot run take `[Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]`, which runs there filter out
 - One `runtimes/win-*` directory beside Rhino's core DLL selects its architecture, `win-x64` on Arm64 Windows included
 - Other frameworks still compile. `CopyLocalLockFileAssemblies=false` skips package and native files, `FilterRhinoReferenceCopies` every other copy
 - `Interface`, `Headless` and `guard-malloc` share one library build through `SetConfiguration="Configuration=Release"` on project references

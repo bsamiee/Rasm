@@ -89,6 +89,18 @@ describe(SwiftVersionActions, () => {
         { arbitrary: { runs: 40, seed: 42_010 } },
     );
 
+    it('replaces a version string whole where it holds a comment, past CRLF line breaks and a nested dictionary naming the same key', async () => {
+        const nested = '\t<key>Helper</key>\n\t<dict><key>CFBundleShortVersionString</key><string>9.9.9</string></dict>\n';
+        const written = (version: string) => MANIFESTS['Info.plist'].text.replace('\t<key>CFBundleName</key>\n', `${nested}\t<key>CFBundleName</key>\n`).replace(MANIFESTS['Info.plist'].stated, `<string>${version}</string>`).replaceAll('\n', '\r\n');
+        const tree = createTreeWithEmptyWorkspace();
+        tree.write('packages/my-lib/Info.plist', written('1.0.0<!-- the last release -->'));
+        const actions = await createVersionActions(tree, { manifest: 'Info.plist' });
+
+        await actions.updateProjectVersion(tree, '1.1.0');
+
+        expect(tree.read('packages/my-lib/Info.plist', 'utf-8')).toBe(written('1.1.0'));
+    });
+
     it.each([
         { name: 'Info.plist', manifest: 'Info.plist', input: MANIFESTS['Info.plist'].text.replace('</dict>\n', '') },
         { name: 'project.xcproj', manifest: 'Viewer.xcodeproj/project.xcproj', input: MANIFESTS['Viewer.xcodeproj/project.xcproj'].text.slice(0, -3) },
@@ -127,6 +139,11 @@ describe(SwiftVersionActions, () => {
                 { headers: { 'content-type': 'application/xml' } },
             ),
             version: { currentVersion: '1.2.0', logText: `Sparkle appcast at ${FEED}` },
+        },
+        {
+            case: 'the version of a feed binding the namespace of Sparkle to a prefix of its own',
+            response: new Response('<rss version="2.0" xmlns:update="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item><enclosure url="https://example.com/app-1.3.0.dmg" update:shortVersionString="1.3.0" /></item></channel></rss>'),
+            version: { currentVersion: '1.3.0', logText: `Sparkle appcast at ${FEED}` },
         },
         { case: 'no version from a feed answering 404', response: new Response(null, { status: 404 }), version: null },
     ])('reads $case', async ({ response, version }) => {

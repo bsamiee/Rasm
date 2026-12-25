@@ -12,7 +12,6 @@
         overscroll-behavior: contain;
 
         &[data-pan] {
-            touch-action: none;
             cursor: grab;
 
             &:active { cursor: grabbing; }
@@ -42,7 +41,12 @@
             border: 1px solid transparent;
             border-radius: var(--radius);
 
-            &[aria-pressed='true'] { color: if(media(forced-colors: active): HighlightText; else: var(--color-neutral-on-fill)); background: if(media(forced-colors: active): Highlight; else: var(--color-neutral-fill)); }
+            &[aria-pressed='true'] {
+                color: var(--color-neutral-on-fill);
+                background: var(--color-neutral-fill);
+
+                @media (forced-colors: active) { color: HighlightText; background: Highlight; }
+            }
 
             @media (hover: hover) { &:hover:not([aria-pressed='true']) { background: var(--color-accent-tint); } }
         }

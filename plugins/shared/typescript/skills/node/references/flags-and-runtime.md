@@ -27,10 +27,11 @@ Configuration files hold runtime flags, and gates open a module or access:
 |  [02]   | `--no-strip-types`                     | Disables built-in `amaro` TypeScript execution for JS-only runs          |
 |  [03]   | `--experimental-strip-private-modules` | Strips `.ts` of `private: true` packages installed under `node_modules`  |
 |  [04]   | `--experimental-import-meta-resolve`   | Enables the parent URL argument of `import.meta.resolve(specifier, url)` |
-|  [05]   | `--experimental-import-text`           | Enables `with { type: 'text' }` imports of source as a string            |
-|  [06]   | `--permission`                         | Enables permission model; requires explicit `--allow-*` grants           |
-|  [07]   | `--allow-fs-vfs`                       | Grants `node:vfs` mount access under `--permission`                      |
-|  [08]   | `--vfs-load=<spec>`                    | Pre-mounts a virtual filesystem provider before user code runs           |
+|  [05]   | `--no-experimental-import-text`        | Disables `with { type: 'text' }` imports, on by default with a warning   |
+|  [06]   | `--experimental-web-worker`            | Enables a global `Worker` as browsers have it, over `worker_threads`     |
+|  [07]   | `--permission`                         | Enables permission model; requires explicit `--allow-*` grants           |
+|  [08]   | `--allow-fs-vfs`                       | Grants `node:vfs` mount access under `--permission`                      |
+|  [09]   | `--vfs-load=<spec>`                    | Pre-mounts a virtual filesystem provider before user code runs           |
 
 - `--config-file` is stable (renamed from `--experimental-config-file`), and `--config-file path` with a space is refused
 - Workspace packages link by pnpm symlink, so Node strips their real paths outside `node_modules` without the private-module flag

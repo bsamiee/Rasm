@@ -1,5 +1,5 @@
 {
-    "name": "@rasm/test-oxlint-taraz",
+    "name": "@rasm/test-oxlint-plugin-taraz",
     "private": true,
     "description": "oxlint-plugin-taraz rule and config suites",
     "type": "module",

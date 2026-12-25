@@ -10,7 +10,7 @@ import { Array, Cache, Effect, Glob, Option, Predicate, Record, Schema, Struct, 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Exports = Schema.Struct({ exports: Schema.Unknown });
-const Input = Schema.Union([Schema.Struct({ runtime: Schema.String }), Schema.Struct({ env: Schema.String }), Schema.Struct({ fileset: Schema.String, includeIgnored: Schema.optionalKey(Schema.Boolean) }), Schema.Struct({ externalDependencies: Schema.Array(Schema.String).pipe(Schema.mutable) })]);
+const Input = Schema.declare((input): input is NonNullable<TargetConfiguration['inputs']>[number] => Predicate.isString(input) || Predicate.isObject(input));
 const Environment = Schema.Struct(Struct.Record(['files', 'prefixes', 'keys'], Schema.Array(Schema.String)));
 const Reply = Schema.Struct({
     page: Schema.String,
@@ -74,50 +74,47 @@ const plugin = Plugin({
                       const outDirArgs = outDir === undefined ? [] : ['--outDir', outDir];
                       const { files, keys } = evaluated.building;
                       const folders = Array.dedupe(evaluated.written.map(relativize));
-                      const targets = evaluated.buildable
-                          ? [
-                                {
-                                    verb: 'build',
-                                    platforms,
-                                    target: {
-                                        executor: context.nxExecutor('run'),
-                                        options: { cwd: root, commands: [['vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])]] },
-                                        dependsOn: [...loaded.dependsOn, ...prerequisiteDeps],
-                                        cache: true,
-                                        inputs: [
-                                            input(root),
-                                            ...loaded.inputs,
-                                            ...files
-                                                .filter(existsSync)
-                                                .flatMap((at) => Option.toArray(contained(at)))
-                                                .map((at) => ({ fileset: NxWorkspace.fileset(at), includeIgnored: true })),
-                                            ...keys.toSorted().map((env) => ({ env })),
-                                            { env: 'NODE_ENV' },
-                                            ...evaluated.inputs,
-                                        ],
-                                        outputs: folders.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(folders, NxWorkspace.ancestors(at)))).map((at) => NxWorkspace.fileset(at)),
-                                        metadata: { description: 'Bundles every environment of the project with Vite', help: Plugin.help(`${commands().exec} vite build --help`, '--mode', 'production') },
-                                    } satisfies TargetConfiguration,
-                                },
-                                ...(evaluated.served
-                                    ? Record.collect({ serve: { words: ['vite'], flags: [], after: prerequisiteDeps }, preview: { words: ['vite', 'preview'], flags: outDirArgs, after: [build] } }, (verb, { words, flags, after }) => {
-                                          const address = getServerAddress(evaluated.servers[verb].port, evaluated.servers[verb].host);
-                                          return {
-                                              verb,
-                                              platforms,
-                                              target: {
-                                                  executor: 'nx:run-commands',
-                                                  options: { cwd: root, command: [...words, '--configLoader', 'native', ...flags] },
-                                                  dependsOn: [...loaded.dependsOn, ...after],
-                                                  continuous: true,
-                                                  readyWhen: evaluated.signals ? { signal: true } : { port: `{options.port ?? ${address?.port ?? 0}}`, ...UndefinedOr.map(address?.host, (host) => ({ host: `{options.host ?? ${host}}` })) },
-                                                  metadata: { help: Plugin.help(`${commands().exec} ${words.join(' ')} --help`, '--port', '<port>') },
-                                              } satisfies TargetConfiguration,
-                                          };
-                                      })
-                                    : []),
-                            ]
-                          : [];
+                      const targets = [
+                          ...(evaluated.buildable
+                              ? [
+                                    {
+                                        verb: 'build',
+                                        platforms,
+                                        target: {
+                                            executor: context.nxExecutor('run'),
+                                            options: { cwd: root, commands: [['vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])]] },
+                                            dependsOn: [...loaded.dependsOn, ...prerequisiteDeps],
+                                            cache: true,
+                                            inputs: [
+                                                input(root),
+                                                ...loaded.inputs,
+                                                ...files
+                                                    .filter(existsSync)
+                                                    .flatMap((at) => Option.toArray(contained(at)))
+                                                    .map((at) => ({ fileset: NxWorkspace.fileset(at), includeIgnored: true })),
+                                                ...keys.toSorted().map((env) => ({ env })),
+                                                { env: 'NODE_ENV' },
+                                                ...evaluated.inputs,
+                                            ],
+                                            outputs: folders.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(folders, NxWorkspace.ancestors(at)))).map((at) => NxWorkspace.fileset(at)),
+                                            metadata: { description: 'Bundles every environment of the project with Vite', help: Plugin.help(`${commands().exec} vite build --help`, '--mode', 'production') },
+                                        } satisfies TargetConfiguration,
+                                    },
+                                ]
+                              : []),
+                          ...Record.collect({ serve: { words: ['vite'], flags: [], after: prerequisiteDeps }, preview: { words: ['vite', 'preview'], flags: outDirArgs, after: [build] } }, (verb, { words, flags, after }) => {
+                              const address = getServerAddress(evaluated.servers[verb].port, evaluated.servers[verb].host);
+                              const target = {
+                                  executor: 'nx:run-commands',
+                                  options: { cwd: root, command: [...words, '--configLoader', 'native', ...flags] },
+                                  dependsOn: [...loaded.dependsOn, ...after],
+                                  continuous: true,
+                                  readyWhen: evaluated.signals ? { signal: true } : { port: `{options.port ?? ${address?.port ?? 0}}`, ...UndefinedOr.map(address?.host, (host) => ({ host: `{options.host ?? ${host}}` })) },
+                                  metadata: { help: Plugin.help(`${commands().exec} ${words.join(' ')} --help`, '--port', '<port>') },
+                              } satisfies TargetConfiguration;
+                              return evaluated.served && (verb === 'serve' || evaluated.buildable) ? [{ verb, platforms, target }] : [];
+                          }).flat(),
+                      ];
                       const environments = [evaluated.building, ...evaluated.serving];
                       return {
                           projects: {

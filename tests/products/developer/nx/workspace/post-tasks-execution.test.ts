@@ -84,8 +84,9 @@ describe('postTasksExecution', () => {
         expect(collector.size).toBe(0);
     });
 
-    it('exports delta metrics by outcome, one trace per run and a log inside the span of each failure', async ({ workspace, collector, finish }) => {
+    it('exports delta metrics by outcome, one trace per run and a log inside the span of each failure, which it leaves to Nx to print', async ({ workspace, collector, finish }) => {
         vi.stubEnv('OTEL_RESOURCE_ATTRIBUTES', 'deployment.environment.name=ci');
+        const printed = vi.spyOn(console, 'log');
         await finish(
             [
                 makeTask({ project: 'a', target: 'build' }, 'local-cache', { startTime: 1000, endTime: 1500 }),
@@ -110,6 +111,7 @@ describe('postTasksExecution', () => {
             return { unit, temporality: points?.aggregationTemporality, points: Record.fromEntries((points?.dataPoints ?? []).map(({ attributes, asDouble, sum: total }) => [keys.map((key) => label(read(attributes)[key])).join(' '), asDouble ?? total] as const)) };
         };
 
+        expect(printed.mock.calls).toStrictEqual([]);
         expect(read(resource.attributes)).toMatchObject({ 'service.name': 'nx', 'service.version': label(nxVersion), 'deployment.environment.name': 'ci' });
         expect(values('nx.tasks', 'nx.task.outcome')).toStrictEqual({ unit: '{task}', temporality: 1, points: { local_hit: 1, local_kept: 1, remote_hit: 1, miss: 4, uncacheable: 1, failure: 1, skipped: 1, stopped: 1 } });
         expect(values('nx.task.duration', 'nx.task.target')).toStrictEqual({ unit: 's', temporality: 1, points: { build: 5, serve: 1.5, test: 2, check: 0 } });

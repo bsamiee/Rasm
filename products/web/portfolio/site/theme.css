@@ -36,7 +36,7 @@
 /* --- [BASE] ------------------------------------------------------------------------- */
 
 @layer base {
-    html { scroll-behavior: var(--motion-scroll); scroll-padding-block-start: calc(var(--sticky-height) + var(--space-m)); }
+    html { scroll-padding-block-start: calc(var(--sticky-height) + var(--space-m)); }
 
     :is(h1, h2, h3, h4, p, figcaption), :is(.caption, .site-name, .chapter-meta, .work-index [data-section-nav-link]) { min-inline-size: 0; overflow-wrap: anywhere; }
 
@@ -74,7 +74,7 @@
 
     [data-center] { display: grid; place-items: center; }
 
-    :is([data-scroll], .work-index [data-section-nav-list], [data-overlay-popup][data-overlay-presentation='fullscreen'] > [data-overlay-title]) { overflow: auto; overscroll-behavior: contain; }
+    :is([data-scroll=''], .work-index [data-section-nav-list], [data-overlay-popup][data-overlay-presentation='fullscreen'] > [data-overlay-title]) { overflow: auto; overscroll-behavior: contain; }
 
     :is(.accent, .site-name svg) { color: var(--color-accent-text); }
 
@@ -257,6 +257,8 @@
             .site-title { font-size: clamp(4rem, 8cqi, 7.5rem); }
         }
     }
+
+    .missing-project { padding-block: var(--space-xs); padding-inline: var(--space-s); }
 
     .hero-placeholder {
         position: relative;
@@ -505,12 +507,6 @@
         @media (--phone) { padding-block: max(var(--space-s), env(safe-area-inset-top)) max(var(--space-s), env(safe-area-inset-bottom)); }
 
         @media (--phone), (--short-landscape) { border: 0; }
-
-        &:has(> [data-overlay-description]) {
-            grid-template-rows: auto auto minmax(0, 1fr) auto;
-
-            @media (--short-landscape) { grid-template-rows: auto minmax(0, 1fr) auto; }
-        }
 
         > [data-overlay-description] { @media (--short-landscape) { display: none; } }
     }

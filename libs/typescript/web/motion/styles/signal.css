@@ -1,0 +1,55 @@
+@property --clip-bottom { inherits: true; initial-value: 0; syntax: '<length>'; }
+
+@property --clip-left { inherits: true; initial-value: 0; syntax: '<length>'; }
+
+@property --clip-right { inherits: true; initial-value: 0; syntax: '<length>'; }
+
+@property --drag-x { inherits: true; initial-value: 0; syntax: '<length>'; }
+
+@property --drag-y { inherits: true; initial-value: 0; syntax: '<length>'; }
+
+@property --phase { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-x { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-y { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-near { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-present { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --press { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --press-progress { inherits: true; initial-value: 1; syntax: '<number>'; }
+
+@property --press-x { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --press-y { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --presses { inherits: true; initial-value: 0; syntax: '*'; }
+
+/* --- [MOTION] ----------------------------------------------------------------------- */
+
+@layer motion {
+    [data-phase] {
+        --phase-length: var(--phase-duration, var(--motion-cycle, 4s));
+
+        animation: phase var(--phase-length) var(--phase-easing, linear) calc(-1 * var(--phase-rest, 0) * var(--phase-length)) infinite var(--motion-ambient, running);
+
+        &[data-phase='alternate'] { animation-duration: calc(var(--phase-length) / 2); animation-delay: calc(-1 * var(--phase-rest, 0) * var(--phase-length) / 2); animation-direction: alternate; }
+
+        &[data-phase='once'] { animation: phase calc(var(--phase-duration, var(--motion-spatial-slow-duration, 0s)) * var(--motion-travel, 1)) var(--phase-easing, linear) both; }
+
+        &[data-phase='progress'] { animation: phase linear both; animation-timeline: view(); animation-range: var(--reveal-range, cover 0% cover 100%); }
+    }
+
+    [data-press] {
+        --press: 0;
+
+        transition: --press var(--motion-spatial-fast);
+
+        &:is([data-press-held='true'], :active:not([data-press-held])) { --press: var(--motion-travel); transition-timing-function: var(--press-easing, var(--motion-spatial-fast-easing)); transition-duration: var(--press-duration, var(--motion-spatial-fast-duration)); }
+    }
+
+    @keyframes phase { 100% { --phase: 1; } }
+}

@@ -21,10 +21,16 @@ Select the `AsyncSequence` primitive matching event delivery, back pressure, and
 ```
 
 - Track the current producer's generation when switching sources. Release replaced producers and retain terminal failures between reads
-- Give every input to `merge` or `chain` the same failure type. Use `mapError` on a nonthrowing seed so a later stream's error reaches the consumer
+- `flatMapLatest` reads no newer element until an inner sequence started between 2 reads yields, so a replaceable wait races the next request
+- `chain` takes its `Failure` from its first input and ends the process on a later input's error, so a nonthrowing seed passes through `mapError`
+- `AsyncStream` hands out buffered elements after `finish()` and after cancellation, so work that must stop reads `prefix { _ in !Task.isCancelled }`
+- Cancelling a task inside `next()` ends its `AsyncStream` for every later reader, so each wait under a deadline takes a stream of its own
+- `AsyncTimerSequence` delivers every missed tick at once, so a reader slower than its interval takes `.buffer(policy: .bufferingLatest(1))`
 - Cut a stream off with `merge(items.map(Optional.some), cutoff.map { _ in nil }).prefix { $0 != nil }.compactMap(\.self)`
 - `reductions(into:_:)` over an `AsyncSequence` omits its seed (`[1, 2]` sums to `[1, 3]`), and the synchronous `Algorithms` form starts with it
 - Pass `some Clock<Duration>` into `debounce(for:clock:)` and `AsyncTimerSequence` so tests drive streams deterministically without `Task.sleep`
+- `removeDuplicates()` needs every state in its source, as one filtered out between 2 alarms makes the second a duplicate of the first
+- Read the present state once subscribed (`chain([()].async, changes.map { _ in () }).map { read() }`), as an earlier read misses a change
 - Pass `bufferSize:` to `NotificationCenter.messages(of:for:bufferSize:)` to bound memory under slow consumers
 - `MainActorMessage` types (`NSApplication.DidBecomeActiveMessage`) have no `messages` sequence and take `addObserver(of:for:using:)`
 
@@ -42,19 +48,20 @@ final class Replay<Element: Sendable>: Sendable {
         let id = UUID()
         continuation.onTermination = { [weak self] _ in self?.readers.withLock { _ = $0?.removeValue(forKey: id) } }
         latest.withLock { latest -> Void? in
-            _ = latest.map { continuation.yield($0) }
+            switch latest {
+            case let element?: continuation.yield(element)
+            case nil: ()
+            }
             return readers.withLock { $0?[id] = continuation }
         } ?? continuation.finish()
         return stream
     }
 
     func publish(_ element: Element) {
-        latest.withLock { latest in
-            _ = readers.withLock { $0 }.map { active in
-                latest = element
-                active.values.forEach { $0.yield(element) }
-            }
+        let replaced = latest.withLock { latest in
+            readers.withLock { $0 }.map { active in (exchange(&latest, with: element), active.values.map { $0.yield(element) }) }
         }
+        withExtendedLifetime(replaced) {}
     }
 
     func finish() {
@@ -65,6 +72,7 @@ final class Replay<Element: Sendable>: Sendable {
 
 - Serialize replay registration and live delivery at one owner to preserve their order across publishers
 - `finish()` invokes `onTermination` synchronously. Release any lock the handler can acquire before calling it
+- `yield` into a full buffer returns `.dropped(old)`, and `publish` releases it outside its lock, as the element's `deinit` can publish again
 - `yield` returns `.terminated` once the consumer cancels; long-running background producers inspect that result to exit promptly
 - Teardown leaves the table `nil`, so a later reader ends after its replay, where an emptied table holds it waiting forever
 
@@ -113,6 +121,8 @@ func fanInSources<S: AsyncSequence<Int, Never> & Sendable>(_ sources: [S]) -> As
 - `share()` defaults to `.bounded(1)`, so the slowest consumer paces the source
 - Keep a shared sequence at the owner of its producer. Give the underlying source a termination path when its lifetime can end before exhaustion
 - Dropping coalesced snapshots preserves the latest state. Dropping deltas requires a gap marker and a way to recover a snapshot
+- Filter ahead of a `.bufferingNewest(1)` buffer, as a placeholder yielded into it replaces a value nobody read
+- Public streams state their buffering, as `.unbounded` grows behind a waiting reader and `.bufferingNewest(n)` can keep a release and drop its press
 
 ## [04]-[CONTINUOUS_OBSERVATION_AND_TOKENS]
 
@@ -120,7 +130,12 @@ func fanInSources<S: AsyncSequence<Int, Never> & Sendable>(_ sources: [S]) -> As
 
 ```swift
 @MainActor func observeTitle(of model: DocumentModel, onChange: @escaping @MainActor (String) -> Void) -> ObservationTracking.Token {
-    withContinuousObservation(options: .didSet) { [weak model] _ in _ = model.map { onChange($0.title) } }
+    withContinuousObservation(options: .didSet) { [weak model] _ in
+        switch model {
+        case let model?: onChange(model.title)
+        case nil: ()
+        }
+    }
 }
 ```
 

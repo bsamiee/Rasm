@@ -4,21 +4,24 @@ import process from 'node:process';
 import { layer as platform } from '@effect/platform-node/NodeServices';
 import { assert, it as test, layer } from '@effect/vitest';
 import { Declaration } from '@rasm/object-model/declaration';
+import { ObjectModel } from '@rasm/object-model/model';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
-import { Context, Effect, FileSystem, Layer, Option, Struct } from 'effect';
+import { Context, Effect, FileSystem, Layer, Option, Schema, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const Json = Schema.fromJsonString(ObjectModel);
+
 class Press extends Context.Service<Press>()('@rasm/test-object-model/typescript-declarations.test/Press', {
     make: Effect.gen(function* () {
-        const declarations = yield* TypeScriptDeclarations.open(import.meta.dirname);
-        const { check, catalog, model } = yield* declarations.load({ root: 'press', lib: ['es2024'], enumeration: 'Enumeration', preamble: "declare const press: typeof import('press').Press;\ndeclare const hostVersion: number;" });
-        return { check, ...(yield* Effect.all({ catalog, model })) };
+        const { load } = yield* TypeScriptDeclarations.make({ modules: import.meta.dirname });
+        const catalog = yield* load({ root: 'press', lib: ['es2024'], enumeration: 'Enumeration', preamble: "declare const press: typeof import('press').Press;\ndeclare const hostVersion: number;" });
+        return { check: catalog.check, catalog, model: catalog.model() };
     }),
 }) {
-    static readonly definition = (name: string) => Effect.flatMap(Press, ({ catalog }) => catalog.definition(name));
-    static readonly document = Press.definition('Document').pipe(Effect.filterOrFail(Declaration.guards.Class));
+    static readonly declaration = (name: string) => Effect.flatMap(Press, ({ catalog }) => catalog.declaration(name));
+    static readonly document = Press.declaration('Document').pipe(Effect.filterOrFail(Declaration.guards.Class));
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -28,7 +31,7 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
         'indexes classes, interfaces, object types, and enumerations, and leaves out variables',
         Effect.fnUntraced(function* () {
             const { catalog } = yield* Press;
-            assert.deepStrictEqual(catalog.index, Declaration.cases.Index.make({ classes: ['Asset', 'Base', 'Document', 'Enumeration', 'Page', 'Pages', 'Settings'], enumerations: ['Justification', 'Mode', 'SaveOptions'] }));
+            assert.deepStrictEqual(catalog.index, Declaration.cases.Index.make({ classes: ['Asset', 'Base', 'Bounds', 'Document', 'Enumeration', 'Holder', 'Page', 'Pages', 'Settings'], enumerations: ['Justification', 'Mode', 'SaveOptions'] }));
         }),
     );
 
@@ -39,9 +42,9 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
     ])(
         'reads $name as $expected',
         Effect.fnUntraced(function* ({ name, expected }) {
-            const definition = yield* Press.definition(name);
-            assert(Declaration.guards.Class(definition));
-            assert.deepStrictEqual(Struct.pick(definition, ['parents', 'constructible', 'description', 'version']), expected);
+            const declaration = yield* Press.declaration(name);
+            assert(Declaration.guards.Class(declaration));
+            assert.deepStrictEqual(Struct.pick(declaration, ['parents', 'constructible', 'description', 'version']), expected);
         }),
     );
 
@@ -103,9 +106,9 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
     ])(
         'reads $members as the members of $name',
         Effect.fnUntraced(function* ({ name, members }) {
-            const definition = yield* Press.definition(name);
-            assert(Declaration.guards.Enumeration(definition));
-            assert.deepStrictEqual(definition.members.map(Struct.pick(['name', 'value'])), members);
+            const declaration = yield* Press.declaration(name);
+            assert(Declaration.guards.Enumeration(declaration));
+            assert.deepStrictEqual(declaration.members.map(Struct.pick(['name', 'value'])), members);
         }),
     );
 
@@ -113,15 +116,17 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
         { field: 'name', expected: { settable: false, classes: new Set<string>(), array: Option.none(), collection: Option.none() } },
         { field: 'selection', expected: { settable: true, classes: new Set(['Page', 'Asset']), array: Option.none(), collection: Option.none() } },
         { field: 'caption', expected: { settable: true, classes: new Set<string>(), array: Option.none(), collection: Option.none() } },
-        { field: 'pages', expected: { settable: true, classes: new Set<string>(), array: Option.some('Page'), collection: Option.none() } },
+        { field: 'pages', expected: { settable: true, classes: new Set<string>(), array: Option.some(['Page']), collection: Option.none() } },
+        { field: 'holders', expected: { settable: false, classes: new Set<string>(), array: Option.some(['Base', 'Document']), collection: Option.none() } },
+        { field: 'bounds', expected: { settable: true, classes: new Set<string>(), array: Option.none(), collection: Option.none() } },
         { field: 'pageCollection', expected: { settable: false, classes: new Set<string>(), array: Option.none(), collection: Option.some('Page') } },
         { field: 'focus', expected: { settable: true, classes: new Set(['Page', 'Asset']), array: Option.none(), collection: Option.none() } },
     ])(
         'models $field by the objects it holds and accepts',
         Effect.fnUntraced(function* ({ field, expected }) {
             const { model } = yield* Press;
-            const { classes, ...held } = yield* Effect.fromNullishOr(model.classes['Document']?.fields[field]);
-            assert.deepStrictEqual({ ...held, classes: new Set(classes) }, expected);
+            const { classes, ...held } = yield* Effect.fromNullishOr(model.fields['Document']?.[field]);
+            assert.deepStrictEqual<object>({ ...held, classes: new Set(classes) }, expected);
         }),
     );
 
@@ -133,9 +138,20 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
         Effect.fnUntraced(function* ({ method, expected }) {
             const { model } = yield* Press;
             assert.deepStrictEqual(
-                model.classes['Document']?.methods[method]?.map((classes) => new Set(classes)),
+                model.methods['Document']?.[method]?.map((classes) => new Set(classes)),
                 expected,
             );
+        }),
+    );
+
+    it.effect(
+        'packs a member that classes share once, and unpacks the same model',
+        Effect.fnUntraced(function* () {
+            const { model } = yield* Press;
+            const twice = { ...model, fields: { ...model.fields, Copy: model.fields['Document'] ?? {} }, methods: { ...model.methods, Copy: model.methods['Document'] ?? {} } };
+            const [once, packed] = yield* Effect.forEach([model, twice], (each) => Schema.encodeEffect(Json)(each));
+            assert.isBelow((packed ?? '').length - (once ?? '').length, 200);
+            assert.deepStrictEqual(yield* Schema.decodeEffect(Json)(packed ?? ''), twice);
         }),
     );
 
@@ -156,15 +172,27 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
         'reports $code as $expected',
         Effect.fnUntraced(function* ({ code, expected }) {
             const { check } = yield* Press;
-            assert.deepStrictEqual((yield* check(code)).map(Struct.pick(['code', 'line', 'declared'])), [expected]);
+            const { errors, deprecated } = yield* check(code);
+            assert.deepStrictEqual([errors.map(Struct.pick(['code', 'line', 'declared'])), deprecated], [[expected], []]);
         }),
     );
 
     it.effect(
-        'accepts a script that fits its declarations',
+        'accepts a script that fits its declarations, and leaves out hints of the compiler that name no deprecated member',
         Effect.fnUntraced(function* () {
             const { check } = yield* Press;
-            assert.deepStrictEqual(yield* check('press.app.activeDocument.tint = hostVersion;'), []);
+            assert.deepStrictEqual(yield* check('const unread = 1;\npress.app.activeDocument.tint = hostVersion;'), { errors: [], deprecated: [] });
+        }),
+    );
+
+    it.effect.each([
+        { body: 'press.app.activeDocument.sheets;', code: 6385, text: "'sheets' is deprecated. Use `pages` instead" },
+        { body: 'press.app.activeDocument.print();', code: 6387, text: "The signature '(): void' of 'press.app.activeDocument.print' is deprecated." },
+    ])(
+        'accepts $body and reports $text',
+        Effect.fnUntraced(function* ({ body, code, text }) {
+            const { check } = yield* Press;
+            assert.deepStrictEqual(yield* check(body), { errors: [], deprecated: [{ code, text, line: Option.some(1), declared: Option.some('Document') }] });
         }),
     );
 });
@@ -172,10 +200,10 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
 test.effect(
     'reads global declarations as classes: a constructor interface as the static side of its class, and an object of its own type as static members alone',
     Effect.fnUntraced(function* () {
-        const { load } = yield* TypeScriptDeclarations.open(import.meta.dirname);
-        const { index, definition } = yield* Effect.flatMap(load({ root: 'globals', lib: [], types: ['globals/index'] }), Struct.get('catalog'));
+        const { load } = yield* TypeScriptDeclarations.make({ modules: import.meta.dirname });
+        const { index, declaration } = yield* load({ root: 'globals', lib: [], types: ['globals/index'] });
         assert.deepStrictEqual(index.classes, ['BaseFile', 'File', 'Math']);
-        const declared = yield* Effect.forEach(['File', 'Math'], (name) => Effect.filterOrFail(definition(name), Declaration.guards.Class));
+        const declared = yield* Effect.forEach(['File', 'Math'], (name) => Effect.filterOrFail(declaration(name), Declaration.guards.Class));
         assert.deepStrictEqual(
             declared.map(({ parents, constructible, fields, methods }) => ({ parents, constructible, members: [...fields, ...methods].map(({ name, static: shared }) => [name, shared]) })),
             [
@@ -210,9 +238,10 @@ test.effect(
         const library = join(dirname(manifest), 'lib');
         const executable = join(yield* temporaryFolder({ 'lib.d.ts': '' }), 'tsc');
         yield* FileSystem.FileSystem.use((files) => files.copyFile(join(library, 'tsc.original'), executable));
-        const { load } = yield* TypeScriptDeclarations.open(import.meta.dirname, Option.some({ executable, library }));
-        const { check, catalog } = yield* load({ root: 'press', lib: ['es2024'], enumeration: 'Enumeration', preamble: "declare const press: typeof import('press').Press;" });
-        assert.include((yield* catalog).index.classes, 'Document');
-        assert.deepStrictEqual((yield* check('press.app.activeDocument.tint = [1].at(0);\npress.settings.margin;')).map(Struct.pick(['code', 'line'])), [{ code: 2339, line: Option.some(2) }]);
+        const { load } = yield* TypeScriptDeclarations.make({ modules: import.meta.dirname, compiler: { executable, library } });
+        const { check, index } = yield* load({ root: 'press', lib: ['es2024'], enumeration: 'Enumeration', preamble: "declare const press: typeof import('press').Press;" });
+        assert.include(index.classes, 'Document');
+        const { errors } = yield* check('press.app.activeDocument.tint = [1].at(0);\npress.settings.margin;');
+        assert.deepStrictEqual(errors.map(Struct.pick(['code', 'line'])), [{ code: 2339, line: Option.some(2) }]);
     }, Effect.provide(platform)),
 );

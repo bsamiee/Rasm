@@ -1,30 +1,29 @@
-import { RestError } from '@confluentinc/schemaregistry';
 import { ReasonError } from '@rasm/errors/reason';
-import { Match, Schema } from 'effect';
-import { HttpClient } from 'effect/http';
+import { identity, Match, Schema } from 'effect';
+import { HttpClient, HttpClientError } from 'effect/http';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const retriableStatuses: ReadonlySet<number> = new Set([408, 429, 500, 502, 503, 504]);
+const answers = new Map([[401, 'AccessDenied' as const], [403, 'AccessDenied' as const], [404, 'NotFound' as const], [409, 'Incompatible' as const], ...[408, 429, 500, 502, 503, 504].map((status) => [status, 'Unavailable'] as const)]);
+const invalidSchema: ReadonlySet<number> = new Set([422, 42_201]);
+const answer = { errorCode: Schema.optionalKey(Schema.Finite) };
+const ruled = { rule: Schema.String };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class SchemaRegistryError extends ReasonError.tagged<SchemaRegistryError>()(
     'SchemaRegistryError',
-    { Unavailable: { status: Schema.optionalKey(Schema.Finite) }, Rejected: { status: Schema.Finite, errorCode: Schema.Finite }, Serialization: {}, Configuration: {} },
-    { severity: { Unavailable: 'Warn', Serialization: 'Info' } },
+    { NotFound: answer, Incompatible: answer, InvalidSchema: answer, AccessDenied: answer, Rejected: answer, Unavailable: answer, ConditionFailed: ruled, RuleFailed: ruled, Serialization: {}, Configuration: {} },
+    { severity: { NotFound: 'Info', Incompatible: 'Warn', Unavailable: 'Warn', ConditionFailed: 'Info', Serialization: 'Info' } },
 ) {
-    static readonly fromForeign = (subject: string) => (cause: unknown) =>
-        SchemaRegistryError.of(
-            Match.value(cause).pipe(
-                Match.withReturnType<SchemaRegistryError['reason']>(),
-                Match.when(Match.instanceOf(RestError), ({ status, errorCode }) => (retriableStatuses.has(status) ? { _tag: 'Unavailable', status } : { _tag: 'Rejected', status, errorCode })),
-                Match.when({ cause: HttpClient.isTransientError }, () => ({ _tag: 'Unavailable' })),
-                Match.orElse(() => ({ _tag: 'Serialization' })),
-            ),
-            subject,
-            cause,
-        );
+    static readonly classify: (cause: unknown, subject: string, otherwise: 'Configuration' | 'Serialization') => SchemaRegistryError = Match.fn((...[cause]: Parameters<typeof SchemaRegistryError.classify>) => cause).pipe(
+        Match.withReturnType<SchemaRegistryError>(),
+        Match.when(Match.instanceOf(SchemaRegistryError), identity<SchemaRegistryError>),
+        Match.when(Schema.is(Schema.Struct({ cause: Schema.instanceOf(SchemaRegistryError) })), ({ cause }) => cause),
+        Match.when(Schema.is(Schema.Struct({ status: Schema.Finite, errorCode: Schema.Finite })), ({ status, errorCode }, cause, subject) => SchemaRegistryError.of({ _tag: invalidSchema.has(errorCode) ? 'InvalidSchema' : (answers.get(status) ?? 'Rejected'), ...(errorCode > 0 && { errorCode }) }, subject, cause)),
+        Match.when({ cause: HttpClientError.isHttpClientError }, ({ cause: failure }, cause, subject) => SchemaRegistryError.of({ _tag: HttpClient.isTransientError(failure) ? 'Unavailable' : 'Configuration' }, subject, cause)),
+        Match.orElse((_, cause, subject, otherwise) => SchemaRegistryError.of({ _tag: otherwise }, subject, cause)),
+    );
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

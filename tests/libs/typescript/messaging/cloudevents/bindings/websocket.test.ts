@@ -1,3 +1,5 @@
+import { layerTest } from '@effect/platform-node/NodeHttpServer';
+import { layerWebSocketConstructor } from '@effect/platform-node/NodeWS';
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { WebSocketBinding } from '@rasm/cloudevents/bindings/websocket';
@@ -6,95 +8,109 @@ import { CloudEvent } from '@rasm/cloudevents/event';
 import { AvroFormat } from '@rasm/cloudevents/formats/avro';
 import { JsonFormat } from '@rasm/cloudevents/formats/json';
 import { ProtobufFormat } from '@rasm/cloudevents/formats/protobuf';
-import { Array, Effect, Option, Queue, Schema, Stream } from 'effect';
+import { Array, Deferred, Effect, Layer, Option, Ref, Result, Schedule, type Scope, Stream, Struct } from 'effect';
+import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { NetAddress } from 'effect/net';
 import { Socket } from 'effect/socket';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Json);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const parseFrame = Schema.decodeUnknownSync(Json);
-const encodeFrame = Schema.encodeSync(Json);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const attributes = { id: 'evt-17', source: '/orders', type: 'com.example.order' };
-const data = { quantity: 12, sku: 'SKU-3' };
-const envelope = { specversion: '1.0', ...attributes, datacontenttype: 'application/json', data };
-const event = CloudEvent.make({ ...attributes, datacontenttype: 'application/json', data: Option.some(data) });
+const events: Array.NonEmptyArray<CloudEvent> = [CloudEvent.make({ id: 'evt-17', source: '/orders', type: 'com.example.order', datacontenttype: 'application/json', data: Option.some(null) }), CloudEvent.make({ id: 'evt-18', source: '/orders', type: 'com.example.order' })];
 
-const open = Effect.fnUntraced(function* (pull: Socket.Reader['pull']) {
-    const sent = yield* Queue.unbounded<string | Uint8Array | Socket.CloseEvent>();
-    const socket = Socket.make({ reader: Effect.succeed({ pull, upgrade: Socket.SocketUpgradeError.unsupported }), writer: Effect.succeed({ write: (frame) => Queue.offer(sent, frame).pipe(Effect.asVoid), writeAll: (frames) => Queue.offerAll(sent, frames).pipe(Effect.asVoid) }) });
-    return { socket, sent };
+const serve = Effect.fnUntraced(function* <E>(connected: Effect.Effect<unknown, E, HttpServerRequest.HttpServerRequest | Scope.Scope>) {
+    yield* HttpRouter.serve(HttpRouter.add('GET', '/events', Effect.as(connected, HttpServerResponse.empty())), { disableLogger: true, disableListenLog: true }).pipe(Layer.build);
+    return yield* HttpServer.HttpServer.useSync(({ address }) => `${NetAddress.formatUrlUnsafe(address, 'ws')}/events`);
 });
+const layer = Layer.merge(layerTest, layerWebSocketConstructor);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
-    { offered: 'other, cloudevents.proto, cloudevents.json', supported: undefined, expected: Option.some(ProtobufFormat.event) },
-    { offered: ['other', 'cloudevents.json'], supported: undefined, expected: Option.some(JsonFormat.event) },
-    { offered: 'cloudevents.avro, other', supported: undefined, expected: Option.none() },
-    { offered: 'other, cloudevents.avro', supported: [AvroFormat], expected: Option.some(AvroFormat) },
-])('negotiates the first offered supported WebSocket subprotocol %j', ({ offered, supported, expected }) => {
-    assert.deepStrictEqual(WebSocketBinding.negotiate(offered, supported), expected);
+    { offered: ['other', 'cloudevents.proto', 'cloudevents.json'], agreed: Result.succeed(ProtobufFormat) },
+    { offered: 'other, cloudevents.proto', agreed: Result.succeed(ProtobufFormat) },
+    { offered: ['other,cloudevents.proto ', 'cloudevents.json'], agreed: Result.succeed(ProtobufFormat) },
+    { offered: new Set(['cloudevents.json', 'cloudevents.proto']), agreed: Result.succeed(JsonFormat) },
+    { offered: ['cloudevents.avro', 'other'], agreed: Result.fail({ _tag: 'UnsupportedMediaType', received: Option.some('cloudevents.avro,other'), expected: ['cloudevents.json', 'cloudevents.proto'] }) },
+])('agrees on the first supported subprotocol of $offered', ({ offered, agreed }) => {
+    assert.deepStrictEqual<unknown>(Result.mapError(WebSocketBinding.negotiate(offered, [JsonFormat, ProtobufFormat]), Struct.get('reason')), agreed);
 });
 
-it.effect(
-    'reads separate text frames in order and distinguishes absent data from null',
-    Effect.fnUntraced(function* () {
-        const { socket } = yield* open(Effect.succeed(['{"specversion":"1.0","id":"remote-8","source":"/sensors","type":"com.example.temperature","data":null}', '{"specversion":"1.0","id":"remote-9","source":"/alerts","type":"com.example.warning"}']));
-        const received = yield* WebSocketBinding.stream(JsonFormat.event, socket).pipe(Stream.take(2), Stream.runCollect);
-        assert.deepStrictEqual(
-            received.map(({ attributes: metadata, data: payload }) => [metadata, payload]),
-            [
-                [{ specversion: '1.0', id: 'remote-8', source: '/sensors', type: 'com.example.temperature' }, Option.some(null)],
-                [{ specversion: '1.0', id: 'remote-9', source: '/alerts', type: 'com.example.warning' }, Option.none()],
-            ],
+it.live.each([undefined, ProtobufFormat])(
+    'carries events both ways in the format a client asks for',
+    Effect.fnUntraced(function* (format) {
+        const url = yield* serve(
+            WebSocketBinding.accept([JsonFormat, ProtobufFormat]).pipe(
+                Effect.flatMap((peer) => Stream.runForEach(peer.events(), (event) => peer.send([event]))),
+                Effect.ignore,
+            ),
         );
-    }),
+        const connection = yield* WebSocketBinding.connect(url, { format });
+        const [echoed] = yield* Effect.all([connection.events().pipe(Stream.take(2), Stream.runCollect), connection.send(events)], { concurrency: 'unbounded' });
+        assert.deepStrictEqual(echoed, events);
+    }, Effect.provide(layer)),
 );
 
-it.effect(
+it.live(
+    'fails to open for a client whose format the server does not speak',
+    Effect.fnUntraced(function* () {
+        const url = yield* serve(WebSocketBinding.accept());
+        const connection = yield* WebSocketBinding.connect(url, { format: AvroFormat });
+        const error = yield* connection.events().pipe(Stream.runCollect, Effect.flip);
+        assertInstanceOf(error, Socket.SocketError);
+        assert.deepInclude(error.reason, { _tag: 'SocketOpenError', status: 415 });
+    }, Effect.provide(layer)),
+);
+
+it.live(
+    'dials again under one binding when its dropped events are retried',
+    Effect.fnUntraced(function* () {
+        const remaining = yield* Ref.make<readonly CloudEvent[]>(events);
+        const url = yield* serve(
+            Effect.gen(function* () {
+                const next = yield* Ref.modify(remaining, (held) => [held.slice(0, 1), held.slice(1)]);
+                yield* Stream.fromIterable([...next, new Socket.CloseEvent(1012, 'restarting')]).pipe(Stream.pipeThroughChannel((yield* WebSocketBinding.accept()).channel()), Stream.runDrain, Effect.ignore);
+            }),
+        );
+        const connection = yield* WebSocketBinding.connect(url);
+        const received = yield* connection.events().pipe(Stream.retry(Schedule.recurs(1)), Stream.take(2), Stream.runCollect);
+        assert.deepStrictEqual(received, events);
+    }, Effect.provide(layer)),
+);
+
+it.live(
     'fails on a frame that holds no envelope',
     Effect.fnUntraced(function* () {
-        const { socket } = yield* open(Effect.succeed([encodeFrame(envelope), '{not-json']));
-        const error = yield* WebSocketBinding.stream(JsonFormat.event, socket).pipe(Stream.runCollect, Effect.flip);
+        const url = yield* serve(
+            HttpServerRequest.HttpServerRequest.use(({ upgrade }) => upgrade).pipe(
+                Effect.flatMap((socket) => Stream.make('{not-json').pipe(Stream.pipeThroughChannel(Socket.toChannel(socket)), Stream.runDrain)),
+                Effect.ignore,
+            ),
+        );
+        const connection = yield* WebSocketBinding.connect(url);
+        const error = yield* connection.events().pipe(Stream.runCollect, Effect.flip);
         assertInstanceOf(error, CloudEventError);
         assert.deepStrictEqual([error.reason, error.subject], [{ _tag: 'Malformed' }, 'application/cloudevents+json']);
-    }),
+    }, Effect.provide(layer)),
 );
 
-it.effect(
-    'writes one envelope frame per event in order',
+it.live(
+    'sends events and then its close through one channel',
     Effect.fnUntraced(function* () {
-        const { socket, sent } = yield* open(Effect.never);
-        yield* WebSocketBinding.send(JsonFormat.event, socket, [event, CloudEvent.make({ ...attributes, id: 'evt-18' })]);
-        assert.deepStrictEqual(
-            (yield* Queue.clear(sent)).map((frame) => parseFrame(frame)),
-            [envelope, { specversion: '1.0', ...attributes, id: 'evt-18' }],
+        const heard = yield* Ref.make<readonly CloudEvent[]>([]);
+        const closed = yield* Deferred.make<unknown>();
+        const url = yield* serve(
+            WebSocketBinding.accept().pipe(
+                Effect.flatMap((peer) => Stream.runForEach(peer.events(), (event) => Ref.update(heard, Array.append(event)))),
+                Effect.flip,
+                Effect.flatMap((error) => Deferred.succeed(closed, error)),
+                Effect.ignore,
+            ),
         );
-    }),
-);
-
-it.effect(
-    'carries events, a close and the reply across one channel',
-    Effect.fnUntraced(function* () {
-        const reply = { specversion: '1.0', id: 'remote-9', source: '/sensors', type: 'com.example.temperature', data: { celsius: 21 } };
-        const incoming = yield* Queue.unbounded<string>();
-        const { socket, sent } = yield* open(Queue.take(incoming).pipe(Effect.map(Array.of)));
-        const decoded = Stream.make(event, new Socket.CloseEvent(1000, 'done')).pipe(Stream.pipeThroughChannel(WebSocketBinding.channel(JsonFormat.event, socket)), Stream.take(1), Stream.runCollect);
-        const exchange = Effect.gen(function* () {
-            assert.deepStrictEqual(parseFrame(yield* Queue.take(sent)), envelope);
-            assert.deepStrictEqual(yield* Queue.take(sent), new Socket.CloseEvent(1000, 'done'));
-            yield* Queue.offer(incoming, encodeFrame(reply));
-        });
-        const [received] = yield* Effect.all([decoded, exchange], { concurrency: 'unbounded' });
-        assert.deepStrictEqual(
-            received.map(({ attributes: metadata, data: payload }) => [metadata, payload]),
-            [[{ specversion: '1.0', id: reply.id, source: reply.source, type: reply.type }, Option.some(reply.data)]],
-        );
-    }),
+        const connection = yield* WebSocketBinding.connect(url);
+        yield* Stream.make(...events, new Socket.CloseEvent(4000, 'done')).pipe(Stream.pipeThroughChannel(connection.channel()), Stream.runDrain, Effect.ignore);
+        const ended = yield* Deferred.await(closed);
+        assertInstanceOf(ended, Socket.SocketError);
+        assert.deepInclude(ended.reason, { _tag: 'SocketCloseError', code: 4000 });
+        assert.deepStrictEqual(yield* Ref.get(heard), events);
+    }, Effect.provide(layer)),
 );

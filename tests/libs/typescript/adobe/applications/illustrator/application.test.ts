@@ -4,7 +4,7 @@ import { Illustrator } from '@rasm/illustrator/application';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
-import { hostValue } from '@rasm/testing-adobe/host-value';
+import { fakeHostObject } from '@rasm/testing-adobe/fake-host-object';
 import type { File } from 'adobe:uxp';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
@@ -12,7 +12,7 @@ import { FakeIllustrator } from '#/fake-illustrator';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const WRITTEN = hostValue<File>({ nativePath: '/tmp/preview.png' });
+const WRITTEN = fakeHostObject<File>({ nativePath: '/tmp/preview.png' });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -40,7 +40,7 @@ FakeIllustrator.suite('Illustrator', (it) => {
             const { containment } = yield* Illustrator;
             const target = yield* Specifier.parse('/document[0]/pageItem[@uuid="item-b"]');
             const failed = yield* Effect.flip(containment.resolve(target));
-            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.query], ['Missing', 'pageItem', Option.some(target.path)]);
+            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.query], ['Missing', 'pageItem', target.path]);
         }),
     );
 
@@ -75,7 +75,7 @@ FakeIllustrator.suite('Illustrator', (it) => {
             const target = yield* Specifier.parse('/document[0]');
             const failed = yield* Effect.flip(Illustrator.render(target, WRITTEN));
             assert.instanceOf(failed, SearchError);
-            assert.deepStrictEqual([failed.reason._tag, failed.query], ['Missing', Option.some(target.path)]);
+            assert.deepStrictEqual([failed.reason._tag, failed.query], ['Missing', target.path]);
             assert.deepStrictEqual(
                 documents.flatMap(({ imageCapture }) => imageCapture.mock.calls),
                 [],
@@ -90,7 +90,7 @@ FakeIllustrator.suite('Illustrator', (it) => {
         Effect.fnUntraced(function* () {
             const { app } = yield* FakeIllustrator;
             app.selectedTool = '';
-            assert.instanceOf(yield* Effect.flip(Illustrator.toolbar.current), Schema.SchemaError);
+            assert.instanceOf(yield* Effect.flip(Illustrator.activeTool), Schema.SchemaError);
         }),
     );
 
@@ -101,7 +101,7 @@ FakeIllustrator.suite('Illustrator', (it) => {
             vi.spyOn(app, 'selectTool').mockImplementation(() => {
                 throw new Error('no such tool');
             });
-            const failed = yield* Illustrator.toolbar.select('Adobe Missing Tool').pipe(Effect.asVoid, Effect.flip);
+            const failed = yield* Illustrator.selectTool('Adobe Missing Tool').pipe(Effect.asVoid, Effect.flip);
             assert.instanceOf(failed, ObjectModelError);
             assert.strictEqual(failed.reason._tag, 'Refused');
             assert.include(failed.subject, 'Adobe Missing Tool');

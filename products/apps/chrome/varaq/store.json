@@ -5,6 +5,7 @@
     "justifications": {
         "Host permission": "Saves a preview of each page you view, on every site, from install, and shows the switcher over the page you are on when you press the shortcut.",
         "activeTab": "Saves a preview of Chrome's own pages, such as Settings, when you press the shortcut on them.",
+        "clipboardWrite": "Copies a tab's address when you choose Copy URL.",
         "favicon": "Shows each tab's site icon from Chrome's icon cache, with no request to the site.",
         "scripting": "Adds the switcher to the page you are on and notices when you let go of the shortcut, only from the press until the switch ends.",
         "sessions": "Lists recently closed tabs when you search with /c and restores the one you choose.",

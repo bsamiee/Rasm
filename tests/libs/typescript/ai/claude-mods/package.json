@@ -1,0 +1,21 @@
+{
+    "name": "@rasm/test-claude-mods",
+    "private": true,
+    "description": "@rasm/claude-mods suites in headless Claude Code sessions, under its own plugin test runner, and against plugins it builds",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/claude-mods": "workspace:*",
+        "@rasm/process": "workspace:*",
+        "@rasm/shell": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    }
+}

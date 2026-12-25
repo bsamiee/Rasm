@@ -1,5 +1,6 @@
-import { Array, type Cause, Deferred, Duration, Effect, Exit, FiberSet, Function, Match, Number, Option, Predicate, Queue, Record, Ref, Result, Schema, Stream, String, Struct, type Types, UndefinedOr } from 'effect';
+import { Array, type Cause, Deferred, Duration, Effect, Exit, FiberSet, Function, Match, Number, Option, Predicate, Queue, Record, Result, Schema, Stream, String, Struct, SubscriptionRef, type Types, UndefinedOr } from 'effect';
 import { Atom } from 'effect/reactivity';
+import { HtmlMount } from 'effect/ui/html';
 import { AnnotationEditorType, getDocument, PasswordException, PasswordResponses, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist';
 import type { DocumentInitParameters } from 'pdfjs-dist/types/src/display/api.js';
 import type { PDFViewerOptions } from 'pdfjs-dist/types/web/pdf_viewer.js';
@@ -39,7 +40,7 @@ const ScaleValue = Schema.Union([Schema.Literals(['auto', 'page-actual', 'page-f
 const Editor = Schema.Literals(Struct.keys(EDITORS).map((key) => AnnotationEditorType[key])).transform(Struct.keys(EDITORS).map((key) => EDITORS[key]));
 const MatchesCount = Schema.Struct({ current: Schema.Int, total: Schema.Int });
 const Snapshot = Schema.Struct({ currentPageNumber: Schema.Int, currentScaleValue: ScaleValue, annotationEditorMode: Editor });
-const Gestures = Schema.Struct({ wheel: Schema.Finite, bounds: Schema.optionalKey(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite })), drawingDelay: Schema.optionalKey(Schema.Duration) });
+const Gestures = Schema.Struct({ wheel: Schema.optionalKey(Schema.Finite), bounds: Schema.optionalKey(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite })), drawingDelay: Schema.optionalKey(Schema.Duration) });
 const Action = Schema.TaggedUnion({
     StepScale: { delta: Schema.Literals([-1, 1]) },
     SetScale: { value: ScaleValue },
@@ -129,16 +130,13 @@ const Pdfjs = {
         const { url, initialPage, initialScale = DEFAULTS.scale, text, scrollMode, spreadMode, disableStream, disableAutoFetch, password, enableXfa, gestures, pan = false, ...viewerOptions } = options;
         const unavailable = PdfError.from({ _tag: 'Unavailable' }, 'PDF viewer');
         const updates = yield* Effect.acquireRelease(Queue.make<typeof Event.Type, Cause.Done>(), Queue.shutdown);
-        const [document, components, { Resize }] = yield* Effect.all(
-            [open({ url, disableStream, disableAutoFetch, password, enableXfa }, url), Effect.tryPromise({ try: () => import('pdfjs-dist/web/pdf_viewer.mjs'), catch: unavailable }), Effect.tryPromise({ try: () => import('@rasm/web-ui/interaction/resize'), catch: unavailable })],
-            { concurrency: 'unbounded' },
-        );
+        const [document, components] = yield* Effect.all([open({ url, disableStream, disableAutoFetch, password, enableXfa }, url), Effect.tryPromise({ try: () => import('pdfjs-dist/web/pdf_viewer.mjs'), catch: unavailable })], { concurrency: 'unbounded' });
         const labels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: PdfError.from({ _tag: 'Malformed' }, 'PDF page labels') }).pipe(
             Effect.tapError(Effect.logWarning),
             Effect.orElseSucceed(() => null),
         );
         const pageLabels = Array.makeBy(document.numPages, (index) => pageLabel(labels, index).pipe(Option.getOrElse(() => `${index + 1}`)));
-        const panRef = yield* Ref.make(pan);
+        const panning = yield* SubscriptionRef.make(pan);
         const eventBus = new components.EventBus();
         const linkService = new components.PDFLinkService({ eventBus });
         const signal = yield* Effect.abortSignal;
@@ -150,7 +148,7 @@ const Pdfjs = {
         const ready = yield* Deferred.make<void>();
         yield* Deferred.await(ready).pipe(
             Effect.andThen(
-                Resize.observe(container).pipe(
+                HtmlMount.size(container).pipe(
                     Stream.runForEach(() =>
                         Effect.sync(() => {
                             Object.assign(viewer, { currentScaleValue: viewer.currentScaleValue }).update();
@@ -161,30 +159,42 @@ const Pdfjs = {
             Effect.forkScoped,
         );
         yield* Option.fromUndefinedOr(gestures).pipe(
-            Option.map(({ wheel, bounds = DEFAULTS.bounds, drawingDelay }) => {
+            Option.map(({ bounds = DEFAULTS.bounds, drawingDelay, ...gesture }) => {
                 const delay = UndefinedOr.map(drawingDelay, Duration.toMillis);
-                return Effect.tryPromise({ try: () => import('@rasm/web-ui/interaction/viewport'), catch: unavailable }).pipe(
-                    Effect.flatMap(({ Viewport: { Action: Gesture, gestures: stream } }) =>
-                        Stream.runFoldEffect(stream(container, { wheel }), Option.none<{ readonly target: number; readonly landed: number }>, (zoom, gesture) =>
-                            Gesture.matchOrElse(
-                                gesture,
-                                {
-                                    Pan: ({ delta }) => Effect.sync(() => viewer.panBy(delta.x, delta.y)).pipe(Effect.when(Ref.get(panRef)), Effect.as(zoom)),
-                                    Scale: ({ factor, origin }) =>
-                                        Effect.sync(() => {
-                                            const current = viewer.currentScale;
-                                            const held = Option.filter(zoom, ({ landed }) => landed === current).pipe(
-                                                Option.map(({ target }) => target),
-                                                Option.getOrElse(() => current),
-                                            );
-                                            const target = Number.clamp(held * factor, bounds);
-                                            viewer.updateScale({ scaleFactor: target / current, origin: Array.zipWith(viewer.containerTopLeft.toReversed(), [origin.x, origin.y], Number.sum), drawingDelay: delay });
-                                            return Option.some({ target, landed: viewer.currentScale });
+                const scroll = (held: Option.Option<{ readonly left: number; readonly top: number }>, { x, y }: { readonly x: number; readonly y: number }) => {
+                    const start = Option.getOrElse(held, () => ({ left: container.scrollLeft, top: container.scrollTop }));
+                    container.scrollTo({ left: start.left - x, top: start.top - y, behavior: 'instant' });
+                    return start;
+                };
+                return Effect.tryPromise({ try: () => import('@rasm/web-motion/gestures/pan-zoom'), catch: unavailable }).pipe(
+                    Effect.flatMap(({ PanZoom }) =>
+                        PanZoom.stream(container, { ...gesture, pan }, SubscriptionRef.changes(panning).pipe(Stream.map((held) => ({ ...gesture, pan: held })))).pipe(
+                            Stream.runFoldEffect(
+                                () => ({ start: Option.none<{ readonly left: number; readonly top: number }>(), zoom: Option.none<{ readonly target: number; readonly landed: number }>() }),
+                                (state, event) =>
+                                    Effect.sync(() =>
+                                        PanZoom.Event.match(event, {
+                                            Previewed: ({ change }) => ({ ...state, start: Option.some(scroll(state.start, change.delta)) }),
+                                            Cancelled: () => {
+                                                scroll(state.start, { x: 0, y: 0 });
+                                                return { ...state, start: Option.none() };
+                                            },
+                                            Committed: ({ change: { origin, factor, delta } }) => {
+                                                scroll(state.start, delta);
+                                                const current = viewer.currentScale;
+                                                const held = Option.filter(state.zoom, ({ landed }) => landed === current).pipe(
+                                                    Option.map(({ target }) => target),
+                                                    Option.getOrElse(() => current),
+                                                );
+                                                const target = factor === 1 ? current : Number.clamp(held * factor, bounds);
+                                                viewer.updateScale({ scaleFactor: target / current, origin: Array.zipWith(viewer.containerTopLeft.toReversed(), [origin.x + delta.x, origin.y + delta.y], Number.sum), drawingDelay: delay });
+                                                return { start: Option.none(), zoom: factor === 1 ? state.zoom : Option.some({ target, landed: viewer.currentScale }) };
+                                            },
                                         }),
-                                },
-                                () => Effect.succeed(zoom),
+                                    ),
                             ),
-                        ).pipe(Effect.forkScoped),
+                            Effect.forkScoped,
+                        ),
                     ),
                 );
             }),
@@ -237,7 +247,7 @@ const Pdfjs = {
                     StepPage: ({ delta }) => Effect.sync(() => (delta > 0 ? viewer.nextPage() : viewer.previousPage())),
                     GoToPage: ({ page }) => Effect.sync(() => Object.assign(viewer, { currentPageNumber: page })),
                     Rotate: () => Effect.sync(() => Object.assign(viewer, { pagesRotation: viewer.pagesRotation + 90 })),
-                    SetPan: (action) => Ref.set(panRef, action.pan),
+                    SetPan: (action) => SubscriptionRef.set(panning, action.pan),
                     Edit: ({ editor }) =>
                         encodeEditor(editor).pipe(
                             Effect.orDie,

@@ -19,28 +19,28 @@ Mezrab's toolbar button and keyboard shortcut run one action:
 - Toasts in an Incognito window paint that dark pair in a light scheme too, as Chrome's toasts do there
 - Toasts paint a `CanvasText` background under `Canvas` text when `prefers-contrast: more` matches
 - Toasts draw a solid border under forced colors and none without them
-- Toasts draw their link icon in `CanvasText` and their Share link glyph in `ButtonText` under forced colors
+- Toasts draw their link icon in `CanvasText` and their Share link icon in `ButtonText` under forced colors
 - Toasts enter over 300ms and leave over 150ms on Chrome's toast curves
-- Toasts run no transition under `prefers-reduced-motion` and leave the page when their hold ends
+- Toasts run no transition under `prefers-reduced-motion` and leave the page when their timeout ends
 - Toasts announce Link copied to screen readers on each action
 - Toasts stay visible in their own case under page CSS that unsets every element and hides and uppercases the root element
 - Toasts pass clicks on their pill to the page beneath
 - Toasts show on a page that painted and still parses behind a script yet to load
 - Toasts show whatever Chrome's Copied to clipboard confirmations setting holds, as no extension API reads it
-- Toasts hold for 4s, or for 8s with a Share link button as Chrome's action toasts do, then leave the page
-- Actions that find a toast showing keep one toast and restart its hold
-- Holds pause while a hovering pointer or keyboard focus rests on the Share link button, and run again after it leaves
-- Holds keep running under the hover a tap leaves on screens with no hovering pointer
-- Toasts stay open with their hold paused while a share they started is pending, and close once the share settles
+- Toasts leave the page after 4s, or after 8s with a Share link button as Chrome's action toasts do
+- Actions that find a toast showing keep one toast, with keyboard focus where it was, and restart its timeout
+- Timeouts pause while a hovering pointer or keyboard focus rests on the Share link button, and run again after it leaves
+- Timeouts keep running under the hover a tap leaves on screens with no hovering pointer
+- Toasts stay open with their timeout paused while a share they started is pending, and close once the share settles
 - Toasts on `http:` and `https:` pages end in a Share link button when `navigator.canShare` accepts the tab's URL and title
-- Toasts show no Share link button where `navigator.share` or `navigator.canShare` is missing, as on Linux
+- Toasts show no Share link button in a browser without Web Share, as on Linux
 - Share link buttons draw the 28px circle of Chrome's toast menu button, 12px after the text and 10px from the pill's end, in a 50px by 48px target
 - Share link buttons lay toast text color at 12.8% over their circle under a hovering pointer, fading over 250ms
 - Share link buttons add a 17.5% layer of toast text color over that hover layer while pressed
 - Keyboard focus draws a 2px ring around the unfilled circle in Chrome's inverse focus ring color:
   - `#A8C7FA` in a light scheme
   - `#0B57D0` in a dark scheme
-- Tab after a page's last field reaches the Share link button while its toast holds
+- Tab after a page's last field reaches the Share link button while its toast shows
 - Share link buttons draw `ios_share` on macOS, `share_windows` on Windows, and `share` elsewhere
 - Each click or Enter on a Share link button shares the tab's URL once through a system share sheet, with a page title where one is set
 - Escape closes a toast while focus rests inside it, and reaches the page while focus rests outside it

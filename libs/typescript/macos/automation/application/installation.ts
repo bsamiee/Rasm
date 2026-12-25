@@ -8,7 +8,6 @@ const namedCode = { name: Schema.String, code: Schema.String };
 const Term = Schema.Struct({ ...namedCode, respondsTo: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
 const typedValue = { types: Schema.Array(Schema.String), list: Schema.Boolean };
 const Command = Schema.Struct({ ...namedCode, parameters: Schema.Array(Schema.Struct({ ...namedCode, ...typedValue, enumerators: Schema.Array(Term) })), result: Schema.optionalKey(Schema.Struct(typedValue)) });
-const Kind = Schema.Literals(['suite', 'command', 'class', 'record-type', 'value-type', 'enumeration']);
 class Installation extends Schema.Opaque<Installation>()(
     Schema.Struct({
         url: Schema.URL,
@@ -29,7 +28,7 @@ class Installation extends Schema.Opaque<Installation>()(
         unread: AutomationError.Json.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
     }),
 ) {
-    static readonly Dictionary = Object.assign(Schema.Struct({ ...Struct.Record(Kind.literals, Schema.Array(Term)), command: Schema.Array(Command), ...Struct.Record(['script', 'open'], optional(Command)) }), { Kind });
+    static readonly ScriptingDictionary = Schema.Struct({ ...Struct.Record(['suite', 'class', 'record-type', 'value-type', 'enumeration'], Schema.Array(Term)), command: Schema.Array(Command), ...Struct.Record(['script', 'open'], optional(Command)) });
     static readonly Listing = Schema.Struct({ installations: Schema.Array(Installation), unreadable: Schema.Array(AutomationError.Json) });
 }
 

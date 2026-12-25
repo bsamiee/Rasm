@@ -1,6 +1,6 @@
-import { arch, platform } from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
-import { Suite } from '@rasm/benchmark/suite';
+import type { Suite } from '@rasm/benchmark/suite';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Number, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -12,7 +12,7 @@ const METRIC_NAMES = new Map([
     ['LockContentionCount', 'lock_contentions'],
     ['ExceptionFrequency', 'exceptions'],
 ]);
-const ITERATIONS: Record.ReadonlyRecord<string, Pick<Suite['benchmarks'][number]['metrics'][string], 'unit' | 'budget' | 'sampling'>> = {
+const ITERATIONS: Record.ReadonlyRecord<string, Omit<(typeof Suite.Case)['Encoded']['metrics'][string], 'rounds' | 'samples'>> = {
     instructions: { budget: 'instructions', sampling: 'sampled' },
     cycles: { unit: 'cycles', budget: 'latency', sampling: 'sampled' },
     energy_nj: { unit: 'nJ', budget: 'latency', sampling: 'sampled' },
@@ -63,14 +63,14 @@ const Companion = Schema.fromJsonString(
 
 const decodeBdnFullJson = Effect.fnUntraced(function* (
     reports: readonly { readonly file: string; readonly text: string; readonly framework?: string; readonly companions?: readonly { readonly file: string; readonly text: string }[] }[],
-    options: { readonly ecosystem: string; readonly suiteName: string; readonly includeJob?: boolean; readonly required?: readonly string[] },
+    options: { readonly includeJob?: boolean; readonly required?: readonly string[] } = {},
 ) {
     const decoded = yield* Effect.forEach(
         reports,
         Effect.fnUntraced(function* ({ file, text, framework, companions = [] }) {
-            const { HostEnvironmentInfo: host, Benchmarks } = yield* BenchmarkError.decode(Report, file)(text);
+            const { HostEnvironmentInfo: host, Benchmarks } = yield* NxWorkspace.decode(Report, file)(text);
             yield* !host.HasAttachedDebugger && host.Configuration === 'RELEASE' ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet requires an optimized assembly run without an attached debugger' }, file);
-            const readings = (yield* Effect.forEach(companions, (companion) => BenchmarkError.decode(Companion, companion.file)(companion.text))).flatMap(Record.toEntries);
+            const readings = (yield* Effect.forEach(companions, (companion) => NxWorkspace.decode(Companion, companion.file)(companion.text))).flatMap(Record.toEntries);
             const byCase = Map.groupBy(readings, ([name]) => name);
             const names = new Set(Benchmarks.map(Struct.get('FullName')));
             const unmatched = byCase
@@ -106,7 +106,7 @@ const decodeBdnFullJson = Effect.fnUntraced(function* (
                     const wall = rows.map(({ Nanoseconds, Operations }) => Nanoseconds / Operations);
                     const rounds = (samples: Array.NonEmptyReadonlyArray<number>) => {
                         const grouped = launches.map((launch) => Array.map(launch, ([index]) => Array.getUnsafe(samples, index)));
-                        return Array.isArrayNonEmpty(grouped) ? { samples: Array.flatten(grouped), rounds: grouped } : { samples };
+                        return Array.isArrayNonEmpty(grouped) ? { rounds: grouped } : { samples };
                     };
                     const memory = Predicate.isNotNullish(Memory)
                         ? [
@@ -127,7 +127,7 @@ const decodeBdnFullJson = Effect.fnUntraced(function* (
                         ...taken.flatMap(({ launches: counts, series }) =>
                             Record.toEntries(series).map(([metric, samples]) => {
                                 const contract = ITERATIONS[metric] ?? ({ unit: metric.endsWith('_bytes') ? 'bytes' : 'ns', budget: 'latency', sampling: 'sampled' } as const);
-                                const reading = counts === undefined ? rounds(samples) : { samples, rounds: Array.make(samples) };
+                                const reading = counts === undefined ? rounds(samples) : { samples };
                                 return [metric, { ...reading, ...contract }] as const;
                             }),
                         ),
@@ -153,22 +153,16 @@ const decodeBdnFullJson = Effect.fnUntraced(function* (
     const host = decoded[0]?.host;
     const versions = [host?.RuntimeVersion, host?.BenchmarkDotNetVersion, host?.DotNetCliVersion];
     const shares = decoded.flatMap(Struct.get('shares'));
-    return yield* BenchmarkError.decode(
-        Suite,
-        options.suiteName,
-    )({
-        ecosystem: options.ecosystem,
-        suite: options.suiteName,
+    const measurement: (typeof Suite.Measurement)['Encoded'] = {
         host: {
-            platform,
-            arch,
             ...(Predicate.isNotNullish(host?.ProcessorName) && { cpuModel: host.ProcessorName }),
             ...(Predicate.isNotNullish(host?.PhysicalCoreCount) && { cpuCores: host.PhysicalCoreCount }),
             ...(versions.every(Predicate.isNotNullish) && { toolchain: versions.join(' / ') }),
             ...(Array.isArrayNonEmpty(shares) && { pCoreRatio: Number.ReducerMin.combineAll(shares) }),
         },
         benchmarks: decoded.flatMap(Struct.get('benchmarks')),
-    });
+    };
+    return measurement;
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -17,8 +17,8 @@ const it = test
         vi.stubEnv('SPARKLE_REMOTE', ':s3:feeds');
         vi.stubEnv('RCLONE_S3_PROVIDER', 'Cloudflare');
     })
+    .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('released', async ({ installed, application, plist }) => {
-        vi.spyOn(console, 'log').mockReturnValue(undefined);
         installed
             .write({
                 '.gitignore': 'dist\n',
@@ -64,11 +64,12 @@ printf '<rss />' > "$last/appcast.xml"
         });
     });
 
-    it('skips publishing where the live appcast already lists the version of the HEAD tag', async ({ workspace, released }) => {
+    it('skips publishing where the live appcast already lists the version of the HEAD tag', async ({ workspace, released, log }) => {
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('<rss><channel><item><sparkle:shortVersionString>1.0.0</sparkle:shortVersionString></item></channel></rss>', { headers: { 'content-type': 'application/xml' } }));
         workspace.commands({ rclone: 'exit 1', generate_appcast: 'exit 1' });
 
         await expect(released()).resolves.toMatchObject({ success: true });
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped .+: registry already holds 1\.0\.0 \(Sparkle appcast at https:\/\/updates\.example\.com\/Relay\/appcast\.xml\)/v));
     });
 
     it.for(['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_REMOTE'])('refuses publishing without reading the feed where %s is unset', async (credential, { workspace, released }) => {

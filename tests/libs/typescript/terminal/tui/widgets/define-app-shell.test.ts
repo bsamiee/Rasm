@@ -1,10 +1,10 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { OpenTuiPlay } from '@effect/ui-opentui/testing';
 import { assert, describe, it } from '@effect/vitest';
-import { playTui } from '@rasm/tui/testing/play-tui';
 import { defineAppShell } from '@rasm/tui/widgets/define-app-shell';
-import { Cause, Effect, Record, Schema } from 'effect';
+import { Effect, Record, Schema } from 'effect';
 import { Locator } from 'effect/ui/testing';
+import { headlessApp } from '#/headless-app';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -35,7 +35,7 @@ describe('AppShell', () => {
     it.effect(
         'shows every pane from its narrow width up and the focused one alone below it',
         Effect.fnUntraced(function* () {
-            const { root, events } = yield* playTui(OpenTuiPlay.make(ShellCase, { ...SHELL, narrow: 60 }), { ...STAGE, width: 60 });
+            const { root, events } = yield* headlessApp(OpenTuiPlay.make(ShellCase, { ...SHELL, narrow: 60 }), { ...STAGE, width: 60 });
             yield* root.expect(visiblePane(PANES.sidebar.title)).toExist();
             yield* root.expect(visiblePane(PANES.main.title)).toExist();
             yield* root.expect(visiblePane(PANES.inspector.title)).toExist();
@@ -52,7 +52,7 @@ describe('AppShell', () => {
     it.effect(
         'moves focus to the widest pane when the focused one is hidden',
         Effect.fnUntraced(function* () {
-            const { root } = yield* playTui(OpenTuiPlay.make(ShellCase, SHELL), STAGE);
+            const { root } = yield* headlessApp(OpenTuiPlay.make(ShellCase, SHELL), STAGE);
             root.root.setProps({ ...SHELL, panes: hide('inspector') });
             yield* root.expect(visiblePane(PANES.inspector.title)).toBeAbsent();
             assert.deepStrictEqual(root.root.emitted, [{ _tag: 'Focused', pane: 'main' }]);
@@ -62,7 +62,7 @@ describe('AppShell', () => {
     it.effect(
         'passes over a hidden pane on Tab',
         Effect.fnUntraced(function* () {
-            const { root, press } = yield* playTui(OpenTuiPlay.make(ShellCase, { ...SHELL, focus: 'main', panes: hide('inspector') }), STAGE);
+            const { root, press } = yield* headlessApp(OpenTuiPlay.make(ShellCase, { ...SHELL, focus: 'main', panes: hide('inspector') }), STAGE);
             yield* press('tab');
             assert.deepStrictEqual(root.root.emitted, [{ _tag: 'Focused', pane: 'sidebar' }]);
         }),
@@ -71,15 +71,16 @@ describe('AppShell', () => {
     it.effect(
         'leaves Tab unbound when one pane remains',
         Effect.fnUntraced(function* () {
-            const { press } = yield* playTui(OpenTuiPlay.make(ShellCase, { ...SHELL, focus: 'main', panes: hide('sidebar', 'inspector') }), STAGE);
-            assert.match(Cause.pretty(yield* press('tab').pipe(Effect.sandbox, Effect.flip)), /nothing listens for "tab"/v);
+            const { root, press } = yield* headlessApp(OpenTuiPlay.make(ShellCase, { ...SHELL, focus: 'main', panes: hide('sidebar', 'inspector') }), STAGE);
+            yield* press('tab');
+            yield* root.expectIgnored();
         }),
     );
 
     it.effect(
         'reports the toggle of each side pane on its key',
         Effect.fnUntraced(function* () {
-            const { root, press } = yield* playTui(OpenTuiPlay.make(ShellCase, SHELL), STAGE);
+            const { root, press } = yield* headlessApp(OpenTuiPlay.make(ShellCase, SHELL), STAGE);
             yield* press('ctrl+b');
             yield* press('ctrl+i');
             assert.deepStrictEqual(root.root.emitted, [

@@ -1,40 +1,34 @@
 import { assert, it } from '@effect/vitest';
-import { syntheticFont } from '@rasm/testing/synthetic-font';
-import { Paragraph } from '@rasm/typography/composition/paragraph';
+import { sampleFont } from '@rasm/testing/sample-font';
 import { Verse } from '@rasm/typography/composition/verse';
-import { Face } from '@rasm/typography/font/face';
-import { FontStack } from '@rasm/typography/font/stack';
-import { CharacterStyle } from '@rasm/typography/style/character';
-import { ParagraphStyle } from '@rasm/typography/style/paragraph';
-import { Span } from '@rasm/typography/text/span';
-import { type Array, Effect, Layer } from 'effect';
-import { Digest } from 'effect/crypto';
+import { Fonts } from '@rasm/typography/fonts';
+import { Paragraph } from '@rasm/typography/paragraph';
+import { type Array, Effect, Option } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const FONT = syntheticFont({
+const FONT = sampleFont({
     glyphs: [
         { name: 'A', unicode: 0x41, advance: 500, right: 400, top: 700 },
         { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },
         { name: 'alef', unicode: 0x05_d0, advance: 500, right: 400, top: 600 },
     ],
 });
-const SETTINGS = [Verse.Setting.cases.Columns.make({ gap: 4 }), Verse.Setting.cases.Staggered.make({ indent: 4 })] as const;
+const LAYOUTS = [{ gap: 4 }, { indent: 4 }] as const;
 
-const verseOf = Effect.fnUntraced(function* (texts: Array.NonEmptyReadonlyArray<string>, measure: number, settings: Array.NonEmptyReadonlyArray<typeof Verse.Setting.Type>) {
-    const face = yield* Face.open(Face.Source.make({ data: FONT }));
-    const style = yield* ParagraphStyle.merge(ParagraphStyle.make({}), { spacing: { word: { max: 2 } } });
-    const hemistichs = yield* Effect.forEach(texts, (text) => Paragraph.of(text, style, [Paragraph.Styled.Text({ span: Span.of(text), style: CharacterStyle.make({ size: 8 }), font: FontStack.of([face]) })]));
-    return Verse.of(hemistichs, measure, settings);
+const verseOf = Effect.fnUntraced(function* (texts: Array.NonEmptyReadonlyArray<string>, measure: number, layouts: (typeof Verse.Options)['Encoded']['layouts'] = LAYOUTS) {
+    const face = yield* Fonts.use((fonts) => fonts.open(FONT));
+    const hemistichs = yield* Effect.forEach(texts, (text) => Paragraph.of(text, { families: [[face]], character: { size: 8 }, paragraph: { spacing: { word: { max: 2 } } } }));
+    return Verse.of(hemistichs, { measure, layouts });
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTestServices: true })('Verse', (methods) => {
+it.layer(Fonts.layer, { excludeTestServices: true })('Verse', (methods) => {
     methods.effect.each([
         {
             measure: 40,
-            setting: 'Columns',
+            layout: 'two columns',
             width: 12,
             placements: [
                 { row: 0, indents: { start: 6, end: 22 } },
@@ -44,7 +38,7 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
         },
         {
             measure: 20,
-            setting: 'Staggered',
+            layout: 'staggered rows',
             width: 12,
             placements: [
                 { row: 0, indents: { start: 0, end: 8 } },
@@ -54,7 +48,7 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
         },
         {
             measure: 14,
-            setting: 'Staggered squeezed below the widest hemistich',
+            layout: 'staggered rows squeezed below the widest hemistich',
             width: 14 - 4,
             placements: [
                 { row: 0, indents: { start: 0, end: 4 } },
@@ -63,9 +57,9 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
             advances: [12, 10],
         },
     ])(
-        'sets hemistichs 12 and 10 px wide in $setting at measure $measure on a hemistich width of $width',
+        'sets hemistichs 12 and 10 px wide in $layout at measure $measure on a hemistich width of $width',
         Effect.fnUntraced(function* ({ measure, width, placements, advances }) {
-            const verse = yield* verseOf(['AAA', 'A A'], measure, SETTINGS);
+            const verse = yield* verseOf(['AAA', 'A A'], measure);
             assert.deepStrictEqual({ width: verse.width, placements: verse.hemistichs.map(({ row, indents }) => ({ row, indents })), advances: verse.hemistichs.map(({ line }) => line.advance()) }, { width, placements, advances });
         }),
     );
@@ -78,7 +72,7 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
         'puts the first hemistich of a $direction verse on its starting side',
         Effect.fnUntraced(function* ({ texts, offsets }) {
             assert.deepStrictEqual(
-                (yield* verseOf(texts, 40, SETTINGS)).hemistichs.map(({ line }) => line.offset),
+                (yield* verseOf(texts, 40)).hemistichs.map(({ line }) => line.offset),
                 offsets,
             );
         }),
@@ -87,7 +81,7 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
     methods.effect(
         'staggers three hemistichs to the start, center, and end sides one indent apart',
         Effect.fnUntraced(function* () {
-            const verse = yield* verseOf(['AAA', 'A A', 'AAA'], 20, [Verse.Setting.cases.Staggered.make({ indent: 4, sides: ['start', 'center', 'end'] })]);
+            const verse = yield* verseOf(['AAA', 'A A', 'AAA'], 20, [{ indent: 4, sides: ['start', 'center', 'end'] }]);
             assert.deepStrictEqual(
                 verse.hemistichs.map(({ row, indents }) => ({ row, indents })),
                 [
@@ -96,6 +90,20 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
                     { row: 2, indents: { start: 8, end: 0 } },
                 ],
             );
+        }),
+    );
+
+    methods.effect(
+        'stacks its rows by the highest ascent and descent of each and draws every hemistich at its baseline, y down',
+        Effect.fnUntraced(function* () {
+            const verse = yield* verseOf(['AAA', 'AAA', 'AAA', 'AAA'], 40);
+            const { ascent, descent } = verse.hemistichs[0].line;
+            assert.deepStrictEqual(
+                verse.hemistichs.map(({ row, baseline }) => ({ row, baseline })),
+                [0, 0, 1, 1].map((row) => ({ row, baseline: ascent + row * (ascent + descent) })),
+            );
+            const ink = Option.getOrThrow(verse.outline().bounds());
+            assert.deepStrictEqual([ink.minY, ink.maxY], [ascent - 0.7 * 8, 2 * ascent + descent]);
         }),
     );
 });

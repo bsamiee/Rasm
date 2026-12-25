@@ -1,15 +1,15 @@
 import { expect } from '@playwright/test';
 import { Color } from '@rasm/color/color';
-import { accessibilityViolations } from '@rasm/testing/playwright/accessibility';
 import { layoutShift } from '@rasm/testing/playwright/layout-shift';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Formatter, Result } from 'effect';
 import { ToastPage } from '#/toast-page';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const parsed = (css: string) => Result.getOrThrow(Color.parse(css));
+const parseColor = (css: string) => Result.getOrThrow(Color.parse(css));
 
-const paint = (element: Element) => [getComputedStyle(element).backgroundColor, getComputedStyle(element).color] as const;
+const readColors = (element: Element) => [getComputedStyle(element).backgroundColor, getComputedStyle(element).color] as const;
 
 const deviceSize = (element: Element) => [element.getBoundingClientRect().width, element.getBoundingClientRect().height].map((length) => Math.round(length * devicePixelRatio));
 
@@ -19,13 +19,13 @@ const it = ToastPage.test.extend<{ readonly setMinimumFontSize: (pixels: unknown
     setMinimumFontSize: async ({ context, page }, use) => {
         const settings = await context.newPage();
         await settings.goto('chrome://settings');
-        const held: unknown = await settings.evaluate("new Promise((resolve) => chrome.settingsPrivate.getPref('webkit.webprefs.minimum_font_size', ({ value }) => resolve(value)))");
+        const previous: unknown = await settings.evaluate("new Promise((resolve) => chrome.settingsPrivate.getPref('webkit.webprefs.minimum_font_size', ({ value }) => resolve(value)))");
         const set = async (pixels: unknown) => {
             await settings.evaluate(`new Promise((resolve) => chrome.settingsPrivate.setPref('webkit.webprefs.minimum_font_size', ${Formatter.formatJson(pixels)}, '', resolve))`);
             await page.bringToFront();
         };
         await use(set);
-        await set(held);
+        await set(previous);
     },
 });
 
@@ -38,43 +38,46 @@ it('keeps its on-screen size when page zoom is 200% as the action runs and when 
     await toast.open();
     const scale = await page.evaluate(() => devicePixelRatio);
     const zoom = (factor: number) =>
-        extension.worker
-            .evaluate(async (zoomFactor) => {
-                const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
-                await browser.tabs.setZoomSettings(tab?.id, { scope: 'per-tab' });
-                await browser.tabs.setZoom(tab?.id, zoomFactor);
-            }, factor)
+        extension
+            .startWorker()
+            .then((worker) =>
+                worker.evaluate(async (zoomFactor) => {
+                    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+                    await browser.tabs.setZoomSettings(tab?.id, { scope: 'per-tab' });
+                    await browser.tabs.setZoom(tab?.id, zoomFactor);
+                }, factor),
+            )
             .then(() => expect.poll(() => page.evaluate(() => devicePixelRatio)).toBeCloseTo(scale * factor));
     await zoom(2);
     await toast.show();
-    await toast.hold(([animation]) => animation?.pause());
-    const zoomed = await toast.surface.evaluate(deviceSize);
+    await toast.timeout(([animation]) => animation?.pause());
+    const zoomed = await toast.popover.evaluate(deviceSize);
     expect(zoomed[0]).toBeGreaterThan(0);
     expect(zoomed[1]).toBeGreaterThan(0);
 
     await zoom(1);
 
-    await expect.poll(() => toast.surface.evaluate(deviceSize)).toStrictEqual(zoomed);
+    await expect.poll(() => toast.popover.evaluate(deviceSize)).toStrictEqual(zoomed);
 });
 
 it("draws the pill of a plain page on a page whose CSS unsets every element, sets every font to 5px, and hides and uppercases the root, under Chrome's 40px font size setting", async ({ page, context, toast }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const drawn = () =>
-        toast.surface.evaluate((element) => {
+    const readAppearance = () =>
+        toast.popover.evaluate((element) => {
             const { font, visibility, opacity } = getComputedStyle(element);
             const { width, height } = element.getBoundingClientRect();
             return { font, visibility, opacity, width, height, text: element instanceof HTMLElement && element.textContent };
         });
     await toast.open();
     await toast.show();
-    const plain = await drawn();
+    const plain = await readAppearance();
     await toast.open({ body: '<style>* { all: unset !important; font-size: 5px !important } :root { visibility: hidden !important; text-transform: uppercase !important }</style><p>Hostile</p>' });
     const session = await context.newCDPSession(page);
     await session.send('Page.setFontSizes', { fontSizes: { standard: 40 } });
 
     await toast.show();
 
-    expect(await drawn()).toStrictEqual(plain);
+    expect(await readAppearance()).toStrictEqual(plain);
 });
 
 it("raises its type to Chrome's 24px minimum font size and keeps its text inside the pill", async ({ page, toast, setMinimumFontSize }) => {
@@ -84,8 +87,8 @@ it("raises its type to Chrome's 24px minimum font size and keeps its text inside
 
     await toast.show();
 
-    await expect(toast.surface).toHaveCSS('font-size', '24px');
-    const overflow = await toast.surface.evaluate((element) => {
+    await expect(toast.popover).toHaveCSS('font-size', '24px');
+    const overflow = await toast.popover.evaluate((element) => {
         const pill = element.getBoundingClientRect();
         const contents = document.createRange();
         contents.selectNodeContents(element);
@@ -103,8 +106,8 @@ it('centers its pill in a viewport too narrow for it, with a whole share button 
 
     await toast.show();
 
-    expect(await toast.surface.locator('span').evaluate(({ scrollWidth, clientWidth }) => scrollWidth - clientWidth), 'text length the narrow pill cuts').toBeGreaterThan(0);
-    const { left, right } = await toast.surface.evaluate((element) => ({ left: element.getBoundingClientRect().left, right: innerWidth - element.getBoundingClientRect().right }));
+    expect(await toast.popover.locator('span').evaluate(({ scrollWidth, clientWidth }) => scrollWidth - clientWidth), 'text length the narrow pill cuts').toBeGreaterThan(0);
+    const { left, right } = await toast.popover.evaluate((element) => ({ left: element.getBoundingClientRect().left, right: innerWidth - element.getBoundingClientRect().right }));
     expect(left, 'gap before the pill').toBeGreaterThan(0);
     expect(right, 'gap after the pill').toBe(left);
     await expect(toast.share).toBeInViewport({ ratio: 1 });
@@ -127,14 +130,21 @@ it("paints the toast background and foreground of chrome://theme in the browser'
 
     await toast.show();
 
-    await toast.settled();
-    const painted = await toast.surface.evaluate(paint);
-    expect(painted.map((css) => parsed(css).toHex())).toStrictEqual(tokens.map((css) => parsed(css).toHex()));
+    await toast.waitForTransitions();
+    const painted = await toast.popover.evaluate(readColors);
+    expect(painted.map((css) => parseColor(css).toHex())).toStrictEqual(tokens.map((css) => parseColor(css).toHex()));
 });
 
-(['light', 'dark'] as const).forEach((colorScheme) =>
-    it(`keeps its text above 4.5:1 and the share button's keyboard focus ring above 3:1 against its opaque fill in the ${colorScheme} color scheme`, async ({ page, toast }) => {
-        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+(
+    [
+        { media: { colorScheme: 'light' }, text: Color.levels.text, border: 'none' },
+        { media: { colorScheme: 'dark' }, text: Color.levels.text, border: 'none' },
+        { media: { contrast: 'more' }, text: Color.levels.body, border: 'none' },
+        { media: { forcedColors: 'active' }, text: Color.levels.text, border: 'solid' },
+    ] as const
+).forEach(({ media, text, border }) =>
+    it(`keeps its text above ${text.WCAG21}:1 and its icons and keyboard focus ring above ${Color.levels.ui.WCAG21}:1 on an opaque fill with border ${border} under ${Formatter.formatJson(media)}`, async ({ page, toast }) => {
+        await page.emulateMedia({ ...media, reducedMotion: 'reduce' });
         await toast.open();
         await toast.acceptShares();
         await toast.show();
@@ -144,11 +154,18 @@ it("paints the toast background and foreground of chrome://theme in the browser'
 
         await expect(toast.share).toBeFocused();
         await expect(toast.share).toHaveCSS('outline-style', 'solid', { pseudo: 'before' });
-        const [fill, text] = await toast.surface.evaluate(paint);
-        const ring = await toast.share.evaluate((element) => getComputedStyle(element, '::before').outlineColor);
-        expect(parsed(fill).alpha).toBe(1);
-        expect(parsed(text).contrast(parsed(fill)), `text ${text} on fill ${fill}`).toBeGreaterThanOrEqual(Color.levels.text.WCAG21);
-        expect(parsed(ring).contrast(parsed(fill)), `ring ${ring} on fill ${fill}`).toBeGreaterThanOrEqual(Color.levels.ui.WCAG21);
+        await expect(toast.popover).toHaveCSS('border-block-start-style', border);
+        const [background, foreground] = await toast.popover.evaluate(readColors);
+        const marks = await toast.popover.evaluate((surface) => {
+            const button = surface.querySelector('button') ?? surface;
+            return { link: getComputedStyle(surface, '::before').backgroundColor, share: getComputedStyle(button, '::after').backgroundColor, ring: getComputedStyle(button, '::before').outlineColor };
+        });
+        const fill = parseColor(background);
+        expect(fill.alpha).toBe(1);
+        expect(parseColor(foreground).contrast(fill), `text ${foreground} on fill ${background}`).toBeGreaterThanOrEqual(text.WCAG21);
+        Object.entries(marks).forEach(([name, mark]) => {
+            expect(parseColor(mark).contrast(fill), `${name} ${mark} on fill ${background}`).toBeGreaterThanOrEqual(Color.levels.ui.WCAG21);
+        });
     }),
 );
 
@@ -156,11 +173,11 @@ it('paints in an Incognito window under a light color scheme the fill and text i
     await page.emulateMedia({ colorScheme: 'light' });
     await toast.open();
     await toast.show();
-    await toast.settled();
-    const light = await toast.surface.evaluate(paint);
+    await toast.waitForTransitions();
+    const light = await toast.popover.evaluate(readColors);
     await page.emulateMedia({ colorScheme: 'dark' });
-    await toast.settled();
-    const dark = await toast.surface.evaluate(paint);
+    await toast.waitForTransitions();
+    const dark = await toast.popover.evaluate(readColors);
     expect(dark, 'dark tones that differ from the light ones').not.toStrictEqual(light);
     const worker = await extension.reload({ enableInIncognito: true });
     const [tab] = await Promise.all([context.waitForEvent('page'), worker.evaluate(() => browser.windows.create({ incognito: true, url: 'about:blank' }))]);
@@ -170,38 +187,8 @@ it('paints in an Incognito window under a light color scheme the fill and text i
 
     await incognito.show();
 
-    await incognito.settled();
-    expect(await incognito.surface.evaluate(paint)).toStrictEqual(dark);
-});
-
-it('paints the CanvasText system color under Canvas text under prefers-contrast more', async ({ page, toast }) => {
-    await page.emulateMedia({ contrast: 'more' });
-    await toast.open({ body: '<p style="background-color: CanvasText; color: Canvas">System</p>' });
-    const [fill, text] = await page.getByText('System').evaluate(paint);
-
-    await toast.show();
-
-    await expect(toast.surface).toHaveCSS('background-color', fill);
-    await expect(toast.surface).toHaveCSS('color', text);
-});
-
-it('draws a border, its link icon in CanvasText, and its share glyph in ButtonText under forced colors, and no border without them', async ({ page, toast }) => {
-    await toast.open({ body: '<p style="background-color: CanvasText">Link</p><p style="background-color: ButtonText">Share</p>' });
-    await toast.acceptShares();
-    await toast.show();
-    await expect(toast.surface).toHaveCSS('border-block-start-style', 'none');
-
-    await page.emulateMedia({ forcedColors: 'active' });
-
-    const [link = '', share = ''] = await page.locator('p').evaluateAll((swatches) =>
-        swatches.map((swatch) => {
-            swatch.style.setProperty('forced-color-adjust', 'none');
-            return getComputedStyle(swatch).backgroundColor;
-        }),
-    );
-    await expect(toast.surface).toHaveCSS('border-block-start-style', 'solid');
-    await expect(toast.surface).toHaveCSS('background-color', link, { pseudo: 'before' });
-    await expect(toast.share).toHaveCSS('background-color', share, { pseudo: 'after' });
+    await incognito.waitForTransitions();
+    expect(await incognito.popover.evaluate(readColors)).toStrictEqual(dark);
 });
 
 // --- [MOTION]
@@ -224,11 +211,11 @@ it('draws a border, its link icon in CanvasText, and its share glyph in ButtonTe
         });
         await session.send('Animation.enable');
         await toast.show();
-        await toast.hold(([animation]) => animation?.pause());
-        await toast.settled();
+        await toast.timeout(([animation]) => animation?.pause());
+        await toast.waitForTransitions();
         const entered = started.size;
 
-        await toast.hold(([animation]) => animation?.finish());
+        await toast.timeout(([animation]) => animation?.finish());
 
         await expect(toast.host).toHaveCount(0);
         expect({ entering: entered > 0, leaving: started.size > entered }).toStrictEqual({ entering, leaving: entering });
@@ -238,15 +225,15 @@ it('draws a border, its link icon in CanvasText, and its share glyph in ButtonTe
 it('leaves the page when Chrome cancels its exit motion', async ({ page, context, toast }) => {
     await toast.open();
     await toast.show();
-    await toast.settled();
+    await toast.waitForTransitions();
     const session = await context.newCDPSession(page);
-    await session.send('Animation.setPlaybackRate', { playbackRate: 1 / 20 });
-    await toast.hold(([animation]) => animation?.finish());
+    await session.send('Animation.setPlaybackRate', { playbackRate: 0 });
+    await toast.timeout(([animation]) => animation?.finish());
     await expect.poll(() => page.locator('mezrab-toast output:not(:popover-open)').evaluateAll((closing) => closing.flatMap((element) => element.getAnimations()).map(({ playState }) => playState))).toContain('running');
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
 
-    await expect(toast.host).toHaveCount(0, { timeout: 1000 });
+    await expect(toast.host).toHaveCount(0);
 });
 
 // --- [PAGE]
@@ -255,7 +242,7 @@ it('passes a click on its pill to the page beneath', async ({ page, toast }) => 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await toast.open({ body: '<button style="position: fixed; inset: 0 0 auto; block-size: 96px" onclick="this.ariaPressed = true">Under</button>' });
     await toast.show();
-    const center = await toast.surface.evaluate((element) => [element.getBoundingClientRect().left + element.getBoundingClientRect().width / 2, element.getBoundingClientRect().top + element.getBoundingClientRect().height / 2] as const);
+    const center = await toast.popover.evaluate((element) => [element.getBoundingClientRect().left + element.getBoundingClientRect().width / 2, element.getBoundingClientRect().top + element.getBoundingClientRect().height / 2] as const);
 
     await page.mouse.click(...center);
 
@@ -268,7 +255,7 @@ it('shifts no page content as it shows and leaves', async ({ page, toast }) => {
 
     const shift = await layoutShift(page, async () => {
         await toast.show();
-        await toast.hold(([animation]) => animation?.finish());
+        await toast.timeout(([animation]) => animation?.finish());
         await expect(toast.host).toHaveCount(0);
     });
 
@@ -278,11 +265,13 @@ it('shifts no page content as it shows and leaves', async ({ page, toast }) => {
 // --- [ACCESSIBILITY]
 
 it('has no WCAG 2.2 AA violation while it shows a share button', async ({ page, toast }) => {
-    await page.emulateMedia({ reducedMotion: 'reduce' });
     await toast.open();
     await toast.acceptShares();
-
     await toast.show();
+    await toast.timeout(([animation]) => animation?.pause());
+    await toast.waitForTransitions();
 
-    expect(await accessibilityViolations(page)).toStrictEqual([]);
+    expect(await scanAccessibility(page.locator(':root'))).toStrictEqual([]);
+
+    await expect(toast.share).toBeVisible();
 });

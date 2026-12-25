@@ -25,11 +25,12 @@ node -e 'const [, core, file] = process.argv; console.log(JSON.stringify(require
 node -e 'console.log(JSON.stringify(require(process.argv[1]).GetInstalledApplications()))' "<package>/dist/core/ESDCore.js" 2>/dev/null
 ```
 
-Debug Adapter Protocol (DAP) sessions drive `ESDCore.js` and `ESTK3DebuggingProtocol.js` (under VS Code's signed helper for Illustrator):
+Debug Adapter Protocol (DAP) sessions send debugger XML through `sendDebugRequest` of `ESDCore.js` (under VS Code's signed helper for Illustrator):
 - DAP `launch` and `attach` follow a finished host start (`open -g -a "<host>"`)
 - Adobe's bundled `adobe.extendscript-debug` runs `.jsx` and `.js` directly with launch settings `hostAppSpecifier` and `engineName`
 - `attach` waits for the host to run a script matching breakpoint file paths; multi-engine hosts require an explicit engine (`main` in InDesign)
-- Breakpoints verify once engines register them, and a function stops on its first body line
+- Breakpoints stop where a statement starts, so one on a blank or comment line moves to the next statement, and one the engine lacks answers unverified with a `message`
+- `this` lists in the top frame alone, the one frame whose receiver the engine reports reliably
 - Uncaught throws stop as `exception`, where `scopes` and `exceptionInfo` read safely and an evaluation can clear the throw and skip `catch`
 - Breakpoint conditions run in the host, positive integer `hitCondition` sets visit thresholds, and logpoints write via `$.writeln`
 - Function frames expose a `Local` scope beside `Global` (`$.global`)

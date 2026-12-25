@@ -64,9 +64,10 @@ internal static class Program {
                 from inherited in IO.lift(static () => Environment.GetEnvironmentVariables().Keys.Cast<string>().ToLookup(static name => name, StringComparer.OrdinalIgnoreCase))
                 from tracked in IO.lift(static () => Environment.SetEnvironmentVariable("MsBuildLogPropertyTracking", EvaluationPropertyReads.ToString(CultureInfo.InvariantCulture)))
                 from _ in Registered(Path.GetFullPath(root))
-                from code in IO.lift(() => Write(Workspace.Analyze(Path.GetFullPath(root), inherited, toSeq(Console.In.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))))
+                from files in IO.lift(static () => toSeq(Console.In.ReadToEnd().Split("\n\n")).Map(static part => toSeq(part.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))))
+                from code in IO.lift(() => Write(Workspace.Analyze(Path.GetFullPath(root), inherited, files.Head.IfNone([]), files.Tail.Bind(static held => held))))
                 select code,
-            _ => IO.fail<int>(Error.New("Usage: MsbuildAnalyzer <workspace-root>, with workspace-relative files on stdin, one per line, or MsbuildAnalyzer upgrade <solution> [--workloads <rollback file>] [--dry-run]")),
+            _ => IO.fail<int>(Error.New("Usage: MsbuildAnalyzer <workspace-root>, with workspace-relative files on stdin, one per line, and after an empty line the projects not to evaluate again, or MsbuildAnalyzer upgrade <solution> [--workloads <rollback file>] [--dry-run]")),
         }).Catch(static error => IO.lift(() => Console.Error.WriteLine(error.Message)).Map(static _ => 1)).Run();
 
     private static IO<Unit> Registered(string root)

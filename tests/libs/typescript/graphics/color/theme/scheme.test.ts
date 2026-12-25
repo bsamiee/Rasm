@@ -1,8 +1,9 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
+import { Palette } from '@rasm/color/theme/palette';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { spaces } from 'colorjs.io/fn';
-import { Array, Match, Number, Option, Record, Result, Struct } from 'effect';
+import { Array, Match, Number, Option, Record, Result, Schema, Struct } from 'effect';
 import { type ChildNode, list, parse } from 'postcss';
 import { deviations } from '#/deviations';
 
@@ -17,43 +18,54 @@ const header = Match.type<ChildNode>().pipe(
     Match.orElse(() => []),
 );
 
+const crowded = (scheme: ColorScheme, mode: 'light' | 'dark') =>
+    Array.cartesian(ColorScheme.Ground.literals, ColorScheme.Ground.literals)
+        .map(([near, far]) => ({ near, far, distance: scheme.viewing[mode].distance(scheme.colors[near][mode], scheme.colors[far][mode]) }))
+        .filter(({ near, far, distance }) => near !== far && distance < 0.85 * scheme.distinction);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const inline = emit({ declarations: 'inline' }).filter((node) => node.type === 'decl');
+const unregistered = emit({ declarations: 'unregistered' }).filter((node) => node.type === 'decl');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(ColorScheme, () => {
     it.each(['light', 'dark'] as const)('reads as a %s scheme by default, its shadows deepening from ambient to key', (mode) => {
-        const { canvas, 'neutral-text': ink, 'shadow-key': key, 'shadow-ambient': ambient } = Record.map(Struct.pick(ColorScheme.default.colors, ['canvas', 'neutral-text', 'shadow-key', 'shadow-ambient']), (pair) => pair[mode]);
+        const { canvas, 'shadow-key': key, 'shadow-ambient': ambient } = Record.map(Struct.pick(ColorScheme.default.colors, ['canvas', 'shadow-key', 'shadow-ambient']), (pair) => pair[mode]);
         assert.strictEqual(ColorScheme.mode(canvas), mode);
-        assert.isAtLeast(ink.contrast(canvas), 7);
         assert.isAbove(Number.Number(ambient.alpha), 0);
         assert.isAtMost(Number.Number(ambient.alpha), Number.Number(key.alpha));
-        assert.deepStrictEqual(ColorScheme.default.verify(), []);
     });
 
-    it.each(['light', 'dark'] as const)('solves every channel of a tone the caller names on its %s side', (mode) => {
-        const { colors } = Result.getOrThrow(ColorScheme.derive({ tones: { brand: 'oklch(0.7 0.15 195)' } }));
-        const label = colors['brand-on-fill'][mode];
-        const fills = [colors['brand-fill'], colors['brand-fill-hover'], colors['brand-fill-pressed']].map((fill) => fill[mode]);
-        const tinted = colors['brand-tint-pressed'][mode].compositeOver(colors.panel[mode]);
-        assert.isAtLeast(Number.ReducerMin.combineAll(fills.map((fill) => label.contrast(fill))), 4.5);
-        assert.isAtLeast(colors['brand-text'][mode].contrast(tinted), 4.5);
-        assert.isAtLeast(Number.ReducerMin.combineAll([colors['brand-border'][mode].contrast(tinted), ...fills.map((fill) => fill.contrast(colors.canvas[mode]))]), 3);
-        assert.isAtLeast(Number.ReducerMin.combineAll(Array.zipWith(fills, fills.slice(1), (rest, next) => rest.deltaE(next, 'OK'))), Color.jnd);
-    });
+    it.prop(
+        'keeps each channel of a tone the caller names legible as an 8-bit display shows it, on every ground and tint it is read over',
+        { hue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })), mode: Schema.Literals(['light', 'dark']), contrast: ColorScheme.fields.contrast },
+        ({ hue, mode, contrast }) => {
+            const scheme = Result.getOrThrow(ColorScheme.derive({ tones: { brand: Color.of(spaces.OKLCH, [0.65, 0.16, hue]) }, contrast }));
+            const shown = (token: string) => Option.getOrThrow(Record.get(scheme.tokens(), token))[mode];
+            const grounds = Array.map(ColorScheme.Ground.literals, shown);
+            const surfaces = [...grounds, ...Array.cartesianWith(['neutral-tint-pressed', 'accent-tint-hover', 'brand-tint', 'brand-tint-pressed'], grounds, (tint, ground) => shown(tint).compositeOver(ground).quantize(spaces.sRGB))];
+            const least = (token: string, backdrops: readonly Color[]) => Number.ReducerMin.combineAll(backdrops.map((backdrop) => shown(token).quantize(spaces.sRGB).contrast(backdrop)));
+            const fills = ['brand-fill', 'brand-fill-hover', 'brand-fill-pressed'].map(shown);
+            assert.isAtLeast(Number.min(least('brand-text', surfaces), least('brand-on-fill', fills)), contrast._tag === 'High' ? 7 : 4.5);
+            assert.isAtLeast(Number.min(least('brand-border', surfaces), least('brand-fill', grounds)), 3);
+            assert.isAtLeast(least('neutral-text', surfaces), 7);
+            assert.deepStrictEqual(crowded(scheme, mode), []);
+        },
+        { arbitrary: { runs: 12, seed: 11 } },
+    );
 
-    it('finds text its background hides', () => {
-        const { colors } = ColorScheme.default;
-        const hidden = ColorScheme.make({ ...ColorScheme.default, colors: { ...colors, 'neutral-text': { ...colors['neutral-text'], light: colors.canvas.light } } });
-        assert.deepInclude(hidden.verify(), { _tag: 'Contrast', mode: 'light', token: 'neutral-text', backdrop: ['canvas'], algorithm: 'WCAG21', measured: 1, minimum: 7 });
-    });
-
-    it('finds a ground that cannot be told from another', () => {
-        const { colors } = ColorScheme.default;
-        const collapsed = ColorScheme.make({ ...ColorScheme.default, colors: { ...colors, surface: colors.canvas } });
-        assert.deepInclude(collapsed.verify(), { _tag: 'Distinction', mode: 'light', token: 'surface', backdrop: ['canvas'], measured: 0, minimum: Color.jnd });
+    it.each([
+        { theme: 'Solarized Light', mode: 'light', canvas: '#fdf6e3' },
+        { theme: 'Dracula', mode: 'dark', canvas: '#282a36' },
+        { theme: 'Nord', mode: 'dark', canvas: '#2e3440' },
+        { theme: 'pure white', mode: 'light', canvas: '#ffffff' },
+    ] as const)('keeps the canvas of $theme, lifts overlays above it where light is left and tells every ground from the others', ({ mode, canvas }) => {
+        const scheme = Result.getOrThrow(ColorScheme.derive({ canvas: { [mode]: canvas } }));
+        const ground = scheme.colors.canvas[mode];
+        assert.strictEqual(ground.toHex(), canvas);
+        assert.strictEqual(scheme.colors.overlay[mode].luminance() > ground.luminance(), canvas !== '#ffffff');
+        assert.deepStrictEqual(crowded(scheme, mode), []);
     });
 
     it.each([
@@ -107,7 +119,7 @@ describe(ColorScheme, () => {
         { property: '--color-shadow-key', pair: ColorScheme.default.colors['shadow-key'] },
         { property: '--color-categorical-1', pair: Array.headNonEmpty(ColorScheme.default.categorical) },
     ])('declares $property for both modes', ({ property, pair }) => {
-        const declaration = Array.findFirst(inline, ({ prop }) => prop === property).pipe(Option.getOrThrow);
+        const declaration = Array.findFirst(unregistered, ({ prop }) => prop === property).pipe(Option.getOrThrow);
         const declared = list.comma(declaration.value.replace(/^light-dark\((?<sides>.*)\)$/v, '$<sides>')).map((css) => Result.getOrThrow(Color.parse(css)));
         const expected = [pair.light, pair.dark];
         assert.lengthOf(declared, expected.length);
@@ -116,6 +128,29 @@ describe(ColorScheme, () => {
             assert.isBelow(shown.withAlpha(1).deltaE(solved.withAlpha(1), 'OK'), 1e-3);
         });
     });
+
+    it.prop(
+        'keeps the hue of every series in each media query, so a chart reads alike under more contrast or a wider gamut',
+        { hue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })) },
+        ({ hue }) => {
+            const css = ColorScheme.derive({ tones: { accent: Color.of(spaces.OKLCH, [0.61, 0.17, hue]) } }).pipe(
+                Result.andThen((scheme) => scheme.toCss({ declarations: 'unregistered' })),
+                Result.getOrThrow,
+                parse,
+            );
+            const series = Map.groupBy(
+                statements(css.nodes).filter((node) => node.type === 'decl' && node.prop.startsWith('--color-categorical-')),
+                (node) => (node.type === 'decl' ? node.prop : ''),
+            );
+            const turns = [...series.values()].flatMap((nodes) => {
+                const hues = nodes.flatMap((node) => (node.type === 'decl' ? [...node.value.matchAll(/oklch\([^\)]+\)/gv)].map(([color]) => Number.Number(Result.getOrThrow(Color.parse(color)).coords[2])) : []));
+                return hues.map((turn) => Math.abs(((turn - (hues[0] ?? 0) + 540) % 360) - 180));
+            });
+            assert.strictEqual(series.size, 8);
+            assert.isTrue(turns.every((turn) => turn < 20));
+        },
+        { arbitrary: { runs: 8, seed: 3 } },
+    );
 
     it('registers its properties ahead of the layer that declares them', () => {
         const blocks = emit({ layer: 'tokens' }).flatMap(header);
@@ -126,9 +161,9 @@ describe(ColorScheme, () => {
         );
     });
 
-    it('declares inline under its selector alone, in every media query', () => {
+    it('declares unregistered properties under its selector alone, in every media query', () => {
         const selector = ':host, :host > [popover]';
-        const blocks = emit({ selector, declarations: 'inline' }).flatMap(header);
+        const blocks = emit({ selector, declarations: 'unregistered' }).flatMap(header);
         assert.deepStrictEqual(new Set(blocks.filter((block) => !block.startsWith('@media'))), new Set([selector]));
         assert.strictEqual(blocks.length, 7);
     });
@@ -136,6 +171,7 @@ describe(ColorScheme, () => {
     it.each([
         { subject: 'selector', options: { selector: ':root { color: red }' } },
         { subject: 'layer', options: { layer: 'tokens { a }' } },
+        { subject: 'selector', options: { selector: ':root;' } },
     ])('refuses a $subject that opens a block of its own', ({ subject, options }) => {
         const error = ColorScheme.default.toCss(options).pipe(Result.flip, Result.getOrThrow);
         assert.deepStrictEqual([error.reason._tag, error.subject], ['Domain', subject]);
@@ -143,7 +179,7 @@ describe(ColorScheme, () => {
 
     it('exports each mode as a group of global swatches', () => {
         const { canvas } = ColorScheme.default.colors;
-        const { groups } = ColorScheme.default.toPalette();
+        const { groups } = Palette.fromScheme(ColorScheme.default);
         assert.deepStrictEqual(
             groups.map((group) => [group.name, group.swatches[0]]),
             [

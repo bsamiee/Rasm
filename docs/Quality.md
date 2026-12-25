@@ -142,7 +142,7 @@ Each checker reads one kind of input and owns defects visible in it:
 |  [06]   | `knip`                      | Every workspace package            | Unused files, exports, and dependencies, import cycles    |
 |  [07]   | `publint`                   | Packed archive                     | `exports`, `imports`, and entry files a consumer resolves |
 
-- Effect defects belong to `effecttsgo` rows of oxlint, and `@effect/language-service` serves editor inlays alone
+- Effect defects belong to `effecttsgo` rows of oxlint, which read their options from the `@effect/language-service` entry of `.config/typescript/base.json`. The entry's own diagnostics stay off, and editors take inlays from it
 - Third-party plugin rows derive from each plugin's rule list, minus rules needing parser services oxlint lacks
 - Plugin rules receive syntax and scopes without types, so a defect needing types goes to `effecttsgo` or a type-aware native rule
 
@@ -235,10 +235,13 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 - `java` fails on any compiler output in place of `-Werror`, which stops class files after one warning and leaves `pmd` rules without types
 - `uv-lock-scripts` syncs each selected script once with `--locked` before `mypy` and `refurb`. `ty` reads the frozen lock
 - `depends` orders fixers alone, as a check-only step waits for each fixer of its files without it
-- Steps reading `node_modules` or `.venv` join `dependent`, which step `dependencies` runs in a sandbox where a checkout lacks them
+- Steps reading `node_modules` or `.venv` join `dependent`, which step `dependencies` names to a sandbox where a checkout lacks them
+- State a test under `condition`, which waits for a selected file, as `step_condition` starts its process in every run
+- Name in `types` or a Git list what a stock step looks at (`symlink`, `git.staged_files`), as it otherwise starts for every file
 - Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff`), so `hk check` formats last
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
-- `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id
+- Tools print one line per finding (`gcc`, `short`), as `hk` passes their output on to whoever reads it, a SARIF document included
+- `ast-grep` takes no `--format` beside `--update-all`, which then writes no fix and exits 0
 - Shell steps holding a pipe set `shell = "bash -o errexit -o pipefail -c"`, as a missing program before a pipe otherwise passes
 
 VS Code uses the workspace TypeScript SDK and Oxlint, Roslyn with `.editorconfig`, clangd with CMake compile databases, and metal-analyzer with `.config/metal.cfg`. Use Problems to inspect diagnostics from open files and the Nx project targets for workspace coverage.
@@ -331,3 +334,4 @@ New rules enter from evidence and leave nothing correct reported:
 - Candidates reporting a correct look-alike, or whose replacement changes semantics (LINQ `Max` throwing on empty input), stay out
 - Rule cases are each rule's specification: defect forms written red before the rule, and the nearest correct look-alikes as accept cases
 - Cases run through the host's tester (`RuleTester` of `oxlint/plugins-dev`, Roslyn verifiers, Stylelint's harness), fix cases asserting output
+- Oxlint cases also run through the installed `oxlint`, as it resolves known globals before a plugin reads the scopes and `RuleTester` leaves them unresolved

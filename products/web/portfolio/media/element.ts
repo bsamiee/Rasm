@@ -29,7 +29,7 @@ const MediaElementMessage = UiSchema.TaggedEnum({ FailedLoad: {}, ClickedRetry: 
 const sources = ({ renditions }: ImageAsset) => Array.map(renditions ?? [], ({ width, mime, href }) => ({ width, mime, src: href }));
 
 const imageFocus = Match.type<Extract<typeof Placement.Type, { readonly kind: 'image' }>>().pipe(
-    Match.when({ role: 'photograph', framing: { mode: 'cover' } }, ({ framing: { x, y } }) => ({ focus: Rendition.Focus.make({ x: x / Placement.focus.maximum, y: y / Placement.focus.maximum }) })),
+    Match.when({ role: 'photograph', framing: { mode: 'cover' } }, ({ framing: { x, y } }) => ({ focalPoint: Rendition.FocalPoint.make({ x: x / Placement.focus.maximum, y: y / Placement.focus.maximum }) })),
     Match.orElse(() => ({})),
 );
 

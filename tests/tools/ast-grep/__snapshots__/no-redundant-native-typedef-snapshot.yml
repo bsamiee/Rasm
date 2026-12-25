@@ -1,0 +1,20 @@
+id: no-redundant-native-typedef
+snapshots:
+  typedef NSObject* Reference;:
+    labels:
+    - source: typedef NSObject* Reference;
+      style: primary
+      start: 0
+      end: 28
+  "typedef metal::float4 Texel;":
+    labels:
+    - source: typedef metal::float4 Texel;
+      style: primary
+      start: 0
+      end: 28
+  "typedef sdk::Size Extent;":
+    labels:
+    - source: typedef sdk::Size Extent;
+      style: primary
+      start: 0
+      end: 25

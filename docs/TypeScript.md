@@ -17,6 +17,8 @@ pnpm workspace layout, compiler configuration, Vitest suites, and package publis
 Shared tools and package selection belong to the workspace root.
 - Packages join through folders matching `pnpm-workspace.yaml` `packages` globs and import siblings through `node_modules` links and `exports`
 - `libs/typescript/web/` holds browser and web-server capabilities naming no vendor, one concept per folder named `@rasm/web-<concept>`
+- `@rasm/web-motion` moves HTML boxes and `<svg>` roots, which lays out no frame. Moving a mark inside an `<svg>` lays out each one
+- Such marks animate `opacity`, `clip-path`, colors or `stroke-dashoffset`
 - Declare imported or resolved dependencies in each member's `package.json`, including test tools
 - Keep shared versions in `pnpm-workspace.yaml` and project targets under `nx` in `package.json`
 - Root `devDependencies` hold shared tools, workspace Nx plugins, and `types` packages root config files load
@@ -34,7 +36,7 @@ Shared tools and package selection belong to the workspace root.
 |  [05]   | `catalog:workers` | Patch range           | Stable Vitest releases supported by the Cloudflare pool       |
 
 - Default catalog entries pin versions. The `peers` catalog holds ranges. `catalogMode: strict` enforces catalog use on `pnpm add`
-- Aliases replaced by a workspace package use `workspace:<package>@*` while keeping original import names
+- Workspace packages replacing a published one are imported by their own name. An alias (`workspace:<package>@*`) stays only while another package imports the old name, as a published alias installs a second copy with state of its own
 - `pnpm pack` and `pnpm publish` resolve catalog and workspace specifiers for consumers
 - Runtime imports go in `dependencies`, and peers the package imports repeat in `devDependencies`
 - Packages declare as peers the consumer packages their declarations or Nx targets need
@@ -66,10 +68,10 @@ Published libraries expose their source modules directly in the workspace.
 - Release tooling owns `version`. Private projects set `private: true` and omit the release version and tarball allowlist
 - Write a specific `description` without an opening article or trailing period
 - Sort public subpaths with `./package.json` last. Nx and lint plugins expose their entry at `.`. Omit legacy `main`, `module` and top-level `types`
-- Map each public module to its source with runtime suffixes (`.node.ts`, `.es5.ts`, `.worker.ts`) where applicable
+- Map each public module to its source with runtime suffixes (`.node.ts`, `.es5.ts`, `.worker.ts`, `.gpu.ts`) where applicable
 - List specific export conditions such as `workerd` before `default`
 - Add `imports` only for paths the package uses. Internal `#/` imports omit `.ts` and keep asset extensions (`.json`, `.css`, `.svg`)
-- `@rasm/vite/checks` resolves queries such as `#/style.css?inline`. Oxlint enforces internal import spelling and Knip flags unused mappings
+- `@rasm/vite/workspace` resolves queries such as `#/style.css?inline`. Oxlint enforces internal import spelling and Knip flags unused mappings
 - Use `sideEffects: false` for pure modules. List registration files (`host.*`) and asset globs (`./styles/*.css`) when importing them has effects
 - `os` states the systems a package runs on, where its suites, generated files and tarball belong. Every system compiles and lints it
 - Programs reading sources one system alone writes read a tracked copy `nx upgrade <project>` rewrites there (`libs/typescript/macos/darwin/sdk.ts`)
@@ -102,7 +104,8 @@ Each check compiles the files one project owns under each runtime listing them:
 - Generators (`codegen.ts`) run in Node, are checked with their project and stay out of its output and tarball
 - New folders of a runtime other than their parent's take an `include` line there and an `exclude` line in the config listing the parent
 - Nx hashes the first of a root `tsconfig.base.json` and `tsconfig.json` into every task of every language, so options sit outside both
-- Builds hash reachable runtime configs without editor plugins. Oxlint reads the full configs, including plugins
+- Builds hash the configs their programs reach without editor plugins, and of `files`, `include` and `exclude` the entries that can match a file of the project or of a dependency
+- Oxlint reads the full configs, including plugins
 - Editors and Oxlint pick a file's program through the references of `tsconfig.json`, which requires `composite` in each runtime
 
 | [INDEX] | [OPTION]                             | [VALUE]                   | [REASON]                                                        |
@@ -123,35 +126,100 @@ Each check compiles the files one project owns under each runtime listing them:
 - UXP plugins inherit `@adobe-uxp-types/uxp/with-protocol` from the published options
 - ExtendScript compiles with `lib: ["es5"]` over ES3 with `es5-shim` and `es5-sham`; Vite and swc targets derive from `UxpManifest.engine`
 - Worker configs import constructors from `@cloudflare/config/public`. Run `nx codegen <project>` to write `.cloudflare/types/index.d.ts`
-- `@rasm/claude-harness:codegen` writes `claude-code/`. Only the Mod program loads its globals. Vite and the generator run in Node
+- `@rasm/claude-mods:codegen` writes `claude-code/`. Only the Mod program loads its globals. Vite and the generator run in Node
 - Dependencies leaking a runtime's types through a reference directive are patched in `.config/patches/pnpm/`
 - Type packages an imported declaration needs and no runtime loads go in an ambient `*.d.ts` of the package importing it (`emscripten.d.ts`)
 
 ## [04]-[TESTING]
 
 `@rasm/testing/vitest` declares projects, and `@rasm/nx-vitest` infers targets from Vitest's resolved config.
-- Root `vitest.config.ts` discovers packages with `*.test.ts` under `tests/{libs,products,tools,e2e}/`, and Vitest selects tests within each package
+
+[PROJECTS]:
+- Root `vitest.config.ts` discovers packages with `*.test.ts` under `tests/{libs,products,tools,support,e2e}/`, and Vitest selects tests within each package
+- `tests/benchmarks/typescript/vitest.config.ts` discovers packages with `*.bench.ts`
+- Package manifests supply project names, and local Vitest or Vite configs own their suites
+- Browser and Worker projects select `*.browser.test.ts` and `*.workers.test.ts`. Nx loads Vitest beside each config
 - Packages whose `os` leaves out the current system stay out of Vitest's project list, and of direct runs with it
 - `@rasm/nx-vitest` still states rows for such a package, from the workspace's package list, as rows the executor ends
 - Such a package belongs to the nearest configuration above it and takes the projects that configuration gives its other packages
-- `tests/benchmarks/typescript/vitest.config.ts` discovers packages with `*.bench.ts`
-- Package manifests supply project names, and local Vitest or Vite configs own their suites
-- Shared Node projects load existing `global-setup.ts` and `setup.ts`, and each test file runs in a fork of its own
-- `provideScoped(key, start)` of `@rasm/testing/provide-scoped` is a `setup` that runs one scoped effect for a whole run (a container, a compiler server)
-- Files read its value by `inject(key)`, declared in `ProvidedContext` of `vitest`, and each opens its own database or bucket on it
-- `isolate: false` stays unset, as a module mock (`vi.mock`) binds only modules loaded after it and stays bound in the files that follow
-- Browser and Worker projects select `*.browser.test.ts` and `*.workers.test.ts`. Nx loads Vitest beside each config
-- Each Adobe contract (`@rasm/testing-adobe/contracts/<application>`) holds cases its suite runs on the double (`onDouble`), and `tests/e2e/atelier` in the application (`inApplication`)
-- Browser suites run in Chromium and Firefox. `browser: { engines: ['chromium'] }` of `vitestConfig` names others, and every other key there is a Vite option
-- `emulateMedia` of `@rasm/testing/web/emulate-media` sets color scheme, reduced motion, contrast or forced colors in every engine until its scope ends
-- `animationsOf(root)` of `@rasm/testing/web/animations-of` pauses transitions and animations under an element at a time (`seek`) or ends them (`finish`)
-- Named states of a component sit in `<module>.cases.ts` beside its suites, as `Case.make` of `effect/ui/testing`
-- `tests/support/typescript/workbench` serves each state under `tests/libs/typescript/web` at `/__workbench/<Component>/<state>`
-- Workbench query parameters become attributes of the page's root element (`?dir=rtl&lang=fa&style=color-scheme:dark`)
-- Shared settings restrict snapshot writes and restore mocks, stubs, and randomness. Integration suites own exceptions to the default timeout
-- Direct Vitest runs write attachments under `.artifacts/vitest/<config owner>/`. Nx assigns attachments per project
+- Projects with a `metadata.host` other than `browser` run their suite as `test-host`, uncached
 - Hybrid Vitest and Playwright projects run both under `test`, each in its own task
 - `playwrightConfig` of `@rasm/testing/playwright/config` retries no test and fails a run where a retried test passes
+
+[RUNS]:
+- Shared Node projects load existing `global-setup.ts` and `setup.ts`, and each test file runs in a fork of its own
+- `isolate: false` stays unset, as a module mock (`vi.mock`) binds only modules loaded after it and stays bound in the files that follow
+- Shared settings restrict snapshot writes and restore mocks, stubs, and randomness. Integration suites own exceptions to the default timeout
+- `provideScoped(key, start)` of `@rasm/testing/provide-scoped` is a `setup` holding one scoped effect for a run (a container, a compiler server)
+- Files read its value by `inject(key)`, typed `Effect.Success<typeof start>` in `ProvidedContext` of `vitest`, and open a database or bucket each
+- Direct Vitest runs write attachments under `.artifacts/vitest/<config owner>/`. Nx assigns attachments per project
+
+[REGRESSIONS]: Each fault gets one case, red on that fault first, that catches the faults around it as well:
+- Operations that depend on their order run beside a plain model, over steps `it.effect.prop` draws and shrinks to the few that fail
+- Something other than the code under test reads each result (`qpdf`, a browser's layout, a second engine)
+- Steps hold numbers that wrap around what exists (`page % pages.length`), so every drawn order runs
+- Breaks seeded in the code show whether the steps reach it, and a break that stays green names a step the case lacks
+
+```ts
+const Step = Schema.TaggedUnion({ Turn: { page: Schema.Natural }, Save: { mode: Schema.Literals(['Full', 'Incremental']) } });
+
+it.effect.prop(
+    'writes the pages a plain list holds after any edits and saves',
+    { steps: Arbitrary.array(Arbitrary.schema(Step), { maxLength: 8 }) },
+    Effect.fnUntraced(function* ({ steps }) {
+        const document = yield* Document.open(yield* samplePdf({}, {}, {}));
+        yield* Effect.reduce([...steps, Step.cases.Save.make({ mode: 'Full' })], () => [0, 0, 0], (turns, step) =>
+            Step.match(step, {
+                Turn: ({ page }) => Effect.as(Assembly.rotate(document, [page % 3], 90), turns.map((turn, at) => (at === page % 3 ? (turn + 90) % 360 : turn))),
+                Save: Effect.fnUntraced(function* ({ mode }) {
+                    const read = yield* qpdf(yield* Document.save(document, Document.WriteOptions.cases[mode].make({})));
+                    assert.deepStrictEqual([0, 1, 2].map((page) => read('pages', page, 'object', '/Rotate') ?? 0), turns);
+                    return turns;
+                }),
+            }),
+        );
+    }),
+);
+```
+
+[INTERFACES]: `@rasm/testing/web/<name>` holds each helper a case drives a page with, under its name in kebab case:
+- Browser suites run in Chromium, Firefox and WebKit, and a file naming engines (`<module>.chromium.webkit.browser.test.ts`) runs in those alone
+- WebKit on Linux names itself a Mac in its user agent, so pages expect Meta there while `ControlOrMeta` presses Control
+- Named states of a component sit in `<module>.cases.ts` beside its suites, as `Case.make` of `effect/ui/testing`
+- `openCase(state)` mounts a named state and drives it by pointer, keys, focus and its outputs
+- `DeviceInput` sends touch, dropped files, input methods and keys of other layouts to Chromium alone, so its cases sit in a file naming it
+- `emulateMedia` sets color scheme, reduced motion, contrast or forced colors until its scope ends, then gives an outer scope its values back
+- It goes on once the page has heard the change, and fails where an engine keeps its answer
+- `animationsOf(root).seek` pauses what moves under an element at `{ progress: 0.5 }` or `{ elapsed: '120 millis' }`, and fails where nothing moves
+- `animationsOf(root).finish` ends it and returns once the page has its events (`transitionend`)
+- `pixelsOf(element)` reads drawn colors by `at(x, y)`, and refuses an element `page.viewport` cannot hold
+- `countLayouts(work)` answers how many layouts Chromium ran during an effect, so a case holds an animation to none
+- `scanAccessibility(target)` answers each part of an element or locator that breaks WCAG 2.2 AA or that axe could not decide
+- Cases state an undecided element (`outcome: 'incomplete'`) in their expected value once its pixels or its behavior were looked at
+- Scans end every finite animation first, so a case pauses one that closes what its scan reads
+- `tests/support/typescript/workbench` serves each state under `tests/libs/typescript/web` at `/__workbench/<Component>/<state>`
+- Workbench query parameters become attributes of the page's root element (`?dir=rtl&lang=fa&style=color-scheme:dark`)
+
+[BUILT_APPS]: `@rasm/testing/web/<name>` starts what an app's build wrote, cold as production does:
+- Apps run one list of cases on each built host, as Vitest's own pool loads an app into a Worker already running
+- `startApp({ entry, env })` starts a built Node server on a free port
+- `startWorker({ root, state, env })` starts a built Worker in `workerd` over a copy of its output
+- Both answer a `client` for that address and the lines their app wrote (`written`), and a line no case reads fails its case
+- `implicitDependencies` of a suite names its app, so `test` builds that app first
+
+[NX_PLUGINS]:
+- `Workspace.it` of `@rasm/testing-nx/workspace` gives each case its own `process.env`, home, temporary folder and Nx root
+- Nx cases marked `concurrent` run side by side and await tools through `workspace.run`, as `execFileSync` stops every case of its file
+- Cases that spy on a global (`console`, `fetch`, `process.platform`) or ask Nx for affected tasks stay sequential, as one process holds that state
+- `workspace.printed` holds what `execute` and `batch` of a case printed, child processes included, and a failing case shows it
+- `shareTools()` as `setup` of an Nx package keeps one NuGet and uv store for a run, and `shareTools.dotnet` adds a compiler server
+- Nx cases have 2 minutes in place of the shared 30 seconds, as a full run leaves each a part of the machine and the limit only ends a hang
+- Runs with `shareTools` start as many cases at once as Vitest has workers, across all their files
+
+[ADOBE]:
+- `@rasm/testing-adobe/contracts/<application>` holds cases for fakes (`onFake`), and `tests/e2e/atelier` runs them in the app (`inApplication`)
+
+[BENCHMARKS]:
 - `@rasm/nx-vitest` infers `bench` where `*.bench.ts` files match and runs benchmarks serially without task caching
 - `@rasm/nx-typescript` infers `bench` on dependents of `benchHarness.package`, running `entry`
 - `bench` holds one configuration per mode `entry` exports in `modes` and compares with the merge base by default
@@ -179,6 +247,10 @@ Each check compiles the files one project owns under each runtime listing them:
 - Taraz plugins derive rule links from their source repository fields
 - `pnpm-workspace.yaml` sets public access. Keep `publishConfig` for package-specific behavior such as `executableFiles` on the Swift analyzer
 - Import `defineConfig` from `vite` for inline configs and presets so TypeScript names `UserConfig` through the local package
-- Place `@rasm/vite/checks` first in the plugin list
-- `@rasm/vite/single-executable` sets `noExternal: true` and `mangle: false`
+- `@rasm/vite/checks` fails a build on any warning Rolldown or Vite raises while bundling and its `allow` does not accept
+- `@rasm/vite/emit-files` fails a build where one pattern of a selection matches no file
+- Configs add `@rasm/vite/workspace` for a cache under `CACHE_DIR`
+- Its source maps name workspace files from the root and installed files from their `node_modules`, so every machine writes one map
+- `@rasm/vite/single-executable` sets `noExternal: true`, and defaults to `target: 'esnext'` and `mangle: false`
+- `@rasm/vite/nx-task` states what Nx cannot read from a config: any input Nx takes, outputs and the ready signal
 - VFS assets use `Zip`, and external source maps use `--enable-source-maps`

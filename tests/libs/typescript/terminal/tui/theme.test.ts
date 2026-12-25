@@ -3,12 +3,13 @@ import { OpenTuiPlay } from '@effect/ui-opentui/testing';
 import { assert, describe, it } from '@effect/vitest';
 import { CliRenderEvents, createTextAttributes, RGBA } from '@opentui/core';
 import { createTestRenderer, setRendererCapabilities } from '@opentui/core/testing';
-import { playTui } from '@rasm/tui/testing/play-tui';
 import { TuiTheme } from '@rasm/tui/theme';
-import { Array, Effect, Fiber, Layer, Number, Option, Ref, Result, Schema, Stream } from 'effect';
+import { Array, Context, Effect, Fiber, Formatter, Layer, Number, Option, Result, Schema, Stream } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
 import { AtomRegistry } from 'effect/reactivity';
+import { TestConsole } from 'effect/testing';
 import { vi } from 'vitest';
+import { headlessApp } from '#/headless-app';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -20,6 +21,15 @@ const Nested = OpenTui.component({ name: 'Nested', model: Schema.Null, message: 
     init: () => null,
     update: ($) => $.model,
     view: (h) => h.box.children(GroundName(h, { key: 'outside' }), TuiTheme.Surface(h, { key: 'panel', props: { ground: 'panel' }, view: () => h.box.children(h.text(' '), GroundName(h, {}), h.text(' '), TuiTheme.Surface(h, { props: { ground: 'elevated' }, view: () => GroundName(h, {}) })) })),
+});
+
+const reported = (background: string, size: number) => ({ palette: Array.replicate('#345678', size), defaultForeground: null, defaultBackground: background, cursorColor: null, mouseForeground: null, mouseBackground: null, tekForeground: null, tekBackground: null, highlightBackground: null, highlightForeground: null });
+
+const attached = Effect.fnUntraced(function* (...parameters: Parameters<typeof TuiTheme.attach>) {
+    const context = yield* Layer.build(AtomRegistry.layer);
+    const registry = Context.get(context, AtomRegistry.AtomRegistry);
+    const set = yield* TuiTheme.attach(...parameters).pipe(Effect.provideContext(context));
+    return { set, theme: () => registry.get(TuiTheme.atom), themes: AtomRegistry.toStream(registry, TuiTheme.atom) };
 });
 
 const opened = Effect.acquireRelease(
@@ -113,7 +123,7 @@ describe(TuiTheme, () => {
     it.effect(
         'paints a component against the nearest surface it sits on',
         Effect.fnUntraced(function* () {
-            const { root } = yield* playTui(OpenTuiPlay.make(Nested, {}), { width: 40, height: 4, theme: { depth: 24 } });
+            const { root } = yield* headlessApp(OpenTuiPlay.make(Nested, {}), { width: 40, height: 4, theme: { depth: 24 } });
             assert.strictEqual(root.root.text(), 'canvas panel elevated');
         }),
     );
@@ -126,6 +136,14 @@ describe(TuiTheme, () => {
         assert.deepStrictEqual(theme.stack('column', 'group'), { flexDirection: 'column', gap: 8 });
     });
 
+    it('reads a tone of its own by channel and paints with any color it is given', () => {
+        const theme = make({ depth: 24, tones: { brand: '#7a5af8' } });
+        const brand = Option.getOrThrow(theme.tone('brand', 'text'));
+        assert.isFalse(brand.equals(theme.color('accent-text')));
+        assert.strictEqual(theme.text(brand).fg, brand);
+        assert.isTrue(Option.isNone(theme.tone('unknown', 'text')));
+    });
+
     it.live.each([
         { name: 'direct RGB', caps: { rgb: true, ansi256: true }, canColor: true, paletteSize: 1, intent: 'rgb' },
         { name: '256 colors', caps: { rgb: false, ansi256: true }, canColor: true, paletteSize: 256, intent: 'indexed' },
@@ -136,67 +154,73 @@ describe(TuiTheme, () => {
         Effect.fnUntraced(function* ({ caps, canColor, paletteSize, intent }) {
             const renderer = yield* opened;
             setRendererCapabilities(renderer, caps);
-            using palette = vi
-                .spyOn(renderer, 'getPalette')
-                .mockResolvedValue({ palette: Array.replicate('#345678', paletteSize), defaultForeground: '#ffffff', defaultBackground: '#000000', cursorColor: null, mouseForeground: null, mouseBackground: null, tekForeground: null, tekBackground: null, highlightBackground: null, highlightForeground: null });
-            const detected = yield* TuiTheme.detect(renderer, { mode: 'light' }).pipe(Effect.provideService(TerminalCapabilities.TerminalCapabilities, { canColor, canAnimate: true, canPrompt: true }));
-            assert.deepStrictEqual({ asked: palette.mock.calls, mode: detected.mode, intent: detected.color('neutral-text').intent }, { asked: [[{ size: paletteSize }]], mode: 'light', intent });
+            using palette = vi.spyOn(renderer, 'getPalette').mockResolvedValue(reported('#000000', paletteSize));
+            const { theme } = yield* attached(renderer, { mode: 'light' }).pipe(Effect.provideService(TerminalCapabilities.TerminalCapabilities, { canColor, canAnimate: true, canPrompt: true }));
+            assert.deepStrictEqual({ asked: palette.mock.calls, mode: theme().mode, intent: theme().color('neutral-text').intent }, { asked: [[{ size: paletteSize }]], mode: 'light', intent });
         }),
     );
 
     it.live(
-        'widens a box for the title occupying more cells',
+        'follows the terminal to a new background, and keeps its theme where the terminal cannot tell',
         Effect.fnUntraced(function* () {
-            const registry = yield* AtomRegistry.AtomRegistry;
-            yield* Layer.build(TuiTheme.layer(yield* opened, Effect.succeed(make())));
-            const theme = registry.get(TuiTheme.atom);
-            assert.strictEqual(theme.box({ title: '123/456', bottomTitle: '界界界界' }).minWidth, 12);
-            assert.strictEqual(theme.box().minWidth, 0);
-        }, Effect.provide(AtomRegistry.layer)),
+            const renderer = yield* opened;
+            vi.spyOn(renderer, 'getPalette').mockResolvedValueOnce(reported('#000000', 16)).mockResolvedValueOnce(reported('#ffffff', 16)).mockRejectedValueOnce(new Error('suspended')).mockResolvedValue(reported('#000000', 16));
+            const { themes } = yield* attached(renderer);
+            const seen = yield* themes.pipe(
+                Stream.map(({ mode }) => mode),
+                Stream.take(3),
+                Stream.runCollect,
+                Effect.forkChild({ startImmediately: true }),
+            );
+            yield* Effect.sync(() => renderer.emit(CliRenderEvents.PALETTE)).pipe(Effect.replicateEffect(3, { discard: true }));
+            assert.deepStrictEqual(yield* Fiber.join(seen), ['dark', 'light', 'dark']);
+            assert.include(Formatter.format(yield* TestConsole.logLines), 'terminal palette');
+        }, Effect.provide(TestConsole.layer)),
     );
 
     it.live(
-        'replaces and frees its syntax style when the terminal reports new capabilities',
+        'keeps its syntax style and measures titles by the terminal through a theme a caller sets, freeing the old style',
         Effect.fnUntraced(function* () {
-            const renderer = yield* opened;
-            const registry = yield* AtomRegistry.AtomRegistry;
-            const source = yield* Ref.make(make());
-            yield* Layer.build(TuiTheme.layer(renderer, Ref.get(source)));
-            const previous = Option.getOrThrow(registry.get(TuiTheme.atom).syntaxStyle);
+            const { theme, set } = yield* attached(yield* opened);
+            const previous = Option.getOrThrow(theme().syntaxStyle);
             assert.strictEqual(previous.getStyle('comment')?.italic, true);
-            assert.isTrue(previous.getStyle('diff.minus')?.fg?.equals(RGBA.defaultForeground()));
-            yield* Ref.set(source, make({ depth: 24, mode: 'light' }));
-            const changed = yield* AtomRegistry.toStream(registry, TuiTheme.atom).pipe(
-                Stream.filter(({ mode }) => mode === 'light'),
-                Stream.runHead,
-                Effect.forkChild,
-            );
-            yield* Effect.yieldNow;
-            renderer.emit(CliRenderEvents.CAPABILITIES);
-            const current = Option.getOrThrow(yield* Fiber.join(changed));
-            assert.isTrue(Option.getOrThrow(current.syntaxStyle).getStyle('diff.minus')?.fg?.equals(current.color('danger-text')));
+            yield* set({ mode: 'light', measure: 60 });
+            assert.deepStrictEqual([theme().mode, theme().measure], ['light', 60]);
+            assert.isTrue(Option.getOrThrow(theme().syntaxStyle).getStyle('diff.minus')?.fg?.equals(theme().color('danger-text')));
+            assert.strictEqual(theme().box({ title: '123/456', bottomTitle: '界界界界' }).minWidth, 12);
             assert.throws(() => {
                 previous.getStyle('comment');
             });
-        }, Effect.provide(AtomRegistry.layer)),
+        }),
+    );
+
+    it.live(
+        'refuses a theme it cannot solve and keeps the one in use',
+        Effect.fnUntraced(function* () {
+            const { theme, set } = yield* attached(yield* opened, { mode: 'dark' });
+            const held = theme();
+            assert.strictEqual((yield* Effect.flip(set({ tones: { accent: 'not-a-color' } })))._tag, 'ColorError');
+            assert.strictEqual(theme(), held);
+            yield* set({ mode: 'light' });
+            assert.strictEqual(theme().mode, 'light');
+        }),
     );
 
     it.live(
         'frees its syntax style and stops listening when its scope closes',
         Effect.fnUntraced(function* () {
             const renderer = yield* opened;
-            const registry = yield* AtomRegistry.AtomRegistry;
             const listeners = () => renderer.listenerCount(CliRenderEvents.CAPABILITIES);
             const before = listeners();
-            const { attached, syntax } = yield* Layer.build(TuiTheme.layer(renderer, Effect.succeed(make()))).pipe(
-                Effect.andThen(Effect.yieldNow),
-                Effect.map(() => ({ attached: listeners(), syntax: registry.get(TuiTheme.atom).syntaxStyle })),
+            const { during, syntaxStyle } = yield* attached(renderer).pipe(
+                Effect.tap(Effect.yieldNow),
+                Effect.map(({ theme }) => ({ during: listeners(), syntaxStyle: theme().syntaxStyle })),
                 Effect.scoped,
             );
-            assert.deepStrictEqual([attached, listeners()], [before + 1, before]);
+            assert.deepStrictEqual([during, listeners()], [before + 1, before]);
             assert.throws(() => {
-                Option.getOrThrow(syntax).getStyle('comment');
+                Option.getOrThrow(syntaxStyle).getStyle('comment');
             });
-        }, Effect.provide(AtomRegistry.layer)),
+        }),
     );
 });

@@ -8,6 +8,7 @@ type Origin = Data.TaggedEnum<{
     Arithmetic: object;
     Home: { readonly user: Option.Option<string> };
     Command: { readonly name: Option.Option<string> };
+    Failure: object;
     Glob: { readonly text: string };
     Braces: object;
     Bytes: object;

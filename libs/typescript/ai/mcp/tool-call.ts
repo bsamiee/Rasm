@@ -1,0 +1,46 @@
+import { Array, Context, Effect, Match, Number, Order, Predicate, type Schema, SchemaIssue, Stream } from 'effect';
+import { McpSchema, type McpServer } from 'effect/ai';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Progress = Omit<Parameters<McpServer.McpServer['Service']['notifications']['notifications/progress']>[0], 'progressToken' | '_meta'>;
+
+class ToolCall extends Context.Reference<{
+    readonly call: number;
+    readonly add: (block: McpSchema.ContentBlock) => Effect.Effect<void>;
+    readonly progress: (report: Progress) => Effect.Effect<void>;
+    readonly returnEarly: (ends: Stream.Stream<Schema.Json>) => Effect.Effect<void>;
+    readonly awaitRunning: Effect.Effect<void>;
+}>('@rasm/mcp/tool-call', { defaultValue: () => ({ call: 0, add: () => Effect.void, progress: () => Effect.void, returnEarly: () => Effect.void, awaitRunning: Effect.void }) }) {
+    static readonly invalidParams = (issue: SchemaIssue.Issue) => McpSchema.InvalidParams.make({ message: formatLines(issue, []).join('\n') });
+
+    static readonly progress =
+        <A>(report: (value: A, index: number) => Progress) =>
+        <E, R>(self: Stream.Stream<A, E, R>): Stream.Stream<A, E, R> =>
+            Stream.mapEffect(self, (value, index) => ToolCall.use((call) => Effect.as(call.progress(report(value, index)), value)));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const formatIssue = SchemaIssue.makeFormatterDefault();
+
+const countKeyErrors = (member: SchemaIssue.Issue): number =>
+    Match.value(member).pipe(
+        Match.tag('Composite', ({ issues }) => Number.sumAll(issues.map(countKeyErrors))),
+        Match.tag('Encoding', 'Filter', ({ issue }) => countKeyErrors(issue)),
+        Match.tag('Pointer', ({ issue }) => (Predicate.isTagged(issue, 'MissingKey') || Predicate.isTagged(issue, 'UnexpectedKey') ? 1 : 0)),
+        Match.orElse(() => 0),
+    );
+
+const formatLines = (issue: SchemaIssue.Issue, at: readonly PropertyKey[]): readonly string[] =>
+    Match.value(issue).pipe(
+        Match.tag('Pointer', (pointer) => formatLines(pointer.issue, [...at, ...pointer.path])),
+        Match.tag('Encoding', (encoding) => formatLines(encoding.issue, at)),
+        Match.when({ _tag: 'AnyOf', issues: Array.isReadonlyArrayNonEmpty<SchemaIssue.Issue> }, ({ issues }) => formatLines(Array.min(issues, Order.mapInput(Order.Number, countKeyErrors)), at)),
+        Match.when({ _tag: 'Composite', issues: Array.isReadonlyArrayNonEmpty<SchemaIssue.Issue> }, ({ issues }) => issues.flatMap((inner) => formatLines(inner, at))),
+        Match.orElse(() => [formatIssue(new SchemaIssue.Pointer(at, issue))]),
+    );
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { ToolCall };

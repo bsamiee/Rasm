@@ -34,6 +34,15 @@ it.each(['hanidec', 'roman'])('refuses the numbering system %s, whose digits are
     expect(() => decodeSystem(system)).toThrow(Schema.SchemaError);
 });
 
+it('offers the numbering systems of ten decimal digits alone, and decodes each', () => {
+    const decimal = Intl.supportedValuesOf('numberingSystem').filter((system) => /^\p{Nd}{10}$/v.test(new Intl.NumberFormat('en', { numberingSystem: system, useGrouping: false }).format(1_234_567_890)));
+    assert.deepStrictEqual(Digits.System.from.literals, decimal);
+    assert.deepStrictEqual(
+        decimal.map((system) => decodeSystem(system).system),
+        decimal,
+    );
+});
+
 it.effect(
     'decodes a numbering system name to its digits and encodes them as the name',
     Effect.fnUntraced(function* () {

@@ -1,7 +1,7 @@
 import { Array, Effect, Function, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Tuple } from 'effect';
 import { Csv } from 'effect/encoding';
 import { TypographyError } from '#/errors';
-import type { Face } from '#/font/face';
+import type { FontFace } from '#/font/face';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -73,7 +73,7 @@ class CharacterSets extends Schema.Class<CharacterSets, { readonly brand: unique
         });
     });
 
-    coverage(face: Pick<Face, 'covers'>) {
+    coverage(face: Pick<FontFace, 'covers'>) {
         const parts = Record.map(this.sets, (characters) =>
             Array.partition(
                 characters,

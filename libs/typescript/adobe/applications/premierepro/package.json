@@ -6,7 +6,7 @@
     "sideEffects": false,
     "exports": {
         "./application": "./application.ts",
-        "./declarations.node": "./declarations.node.ts",
+        "./product.node": "./product.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -17,6 +17,7 @@
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
         "@adobe/premierepro": "catalog:",
+        "@rasm/adobe-installation": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },

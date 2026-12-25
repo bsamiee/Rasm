@@ -1,7 +1,7 @@
 {
     "name": "@rasm/chat",
     "version": "0.1.0",
-    "description": "Chat dispatch, multi-tenant routing, AI agent integration, and platform adapters over effect/chat",
+    "description": "Bots over effect/chat: queued events, one turn per thread, language model conversations, tool approvals, tenants, and state Discord, Slack, Telegram, and WhatsApp leave to the application",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -12,22 +12,22 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./agent": "./agent.ts",
-        "./errors": "./errors.ts",
+        "./conversation": "./conversation.ts",
+        "./degrade-content": "./degrade-content.ts",
         "./follow-up": "./follow-up.ts",
-        "./ingress": "./ingress.ts",
-        "./platforms/discord": "./platforms/discord.ts",
-        "./platforms/slack": "./platforms/slack.ts",
-        "./platforms/teams": "./platforms/teams.ts",
-        "./platforms/telegram": "./platforms/telegram.ts",
-        "./platforms/whatsapp": "./platforms/whatsapp.ts",
-        "./tenant-router": "./tenant-router.ts",
+        "./inbox": "./inbox.ts",
+        "./platforms/discord-interactions": "./platforms/discord-interactions.ts",
+        "./platforms/discord-launch": "./platforms/discord-launch.ts",
+        "./platforms/discord-shard-state": "./platforms/discord-shard-state.ts",
+        "./platforms/slack-post-once": "./platforms/slack-post-once.ts",
+        "./platforms/telegram-migrations": "./platforms/telegram-migrations.ts",
+        "./platforms/whatsapp-customers": "./platforms/whatsapp-customers.ts",
+        "./tenant-layer-map": "./tenant-layer-map.ts",
         "./thread-runner": "./thread-runner.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
-        "@rasm/errors": "workspace:*",
         "@rasm/http": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@rasm/webhooks": "workspace:*"
@@ -35,7 +35,6 @@
     "devDependencies": {
         "@effect/chat-discord": "catalog:",
         "@effect/chat-slack": "catalog:",
-        "@effect/chat-teams": "catalog:",
         "@effect/chat-telegram": "catalog:",
         "@effect/chat-whatsapp": "catalog:",
         "dfx": "catalog:",
@@ -44,7 +43,6 @@
     "peerDependencies": {
         "@effect/chat-discord": "catalog:peers",
         "@effect/chat-slack": "catalog:peers",
-        "@effect/chat-teams": "catalog:peers",
         "@effect/chat-telegram": "catalog:peers",
         "@effect/chat-whatsapp": "catalog:peers",
         "dfx": "catalog:peers",
@@ -55,9 +53,6 @@
             "optional": true
         },
         "@effect/chat-slack": {
-            "optional": true
-        },
-        "@effect/chat-teams": {
             "optional": true
         },
         "@effect/chat-telegram": {

@@ -3,8 +3,13 @@ valid:
     - 'struct Text_hash { using is_transparent = void; using is_avalanching = void; };'
     - 'class Cursor { using iterator_category = std::input_iterator_tag; using value_type = Row; };'
     - 'template <> struct Traits<Row> { using type = int; };'
+    - 'using sdk::Size;'
+    - '#define FEATURE_GROUP (1 << 2)'
 invalid:
     - 'using Rows = std::vector<Row>;'
     - 'struct Table { using Rows = std::vector<Row>; };'
     - 'struct Traits { using type = int; };'
     - 'namespace views = std::ranges::views;'
+    - '#define RELAY sdk::Size'
+    - '#define DEFINE_ALIAS(Name) using Name = sdk::Size'
+    - '@compatibility_alias NewName NSObject;'

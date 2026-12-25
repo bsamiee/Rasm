@@ -12,6 +12,8 @@ Nx plugins infer `bench` without caching or parallelism, and CI runs none of the
 |  [02]   | `nx bench <project> --base=<ref>` | Working tree against the merge base of `HEAD` and `<ref>`                 |
 
 - Runner arguments after `--` reach both builds alike, so a filtered run compares the cases it selects
+- Options of a filtered run follow `--` as well (`nx bench <project> -- --base=<ref> <filter>`), as Nx drops those before it without a word
+- Branches rebase onto `main` before a run, as the gate refuses a merge base from before a change of metrics or workloads
 - Configurations hold a runner's profiles (traces, stacks, analysis), which run without a verdict
 - `@rasm/nx/checkouts` keeps one detached Git worktree per repository under `$XDG_CACHE_HOME/merge-base/`, or the cache folder of the system where it is unset. Nx supplies the shared repository identity or selects a private cache for an isolated workspace
 - Shared worktrees sit outside the checkout and `~/.nx`, as Cargo and Node read the folders above a package
@@ -22,43 +24,52 @@ Nx plugins infer `bench` without caching or parallelism, and CI runs none of the
 - Paths below the workspace in inherited variables (`CACHE_DIR`, `ARTIFACTS_DIR`) and search paths point into it on the base side
 - Executors launch the built output of each tree, and runners generating their own harness compile it inside each tree
 - Pairs alternate which build runs first, starting with the base, and the first pair's metrics with `alpha` decide the pair count
-- Executors with a round floor option raise the pair count to that floor, and a case erroring in the first pair ends the run there
+- `--minPairs=<n>` raises the pair count to `<n>`, and a case erroring in the first pair ends the run there
+- `@rasm/benchmark/executor` holds these steps for each plugin, which states how to prepare a checkout and measure one round
+- `Comparison.measure` of `@rasm/benchmark/comparison` compares two builds of anything outside Nx
 
 ## [02]-[REPORT]
 
-Each run writes one current report to the path its `bench` target declares as output, replacing the previous report atomically:
-- `head` holds the working tree's suite, with every round and the host it ran on
+Each run writes one `<suite>.bench.json` per suite to the folder its `bench` target declares as output, removing those of the previous run first:
+- `head` holds the working tree's suite, with the rounds of each metric, times in nanoseconds, and the host it ran on
 - `base` holds the merge base's suite, its `host.commit` naming the merge-base commit
-- `comparisons` holds one row per case, metric, and statistic: medians, relative change, interval, `p`, `q`, status, and reason
+- `rows` holds one row per case, metric, and statistic: medians, relative change, interval, `p`, `q`, status, and reason
+- `added` names cases and metrics the head alone measures, and `dropped` those the base alone measures
+- `incompatible` names cases both builds measure under different terms
 - Profile runs write `head` alone
-- Round outputs stay in scoped temporary storage until decoded, and no run folder or history survives a run
-- Logs print every comparison row, and cases the head adds print as unjudged
+- Round outputs stay in a temporary folder until decoded, and no run folder or history survives a run
+- Logs print every comparison row, then the dropped and the added names together
+- Added names are judged from the next change on. A change dropping or renaming a case on purpose fails its own run and states so, and passes once its merge base lacks that case
 
-Runs fail on any finding, all of them reported together:
-- Case errored, skipped, or measuring no metric, a run with no case, or a suite other than the target's
-- Case or metric the base measures and the head drops
+Runs fail with `Regressed`, `Incomplete`, or `Refused`, reporting all findings together. `Refused` means a host unfit to measure on, and `Incomplete`:
+- Case errored, skipped, or measuring no metric, or a run with no case
+- Case or metric the base measures and the head drops, as a renamed or filtered case otherwise passes unseen
 - Workload digest, unit, polarity, budget, sampling, host, toolchain, or instruction-set features differing between builds
 - Comparison with too few valid observations (`invalid-observations`) or too few pairs to reach `alpha` (`insufficient-resolution`)
-- Regression (`median-regression`, `tail-regression`, `zero-tolerance`)
 - No metric measured in both builds
+
+`Regressed` means a complete run with a regression (`median-regression`, `tail-regression`, `zero-tolerance`), followed by the notes a decoder gave its case.
 
 ## [03]-[REGIMES]
 
 Each metric is judged by its own regime, tolerance scaling the base value, and one Benjamini-Hochberg correction at `alpha` covers every `p` of a run:
 
-| [INDEX] | [METRIC]                | [TEST]                                          | [TOLERANCE]                                      |
-| :-----: | :---------------------- | :---------------------------------------------- | :----------------------------------------------- |
-|  [01]   | Time                    | Signed rank over per-pair log ratio of medians  | `minDeltaRatio`, `noiseFloorNs` floor            |
+| [INDEX] | [METRIC]                | [TEST]                                           | [TOLERANCE]                                      |
+| :-----: | :---------------------- | :----------------------------------------------- | :----------------------------------------------- |
+|  [01]   | Time                    | Signed rank over per-pair log ratio of medians   | `minDeltaRatio`, `noiseFloorNs` floor            |
 |  [02]   | Time P90                | Same pairs at P90, rounds of 100 samples or more | `tailRatio`                                      |
-|  [03]   | Sampled count           | Rank sum over per-round medians                 | `allocTolerance`, `allocToleranceBytes` on bytes |
-|  [04]   | Exact count             | One value per build                             | Any rise                                         |
-|  [05]   | `instructions` budget   | Test of its sampling                            | `instructionMinDeltaRatio`, else `minDeltaRatio` |
-|  [06]   | `zero-tolerance` budget | Worst observation per build                     | Any rise                                         |
-|  [07]   | Context, rate           | None                                            | Reported alone                                   |
+|  [03]   | Sampled count           | Rank sum over per-round medians                  | `allocTolerance`, `allocToleranceBytes` on bytes |
+|  [04]   | Exact count             | One value per build                              | Any rise                                         |
+|  [05]   | `instructions` budget   | Test of its sampling                             | `instructionMinDeltaRatio`, else `minDeltaRatio` |
+|  [06]   | `zero-tolerance` budget | Worst observation per build                      | Any rise                                         |
+|  [07]   | `residency` budget      | Every value, as its round ends                   | `minResidency` to 1                              |
+|  [08]   | Context, rate           | None                                             | Reported alone                                   |
 
 - Time metrics carry a time unit or a name ending `_ns`, `cycles`, or `energy_nj`, and need 6 pairs at least
 - Rates carry a unit per second or a name ending `second`, `per_sec`, `ratio`, or `throughput`, and `context` sampling marks other context rows
 - Counts a toolchain or machine decides (retired instructions, cycles, runtime-sampled bytes, binary sizes) compare here on one toolchain and host
+- Polarity a decoder leaves out follows the metric's name (`fps` is better higher), budget is `latency`, and sampling is `sampled`
+- Sampled counts report the interval of the ratio between both builds, where every value is above zero
 - Executor schemas state each threshold as an option with its language's default
 
 ## [04]-[COUNTS]

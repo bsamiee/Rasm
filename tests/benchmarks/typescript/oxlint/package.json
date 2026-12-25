@@ -1,7 +1,7 @@
 {
     "name": "@rasm/bench-oxlint",
     "private": true,
-    "description": "Per-rule cost of the oxlint-plugin-taraz JS plugin rules over pinned TypeScript sources",
+    "description": "Benchmarks of an Oxlint run with every oxlint-plugin-taraz rule over pinned TypeScript sources",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",

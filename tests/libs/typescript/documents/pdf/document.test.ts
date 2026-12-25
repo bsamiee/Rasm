@@ -7,7 +7,7 @@ import { DocumentFile } from '@rasm/pdf/document-file.node';
 import { Annotations } from '@rasm/pdf/interactive/annotations';
 import { Encryption } from '@rasm/pdf/protection/encryption';
 import { Box } from '@rasm/vector/primitives/box';
-import { Array, Effect, FileSystem, Schema } from 'effect';
+import { Array, Bytes, Effect, FileSystem, Schema } from 'effect';
 import type { PDFDocument } from 'mupdf';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
@@ -94,6 +94,43 @@ describe('PDF documents', () => {
             assert.deepStrictEqual(updated.slice(0, original.length), original);
             assert.strictEqual((yield* qpdf(updated))('pages', 0, 'object', '/Rotate'), 90);
             assert.deepStrictEqual([versions, rewritten.countVersions()], [2, 1]);
+        }),
+    );
+
+    it.effect.each([{ order: ['Incremental', 'Incremental', 'Incremental'] }, { order: ['Full', 'Full', 'Full'] }, { order: ['Full', 'Incremental', 'Full'] }, { order: ['Incremental', 'Full', 'Incremental'] }] as const)(
+        'holds every edit in each of its writes, $order',
+        Effect.fnUntraced(function* ({ order }) {
+            const plain = yield* samplePdf({}, {}, {});
+            const locked = yield* Encryption.protect(plain, { userPassword: 'user', ownerPassword: 'owner' });
+            const created = yield* Document.create();
+            [0, 1, 2].forEach(() => {
+                created.insertPage(-1, created.addPage([0, 0, 100, 100], 0, {}, ''));
+            });
+            const sources = [
+                { document: yield* Document.open(plain), original: plain },
+                { document: yield* Document.open(locked, 'owner'), original: locked, password: 'owner' },
+                { document: created, original: new Uint8Array() },
+            ];
+            yield* Effect.forEach(
+                sources,
+                Effect.fnUntraced(function* ({ document, original, password }: (typeof sources)[number]) {
+                    const pages = yield* Effect.forEach([0, 1, 2], (index) => Document.page(document, index));
+                    const written = yield* Effect.forEach(
+                        order,
+                        Effect.fnUntraced(function* (mode, at) {
+                            pages[at]?.getObject().put('Rotate', 90 * (at + 1));
+                            const bytes = yield* Document.save(document, Document.WriteOptions.cases[mode].make({}));
+                            const read = yield* qpdf(bytes, password);
+                            return [mode === 'Full' || Bytes.Equivalence(bytes.subarray(0, original.length), original), ...[0, 1, 2].map((index) => read('pages', index, 'object', '/Rotate') ?? 0)];
+                        }),
+                    );
+                    assert.deepStrictEqual(written, [
+                        [true, 90, 0, 0],
+                        [true, 90, 180, 0],
+                        [true, 90, 180, 270],
+                    ]);
+                }),
+            );
         }),
     );
 

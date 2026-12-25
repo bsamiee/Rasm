@@ -9,7 +9,7 @@ import { Array, Equal, Filter, Option, Record, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const EPHEMERAL_TAG = /^(?:layer|scope):/v;
+const RULE_TAG = /^(?:layer|scope):/v;
 const PUBLIC_PRIVATE_CONSTRAINT: DepConstraint = { sourceTag: 'npm:public', notDependOnProjectsWithTags: ['npm:private'] };
 const requireBoundaries: (specifier: '@nx/conformance/enforce-project-boundaries') => typeof boundaries = createRequire(import.meta.url);
 const ENFORCE_BOUNDARIES = requireBoundaries('@nx/conformance/enforce-project-boundaries').default;
@@ -43,23 +43,23 @@ const rule = createConformanceRule<{ readonly layers: Record.ReadonlyRecord<stri
             const row = layer === undefined ? undefined : rows[layer];
             const scope = row?.scoped === true ? [`scope:${chain.findLast((at) => projectRoots.has(at) && NxWorkspace.isContained(posix.relative(layer ?? '', at))) ?? root}`] : [];
             const constraint: DepConstraint = row === undefined ? unconstrained : { sourceTag: scope[0] ?? layerTag(layer ?? ''), onlyDependOnProjectsWithTags: [...layersIn(row.dependsOn), ...scope], ...(row.notDependsOn.length > 0 && { notDependOnProjectsWithTags: layersIn(row.notDependsOn) }) };
-            const tags = Array.dedupe([...(node.data.tags ?? []).filter((tag) => !EPHEMERAL_TAG.test(tag)), ...(layer === undefined ? [] : [layerTag(layer)]), ...scope, ...(row === undefined ? [unconstrained.sourceTag] : [])]);
+            const tags = Array.dedupe([...(node.data.tags ?? []).filter((tag) => !RULE_TAG.test(tag)), ...(layer === undefined ? [] : [layerTag(layer)]), ...scope, ...(row === undefined ? [unconstrained.sourceTag] : [])]);
             return { node: { ...node, data: { ...node.data, tags } }, constraint, allowApps: row === undefined || row.allowApps === true };
         });
         const depConstraints = Array.dedupeWith([...Record.values(classified).map(Struct.get('constraint')), PUBLIC_PRIVATE_CONSTRAINT, ...(context.ruleOptions.depConstraints ?? [])], Equal.equals);
-        const partitioned = Record.map(dependencies, (edges, source) => {
+        const edgesByOrigin = Record.map(dependencies, (edges, source) => {
             const compilers = new Set(Option.getOrElse(decodeCompilerDependencies(nodes[source]?.data.metadata?.['compilerDependencies']), Array.empty<string>));
             return Array.partition(
                 edges,
                 Filter.fromPredicate(({ target, type }) => Equal.equals(type, DependencyType.implicit) && compilers.has(nodes[target]?.data.root ?? '')),
             );
         });
-        const compilerCycles = Record.collect(partitioned, (sourceProject, [edges]) =>
-            edges.flatMap(({ target }) => {
-                const cycle = Option.match(Option.all([Record.get(nodes, sourceProject), Record.get(nodes, target)]), { onNone: () => [], onSome: ([source, compiler]) => checkCircularPath(context.projectGraph, source, compiler) });
-                return cycle.length === 0 ? [] : [{ sourceProject, message: `Circular dependency detected: ${cycle.map(Struct.get('name')).join(' <-> ')}` }];
-            }),
-        ).flat();
+        const compilerCycles = Array.dedupeWith(
+            Record.collect(edgesByOrigin, (sourceProject, [edges]) => edges.map(({ target }) => ({ sourceProject, path: Option.all([Record.get(nodes, sourceProject), Record.get(nodes, target)]).pipe(Option.map(([source, compiler]) => checkCircularPath(context.projectGraph, source, compiler).map(Struct.get('name'))), Option.getOrElse(Array.empty<string>)) })))
+                .flat()
+                .filter(({ path }) => path.length > 0),
+            (left, right) => new Set(left.path).symmetricDifference(new Set(right.path)).size === 0,
+        ).map(({ sourceProject, path }) => ({ sourceProject, message: `Circular dependency detected: ${path.join(' <-> ')}` }));
         const appViolations = Record.collect(dependencies, (sourceProject, edges) =>
             classified[sourceProject]?.allowApps === false
                 ? edges
@@ -70,7 +70,7 @@ const rule = createConformanceRule<{ readonly layers: Record.ReadonlyRecord<stri
                       })
                 : [],
         ).flat();
-        return ENFORCE_BOUNDARIES.implementation({ ...context, projectGraph: { ...context.projectGraph, nodes: Record.map(classified, ({ node }) => (node.type === 'app' ? { ...node, type: 'lib' } : node)), dependencies: Record.map(partitioned, ([, edges]) => edges) }, ruleOptions: { depConstraints } }).then(
+        return ENFORCE_BOUNDARIES.implementation({ ...context, projectGraph: { ...context.projectGraph, nodes: Record.map(classified, ({ node }) => (node.type === 'app' ? { ...node, type: 'lib' } : node)), dependencies: Record.map(edgesByOrigin, ([, edges]) => edges) }, ruleOptions: { depConstraints } }).then(
             ({ details }) => ({ severity: 'high', details: { ...details, violations: [...appViolations, ...compilerCycles, ...details.violations] } }),
         );
     },

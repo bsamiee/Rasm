@@ -91,11 +91,11 @@ const LogRecord = {
             .join(' '),
     layer: <A, E, R>(
         exporters: Layer.Layer<A, E, R>,
-        { sinks, level, filter = {} }: { readonly sinks: readonly (Logger.Logger<unknown, unknown> | Effect.Effect<Logger.Logger<unknown, unknown>, never, Scope.Scope>)[]; readonly level?: LogLevel.LogLevel | undefined; readonly filter?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined },
+        { loggers, level, filter = {} }: { readonly loggers: readonly (Logger.Logger<unknown, unknown> | Effect.Effect<Logger.Logger<unknown, unknown>, never, Scope.Scope>)[]; readonly level?: LogLevel.LogLevel | undefined; readonly filter?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined },
     ) =>
         Effect.gen(function* () {
             const floor = level ?? (yield* References.MinimumLogLevel);
-            const loggers = yield* Logger.CurrentLoggers;
+            const held = yield* Logger.CurrentLoggers;
             const threshold = Record.isEmptyRecord(filter)
                 ? () => floor
                 : (fiber: Logger.Options<unknown>['fiber']) =>
@@ -124,7 +124,7 @@ const LogRecord = {
                     Logger.CurrentLoggers,
                     new Set([
                         Logger.make((entry: Logger.Options<unknown>) => {
-                            Iterable.forEach(LogLevel.isGreaterThanOrEqualTo(entry.logLevel, threshold(entry.fiber)) ? loggers : Iterable.empty(), (logger) => {
+                            Iterable.forEach(LogLevel.isGreaterThanOrEqualTo(entry.logLevel, threshold(entry.fiber)) ? held : Iterable.empty(), (logger) => {
                                 logger.log(entry);
                             });
                         }),
@@ -136,7 +136,7 @@ const LogRecord = {
             Layer.provideMerge(exporters),
             Layer.provideMerge(
                 Layer.merge(
-                    Logger.layer(sinks, { mergeWithExisting: true }).pipe(Layer.provide(Effect.map(Logger.CurrentLoggers, (loggers) => new Set(Iterable.filter(loggers, (logger) => logger !== Logger.defaultLogger))).pipe(Layer.effect(Logger.CurrentLoggers)))),
+                    Logger.layer(loggers, { mergeWithExisting: true }).pipe(Layer.provide(Effect.map(Logger.CurrentLoggers, (current) => new Set(Iterable.filter(current, (logger) => logger !== Logger.defaultLogger))).pipe(Layer.effect(Logger.CurrentLoggers)))),
                     ErrorReporter.layer([reporter], { mergeWithExisting: true }),
                 ),
             ),

@@ -1,37 +1,59 @@
-import { Array, Channel, Effect, Function, Option, Stream, String } from 'effect';
+import { Array, Channel, Data, Effect, Option, Predicate, Result, Stream, String, Struct } from 'effect';
+import { Headers, HttpServerRequest } from 'effect/http';
 import { Socket } from 'effect/socket';
-import type { CloudEventError } from '#/errors';
+import { CloudEventError } from '#/errors';
+import type { CloudEvent } from '#/event';
 import type { EventFormat } from '#/format';
 import { JsonFormat } from '#/formats/json';
-import { ProtobufFormat } from '#/formats/protobuf';
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const structuredFormats: readonly EventFormat[] = [JsonFormat.event, ProtobufFormat.event];
-const protocols = structuredFormats.flatMap((format) => Option.toArray(format.subprotocol));
+class WebSocketBinding extends Data.Class<{ readonly socket: Socket.Socket; readonly format?: EventFormat | undefined }> {
+    // --- [HANDSHAKE]
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    static readonly connect = (url: string | Effect.Effect<string>, { format = JsonFormat, ...options }: { readonly format?: EventFormat | undefined } & Omit<NonNullable<Parameters<typeof Socket.makeWebSocket>[1]>, 'protocols'> = {}) =>
+        Effect.map(Socket.makeWebSocket(url, { ...options, protocols: format.subprotocol }), (socket) => new WebSocketBinding({ socket, format }));
 
-const WebSocketBinding = {
-    negotiate: (offered: string | readonly string[], supported: readonly EventFormat[] = structuredFormats): Option.Option<EventFormat> =>
-        Array.findFirst(Array.ensure(offered).flatMap(String.split(',')).map(String.trim), (candidate) => Array.findFirst(supported, (format) => Option.contains(format.subprotocol, candidate))),
-    make: (url: string | Effect.Effect<string>, options?: Parameters<typeof Socket.makeWebSocket>[1]) => Socket.makeWebSocket(url, { protocols, ...options }),
-    layer: (url: string | Effect.Effect<string>, options?: Parameters<typeof Socket.layerWebSocket>[1]) => Socket.layerWebSocket(url, { protocols, ...options }),
+    static readonly negotiate = (offered: string | Iterable<string>, formats: readonly EventFormat[] = [JsonFormat]): Result.Result<EventFormat, CloudEventError> => {
+        const names = (Predicate.isString(offered) ? [offered] : Array.fromIterable(offered)).flatMap(String.split(',')).map(String.trim);
+        return Array.findFirst(names, (name) => Array.findFirst(formats, ({ subprotocol }) => subprotocol === name)).pipe(
+            Result.fromOption(() => CloudEventError.of({ _tag: 'UnsupportedMediaType', received: Option.liftPredicate(names.join(), String.isNonEmpty), expected: formats.map(Struct.get('subprotocol')) }, 'sec-websocket-protocol')),
+        );
+    };
 
-    stream: <A>(format: EventFormat<A>, socket: Socket.Socket): Stream.Stream<A, Socket.SocketError | CloudEventError> => Stream.mapEffect(Socket.toStream(socket), Function.flow(format.decode, Effect.fromResult)),
-    channel: <A, W extends string | Uint8Array, IE = never>(format: EventFormat<A, W>, socket: Socket.Socket): Channel.Channel<Array.NonEmptyReadonlyArray<A>, Socket.SocketError | CloudEventError | IE, void, Array.NonEmptyReadonlyArray<A | Socket.CloseEvent>, IE> =>
-        Channel.identity<Array.NonEmptyReadonlyArray<A | Socket.CloseEvent>, IE, unknown>().pipe(
-            Channel.mapEffect((chunk) => Effect.forEach(chunk, (item): Effect.Effect<W | Socket.CloseEvent, CloudEventError> => (Socket.isCloseEvent(item) ? Effect.succeed(item) : Effect.fromResult(format.encode(item))))),
-            Channel.pipeTo(Socket.toChannel<CloudEventError | IE>(socket)),
-            Channel.mapEffect(Effect.forEach(Function.flow(format.decode, Effect.fromResult))),
-        ),
-    send: <A>(format: EventFormat<A>, socket: Socket.Socket, values: Array.NonEmptyReadonlyArray<A>) =>
-        Effect.forEach(values, Function.flow(format.encode, Effect.fromResult)).pipe(
-            Effect.zipWith(socket.writer, (frames, writer) => writer.writeAll(frames)),
+    static readonly accept = Effect.fnUntraced(function* (formats?: readonly EventFormat[]) {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const [answered = ''] = Option.getOrElse(Headers.get(request.headers, 'sec-websocket-protocol'), () => '').split(',');
+        const format = yield* Effect.fromResult(WebSocketBinding.negotiate(answered, formats));
+        return new WebSocketBinding({ socket: yield* request.upgrade, format });
+    });
+
+    // --- [EVENTS]
+
+    readonly #format = this.format ?? JsonFormat;
+    readonly #encode = (event: CloudEvent) => this.#format.encode(event).pipe(Result.map(Struct.get('body')), Effect.fromResult);
+    readonly #decode = (frame: Uint8Array) => Effect.fromResult(this.#format.decode(frame));
+
+    events(): Stream.Stream<CloudEvent, Socket.SocketError | CloudEventError> {
+        return Stream.mapEffect(Socket.toStream(this.socket), this.#decode);
+    }
+
+    channel<IE = never>(): Channel.Channel<Array.NonEmptyReadonlyArray<CloudEvent>, Socket.SocketError | CloudEventError | IE, void, Array.NonEmptyReadonlyArray<CloudEvent | Socket.CloseEvent>, IE> {
+        return Channel.identity<Array.NonEmptyReadonlyArray<CloudEvent | Socket.CloseEvent>, IE, unknown>().pipe(
+            Channel.mapEffect(Effect.forEach((item): Effect.Effect<string | Uint8Array | Socket.CloseEvent, CloudEventError> => (Socket.isCloseEvent(item) ? Effect.succeed(item) : this.#encode(item)))),
+            Channel.pipeTo(Socket.toChannel<CloudEventError | IE>(this.socket)),
+            Channel.mapEffect(Effect.forEach(this.#decode)),
+        );
+    }
+
+    send(events: Array.NonEmptyReadonlyArray<CloudEvent>): Effect.Effect<void, Socket.SocketError | CloudEventError> {
+        return Effect.forEach(events, this.#encode).pipe(
+            Effect.zipWith(this.socket.writer, (frames, writer) => writer.writeAll(frames)),
             Effect.flatten,
             Effect.scoped,
-        ),
-} as const;
+        );
+    }
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

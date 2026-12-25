@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Curves;
@@ -52,6 +54,7 @@ public sealed class SurfaceEditTests {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task MatchingToADocumentCurveDispatchesFromAWorkerToRhinosMainThread() {
         bool dispatched = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             (from surface in use(() => Assert.IsType<NurbsSurface>(NurbsSurface.CreateFromPlane(

@@ -63,8 +63,9 @@
         "default": ["{projectRoot}/**/*", "!{projectRoot}/**/*.md"],
         "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/__snapshots__/**"],
         "test": ["default", "!{projectRoot}/**/*.bench.*"],
-        "flake": ["{workspaceRoot}/flake.nix", "{projectRoot}/**/*.nix", { "json": "{workspaceRoot}/flake.lock", "fields": ["nodes.root.inputs.platform", "nodes.root.inputs.nixpkgs", "nodes.platform", "nodes.flake-parts", "nodes.nixpkgs_2"] }],
-        "rustWasm": ["flake", "{workspaceRoot}/rust-toolchain.toml", { "json": "{workspaceRoot}/flake.lock", "fields": ["nodes.rust-overlay"] }],
+        "flake": ["{workspaceRoot}/flake.nix", "{projectRoot}/**/*.nix", { "json": "{workspaceRoot}/flake.lock", "fields": ["nodes.platform"] }],
+        "aftereffectsReference": ["flake", { "json": "{workspaceRoot}/flake.lock", "fields": ["nodes.aftereffects-reference"] }],
+        "rustWasm": ["flake", "{workspaceRoot}/rust-toolchain.toml"],
         "manifest": [{ "json": "{projectRoot}/package.json", "fields": ["name", "type", "exports", "imports", "main", "module", "types", "typings", "typesVersions"] }],
         "platform": [{ "runtime": "node -p process.platform+process.arch" }],
         "browser": ["platform", { "env": "FONTCONFIG_FILE" }, { "externalDependencies": ["playwright-core"] }, { "runtime": "node -p \"process.platform === 'linux' || os.release()\"" }],
@@ -81,7 +82,7 @@
         "projectsRelationship": "independent",
         "releaseTag": { "strictPreid": false },
         "conventionalCommits": { "useCommitScope": false },
-        "version": { "conventionalCommits": true, "fallbackCurrentVersionResolver": "disk", "applyPreidToDependents": true },
+        "version": { "conventionalCommits": true, "fallbackCurrentVersionResolver": "disk", "applyPreidToDependents": true, "preserveMatchingDependencyRanges": false },
         "changelog": { "automaticFromRef": true, "projectChangelogs": { "createRelease": "github", "file": false, "renderOptions": { "authors": false } } },
         "git": { "commitMessage": "chore: publish" }
     },
@@ -89,7 +90,7 @@
         "outputPath": false,
         "rules": [
             { "rule": "./tools/conformance/workspace/rule.ts" },
-            { "rule": "./tools/conformance/typescript/rule.ts" },
+            { "rule": "./tools/conformance/package-exports/rule.ts" },
             { "rule": "./tools/conformance/targets/rule.ts" },
             { "rule": "./tools/conformance/tasks/rule.ts" },
             {

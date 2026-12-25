@@ -15,6 +15,7 @@ import { createProjectRootMappings } from 'nx/src/project-graph/utils/find-proje
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { getAllFileDataInContext, getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 import { InferenceReport } from '#/inference-report';
+import { Separators } from '#/separators';
 import { Trace } from '#/trace';
 import { TraceEvent } from '#/trace-event';
 
@@ -34,7 +35,7 @@ interface Change {
     readonly undo: () => void;
 }
 
-const Group = Schema.Struct({ environment: Schema.Array(Schema.Union([Schema.String, Schema.Struct({ ignoreCase: Schema.String })])), nodes: Schema.Array(Schema.Struct(Struct.Record(['sources', 'listings', 'installed'], Schema.Array(Schema.String)))) });
+const Group = Schema.Struct({ environment: Schema.Array(Schema.Union([Schema.String, Schema.Struct({ ignoreCase: Schema.String })])), nodes: Schema.Array(Schema.Struct({ file: Schema.String, ...Struct.Record(['sources', 'listings', 'installed'], Schema.Array(Schema.String)) })) });
 const decodeCache = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ entries: Schema.Record(Schema.String, Schema.Struct({ groups: Schema.Array(Group) })) })));
 const decodeEvents = Schema.decodeSync(Schema.Array(TraceEvent));
 const isExternal = Schema.is(Schema.Struct({ externalDependencies: Schema.Array(Schema.String) }));
@@ -67,7 +68,7 @@ const messages = (error: unknown): readonly string[] => {
 };
 const inferFrom = async (folder?: string) => {
     readdirSync(data)
-        .filter((name) => !/\.db|\.lock$|-digest\.hash$/v.test(name))
+        .filter((name) => !/\.db|\.lock$|-(?:digest|installed)\.hash$/v.test(name))
         .forEach((name) => {
             rmSync(join(data, name), { recursive: true, force: true });
         });
@@ -192,11 +193,13 @@ const isolated = async (changes: readonly Change[]): Promise<readonly Change[]> 
     return !still && changes.length === 1 ? changes : split;
 };
 
+const answered = caches(held).some((name) => name.endsWith('-answers.hash'));
 const inferred = new Set((readNxJsonFromDisk(workspaceRoot).plugins ?? []).map((entry) => `${NxWorkspace.slug(Predicate.isString(entry) ? entry : entry.plugin)}.hash`));
 const entries = caches(held)
     .filter((name) => inferred.has(name))
     .flatMap((name) => Record.values(decodeCache(readFileSync(join(held, name), 'utf-8')).entries))
     .flatMap(({ groups }) => groups.flatMap(({ environment, nodes }) => nodes.map((node) => ({ ...node, environment }))));
+const inferredFiles = new Set(entries.map(Struct.get('file')));
 const isTracked = (matches: (entry: (typeof entries)[number]) => boolean) => entries.length > 0 && entries.every(matches);
 const isTrackedFile = ({ kind, subject: at }: Change) => isTracked(({ sources, listings, installed }) => [...sources, ...(kind === 'emptied' ? [] : listings)].some((pattern) => posix.matchesGlob(at, pattern)) || installed.includes(resolve(workspaceRoot, at)));
 
@@ -238,11 +241,11 @@ const variables = Array.dedupe([...(recorded['variable'] ?? []).map(Struct.get('
     });
 const compared = async (cached: typeof base, oracle: typeof base) => {
     const stale = differences(cached.stated, oracle.stated);
-    return stale.length > 0 || cached.graph === null || oracle.graph === null ? stale : differences(await hashes(cached.graph), await hashes(oracle.graph));
+    return stale.length > 0 || cached.graph === null || oracle.graph === null || isDeepStrictEqual(cached.graph, oracle.graph) ? stale : differences(await hashes(cached.graph), await hashes(oracle.graph));
 };
 const rows = await Array.reduce(
     [
-        ...files.map((at) => replaced('removed', at)),
+        ...files.map((at) => replaced('removed', at)).filter((change) => answered || inferredFiles.has(change.subject) || !isTrackedFile(change)),
         ...files
             .filter((at) => tools.length > 0 || opened.has(at))
             .map((at) => replaced('emptied', at, ''))
@@ -271,4 +274,7 @@ const rows = await Array.reduce(
         return [...done, { ...Struct.pick(change, ['kind', 'subject']), moved, stale, reverted: moved ? await compared(await inferFrom(turned), base) : [] }];
     },
 );
-writeFileSync(report, Schema.encodeSync(Schema.fromJsonString(InferenceReport))({ refused: base.refused, stable: isBase(await inferFrom()), rows }));
+const stable = isBase(await inferFrom());
+Separators.windows = true;
+const windows = await inferFrom();
+writeFileSync(report, Schema.encodeSync(Schema.fromJsonString(InferenceReport))({ refused: base.refused, stable, separated: windows.graph === null ? windows.refused : differences(windows.stated, base.stated), rows }));

@@ -1,151 +1,150 @@
-import { Array, Data, flow, HashSet, Iterable, Match, Number, Option, Record, String, UndefinedOr } from 'effect';
-import { Integer } from '#/evaluation/arithmetic';
-import { Binding } from '#/evaluation/binding';
+import { Array, Data, flow, HashSet, Iterable, Number, Option, Record, String } from 'effect';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
-import { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const finalComponent = /(?<!\/)(?:\/+|^)(?<name>[^\/]+)\/*$/v;
+const literal = HashSet.make(Origin.Literal());
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Content = Data.TaggedEnum<{ Unset: object; Scalar: { readonly text: string }; List: { readonly items: readonly string[]; readonly spread: boolean }; Unknown: { readonly origin: Origin; readonly many: boolean } }>;
-const Content = Data.taggedEnum<Content>();
+class Parameter extends Data.Class<{ readonly items: Option.Option<readonly string[]>; readonly list: boolean; readonly spread: boolean; readonly origins: HashSet.HashSet<Origin> }> {
+    static readonly unset = new Parameter({ items: Option.some([]), list: false, spread: false, origins: literal });
 
-class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: Content; readonly refusals: readonly { readonly origin: Origin; readonly certain: boolean }[] }> {
-    static read(name: string, scope: Scope): Parameter {
-        const content = Binding.$match(scope.get(name), {
-            Unset: () => Content.Unset(),
-            Known: ({ value }) => Content.Scalar({ text: value }),
-            Listed: ({ items }) => Content.List({ items, spread: name === '@' }),
-            Unknown: ({ origins }) => Content.Unknown({ origin: Origin.Variable({ name, origins }), many: name === '@' || name === '*' }),
+    static of(text: string): Parameter {
+        return new Parameter({ ...Parameter.unset, items: Option.some([text]) });
+    }
+
+    static listed(items: readonly string[]): Parameter {
+        return new Parameter({ ...Parameter.unset, items: Option.some(items), list: true });
+    }
+
+    static unknown(origins: Iterable<Origin> = [], list = false): Parameter {
+        return new Parameter({ items: Option.none(), list, spread: false, origins: HashSet.fromIterable(origins) });
+    }
+
+    static from(text: Option.Option<string>, origins?: Iterable<Origin>): Parameter {
+        return Option.match(text, { onNone: () => Parameter.unknown(origins), onSome: Parameter.of });
+    }
+
+    static collect(items: readonly Parameter[]): Parameter {
+        const texts = Option.all(items.map(({ text }) => text));
+        return Option.match(texts, {
+            onNone: () =>
+                Parameter.unknown(
+                    Iterable.flatMap(items, ({ origins }) => origins),
+                    true,
+                ),
+            onSome: Parameter.listed,
         });
-        return new Parameter({ origin: Origin.Variable({ name, origins: HashSet.empty() }), content, refusals: [] });
     }
 
     // --- [READING]
 
-    get named(): boolean {
-        return this.origin._tag === 'Variable' && Scope.identifier.test(this.origin.name);
+    get text(): Option.Option<string> {
+        return this.list ? Option.none() : Option.flatMap(this.items, Array.head);
     }
 
-    empty(colon: boolean): Option.Option<boolean> {
-        return Content.$match(this.content, { Unset: () => Option.some(true), Unknown: () => Option.none(), Scalar: ({ text }) => Option.some(colon && text === ''), List: ({ items }) => Option.some(colon && items.length === 0) });
+    isEmpty(colon: boolean, { isZsh }: Dialect): Option.Option<boolean> {
+        return Option.map(this.items, (items) => (items.length === 0 ? colon || !this.list || !isZsh : colon && items.length === 1 && items[0] === '' && !(isZsh && this.list && this.spread)));
+    }
+
+    referTo(name: string): Parameter {
+        return this.#with({ spread: name === '@', origins: HashSet.make(Origin.Variable({ name, origins: Option.isSome(this.items) ? HashSet.empty() : this.origins })) });
     }
 
     // --- [WRITING]
 
-    adopt(other: Parameter): Parameter {
-        return this.#hold(other.content);
-    }
-
     set(text: Option.Option<string>): Parameter {
-        return Option.match(text, { onNone: () => this.obscure({ many: false }), onSome: (value) => this.#hold(Content.Scalar({ text: value })) });
+        return this.#with({ items: Option.map(text, Array.of), list: false });
     }
 
-    obscure({ many = this.content._tag === 'List' || (this.content._tag === 'Unknown' && this.content.many), origin = this.origin }: { readonly many?: boolean; readonly origin?: Origin } = {}): Parameter {
-        return this.#hold(Content.Unknown({ origin, many }));
+    toUnknown({ list = this.list, origins = this.origins }: Partial<Pick<Parameter, 'list' | 'origins'>> = {}): Parameter {
+        return this.#with({ items: Option.none(), list, origins });
     }
 
-    refuse(...refusals: Parameter['refusals']): Parameter {
-        return new Parameter({ ...this, refusals: [...this.refusals, ...refusals] });
+    append(added: Parameter): Parameter {
+        const list = added.list || this.list;
+        return this.#write(added, list, (items, more) => Option.some(list ? [...items, ...more] : [[...items, ...more].join('')]));
     }
 
-    map(change: (text: string) => Option.Option<string>): Parameter {
-        return Content.$match(this.content, {
-            Unset: (): Parameter => this,
-            Unknown: (): Parameter => this,
-            Scalar: ({ text }) => this.set(change(text)),
-            List: ({ items, spread }) => Option.match(Option.all(items.map(change)), { onNone: () => this.obscure({ many: true }), onSome: (changed) => this.#hold(Content.List({ items: changed, spread })) }),
-        });
+    put(position: Option.Option<bigint>, added: Parameter, append: boolean, dialect: Dialect): Parameter {
+        const at = dialect.isZsh && !this.list ? Option.none() : place(position, dialect);
+        return this.#write(added, true, (items, [text = '']) => Option.map(Option.filter(at, Number.between({ minimum: 0, maximum: items.length })), (index) => items.toSpliced(index, 1, `${append ? (items[index] ?? '') : ''}${text}`)));
     }
 
-    #hold(content: Content): Parameter {
-        return new Parameter({ ...this, content });
+    #write(added: Parameter, list: boolean, change: (items: readonly string[], more: readonly string[]) => Option.Option<readonly string[]>): Parameter {
+        const items = Option.flatMap(Option.all([this.items, added.items]), ([current, more]) => change(current, more));
+        return new Parameter({ ...Parameter.unset, items, list, origins: Option.isSome(items) ? literal : HashSet.union(this.origins, added.origins) });
+    }
+
+    #with(change: Partial<Pick<Parameter, 'items' | 'list' | 'spread' | 'origins'>>): Parameter {
+        return new Parameter({ ...this, ...change });
     }
 
     // --- [SELECTING]
 
-    refer(scope: Scope): Parameter {
-        return this.content._tag === 'Scalar' && (Scope.identifier.test(this.content.text) || /^(?:\d+|[#*@])$/v.test(this.content.text)) ? this.adopt(Parameter.read(this.content.text, scope)) : this.obscure({ many: false });
-    }
-
     first(): Parameter {
-        return this.content._tag === 'List' ? this.#hold(Array.match(this.content.items, { onEmpty: () => Content.Unset(), onNonEmpty: ([text]) => Content.Scalar({ text }) })) : this;
+        return this.#with({ items: Option.map(this.items, Array.take(1)), list: false });
     }
 
-    spread(spread: boolean): Parameter {
-        return Content.$match(this.content, { Unset: () => this.#hold(Content.List({ items: [], spread })), Scalar: ({ text }) => this.#hold(Content.List({ items: [text], spread })), List: ({ items }) => this.#hold(Content.List({ items, spread })), Unknown: () => this.obscure({ many: true }) });
+    all(spread: boolean): Parameter {
+        return this.#with({ list: true, spread });
     }
 
-    index(position: Integer, { zsh, options: { ksharrays } }: Dialect): Parameter {
-        const offset = Option.flatMap(Option.liftPredicate(position, Integer.$is('Known')), ({ value }) => (value !== 0n || ksharrays ? Option.some(Number.Number(value) - (value < 0n || ksharrays ? 0 : 1)) : Option.none()));
-        const element = (items: Option.Option<string | readonly string[]>) => this.set(Option.zipWith(items, offset, (held, at) => held.at(at) ?? ''));
-        return Match.value(this.content).pipe(
-            Match.tag('List', ({ items }) => element(zsh || this.named ? Option.some(items) : Option.none())),
-            Match.tag('Scalar', ({ text }) => (zsh ? element(ascii(text)) : Option.match(offset, { onNone: () => this.obscure({ many: false }), onSome: (at) => (at === 0 ? this : this.#hold(Content.Unset())) }))),
-            Match.orElse((): Parameter => this),
-        );
+    index(position: Option.Option<bigint>, dialect: Dialect): Parameter {
+        const isText = dialect.isZsh && !this.list && !Option.exists(this.items, Array.isReadonlyArrayEmpty);
+        const places = isText ? this.text.pipe(Option.flatMap(ascii), Option.map(Array.fromIterable)) : this.items;
+        return this.#with({ items: Option.zipWith(places, place(position, dialect), (items, at) => Array.fromNullishOr(items.at(at) ?? (isText ? '' : undefined))), list: false });
     }
 
-    slice(bounds: readonly Integer[], zero: string, dialect: Dialect): Parameter {
-        const [from = 0n, count] = bounds.map((bound) => (bound._tag === 'Known' ? bound.value : 0n));
-        const unknown = this.obscure({ origin: Origin.Arithmetic() });
-        const cut = <A extends { readonly length: number; slice: (start: number, end: number) => A }>(items: A, write: (kept: A) => Content): Parameter => {
-            const begin = Number.Number(from) + (from < 0n ? items.length : 0);
-            const end = (count === undefined || count < 0n ? items.length : begin) + Number.Number(count ?? 0n);
-            const within = Number.between(begin, { minimum: 0, maximum: items.length });
-            return within && end < begin ? unknown : this.#hold(write(items.slice(within ? begin : items.length, end)));
+    slice([from = 0n, count]: readonly bigint[], zero: readonly string[], { isZsh }: Dialect): Parameter {
+        const cut = <A extends { readonly length: number; slice: (start: number, end: number) => A }>(whole: A): Option.Option<A> => {
+            const begin = Number.Number(from) + (from < 0n ? whole.length : 0);
+            const end = (count === undefined || count < 0n ? whole.length : begin) + Number.Number(count ?? 0n);
+            const isWithin = Number.between(begin, { minimum: 0, maximum: whole.length });
+            return (isWithin || isZsh) && end < begin ? Option.none() : Option.some(whole.slice(isWithin ? begin : whole.length, end));
         };
-        const refused = bounds.some(Integer.$is('Refused')) || ((count ?? 0n) < 0n && (this.content._tag === 'List' || !dialect.supports('negative')));
-        return refused || !bounds.every(Integer.$is('Known'))
-            ? unknown.refuse({ origin: Origin.Arithmetic(), certain: refused })
-            : Match.value(this.content).pipe(
-                  Match.tag('Scalar', ({ text }) => Option.match(ascii(text), { onNone: () => this.obscure({ many: false }), onSome: (plain) => cut(plain, (kept) => Content.Scalar({ text: kept })) })),
-                  Match.tag('List', ({ items, spread }) => cut(this.named ? items : [zero, ...items], (kept) => Content.List({ items: kept, spread }))),
-                  Match.orElse((): Parameter => this),
-              );
+        return this.list ? this.#with({ items: Option.flatMap(this.items, (items) => cut([...zero, ...items])) }) : this.map(flow(ascii, Option.flatMap(cut)));
     }
 
-    exists(): Parameter {
-        return Option.match(this.empty(false), { onNone: (): Parameter => this, onSome: (unset) => this.#hold(Content.Scalar({ text: unset ? '0' : '1' })) });
+    exists(dialect: Dialect): Parameter {
+        return this.set(Option.map(this.isEmpty(false, dialect), (unset) => (unset ? '0' : '1')));
     }
 
     measure(): Parameter {
-        return Content.$match(this.content, {
-            Unset: () => this.#hold(Content.Scalar({ text: '0' })),
-            Unknown: ({ origin }) => this.obscure({ many: false, origin }),
-            Scalar: ({ text }) => this.set(Option.map(ascii(text), (plain) => `${plain.length}`)),
-            List: ({ items }) => this.#hold(Content.Scalar({ text: `${items.length}` })),
-        });
+        return this.set(this.list ? Option.map(this.items, ({ length }) => `${length}`) : Option.flatMap(this.items, ([text = '']) => Option.map(ascii(text), ({ length }) => `${length}`)));
     }
 
     // --- [TRANSFORMING]
 
+    map(change: (text: string) => Option.Option<string>): Parameter {
+        return this.#with({ items: Option.flatMap(this.items, (items) => Option.all(items.map(change))) });
+    }
+
     remove(pattern: Field, cut: (step: number, length: number) => readonly [start: number, end: number]): Parameter {
         return this.map((text) => {
             const cuts = Iterable.makeBy((step) => cut(step, text.length), { length: text.length + 1 });
-            return Option.map(first(text, pattern, cuts), Option.match({ onNone: () => text, onSome: ([start, end]) => `${text.slice(0, start)}${text.slice(end)}` }));
+            return Option.map(findSpan(text, pattern, cuts), Option.match({ onNone: () => text, onSome: ([start, end]) => `${text.slice(0, start)}${text.slice(end)}` }));
         });
     }
 
-    replace(pattern: Field, mark: Option.Option<'#' | '%' | '/'>, put: (match: string) => Option.Option<string>): Parameter {
+    replace(pattern: Field, anchor: Option.Option<'#' | '%' | '/'>, put: (match: string) => Option.Option<string>): Parameter {
         return this.map((text) => {
             const longest = Iterable.makeBy(
                 (at) =>
-                    first(
+                    findSpan(
                         text,
                         pattern,
-                        Iterable.makeBy((back) => [at, text.length - back] as const, { length: Option.contains(mark, '%') ? 1 : text.length - at + 1 }),
+                        Iterable.makeBy((back) => [at, text.length - back] as const, { length: Option.contains(anchor, '%') ? 1 : text.length - at + 1 }),
                     ),
-                { length: Option.contains(mark, '#') ? 1 : text.length + 1 },
+                { length: Option.contains(anchor, '#') ? 1 : text.length + 1 },
             );
             return Option.flatMap(Option.all(longest), (found) => {
-                const matches = Array.getSomes(found).filter(([at, end]) => end > at || Option.exists(mark, (held) => held !== '/'));
-                const [cursor, parts] = Array.mapAccum(Option.contains(mark, '/') ? matches : Array.take(matches, 1), 0, (from, [at, end]) => (at < from ? [from, Option.some('')] : [end, Option.map(put(text.slice(at, end)), (written) => `${text.slice(from, at)}${written}`)]));
+                const matches = Array.getSomes(found).filter(([at, end]) => end > at || Option.exists(anchor, (mark) => mark !== '/'));
+                const [cursor, parts] = Array.mapAccum(Option.contains(anchor, '/') ? matches : Array.take(matches, 1), 0, (from, [at, end]) => (at < from ? [from, Option.some('')] : [end, Option.map(put(text.slice(at, end)), (written) => `${text.slice(from, at)}${written}`)]));
                 return Option.map(Option.all(parts), (kept) => `${kept.join('')}${text.slice(cursor)}`);
             });
         });
@@ -156,38 +155,34 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
     }
 
     modify(letter: string, pwd: Option.Option<string>): Parameter {
-        return Option.match(Record.get(modifiers, letter), { onNone: () => this.obscure(), onSome: (modifier) => this.map((text) => modifier(text, pwd)) });
+        return Option.match(Record.get(modifiers, letter), { onNone: () => this.toUnknown(), onSome: (modifier) => this.map((text) => modifier(text, pwd)) });
     }
 
     flag(written: string, quoted: boolean): Option.Option<Parameter> {
         const letters = written
-            .matchAll(/(?<letter>[@LUf])|(?<letter>[js])(?:\((?<held>[^\)]*)\)|\[(?<held>[^\]]*)\]|\{(?<held>[^\}]*)\}|<(?<held>[^>]*)>|(?<edge>[^\(<\[\{])(?<held>.*?)\k<edge>)|.+/gsv)
-            .map(({ groups: { letter, held = '' } = {} }: RegExpExecArray) => Option.map(Option.fromUndefinedOr(letter), (flag) => [flag, held] as const));
+            .matchAll(/(?<letter>[@LUf])|(?<letter>[js])(?:\((?<value>[^\)]*)\)|\[(?<value>[^\]]*)\]|\{(?<value>[^\}]*)\}|<(?<value>[^>]*)>|(?<edge>[^\(<\[\{])(?<value>.*?)\k<edge>)|.+/gsv)
+            .map(({ groups: { letter, value = '' } = {} }: RegExpExecArray) => Option.map(Option.fromUndefinedOr(letter), (flag) => [flag, value] as const));
         return Option.map(Option.all(letters), (entries) => {
             const { U, L, f, j, s, '@': apart } = Record.fromEntries(entries.toReversed());
-            const joined = this.content._tag === 'List' && j !== undefined ? this.#hold(Content.Scalar({ text: this.content.items.join(j) })) : this;
-            const part = (by: string, items: readonly string[]) => {
+            const joined = this.list && j !== undefined ? this.set(Option.map(this.items, Array.join(j))) : this;
+            const separator = f === undefined ? s : '\n';
+            const cut = (by: string) => (items: readonly string[]) => {
                 const parts = items.flatMap((item) => item.split(by));
-                const kept = quoted && apart === undefined ? parts.filter((item, at) => item !== '' || at === 0 || at === parts.length - 1) : parts;
-                return by === '' ? joined.obscure({ many: true }) : joined.#hold(Content.List({ items: kept, spread: true }));
+                return quoted && apart === undefined ? parts.filter((item, at) => item !== '' || at === 0 || at === parts.length - 1) : parts;
             };
-            const split = UndefinedOr.match(f === undefined ? s : '\n', {
-                onUndefined: () => (apart !== undefined && joined.content._tag === 'List' ? joined.spread(true) : joined),
-                onDefined: (by) => Content.$match(joined.content, { Scalar: ({ text }) => part(by, [text]), List: ({ items }) => part(by, items), Unset: () => joined.spread(true), Unknown: () => joined.spread(true) }),
-            });
-            return Match.value({ U, L }).pipe(
-                Match.when({ U: Match.string }, () => split.recase(String.toUpperCase)),
-                Match.when({ L: Match.string }, () => split.recase(String.toLowerCase)),
-                Match.orElse(() => split),
-            );
+            const split = separator === undefined ? joined : joined.#with({ items: separator === '' ? Option.none() : Option.map(joined.items, cut(separator)) });
+            const spread = separator !== undefined || (apart !== undefined && joined.list) ? split.all(true) : split;
+            const cased = U === undefined ? undefined : String.toUpperCase;
+            const change = cased ?? (L === undefined ? undefined : String.toLowerCase);
+            return change === undefined ? spread : spread.recase(change);
         });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const place = (position: Option.Option<bigint>, { options: { ksharrays } }: Dialect) => Option.flatMap(position, (value) => (value !== 0n || ksharrays ? Option.some(Number.Number(value) - (value < 0n || ksharrays ? 0 : 1)) : Option.none()));
 const ascii = Option.liftPredicate((text: string) => /^\p{ASCII}*$/v.test(text));
-
 const modifiers: Record.ReadonlyRecord<string, (text: string, pwd: Option.Option<string>) => Option.Option<string>> = {
     t: (text) => Option.some(finalComponent.exec(text)?.groups?.['name'] ?? ''),
     h: (text) => Option.some(text.slice(0, finalComponent.exec(text)?.index ?? 0) || (text.startsWith('/') ? '/' : '.')),
@@ -197,7 +192,7 @@ const modifiers: Record.ReadonlyRecord<string, (text: string, pwd: Option.Option
     u: (text) => Option.map(ascii(text), String.toUpperCase),
     a: (text, pwd) => Option.flatMap(text.startsWith('/') || text === '' ? Option.some('/') : pwd, (base) => Field.known(text).resolve(Field.known(base)).text),
 };
-const first = <A extends readonly [start: number, end: number]>(text: string, pattern: Field, spans: Iterable<A>): Option.Option<Option.Option<A>> =>
+const findSpan = <A extends readonly [start: number, end: number]>(text: string, pattern: Field, spans: Iterable<A>): Option.Option<Option.Option<A>> =>
     Array.findFirst(spans, (span) => Option.liftPredicate(pattern.matches(text.slice(...span)), (verdict) => !Option.contains(verdict, false)).pipe(Option.map(Option.as(Option.some(span))))).pipe(Option.getOrElse(() => Option.some(Option.none())));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

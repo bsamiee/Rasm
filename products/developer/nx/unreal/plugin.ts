@@ -216,7 +216,7 @@ const plugin = Plugin({
                 row('pack', `Runs pack of ${base} through Fab store checks and per-engine zip archives`, { ...checked, outputs: [NxWorkspace.fileset(output, 'archive')], options: { ...packaging, builds: packaged, archive: posix.join(output, 'archive') } }, released),
                 users.length === 0
                     ? { verb: 'install', target: { executor: 'nx:noop', dependsOn: dep(hosts, build), inputs: [], metadata: { description: `Builds ${unique(hosts.map(Struct.get('name'))).join(', ')}, where ${base} loads` } } }
-                    : row('install', `Installs ${base} into the Plugins folder of each enabling Unreal project`, { dependsOn: [build, ...dep(hosts, build)], inputs: [{ dependentTasksOutputFiles: '**/*' }], options: { descriptor: file, hosts: editor.hosts, users: users.map(Struct.get('file')), builds: packaged } }),
+                    : { ...row('install', `Installs ${base} into the Plugins folder of each enabling Unreal project`, { dependsOn: [build, ...dep(hosts, build)], inputs: [{ dependentTasksOutputFiles: '**/*' }], options: { descriptor: file, hosts: editor.hosts, users: users.map(Struct.get('file')), builds: packaged } }), local: true },
             ];
             return {
                 projects: {

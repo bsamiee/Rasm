@@ -1,13 +1,14 @@
 {
     "name": "@rasm/test-adobe-installation",
     "private": true,
-    "description": "@rasm/adobe-installation suites over registry databases, settings folders, and curated catalogs",
+    "description": "@rasm/adobe-installation suites over registry rows, settings folders, shipped tool names, logs, and shortcut notation",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/adobe-installation": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

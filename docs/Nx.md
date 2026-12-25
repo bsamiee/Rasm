@@ -68,7 +68,7 @@ Workspace configuration and operations for Nx plugins.
 - Add custom runners to `dependsOn` for `test` or `bench` while preserving inferred dependencies with `"..."`
 - Nx skips dependencies whose targets are absent
 - Run `nx conformance:check` for graph rules and `ast-grep test` for rule fixtures
-- TypeScript conformance reports missing package export files. TypeScript reports compiler configuration and program errors
+- Conformance rule `package-exports` reports `exports` rows naming a file nobody has or writes
 
 ## [02]-[HASHING]
 
@@ -79,6 +79,8 @@ Workspace configuration and operations for Nx plugins.
 - Use `{projectRoot}` for the project’s files and `{workspaceRoot}` for files elsewhere in the checkout
 - Use JSON field inputs for commands that read specific manifest fields
 - Nx includes the root ignore files and `nx.json` in task hashes. Keep runtime options in the configs their tools read
+- Rows naming a path of one project sit in a `.gitignore` of that project, as one line of the root file changes the key of every task
+- Generated folders outside `dist` get their row beside their `codegen.ts`, and conformance refuses it in the root file
 - Root `nx.json` holds `extends` alone, and `.config/nx.json` holds every setting, so an edit there changes the keys of tasks it configures
 - Targets with a launch policy hash `pluginsConfig` of that file, which `@rasm/nx/launch` reads for host channels
 - Nx hashes the root `tsconfig.json` into every task of every language, which holds references alone
@@ -143,6 +145,10 @@ Workspace configuration and operations for Nx plugins.
 - Playwright targets set `parallelism: false` where Playwright starts the `webServer` itself, as its address belongs to the whole machine
 - Playwright targets take `-c headed` for browsers on the display, a channel their default run keeps closed
 - SwiftPM locks its scratch directory, and Swift executors lock the DerivedData of each `xcodebuild` run
+- Tasks waiting 5 seconds for a file lock another task holds print its path once
+- `--verbose` lists the fibers of a task once none of them moved for 5 seconds, each with its `Effect.fn` name and what it waits on
+- Commands of a cancelled task end at `SIGTERM` in their own time, until Nx kills the task's process tree after `NX_PROCESS_KILL_GRACE_PERIOD`
+- Tool caches go in the folder `cacheDirectory` names in `pluginsConfig["@rasm/nx"]`, then in `CACHE_DIR`, then in `.cache`
 - `clean` removes outputs of every configuration and patterns a plugin states, tracked files excepted. Other files in shared folders stay
 - After `nx clean rasm -c cache` succeeds, `nx reset` clears this checkout's workspace data and daemon state
 - Task results, package stores and compiler servers serve every checkout and stay, as Forge maintains them
@@ -155,7 +161,7 @@ Workspace configuration and operations for Nx plugins.
 
 ```ts
 export default {
-    dist: { source: { package: 'icu4x', inputs: ['rustWasm', '{projectRoot}/bindings.yml'], system: 'x86_64-linux' } },
+    dist: { source: { package: 'icu4x', inputs: ['rustWasm', '{projectRoot}/rewrites.yml'], system: 'x86_64-linux' } },
     types: { source: { file: 'schema' }, commands: [['tsc', '--project', 'types']] },
     tables: { sources: { data: { package: 'typography-data', inputs: ['flake'], system: 'x86_64-linux' } }, make: ({ data }) => render(data) },
 };

@@ -3,35 +3,38 @@ import { assert, expect, it } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { MotionScheme } from '@rasm/web-motion/scheme';
-import { Effect } from 'effect';
+import { MotionToken } from '@rasm/web-motion/token';
+import { Transition } from '@rasm/web-motion/transition';
+import { Duration, Effect, Record } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
+import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { DisclosureCases } from '#/disclosure.cases';
 import { PresenceCases } from '#/presence.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const animate = Effect.fnUntraced(function* (policy: string) {
-    yield* attachElement('style', { textContent: MotionScheme.scaled({ visualDuration: '4 seconds', ratio: 1.5, bounce: 0 }).toCss() });
+const slow = Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]);
+
+const along = (progress: number) => slow.between(0, 1)(slow.timing().duration * progress).value;
+
+const shown = (node: Element) => {
+    const { opacity, translate } = getComputedStyle(node);
+    return { opacity: Number.parseFloat(opacity), across: Number.parseFloat(translate) || 0 };
+};
+
+const open = Effect.fnUntraced(function* (state: (typeof PresenceCases)[keyof typeof PresenceCases], policy: string = 'system', transition: Transition = slow) {
+    yield* attachElement('style', { textContent: MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => transition), stagger: Duration.millis(70) }).toCss() });
     const container = yield* attachElement('main');
     container.dataset['motion'] = policy;
+    yield* BrowserCase.mount(state, container);
     return container;
 });
-
-const open = (state: (typeof PresenceCases)[keyof typeof PresenceCases], policy = 'system') => Effect.tap(animate(policy), (container) => BrowserCase.mount(state, container));
-
-const share =
-    (part: number) =>
-    ({ delay, end }: { readonly delay: number; readonly end: number }) =>
-        delay + (end - delay) * part;
 
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
 
 const room = (title: string) => page.getByRole('listitem', { includeHidden: true }).filter({ hasText: title });
 
 const settled = (count: string) => Effect.promise(() => expect.element(page.getByRole('status')).toHaveTextContent(count));
-
-const opacity = (node: Element) => Number.parseFloat(getComputedStyle(node).opacity);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -43,11 +46,11 @@ it.effect(
         assert(first !== undefined && closing !== undefined);
         yield* press('Close Reading room');
         const exit = animationsOf(closing);
-        yield* exit.seek(share(0.2));
+        yield* exit.seek({ progress: 0.2 });
 
         assert.isTrue(closing.inert);
-        assert.isTrue(opacity(closing) > 0 && opacity(closing) < 1);
-        assert.isAbove(Number.parseFloat(getComputedStyle(closing).translate), 0);
+        assert.approximately(shown(closing).opacity, 1 - along(0.2), 1e-3);
+        assert.approximately(shown(closing).across, 32 * along(0.2), 1e-2);
         yield* exit.finish;
         yield* settled('1');
         assert.deepStrictEqual([...container.querySelectorAll('li')], [first, last]);
@@ -61,14 +64,14 @@ it.effect(
         const leaving = room('Reading room').element();
         yield* press('Close Reading room');
         const moves = animationsOf(leaving);
-        yield* moves.seek(share(0.1));
-        const reached = opacity(leaving);
+        yield* moves.seek({ progress: 0.1 });
+        const reached = 1 - along(0.1);
         yield* press('Open a room');
-        yield* moves.seek(share(0));
+        yield* moves.seek({ progress: 0 });
 
-        assert.approximately(opacity(leaving), reached, 0.01);
+        assert.approximately(shown(leaving).opacity, reached, 0.01);
         yield* moves.finish;
-        assert.strictEqual(opacity(leaving), 1);
+        assert.strictEqual(shown(leaving).opacity, 1);
         yield* settled('0');
         assert.strictEqual(room('Reading room').element(), leaving);
     }),
@@ -81,9 +84,9 @@ it.effect(
         assert.deepStrictEqual(container.getAnimations({ subtree: true }), []);
         yield* press('Open a room');
         const added = room('Archive').element();
-        yield* animationsOf(added).seek(share(0));
+        yield* animationsOf(added).seek({ progress: 0 });
 
-        assert.strictEqual(opacity(added), 0);
+        assert.strictEqual(shown(added).opacity, 0);
         assert.deepStrictEqual(room('Courtyard').element().getAnimations(), []);
     }),
 );
@@ -94,7 +97,7 @@ it.effect(
         const container = yield* open(PresenceCases.appear);
         const delays = [...container.querySelectorAll('li')].map((item) => item.getAnimations()[0]?.effect?.getComputedTiming().delay);
 
-        assert.deepStrictEqual(delays, [0, 40, 80]);
+        assert.deepStrictEqual(delays, [0, 70, 140]);
     }),
 );
 
@@ -104,27 +107,51 @@ it.effect(
         const container = yield* open(PresenceCases.slide, 'reduced');
         const closing = room('Reading room').element();
         yield* press('Close Reading room');
-        yield* animationsOf(container).seek(share(0.2));
+        yield* animationsOf(container).seek({ progress: 0.2 });
 
-        assert.isTrue(opacity(closing) > 0 && opacity(closing) < 1);
-        assert.strictEqual(Number.parseFloat(getComputedStyle(closing).translate), 0);
+        assert.approximately(shown(closing).opacity, 1 - along(0.2), 1e-3);
+        assert.strictEqual(shown(closing).across, 0);
+    }),
+);
+
+// --- [STAGGER]
+
+const waits = (container: Element) => [...container.querySelectorAll('li')].map((item) => item.getAnimations()[0]?.effect?.getComputedTiming().delay ?? 0);
+
+it.effect.each([
+    { origin: 'the last', state: PresenceCases.fromLast, delays: [280, 210, 140, 70, 0] },
+    { origin: 'the center', state: PresenceCases.fromCenter, delays: [140, 70, 0, 70, 140] },
+    { origin: 'both edges', state: PresenceCases.fromEdges, delays: [0, 70, 140, 70, 0] },
+])(
+    'starts a list from $origin',
+    Effect.fnUntraced(function* ({ state, delays }) {
+        const container = yield* open(state);
+
+        assert.deepStrictEqual(waits(container), delays);
     }),
 );
 
 it.effect(
-    'folds a panel of the kit while the button that closes it stands still',
+    'starts the last of many items before the first has arrived',
     Effect.fnUntraced(function* () {
-        const container = yield* animate('system');
-        yield* BrowserCase.mount(DisclosureCases.fold, container);
-        const element = page.getByRole('region', { name: 'Structure' }).element();
-        yield* press('Structure');
-        yield* Effect.promise(() => expect.poll(() => element.matches('[data-ending-style]')).toBe(true));
-        const exit = animationsOf(element);
-        yield* exit.seek(share(0.3));
+        const delays = waits(yield* open(PresenceCases.long, 'system', Transition.bezier('390 millis', [0.4, 0, 0.6, 1])));
 
-        assert.isTrue(element.clientHeight > 0 && element.clientHeight < 120);
-        assert.deepStrictEqual(page.getByRole('button', { name: 'Structure' }).element().getAnimations(), []);
-        yield* exit.finish;
-        yield* Effect.promise(() => expect.poll(() => element.isConnected).toBe(false));
+        delays.forEach((delay, place) => {
+            assert.approximately(delay, 10 * place, 0.01);
+        });
+        assert.lengthOf(delays, 40);
+    }),
+);
+
+it.effect(
+    'lets an item go at once, wherever it stands in a list that staggers',
+    Effect.fnUntraced(function* () {
+        const container = yield* open(PresenceCases.appear);
+        yield* animationsOf(container).finish;
+        const closing = room('Courtyard').element();
+        yield* press('Close Courtyard');
+        yield* Effect.promise(() => vi.waitUntil(() => closing.getAnimations().length > 0));
+
+        assert.deepStrictEqual([...new Set(closing.getAnimations().map(({ effect }) => effect?.getComputedTiming().delay))], [0]);
     }),
 );

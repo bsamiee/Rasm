@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { execPath } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
@@ -33,7 +34,7 @@ const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('configurations and outputs', () => {
+describe.concurrent('configurations and outputs', () => {
     test('builds a reference with XML punctuation in its own default configuration and caches the assemblies its consumers read without files an earlier build left', async ({ workspace }) => {
         const folder = "libs/Core & Kit's";
         const graph = await workspace
@@ -45,7 +46,7 @@ describe('configurations and outputs', () => {
                 'apps/App/bin/Interface/net10.0/Left.dll': '',
             })
             .graph(plugin);
-        execFileSync(...workspace.spawned('dotnet', ['restore', 'apps/App/App.csproj'], { stdio: 'ignore' }));
+        await workspace.run('dotnet', ['restore', 'apps/App/App.csproj']);
         const before = workspace.files();
 
         const core = await workspace.execute(build, { graph, project: 'Core', target: 'build' });
@@ -74,7 +75,7 @@ describe('configurations and outputs', () => {
                 'apps/App/Views.cs': 'namespace App;\n\npublic static class Views;\n',
             })
             .graph(plugin);
-        execFileSync(...workspace.spawned('dotnet', ['restore', 'apps/App/App.csproj'], { stdio: 'ignore' }));
+        await workspace.run('dotnet', ['restore', 'apps/App/App.csproj']);
         const before = workspace.files();
 
         await expect(workspace.execute(build, { graph, project: 'Core', target: 'build', configuration: 'staging' })).resolves.toMatchObject({ success: true });
@@ -96,7 +97,7 @@ describe('configurations and outputs', () => {
         { verb: 'pack', stated: '    <IsPackable>true</IsPackable>\n    <Version>1.2.0</Version>\n', source: 'namespace Tool;\n\npublic static class Marker;\n', target: 'pack', written: /^apps\/Tool\/bin\/Debug\/Tool\.1\.2\.0\.nupkg$/v },
     ])('writes what MSBuild $verb produces within the outputs $target declares', async ({ stated, source, target, written }, { workspace }) => {
         const graph = await workspace.write({ 'apps/Tool/Tool.csproj': project(stated), 'apps/Tool/Tool.cs': source }).graph(plugin);
-        execFileSync(...workspace.spawned('dotnet', ['msbuild', 'apps/Tool/Tool.csproj', '-restore', '-p:Configuration=Debug'], { stdio: 'ignore' }));
+        await workspace.run('dotnet', ['msbuild', 'apps/Tool/Tool.csproj', '-restore', '-p:Configuration=Debug']);
         const before = workspace.files();
 
         const { success } = await workspace.execute(build, { graph, project: 'Tool', target });
@@ -107,7 +108,7 @@ describe('configurations and outputs', () => {
     });
 });
 
-describe('one MSBuild run per batch', () => {
+describe.concurrent('one MSBuild run per batch', () => {
     test('fails only the project compiling a warning in another project root', async ({ workspace }) => {
         const graph = await workspace
             .write({
@@ -149,7 +150,7 @@ describe('one MSBuild run per batch', () => {
         ).toMatchObject({ 'lib:build': { success: true, lines: [] }, 'app:build': { success: true }, 'bad:build': { success: false, lines: [missingName] } });
     });
 
-    test('fails every project of a run whose restore fails, as no project of it reaches the target the run names', async ({ workspace }) => {
+    test('fails every project of a run whose restore fails, as no project of it reaches the target the run names', { concurrent: false }, async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'lib/lib.csproj': project(''),
@@ -192,19 +193,18 @@ describe('one MSBuild run per batch', () => {
 
 describe('compiler server', () => {
     test('starts the compiler server of the selected SDK under the pipe its build names, where shared compilation is on', async ({ workspace, analyzer }) => {
-        vi.stubEnv('UseSharedCompilation', 'true');
+        vi.stubEnv('SharedCompilationId', undefined);
         const calls = join(analyzer.folder, 'calls.log');
+        const started = join(analyzer.folder, 'started');
         const server = join(analyzer.folder, 'sdk/10.0.100/Roslyn/bincore/VBCSCompiler.dll');
-        analyzer.command(`case "$1" in --list-sdks) printf '%s\\n' '9.0.100 [${analyzer.folder}/sdk]' '10.0.100 [${analyzer.folder}/sdk]'; exit ;; esac\necho "$*" >> '${calls}'`);
+        analyzer.command(`case "$1" in --list-sdks) printf '%s\\n' '9.0.100 [${analyzer.folder}/sdk]' '10.0.100 [${analyzer.folder}/sdk]'; exit ;; '${server}') echo "$*" > '${started}'; exit ;; esac\necho "$*" >> '${calls}'`);
+        execFileSync('mkfifo', [started]);
         const graph = await workspace.write({ '.stub/dotnet/sdk/10.0.100/Roslyn/bincore/VBCSCompiler.dll': '', ...declared({ lib: [] }) }).graph({});
 
-        await expect(workspace.execute(build, { graph, project: 'lib', target: 'build' })).resolves.toMatchObject({ success: true });
-        await expect.poll(() => [...String.linesIterator(readFileSync(calls, 'utf-8'))]).toHaveLength(2);
+        const [{ success }, launch] = await Promise.all([workspace.execute(build, { graph, project: 'lib', target: 'build' }), readFile(started, 'utf-8')]);
+        const served = / -pipename:(?<pipe>\S+)\n$/v.exec(launch)?.groups?.['pipe'];
 
-        const said = readFileSync(calls, 'utf-8');
-        const served = new RegExp(`^${RegExp.escape(server)} -pipename:(?<pipe>\\S+)$`, 'mv').exec(said)?.groups?.['pipe'];
-
-        expect([served === undefined, said.includes(` -p:SharedCompilationId=${served} `)]).toStrictEqual([false, true]);
+        expect([success, served === undefined, readFileSync(calls, 'utf-8').includes(` -p:SharedCompilationId=${served} `)]).toStrictEqual([true, false, true]);
     });
 });
 

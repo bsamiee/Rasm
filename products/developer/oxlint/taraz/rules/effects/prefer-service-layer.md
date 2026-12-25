@@ -20,8 +20,12 @@ const live = Layer.merge(Layer.effect(Store, makeStore(config)), logging);
 ## [03]-[ACCEPTED]
 
 ```ts
-import { Layer } from 'effect';
-import { Store } from './store';
+import { Context, Layer } from 'effect';
 
-const live = Layer.merge(Store.layer(config), logging);
+class Store extends Context.Service<Store>()('Store', { make }) {
+    static readonly layerNoDeps = Layer.effect(this, this.make);
+    static readonly layer = this.layerNoDeps.pipe(Layer.provide(Database.layer));
+}
+
+const live = Layer.merge(Store.layer, logging);
 ```

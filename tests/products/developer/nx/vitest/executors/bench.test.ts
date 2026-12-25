@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Suite } from '@rasm/benchmark/suite';
+import { Comparison } from '@rasm/benchmark/comparison';
 import plugin from '@rasm/nx-vitest';
 import { bench } from '@rasm/nx-vitest/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -15,7 +15,7 @@ const OUTPUT = { outputPath: '.artifacts/vitest/{projectName}' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-test('runs the benchmarks of the selected package alone, named by their file and test, under a shared configuration', { timeout: 120_000 }, async ({ workspace }) => {
+test('runs the benchmarks of the selected package alone, named by their file and test, under a shared configuration', async ({ workspace }) => {
     const graph = await workspace
         .install(import.meta.resolve('@rasm/bench/package.json'))
         .write({
@@ -32,12 +32,12 @@ test('runs the benchmarks of the selected package alone, named by their file and
     const task = { graph, project: 'a', target: 'bench' };
     workspace.nested(task).committed();
 
-    await expect(workspace.execute(bench, task, { noiseFloorNs: 1e9, alpha: 0.5, tailRatio: 0 })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(bench, task, { noiseFloorNs: 1e9, allocToleranceBytes: 1e9, alpha: 0.5, tailRatio: 0 })).resolves.toMatchObject({ success: true });
 
-    const { base, head } = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ base: Suite, head: Suite })))(readFileSync(join(workspace.root, '.artifacts/vitest/a/bench/a.json'), 'utf-8'));
+    const { base, head } = Schema.decodeSync(Schema.fromJsonString(Comparison))(readFileSync(join(workspace.root, '.artifacts/vitest/a/bench/a.bench.json'), 'utf-8'));
     const expected = ['nested/a.bench.ts > adds > adds > sum 2'];
 
-    expect([base, head].map(({ benchmarks }) => benchmarks.map(({ name }) => name))).toStrictEqual([expected, expected]);
+    expect([base, head].map((side) => side?.benchmarks.map(({ name }) => name))).toStrictEqual([expected, expected]);
 });
 
 test('fails with the error a benchmark throws', async ({ workspace }) => {

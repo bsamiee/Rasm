@@ -8,6 +8,7 @@
         "@effect/vitest": "catalog:",
         "@rasm/color": "workspace:*",
         "@rasm/iconography": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@rasm/vector": "workspace:*",
         "@types/node": "catalog:",
         "@types/opentype.js": "catalog:",

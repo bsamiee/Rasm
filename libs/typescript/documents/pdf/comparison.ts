@@ -93,15 +93,17 @@ const Comparison = {
                                   try: () => {
                                       const output = new Uint8ClampedArray(one.bitmap.data.length);
                                       const mismatched = pixelmatch(one.bitmap.data, two.bitmap.data, output, width, height, { threshold, includeAA: antialiasing, diffMask: true });
-                                      const drawn = Uint8Array.from(new Uint32Array(output.buffer, output.byteOffset, width * height), (pixel) => (pixel === 0 ? 0 : 1));
-                                      const runs = Array.unfold(drawn.indexOf(1), (from) =>
+                                      const drawn = new Uint32Array(output.buffer);
+                                      const opening = drawn.findIndex((pixel) => pixel !== 0);
+                                      const mark = drawn[opening] ?? 0;
+                                      const runs = Array.unfold(opening, (from) =>
                                           Option.map(
                                               Option.liftPredicate(from, (at) => at !== -1),
                                               (at) => {
                                                   const y = Math.floor(at / width);
                                                   const stop = drawn.indexOf(0, at);
                                                   const end = Math.min(stop === -1 ? drawn.length : stop, (y + 1) * width);
-                                                  return [{ y, start: at - y * width, end: end - y * width }, drawn.indexOf(1, end)] as const;
+                                                  return [{ y, start: at - y * width, end: end - y * width }, drawn.indexOf(mark, end)] as const;
                                               },
                                           ),
                                       ).map((run, index) => ({ ...run, index }));

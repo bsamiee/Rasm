@@ -24,7 +24,7 @@ Build fan-out comes from tools that each size jobs to the core count:
 - GNU Make 4.4 and Ninja 1.13 onward share one token pool through `MAKEFLAGS=--jobserver-auth=fifo:<path>`, installed once for every harness
 - Checkers run per translation unit through a compiler wrapper (`CMAKE_<LANG>_CLANG_TIDY`) take one run over the compile database
 - Checker hooks that start a project-wide task run (`hk` starting `nx affected`) make a light check heavy
-- Running trees yield with `taskpolicy -b -p <pid>` or `renice -n 10 -p <pid>`, and launchers start harness work under `taskpolicy -c utility`
+- Running trees yield with `renice -n 10 -p <pid>` or `taskpolicy -b -p <pid>`. Work started under `taskpolicy -c utility` stays on the efficiency cores with every child, and a second `taskpolicy` or `sudo` lifts nothing
 
 Task runners load a machine through their daemon and graph:
 - Daemons forced on by a variable (`NX_DAEMON=true`) -> `nx daemon --stop`, the daemon off in config, the variable dropped from commands

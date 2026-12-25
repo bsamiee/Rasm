@@ -1,17 +1,17 @@
 import { assert, it } from '@effect/vitest';
 import { assertDefined, assertSome } from '@effect/vitest/utils';
-import { ShownImages } from '@rasm/automation-tools/handle/shown-images';
 import { act } from '@rasm/automation-tools/handlers/act';
 import { Integration } from '@rasm/automation-tools/integration';
+import { ShownImages } from '@rasm/automation-tools/shown-images';
 import { Target } from '@rasm/automation-tools/target';
 import { Tools } from '@rasm/automation-tools/tools';
 import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { InterfaceMapStore } from '@rasm/macos-automation/interface/map-store.node';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map';
+import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
+import { InterfaceSource } from '@rasm/macos-automation/interface/source';
 import { Array, DateTime, Effect, Number, Option, Ref, Result, Schema, Struct } from 'effect';
-import { SyntheticApplication } from '#/synthetic-application';
+import { FakeApplication } from '#/fake-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ const decodeAct = Schema.decodeUnknownEffect(Tools.act.parametersSchema);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, entry, frame, installation, instance, open, remembered, target, window } = SyntheticApplication;
+const { container, control, entry, frame, installation, instance, open, remembered, target, window } = FakeApplication;
 const canvasRefusal = AutomationError.of({ _tag: 'notOpen' }, 'canvas');
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -117,10 +117,10 @@ it.effect('passes remembered route on implicit press, omits it on explicit actio
         yield* run(act(yield* decodeAct({ steps: [{ at: 2, action: 'AXShowMenu' }] })));
         yield* run(act(yield* decodeAct({ steps: [{ at: 3, action: 'AXShowMenu' }] })));
         assert.deepStrictEqual(yield* Ref.get(sent), [[{ _tag: 'press', at: 2, from: 'window' }], [{ _tag: 'press', at: 2, action: 'AXShowMenu' }], [{ _tag: 'press', at: 3, action: 'AXShowMenu' }]]);
-        const afterExplicit = yield* run(InterfaceMapStore.use(({ read }) => read(installation.identifier)));
+        const afterExplicit = yield* run(InterfaceMaps.use(({ read }) => read(installation.identifier)));
         assert.deepStrictEqual(afterExplicit.value['en']?.route({ container: 'main', control: 'export' }), Option.none());
         yield* run(act(yield* decodeAct({ steps: [{ at: 3 }] })));
-        const afterImplicit = yield* run(InterfaceMapStore.use(({ read }) => read(installation.identifier)));
+        const afterImplicit = yield* run(InterfaceMaps.use(({ read }) => read(installation.identifier)));
         const afterImplicitEn = afterImplicit.value['en'];
         assertDefined(afterImplicitEn);
         assertSome(afterImplicitEn.route({ container: 'main', control: 'export' }), 'window');
@@ -161,7 +161,7 @@ it.effect.each([
 ])('delivers a canvas pointer only once and returns the linked source’s outcome: $reply', ({ answer, expected }) =>
     Effect.gen(function* () {
         const [operated, acted] = yield* Effect.all([Ref.make(0), Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([])]);
-        const toolbar = InterfaceDescription.fromToolbar({
+        const toolbar = InterfaceSource.toolbar({
             current: Effect.succeed({ id: 'brush', label: 'Brush' }),
             listed: Effect.succeed([{ id: 'brush', label: 'Brush' }]),
             select: () => Effect.void,

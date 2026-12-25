@@ -1,12 +1,17 @@
 import { assert, it } from '@effect/vitest';
 import { Format } from '@rasm/format/format';
-import { BigDecimal, ByteSize, DateTime, Duration, Option } from 'effect';
+import { BigDecimal, ByteSize, DateTime, Duration, Option, Schema } from 'effect';
 import { vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const english = new Format({ locales: 'en' });
 const files = { one: 'file', other: 'files' };
+const KINDS = { decimal: {}, percent: { style: 'percent' }, money: { style: 'currency', currency: 'USD' }, compact: { notation: 'compact' } } as const;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const attempt = Option.liftThrowable((show: () => string) => show());
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -23,6 +28,10 @@ it.each([
 it('rounds a size to the configured digits before choosing its unit', () => {
     const coarse = new Format({ locales: 'en', numberFormat: { maximumSignificantDigits: 2, roundingPriority: 'auto' } });
     assert.strictEqual(coarse.bytes(ByteSize.fromStringUnsafe('995 B')), '1kB');
+});
+
+it('takes the unit of a size from its bytes beside percentages', () => {
+    assert.strictEqual(new Format({ locales: 'en', numberFormat: { style: 'percent' } }).bytes(ByteSize.fromStringUnsafe('20 B')), '20B');
 });
 
 it.each([
@@ -65,9 +74,15 @@ it.each([
     { locales: 'en', value: 7, total: 9, shown: '7' },
     { locales: 'en', value: 7, total: 10, shown: '07' },
     { locales: 'en', value: 1234, total: 1500, shown: '1234' },
+    { locales: 'en', value: 7, total: Infinity, shown: '7' },
     { locales: 'en-u-nu-mathmono', value: 9, total: 10, shown: '𝟶𝟿' },
 ])('pads $value of $total in $locales to $shown without grouping', ({ locales, value, total, shown }) => {
-    assert.strictEqual(new Format({ locales }).numeral(value, total), shown);
+    assert.strictEqual(new Format({ locales }).paddedNumber(value, total), shown);
+});
+
+it.each([{ style: 'currency' as const, currency: 'EUR' }, { style: 'percent' as const }, { signDisplay: 'always' as const }, { notation: 'compact' as const }, { minimumFractionDigits: 1 }])('pads an ordinal in plain digits beside numbers shown under $0', (numberFormat) => {
+    const format = new Format({ locales: 'en', numberFormat });
+    assert.deepStrictEqual([format.paddedNumber(7, 10), format.paddedNumber(1.5, 10), format.paddedNumber(1234)], ['07', '01.5', '1234']);
 });
 
 it.each([
@@ -75,6 +90,35 @@ it.each([
     { amount: BigDecimal.make(900_719_925_474_099_312_345n, 2), options: { maximumFractionDigits: 2, maximumSignificantDigits: undefined, roundingPriority: undefined }, shown: '9,007,199,254,740,993,123.45' },
 ])('shows the number $shown with no negative zero and no digit lost', ({ amount, options, shown }) => {
     assert.strictEqual(english.number(amount, options), shown);
+});
+
+it.prop(
+    'shows the digits a format or a call asks for, as Intl alone does',
+    {
+        amount: Schema.Finite.check(Schema.isBetween({ minimum: -1e7, maximum: 1e7 })),
+        kind: Schema.Literals(['decimal', 'percent', 'money', 'compact']),
+        digits: Schema.Struct({
+            minimumFractionDigits: Schema.optionalKey(Schema.Literals([0, 1, 2, 3])),
+            maximumFractionDigits: Schema.optionalKey(Schema.Literals([0, 1, 2, 3])),
+            minimumSignificantDigits: Schema.optionalKey(Schema.Literals([1, 2, 3, 4])),
+            maximumSignificantDigits: Schema.optionalKey(Schema.Literals([1, 2, 3, 4])),
+            roundingIncrement: Schema.optionalKey(Schema.Literals([1, 5, 25])),
+            roundingPriority: Schema.optionalKey(Schema.Literals(['auto', 'morePrecision', 'lessPrecision'])),
+        }).check(Schema.isMinProperties(1)),
+    },
+    ({ amount, kind, digits }) => {
+        const options = { ...KINDS[kind], ...digits };
+        const expected = attempt(() => new Intl.NumberFormat('en', { signDisplay: 'negative', ...options }).format(amount));
+        assert.deepStrictEqual([attempt(() => english.number(amount, options)), attempt(() => new Format({ locales: 'en', numberFormat: options }).number(amount))], [expected, expected]);
+    },
+);
+
+it.each([
+    { currency: 'USD', amount: 4.5, shown: '$4.50' },
+    { currency: 'JPY', amount: 1234.5, shown: '¥1,235' },
+    { currency: 'KWD', amount: 1.5, shown: 'KWD\u00A01.500' },
+])('shows $amount $currency in the minor units ISO 4217 gives it, as $shown', ({ currency, amount, shown }) => {
+    assert.strictEqual(english.number(amount, { style: 'currency', currency }), shown);
 });
 
 it('builds one formatter for each set of options, however many calls ask for it', () => {
@@ -90,10 +134,11 @@ it('keeps formatters of two locale objects apart', () => {
 });
 
 it.each([
-    { type: undefined, shown: 'a, b, or c' },
-    { type: 'conjunction' as const, shown: 'a, b, and c' },
-])('joins a list as $shown when the call asks for $type over a configured disjunction', ({ type, shown }) => {
-    assert.strictEqual(new Format({ locales: 'en', listFormat: { type: 'disjunction' } }).list(['a', 'b', 'c'], type), shown);
+    { options: undefined, shown: 'a, b, or c' },
+    { options: { type: 'conjunction' as const }, shown: 'a, b, and c' },
+    { options: { style: 'narrow' as const, type: 'unit' as const }, shown: 'a b c' },
+])('joins a list as $shown when the call asks for $options over a configured disjunction', ({ options, shown }) => {
+    assert.strictEqual(new Format({ locales: 'en', listFormat: { type: 'disjunction' } }).list(['a', 'b', 'c'], options), shown);
 });
 
 it.each([
@@ -117,26 +162,48 @@ it.each([
     { offset: Duration.seconds(3571), shown: 'in 1 hour' },
     { offset: Duration.infinity, shown: '∞' },
 ])('shows the offset $offset as $shown, in the unit its rounded count reaches', ({ offset, shown }) => {
-    assert.strictEqual(english.relative(offset), shown);
+    assert.strictEqual(english.relativeTime(offset), shown);
 });
 
 it.each([
-    { start: DateTime.makeUnsafe('2026-03-10T00:00:00Z'), end: undefined, shown: 'Mar 10, 2026' },
     { start: DateTime.makeUnsafe('2026-03-10T00:00:00Z'), end: DateTime.makeUnsafe('2026-03-15T00:00:00Z'), shown: 'Mar 10 – 15, 2026' },
     { start: Temporal.PlainDate.from('2026-03-10'), end: Temporal.PlainDate.from('2026-03-15'), shown: 'Mar 10 – 15, 2026' },
 ])('shows the dates from $start to $end as $shown', ({ start, end, shown }) => {
-    assert.strictEqual(new Format({ locales: 'en-US', dateTimeFormat: { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric' } }).date(start, end), shown);
+    assert.strictEqual(new Format({ locales: 'en-US', dateTimeFormat: { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric' } }).dateRange(start, end), shown);
+});
+
+it.prop('shows any zoned time at the hour of its zone, as Effect does', { at: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4e12 })), zone: Schema.Literals(['Asia/Tehran', 'America/Chicago', 'Pacific/Kiritimati', '+05:45']) }, ({ at, zone }) => {
+    const zoned = DateTime.makeZonedUnsafe(at, { timeZone: zone });
+    const options = { dateStyle: 'medium', timeStyle: 'long' } as const;
+    assert.strictEqual(english.date(zoned, options), DateTime.format(zoned, { locale: 'en', ...options }));
+});
+
+it.each([
+    { zone: 'its own zone', dateTimeFormat: {}, options: {}, shown: 'Dec 25, 2026, 02:00', range: '02:00 – 03:00' },
+    { zone: 'the zone of the format', dateTimeFormat: { timeZone: 'UTC' }, options: {}, shown: 'Dec 24, 2026, 22:30', range: '22:30 – 23:30' },
+    { zone: 'the zone of the call', dateTimeFormat: { timeZone: 'UTC' }, options: { timeZone: 'America/Chicago' }, shown: 'Dec 24, 2026, 16:30', range: '16:30 – 17:30' },
+])('shows a zoned time in $zone as $shown', ({ dateTimeFormat, options, shown, range }) => {
+    const format = new Format({ locales: 'en-US', dateTimeFormat: { ...dateTimeFormat, hourCycle: 'h23' } });
+    const at = DateTime.makeZonedUnsafe('2026-12-24T22:30:00Z', { timeZone: 'Asia/Tehran' });
+    assert.deepStrictEqual([format.date(at, { dateStyle: 'medium', timeStyle: 'short', ...options }), format.dateRange(at, DateTime.add(at, { hours: 1 }), { timeStyle: 'short', ...options })], [shown, range]);
+});
+
+it('shows an amount of time in the form one call asks for', () => {
+    assert.deepStrictEqual([english.duration(Duration.seconds(125), { style: 'digital' }), english.relativeTime(Duration.days(-1), { numeric: 'auto' })], ['0:02:05', 'yesterday']);
 });
 
 it('shows a date under the options of one call over those of the format', () => {
     const format = new Format({ locales: 'en-US', dateTimeFormat: { timeZone: 'UTC', dateStyle: 'long' } });
     const start = DateTime.makeUnsafe('2026-03-10T00:00:00Z');
-    assert.deepStrictEqual([format.date(start), format.date(start, start, { dateStyle: 'short' })], ['March 10, 2026', '3/10/26']);
+    assert.deepStrictEqual([format.date(start), format.date(start, { dateStyle: 'short' }), format.dateRange(start, DateTime.add(start, { days: 5 }), { dateStyle: 'medium' })], ['March 10, 2026', '3/10/26', 'Mar 10 – 15, 2026']);
 });
 
 it.each([
-    { code: '9999', problem: 'malformed' },
-    { code: 'XX', problem: 'unassigned' },
-])('has no name for the $problem region $code', ({ code }) => {
-    assert.deepStrictEqual(english.displayName(code, 'region'), Option.none());
+    { code: 'US', type: 'region' as const, name: Option.some('United States') },
+    { code: 'fr', type: 'language' as const, name: Option.some('French') },
+    { code: 'EUR', type: 'currency' as const, name: Option.some('Euro') },
+    { code: '9999', type: 'region' as const, name: Option.none() },
+    { code: 'XX', type: 'region' as const, name: Option.none() },
+])('names the $type $code, and none that is malformed or unassigned', ({ code, type, name }) => {
+    assert.deepStrictEqual(english.displayName(code, type), name);
 });

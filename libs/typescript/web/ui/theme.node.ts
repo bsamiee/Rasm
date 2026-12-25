@@ -39,18 +39,19 @@ const ThemePlugin = (theme: Theme, options?: { readonly targets?: Targets | unde
         .map((query) => `@custom-media ${query};`)
         .join('\n');
     const targets = options?.targets ?? DEFAULT_TARGETS;
+    const resolveQueries = (filename: string, code: string) => DECODER.decode(transform({ filename, code: ENCODER.encode(code), drafts: { customMedia: true }, targets }).code);
     return {
         name: NAME,
         enforce: 'pre',
         resolveId: { filter: { id: MODULE_FILTER }, handler: () => RESOLVED },
-        load: { filter: { id: RESOLVED_FILTER }, handler: () => Result.getOrThrow(css) },
+        load: { filter: { id: RESOLVED_FILTER }, handler: () => resolveQueries(MODULE, Result.getOrThrow(css)) },
         transform: {
             filter: { id: { include: CSS_FILTER, exclude: RESOLVED_FILTER }, code: CUSTOM_MEDIA_QUERY },
             handler: (code, id) => {
                 const local = CUSTOM_MEDIA_DEFINITION.test(code) ? parse(code).nodes.find((node) => node.type === 'atrule' && node.name.toLowerCase() === 'custom-media') : undefined;
                 const source = local?.source?.input.css ?? code;
                 const offset = local?.source?.start?.offset ?? source.length;
-                return DECODER.decode(transform({ filename: id, code: ENCODER.encode(`${source.slice(0, offset)}\n${customMedia}\n${source.slice(offset)}`), drafts: { customMedia: true }, targets }).code);
+                return resolveQueries(id, `${source.slice(0, offset)}\n${customMedia}\n${source.slice(offset)}`);
             },
         },
     };

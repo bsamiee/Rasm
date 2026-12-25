@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path';
-import { measureCommands } from '@rasm/bench/subprocess';
+import { measureCommands } from '@rasm/bench/measure-commands';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Option, Schema, String } from 'effect';
@@ -14,22 +14,20 @@ const RUNS = 30;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const CargoMetadata = Schema.fromJsonString(Schema.Struct({ target_directory: Schema.NonEmptyString, packages: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.NonEmptyString, targets: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, kind: Schema.Array(Schema.String) })) })) }));
-const Installed = Schema.fromJsonString(Schema.Struct({ script: Schema.NonEmptyString, version: Schema.NonEmptyString, commands: Schema.NonEmptyArray(Schema.NonEmptyString) }));
+const ConsoleScript = Schema.fromJsonString(Schema.Struct({ script: Schema.NonEmptyString, version: Schema.NonEmptyString, commands: Schema.NonEmptyArray(Schema.NonEmptyString) }));
 const Invocation = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ conversationId: Schema.NonEmptyString, modelName: Schema.NonEmptyString }), [Schema.Record(Schema.String, Schema.Unknown)]));
 const GuardState = Schema.fromJsonString(Schema.Struct({ initial: Schema.String }));
 const Messages = Schema.Struct({ id: Schema.optionalKey(Schema.Int), result: Schema.optionalKey(Schema.Unknown) }).pipe(Schema.fromJsonString, Schema.Array);
-const Initialized = Schema.Struct({ serverInfo: Schema.Struct({ name: Schema.String, version: Schema.String }) });
-const Listed = Schema.Struct({ tools: Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString, inputSchema: Schema.Struct({ type: Schema.Literal('object') }) })) });
+const InitializeResult = Schema.Struct({ serverInfo: Schema.Struct({ name: Schema.String, version: Schema.String }) });
+const ListToolsResult = Schema.Struct({ tools: Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString, inputSchema: Schema.Struct({ type: Schema.Literal('object') }) })) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const answered = <S extends Schema.Top & { readonly DecodingServices: never }>(output: string, { id, schema, name }: { readonly id: number; readonly schema: S; readonly name: string }) =>
-    BenchmarkError.decode(
-        Messages,
-        name,
-    )(output.split('\n').filter(String.isNonEmpty)).pipe(
-        Effect.flatMap((messages) => Array.findFirst(messages, (message) => message.id === id).pipe(Effect.fromOption(() => BenchmarkError.of({ _tag: 'Missing', expected: `JSON-RPC response ${id}` }, name)))),
-        Effect.flatMap(({ result }) => BenchmarkError.decode(schema, name)(result)),
+const decodeResult = <S extends Schema.Top & { readonly DecodingServices: never }>(output: string, { id, schema, name }: { readonly id: number; readonly schema: S; readonly name: string }) =>
+    Schema.decodeEffect(Messages)(output.split('\n').filter(String.isNonEmpty)).pipe(
+        Effect.flatMap((messages) => Effect.fromOption(Array.findFirst(messages, (message) => message.id === id))),
+        Effect.flatMap(({ result }) => Schema.decodeUnknownEffect(schema)(result)),
+        Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: `JSON-RPC response ${id}` }, name)),
     );
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
@@ -50,7 +48,7 @@ const suites = {
                         `import json; from importlib.metadata import distribution; held = distribution("${FOUNDRY.distribution}"); (script,) = held.entry_points.select(group="console_scripts"); print(json.dumps({"script": script.name, "version": held.version, "commands": [name for name in script.load() if not name.startswith("-")]}))`,
                     ],
                     { cwd: context.workspace },
-                ).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(Installed)(stdout)));
+                ).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(ConsoleScript)(stdout)));
                 const foundry = join(dirname(python), script);
                 const metadata = yield* run(['cargo', 'metadata', '--no-deps', '--format-version', '1'], { cwd: context.workspace }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(CargoMetadata)(stdout)));
                 const derang = yield* Array.findFirst(metadata.packages, ({ name }) => name === DERANG.crate).pipe(
@@ -63,13 +61,13 @@ const suites = {
                 yield* Schema.encodeEffect(Invocation)({ ...invocation, artifactDirectoryPath: scratch }).pipe(Effect.flatMap((text) => fs.writeFileString(input, text)));
                 const binary = join(metadata.target_directory, DERANG.profile, derang.name);
                 const guarded = {
-                    prepare: 'rm -rf scratch',
+                    prepare: ['rm', '-rf', 'scratch'] as const,
                     input,
                     runs: RUNS,
                     verify: (_: string, name: string) =>
                         fs.readFileString(join(scratch, 'scratch/.orchestrate_guard', `model_${invocation.conversationId}.json`)).pipe(
                             Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: `state file of conversation ${invocation.conversationId}` }, name)),
-                            Effect.flatMap(BenchmarkError.decode(GuardState, name)),
+                            Effect.flatMap(Schema.decodeEffect(GuardState)),
                             Effect.filterOrFail(
                                 ({ initial }) => initial === invocation.modelName,
                                 ({ initial }) => BenchmarkError.of({ _tag: 'Mismatch', field: 'initial model', expected: invocation.modelName, actual: initial }, name),
@@ -109,7 +107,7 @@ const suites = {
                         input: join(INPUTS, 'initialize.jsonl'),
                         runs: RUNS,
                         verify: (output, name) =>
-                            answered(output, { id: 1, schema: Initialized, name }).pipe(
+                            decodeResult(output, { id: 1, schema: InitializeResult, name }).pipe(
                                 Effect.filterOrFail(
                                     ({ serverInfo }) => serverInfo.name === derang.name && serverInfo.version === derang.version,
                                     ({ serverInfo }) => BenchmarkError.of({ _tag: 'Mismatch', field: 'serverInfo', expected: `${derang.name} ${derang.version}`, actual: `${serverInfo.name} ${serverInfo.version}` }, name),
@@ -117,7 +115,7 @@ const suites = {
                                 Effect.asVoid,
                             ),
                     },
-                    { name: 'derang/tools-list', argv: [binary, '--folder', scratch], input: join(INPUTS, 'tools-list.jsonl'), runs: RUNS, verify: (output, name) => Effect.asVoid(answered(output, { id: 2, schema: Listed, name })) },
+                    { name: 'derang/tools-list', argv: [binary, '--folder', scratch], input: join(INPUTS, 'tools-list.jsonl'), runs: RUNS, verify: (output, name) => Effect.asVoid(decodeResult(output, { id: 2, schema: ListToolsResult, name })) },
                     { name: 'orchestrate-guard/pre-invocation', argv: [guard, 'pre-invocation'], ...guarded },
                 ];
             }),

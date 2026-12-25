@@ -4,7 +4,7 @@ import { getCatalogManager, getLockFileName, globWithWorkspaceContext } from '@n
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Boolean, Cache, Cause, Console, DateTime, Effect, FileSystem, HashSet, Match, Option, Order, pipe, Record, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
+import { Array, Boolean, Cache, Cause, Console, DateTime, Effect, FileSystem, HashSet, Match, Option, Order, pipe, Record, Result, Schema, Semaphore, SemVer, Struct, UndefinedOr } from 'effect';
 import npa from 'npm-package-arg';
 import { installPackageToTmpAsync } from 'nx/src/devkit-internals';
 import { fetchRegistryMetadata } from 'nx/src/utils/min-release-age/packument';
@@ -67,13 +67,15 @@ const upgrade = executor(
         description:
             'Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, carrying each move into caret floors of other catalogs, versioned override parents, patched dependency keys and their patch files, those of packages a moved one pins included, and exact pins of tracked npm lockfile projects outside the workspace, reads supported versions from the release its package moves to in a folder of its own, moves supported-limited names and the aligned groups holding them against those, then runs the lock commands and refreshes the outside npm lockfiles',
     }),
-    function* ({ dryRun, lock, supported, aligned }, { root, projectsConfigurations }) {
+    function* ({ dryRun, lock, supported, aligned }, { root, parallel, projectsConfigurations }) {
         const fs = yield* FileSystem.FileSystem;
-        const releases = yield* Cache.makeWith((name: string) => Effect.tryPromise({ try: () => fetchRegistryMetadata(name), catch: unanswered(name) }).pipe(Effect.flatMap(decodeReleases)), { capacity: Infinity });
+        const lookups = Semaphore.makeUnsafe(parallel);
+        const releases = yield* Cache.makeWith((name: string) => Effect.tryPromise({ try: () => fetchRegistryMetadata(name), catch: unanswered(name) }).pipe(lookups.withPermit, Effect.flatMap(decodeReleases)), { capacity: Infinity });
         const manifests = yield* Cache.makeWith(
             ([name, version]: readonly [string, string]) => {
                 const invalid = unanswered(`${name}@${version}`);
                 return Effect.tryPromise({ try: () => packageRegistryView(name, version, ['deprecated', 'dependencies', 'version', '--json']), catch: invalid }).pipe(
+                    lookups.withPermit,
                     Effect.flatMap((raw) => Effect.try({ try: (): unknown => parseRegistryViewJson(raw), catch: invalid })),
                     Effect.flatMap(decodeRelease),
                 );
@@ -142,7 +144,7 @@ const upgrade = executor(
                     );
                     return Array.cartesian(group, Option.toArray(head));
                 }),
-                { concurrency: 16 },
+                { concurrency: 'unbounded' },
             );
             const moves = moved.flat();
             const direct = new Map(moves.map(([pin, head]) => [pin.token, `${pin.spelled}${SemVer.format(head.version)}`] as const));

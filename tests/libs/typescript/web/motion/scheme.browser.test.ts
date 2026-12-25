@@ -5,12 +5,13 @@ import { MotionScheme } from '@rasm/web-motion/scheme';
 import { MotionToken } from '@rasm/web-motion/token';
 import { Transition } from '@rasm/web-motion/transition';
 import { Array, Effect, Number, Record } from 'effect';
+import { vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const scheme = MotionScheme.scaled({ visualDuration: '200 millis', ratio: 3, bounce: 0.4 });
 
-const read = (node: Element) => ({ ...Record.map(MotionToken.scale, (_, token) => MotionToken.timing(node, token).duration), travels: MotionToken.travels(node) });
+const read = (node: Element) => ({ ...Record.map(MotionToken.scale, (_, token) => MotionToken.timing(node, token).duration), travels: MotionToken.hasTravel(node) });
 
 const furthest = (node: Element, easing: string) => {
     const effect = new KeyframeEffect(node, [], { duration: 100, easing, fill: 'both' });
@@ -85,12 +86,23 @@ it.effect(
         const inside = document.createElement('div');
         const sheet = new CSSStyleSheet();
         const slow = MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier('900 millis', [0.2, 0, 0, 1])) });
-        sheet.replaceSync(`${slow.toCss({ selector: ':host', declarations: 'inline' })} div { --motion-effects-duration: 250ms; }`);
+        sheet.replaceSync(`${slow.toCss({ selector: ':host', declarations: 'unregistered' })} div { --motion-effects-duration: 250ms; }`);
         root.adoptedStyleSheets = [sheet];
         root.append(inside);
 
         assert.deepStrictEqual(MotionToken.timing(inside, 'spatial'), { duration: 900, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
         assert.strictEqual(MotionToken.timing(inside, 'effects').duration, 250);
         assert.strictEqual(MotionToken.timing(yield* attachElement('div'), 'spatial').duration, 0);
+    }),
+);
+
+it.effect(
+    'gives a script no time and no travel while its tab is hidden, where no animation advances',
+    Effect.fnUntraced(function* () {
+        yield* attachElement('style', { textContent: scheme.toCss() });
+        const node = yield* attachElement('div');
+        vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+
+        assert.deepStrictEqual(read(node), { ...Record.map(MotionToken.scale, () => 0), travels: false });
     }),
 );

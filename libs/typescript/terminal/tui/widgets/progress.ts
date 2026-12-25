@@ -1,6 +1,5 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { type BoxRenderable, CliRenderer, measureEditText, type ProgramStatus } from '@opentui/core';
-import { Format } from '@rasm/format/format';
 import { Array, Cause, Duration, Effect, Exit, Number, Option, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Component, Mount, Subscription, UiSchema } from 'effect/ui';
 import { TuiOverlay } from '#/overlay';
@@ -8,78 +7,41 @@ import { TuiTheme } from '#/theme';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const format = new Format({});
-
 const BLOCK = { full: 0x25_88, eighths: 8, shade: 0x25_91 } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Sample = Schema.TaggedUnion({ Determinate: { value: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), max: Schema.Finite.check(Schema.isGreaterThan(0)), valueText: Schema.optional(Schema.String) }, Indeterminate: { valueText: Schema.optional(Schema.String) } });
 
-const Outcome = Schema.Exit(Schema.Void, Schema.Unknown, Schema.Defect());
+const Metrics = Schema.Struct({ cells: Schema.Int, frame: Schema.Option(Schema.Duration), widthMethod: Schema.Literals(['wcwidth', 'unicode', 'unicode-wide']) });
 
-const Metrics = Schema.Struct({ cells: Schema.Int, frame: Schema.Option(Schema.Duration), reserve: Schema.Int });
+const State = Schema.Struct({ sample: Schema.Option(Sample), exit: Schema.Option(Schema.Exit(Schema.Void, Schema.Unknown, Schema.Defect())), tick: Schema.Int, metrics: Schema.Option(Metrics) });
 
-const Progressed = { sample: Schema.Option(Sample), exit: Schema.Option(Outcome) };
-
-const Program = Schema.Struct({ id: Schema.optionalKey(Schema.String), app: Schema.optionalKey(Schema.String) });
-
-const Message = UiSchema.TaggedEnum({ Sampled: { sample: Sample }, Ended: { exit: Outcome }, Ticked: {}, Measured: { metrics: Metrics } });
+const Message = UiSchema.TaggedEnum({ Sampled: { sample: Sample }, Ended: { exit: State.fields.exit.value }, Ticked: {}, Measured: { metrics: Metrics } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeSample = Schema.decodeEffect(Sample);
 
-const phase = ({ sample, exit }: Schema.Struct.Type<typeof Progressed>) => {
-    const ratio = Option.flatMap(sample, Sample.match({ Determinate: ({ value, max }) => Option.some(Number.clamp(value / max, { minimum: 0, maximum: 1 })), Indeterminate: () => Option.none() }));
-    const told = (fraction: Option.Option<number>) =>
-        sample.pipe(
-            Option.flatMapNullishOr(({ valueText }) => valueText),
-            Option.orElse(() => Option.map(fraction, (share) => format.number(share, { style: 'percent' }))),
-        );
-    const progress = ratio.pipe(
-        Option.map((share) => ({ progress: Math.round(share * 100) })),
-        Option.getOrUndefined,
-    );
-    return Option.match(exit, {
-        onNone: () => ({ tone: 'accent-text', ink: 'neutral-text', fraction: ratio, text: told(ratio), status: { state: 'working', ...progress } }) as const,
-        onSome: Exit.match({
-            onSuccess: () => ({ tone: 'success-text', ink: 'neutral-text', fraction: Option.some(1), text: told(Option.some(1)), status: { state: 'done' } }) as const,
-            onFailure: (cause) =>
-                ({
-                    tone: 'danger-text',
-                    ink: 'danger-text',
-                    fraction: Option.orElse(ratio, () => Option.some(0)),
-                    text: cause.pipe(
-                        Cause.prettyErrors,
-                        Array.head,
-                        Option.map(({ message }) => message),
-                    ),
-                    status: { state: 'error' },
-                }) as const,
-        }),
-    });
-};
-
 const terminal = Option.liftPredicate((context: unknown): context is CliRenderer => context instanceof CliRenderer);
 
-const Report = Mount.make('@rasm/tui/Progress/Report', { args: { program: Program, title: Schema.optional(Schema.String), ...Progressed } }, (node: BoxRenderable, { program }, changes) =>
+const fractionOf = ({ sample, exit }: Pick<typeof State.Type, 'sample' | 'exit'>): Option.Option<number> => {
+    const reached = Option.flatMap(sample, Sample.match({ Determinate: ({ value, max }) => Option.some(Number.clamp(value / max, { minimum: 0, maximum: 1 })), Indeterminate: () => Option.none() }));
+    return Option.match(exit, { onNone: () => reached, onSome: Exit.match({ onSuccess: () => Option.some(1), onFailure: () => Option.orElseSome(reached, () => 0) }) });
+};
+
+const Report = Mount.make('@rasm/tui/Progress/Report', { args: { status: Schema.declare((value): value is ProgramStatus => Schema.is(Schema.Struct({ state: Schema.String }))(value)) } }, (node: BoxRenderable, { status: { id } }, changes) =>
     Effect.gen(function* () {
         const renderer = yield* Effect.fromOption(terminal(node.ctx));
-        yield* Effect.addFinalizer(() => Effect.sync(() => renderer.setProgramStatus({ state: 'clear', ...Struct.pick(program, ['id']) })));
-        yield* Stream.runForEach(changes, ({ title, ...progressed }) =>
-            Effect.sync(() => {
-                const { text, status } = phase(progressed);
-                renderer.setProgramStatus({ ...program, ...status, ...(title !== undefined && { title }), ...text.pipe(Option.bindTo('message'), Option.getOrUndefined) } satisfies ProgramStatus);
-            }),
-        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => renderer.setProgramStatus({ state: 'clear', ...(id !== undefined && { id }) })));
+        yield* Stream.runForEach(changes, ({ status }) => Effect.sync(() => renderer.setProgramStatus(status)));
     }).pipe(Effect.ignore, Effect.as(Component.noop)),
 );
 
-const component = OpenTui.component({
+const TuiProgress = OpenTui.component({
     name: 'Progress',
-    props: Schema.Struct({ samples: Schema.declare((value): value is Stream.Stream<(typeof Sample)['Type'], unknown> => Stream.isStream(value)), label: Schema.optional(Schema.String), program: Schema.optional(Program) }),
-    model: Schema.Struct({ ...Progressed, tick: Schema.Int, metrics: Schema.Option(Metrics) }),
+    props: Schema.Struct({ samples: Schema.declare((value): value is Stream.Stream<(typeof Sample)['Type'], unknown> => Stream.isStream(value)), label: Schema.optional(Schema.String), programStatus: Schema.optional(Schema.Struct(Struct.Record(['id', 'app'], Schema.optionalKey(Schema.String)))) }),
+    model: State,
     message: Message,
     reads: TuiTheme.reads,
 }).make({
@@ -98,16 +60,38 @@ const component = OpenTui.component({
         ...model.metrics
             .pipe(
                 Option.flatMap(({ frame }) => frame),
-                Option.filter(() => Option.isNone(phase(model).fraction)),
+                Option.filter(() => Option.isNone(fractionOf(model))),
                 Option.toArray,
             )
             .map((frame) => Subscription.make('@rasm/tui/Progress/Pulse', Duration.toMillis(frame), (millis) => Stream.tick(Duration.millis(millis)).pipe(Stream.as(Message.Ticked())))),
     ],
     view: (h, model) => {
         const theme = TuiTheme.from(h.reads);
-        const { label, program } = h.props;
-        const { tone, ink, fraction, text } = phase(model);
-        const { cells, reserve } = Option.getOrElse(model.metrics, () => ({ cells: 0, reserve: 0 }));
+        const { label, programStatus } = h.props;
+        const percent = (share: number) => theme.format.number(share, { style: 'percent' });
+        const { cells, widthMethod } = Option.getOrElse(model.metrics, () => ({ cells: 0, widthMethod: 'unicode' as const }));
+        const fraction = fractionOf(model);
+        const told = model.sample.pipe(
+            Option.flatMapNullishOr(({ valueText }) => valueText),
+            Option.orElse(() => Option.map(fraction, percent)),
+        );
+        const { tone, ink, text, status } = Option.match(model.exit, {
+            onNone: () => ({ tone: 'accent-text', ink: 'neutral-text', text: told, status: { state: 'working', ...Option.getOrUndefined(Option.map(fraction, (share) => ({ progress: Math.round(share * 100) }))) } }) as const,
+            onSome: Exit.match({
+                onSuccess: () => ({ tone: 'success-text', ink: 'neutral-text', text: told, status: { state: 'done' } }) as const,
+                onFailure: (cause) =>
+                    ({
+                        tone: 'danger-text',
+                        ink: 'danger-text',
+                        text: cause.pipe(
+                            Cause.prettyErrors,
+                            Array.head,
+                            Option.map(({ message }) => message),
+                        ),
+                        status: { state: 'error' },
+                    }) as const,
+            }),
+        });
         const { fg, bg, ground, shade } = theme.paint({ fg: tone, bg: 'accent-tint', ground: theme.ground, shade: 'muted' });
         const track = bg.equals(ground) ? { glyph: String.fromCodePoint(BLOCK.shade), style: { fg: shade, bg } } : { glyph: ' ', style: { bg } };
         const pulse = Math.min(theme.space('group').x, cells);
@@ -120,18 +104,14 @@ const component = OpenTui.component({
             label !== undefined && h.text.style({ ...theme.text('secondary'), flexShrink: 0 }).children(label),
             h.box
                 .style({ flexGrow: 1, flexBasis: 0 })
-                .onMount(
-                    TuiOverlay.measure().pipe(Mount.map((node) => Message.Measured({ metrics: { cells: node.width, frame: Option.map(terminal(node.ctx), ({ targetFps }) => Duration.seconds(1 / targetFps)), reserve: measureEditText(format.number(1, { style: 'percent' }), { widthMethod: node.ctx.widthMethod }) } }))),
-                )
+                .onMount(TuiOverlay.measure().pipe(Mount.map(({ width, ctx }) => Message.Measured({ metrics: { cells: width, widthMethod: ctx.widthMethod, frame: Option.map(terminal(ctx), ({ targetFps }) => Duration.seconds(1 / targetFps)) } }))))
                 .children(h.text.style({ wrapMode: 'none' }).children(trough(before), h.span.style({ fg, bg }).children(fill), trough(cells - before - fill.length))),
-            Option.toArray(text).map((shown) => h.text.style({ ...theme.text(ink), minWidth: reserve, flexShrink: 0, textAlign: 'right' }).children(shown)),
+            Option.toArray(text).map((shown) => h.text.style({ ...theme.text(ink), minWidth: measureEditText(percent(1), { widthMethod }), flexShrink: 0, textAlign: 'right' }).children(shown)),
         );
-        return UndefinedOr.match(program, { onUndefined: () => root, onDefined: (held) => root.onMount(Report({ program: held, title: label, sample: model.sample, exit: model.exit })) });
+        return UndefinedOr.match(programStatus, { onUndefined: () => root, onDefined: (record) => root.onMount(Report({ status: { ...record, ...status, ...(label !== undefined && { title: label }), ...text.pipe(Option.bindTo('message'), Option.getOrUndefined) } })) });
     },
 });
 
-const Progress = Object.assign(component, { Sample });
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Progress };
+export { TuiProgress };
