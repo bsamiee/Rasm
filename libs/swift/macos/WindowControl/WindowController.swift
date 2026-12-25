@@ -306,7 +306,6 @@ public actor WindowController: Service {
             try loadSettings()
             var next = state.settings
             edit(&next)
-            next.clamp()
             let previous = state.settings
             let hotkeys = await registrar?.value
             let keyboardChanged =
@@ -384,8 +383,7 @@ public actor WindowController: Service {
     private func loadSettings() throws(WindowControlError) {
         let saved = try (settingsLoaded ? nil : settingsFile).flatMap { file throws(WindowControlError) in try file.load() }
         switch saved {
-        case (var loaded, let refused)?:
-            loaded.clamp()
+        case (let loaded, let refused)?:
             state.settings = loaded
             _ = refused.map { refused in logger.warning("Settings this version cannot read keep their defaults: \(refused)") }
         case nil: ()

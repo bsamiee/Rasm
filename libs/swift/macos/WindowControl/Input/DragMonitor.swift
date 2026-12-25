@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import Desktop
+internal import Encoding
 internal import Foundation
 public import Keyboard
 public import Pointer
@@ -31,8 +32,8 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
     public var titlebarHeight: CGFloat = 50
     public var resizeEdgeTolerance: CGFloat = 6
     public var dragThreshold: CGFloat = 6
-    public var speedWindow = Duration.milliseconds(50)
-    public var confirmationInterval = Duration.milliseconds(33)
+    @Seconds public var speedWindow = Duration.milliseconds(50)
+    @Seconds public var confirmationInterval = Duration.milliseconds(33)
     public var moveModifiers: Set<Modifier> = [.option]
     public var resizeModifiers: Set<Modifier> = [.command]
     public var spanModifiers: Set<Modifier> = [.shift, .control]

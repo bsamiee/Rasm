@@ -191,8 +191,8 @@ struct InZoneTabGroup: Equatable, Sendable {
 
 public struct StashInteractionPolicy: Hashable, Codable, Sendable {
     public var geometry = StashPolicy()
-    public var hoverRevealDebounce = Duration.milliseconds(80)
-    public var hoverThrottle = Duration.milliseconds(32)
+    @Seconds public var hoverRevealDebounce = Duration.milliseconds(80)
+    @Seconds public var hoverThrottle = Duration.milliseconds(32)
     public var revealOnApplicationActivate = true
     public var restoreOnShutdown = true
 
@@ -239,14 +239,14 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
     public var cursorFollowFocus = false
     public var cooperativeResizeTolerance = 6.0
     public var minimumWindowSize = CGSize(width: 100, height: 100)
-    public var flashDuration = Duration.milliseconds(1_200)
-    public var flashDurationPerWord = Duration.milliseconds(400)
+    @Seconds public var flashDuration = Duration.milliseconds(1_200)
+    @Seconds public var flashDurationPerWord = Duration.milliseconds(400)
     public var defaultLayoutMode = LayoutMode.float
-    public var spaceSwitchTimeout = Duration.milliseconds(250)
-    public var focusHandoffDelay = Duration.milliseconds(40)
-    public var focusVerificationTimeout = FocusVerification.standard.timeout
-    public var focusVerificationInterval = FocusVerification.standard.interval
-    public var windowReadinessTimeout = Duration.seconds(15)
+    @Seconds public var spaceSwitchTimeout = Duration.milliseconds(250)
+    @Seconds public var focusHandoffDelay = Duration.milliseconds(40)
+    @Seconds public var focusVerificationTimeout = FocusVerification.standard.timeout
+    @Seconds public var focusVerificationInterval = FocusVerification.standard.interval
+    @Seconds public var windowReadinessTimeout = Duration.seconds(15)
 
     public init() {}
 

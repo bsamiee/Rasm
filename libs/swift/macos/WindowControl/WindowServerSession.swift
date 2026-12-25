@@ -96,11 +96,11 @@ struct WindowServerSession: Sendable {
         let eased: FrameMotion =
             switch motion {
             case .instant: .instant
-            case .frame(let duration, let interval), .proxy(let duration, let interval, _, _): await .system(.eased(over: duration, every: interval))
+            case .frame(let timing), .proxy(let timing, _, _): await .system(.eased(over: timing.duration, every: timing.interval))
             }
         switch (motion, eased) {
         case (.instant, _), (.frame, _), (.proxy, .instant): return await apply(motion: eased)
-        case (.proxy(_, _, let mode, let rendering), .eased):
+        case (.proxy(_, let mode, let rendering), .eased):
             let items = requests.compactMap { request -> ProxyAnimationItem? in
                 let source = request.animates ? connection.window(id: request.windowID) : nil
                 return source.map { window in

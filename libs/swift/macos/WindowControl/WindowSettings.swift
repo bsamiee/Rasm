@@ -18,9 +18,15 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         public var windows = WindowFilterPolicy(excludedTags: [], minimumAlpha: .zero)
         public var hyperKey: HyperKeyPolicy?
         public var symbolicHotKeys: Set<UInt32> = []
-        public var reservedShortcutCacheTTL: Duration = .seconds(30)
+        @Seconds public var reservedShortcutCacheTTL: Duration = .seconds(30)
 
         public init() {}
+
+        fileprivate mutating func clamp() {
+            eventTap.clamp()
+            multitouch.clamp()
+            reservedShortcutCacheTTL = max(.zero, reservedShortcutCacheTTL)
+        }
     }
 
     public struct Overlays: Codable, Equatable, Sendable {
@@ -39,30 +45,41 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         public var notchToasts = false
 
         public init() {}
+
+        fileprivate mutating func clamp() {
+            (radial, navigation) = (radial.clamped, navigation.clamped)
+            focusBorder.clamp()
+            zones.clamp()
+            switcher.clamp()
+            proxy.clamp()
+        }
     }
 
     public struct Socket: Codable, Equatable, Sendable {
         public var enabled = true
-        public var requestTimeout: Duration?
+        @Seconds public var requestTimeout: Duration?
         public var server = JSONRPC::Server.Configuration()
 
         public init() {}
+
+        fileprivate mutating func clamp() { requestTimeout = requestTimeout.map { duration in max(.zero, duration) } }
     }
 
     public static let `default` = Self()
 
-    public var policy: DesktopPolicy
+    public var policy: DesktopPolicy { didSet { policy.clamp() } }
     public var bindings = BindingStore<KeyChord>()
     public var rules = RuleMatcher()
     public var zones = ZoneStore()
-    public var input = Input()
-    public var overlays = Overlays()
+    public var input = Input() { didSet { input.clamp() } }
+    public var overlays = Overlays() { didSet { overlays.clamp() } }
     public var motion = WindowMotion.instant
-    public var socket = Socket()
+    public var socket = Socket() { didSet { socket.clamp() } }
 
     public init(policy: DesktopPolicy = .standard, shortcuts: [KeyChord: WindowCommand] = [:]) {
         self.policy = policy
         self.shortcuts = shortcuts
+        clamp()
     }
 
     public var shortcuts: [KeyChord: WindowCommand] {
@@ -79,16 +96,9 @@ public struct WindowSettings: Codable, Equatable, Sendable {
 
     mutating func clamp() {
         policy.clamp()
-        input.eventTap.clamp()
-        input.multitouch.clamp()
-        input.reservedShortcutCacheTTL = max(.zero, input.reservedShortcutCacheTTL)
-        overlays.radial = overlays.radial.clamped
-        overlays.focusBorder.clamp()
-        overlays.navigation = overlays.navigation.clamped
-        overlays.zones.clamp()
-        overlays.switcher.clamp()
-        overlays.proxy.clamp()
-        socket.requestTimeout = socket.requestTimeout.map { duration in max(.zero, duration) }
+        input.clamp()
+        overlays.clamp()
+        socket.clamp()
     }
 }
 
@@ -105,9 +115,16 @@ public enum WindowMotion: Codable, Equatable, Sendable {
         case combined
     }
 
+    public struct Timing: Codable, Equatable, Sendable {
+        @Seconds public var duration: Duration
+        @Seconds public var interval: Duration
+
+        public init(duration: Duration = .milliseconds(180), interval: Duration = .milliseconds(16)) { (self.duration, self.interval) = (duration, interval) }
+    }
+
     case instant
-    case frame(duration: Duration, interval: Duration)
-    case proxy(duration: Duration, interval: Duration, mode: WindowProxyMode = .card, rendering: ProxyRendering = .combined)
+    case frame(timing: Timing = Timing())
+    case proxy(timing: Timing = Timing(), mode: WindowProxyMode = .card, rendering: ProxyRendering = .combined)
 }
 
 struct WindowSettingsFile: Sendable {
@@ -170,7 +187,9 @@ struct WindowSettingsFile: Sendable {
     }
 
     private func settings(changedBy changes: JSONValue) throws(any Error) -> WindowSettings {
-        try JSONDecoder().decode(WindowSettings.self, from: JSONEncoder().encode(value(of: defaults).applying(changes)))
+        var changed = try JSONDecoder().decode(WindowSettings.self, from: JSONEncoder().encode(value(of: defaults).applying(changes)))
+        changed.clamp()
+        return changed
     }
 
     private func value(of settings: WindowSettings) throws(any Error) -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(settings)) }

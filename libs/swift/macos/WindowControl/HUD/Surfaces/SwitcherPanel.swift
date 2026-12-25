@@ -22,7 +22,7 @@ public struct SwitcherConfiguration: Codable, Equatable, Sendable {
     public var maximumCachedTiles = 32
     public var maximumCacheBytes = 32 * 1_024 * 1_024
     public var selectedBorderWidthMultiplier: CGFloat = 2
-    public var previewDelay = Duration.milliseconds(80)
+    @Seconds public var previewDelay = Duration.milliseconds(80)
 
     public init() {}
 

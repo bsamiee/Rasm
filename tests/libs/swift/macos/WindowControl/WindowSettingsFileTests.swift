@@ -56,6 +56,27 @@ internal import Testing
         #expect(loaded.input.eventTap.drag == nil)
     }
 
+    @Test func aPersonWritesDurationsAsSecondsAndValuesWithinTheirLimits() throws {
+        let file = try file()
+        try Data(#"{policy: {flashDuration: 2.5, undoDepth: 3}, motion: {frame: {timing: {duration: 0.2, interval: 0.01}}}, input: {eventTap: {holdLimit: -4}}}"#.utf8).write(
+            to: URL(filePath: file.path.string))
+        let loaded = try #require(try file.load())
+        expectNoDifference(loaded.refused, nil)
+        expectNoDifference(loaded.settings.policy.flashDuration, .milliseconds(2_500))
+        expectNoDifference(loaded.settings.motion, .frame(timing: .init(duration: .milliseconds(200), interval: .milliseconds(10))))
+        expectNoDifference(loaded.settings.input.eventTap.holdLimit, .milliseconds(10))
+    }
+
+    @Test func aSettingIsWithinItsLimitsOnceItIsSet() {
+        var settings = WindowSettings()
+        settings.policy.switcherColumns = 0
+        settings.input.eventTap.holdLimit = .zero
+        settings.overlays.proxy.pixelBlockSize = .nan
+        expectNoDifference(settings.policy.switcherColumns, 1)
+        expectNoDifference(settings.input.eventTap.holdLimit, .milliseconds(10))
+        expectNoDifference(settings.overlays.proxy.pixelBlockSize, 1)
+    }
+
     @Test func aSettingThisVersionCannotReadKeepsTheOthersAndItsText() throws {
         let file = try file()
         try Data(#"{"policy": {"undoDepth": 7}, "motion": {"warp": {"speed": 1}}, "overlays": {"accent": 3, "notchToasts": true}}"#.utf8).write(to: URL(filePath: file.path.string))

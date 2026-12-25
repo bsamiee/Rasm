@@ -30,20 +30,20 @@ public struct EventTapPolicy: Codable, Equatable, Sendable {
     var location = CGEventTapLocation.cgSessionEventTap.rawValue
     public var triggerModifier: Modifier? = .function
     public var triggerButton: MouseButton? = .center
-    public var doubleTapInterval = Duration.milliseconds(250)
-    public var triggerDelay: Duration = .zero
-    public var triggerKeyTimeout: Duration?
+    @Seconds public var doubleTapInterval = Duration.milliseconds(250)
+    @Seconds public var triggerDelay: Duration = .zero
+    @Seconds public var triggerKeyTimeout: Duration?
     public var bypassTriggerKey = true
     public var dragThreshold = Double(DragMonitorPolicy.default.dragThreshold)
     public var interceptKeyChordsWhileTriggered = true
     public var escapeCancelsTrigger = true
     public var trackPointerMovement = true
-    public var holdLimit = Duration.seconds(1)
-    public var holdWindow = Duration.seconds(10)
-    public var recoveryDelay = Duration.seconds(5)
-    public var maximumRecoveryDelay = Duration.seconds(300)
-    public var systemGestureHoldDuration = Duration.milliseconds(40)
-    public var securedReleaseInterval = Duration.milliseconds(50)
+    @Seconds public var holdLimit = Duration.seconds(1)
+    @Seconds public var holdWindow = Duration.seconds(10)
+    @Seconds public var recoveryDelay = Duration.seconds(5)
+    @Seconds public var maximumRecoveryDelay = Duration.seconds(300)
+    @Seconds public var systemGestureHoldDuration = Duration.milliseconds(40)
+    @Seconds public var securedReleaseInterval = Duration.milliseconds(50)
     public var drag: DragMonitorPolicy? = .default
 
     public var tapLocation: CGEventTapLocation {
