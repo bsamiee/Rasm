@@ -131,7 +131,7 @@ struct MultitouchStateMachine: Sendable {
             let scale = anchor.span > defaults.minimumSpanEpsilon ? shape.span / anchor.span : 1
             let rotation: Double? = anchor.angle.flatMap { anchor in shape.angle.map { angle in atan2(sin(angle - anchor), cos(angle - anchor)) } }
             let pinchThreshold = policy.pinchThreshold
-            let direction: DisplayDirection =
+            let direction: Direction =
                 switch locked ?? dominant {
                 case .horizontal: dx >= 0 ? .right : .left
                 case .vertical: dy >= 0 ? .up : .down

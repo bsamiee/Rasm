@@ -237,7 +237,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
         location(of: member).map { location in rearranging(activating: columns[location.column].id) { columns in columns[location.column].activeMemberIndex = location.member } } ?? self
     }
 
-    public func neighbor(of member: WindowID? = nil, toward direction: DisplayDirection) -> WindowID? {
+    public func neighbor(of member: WindowID? = nil, toward direction: Direction) -> WindowID? {
         (member ?? activeMember).flatMap(location).flatMap { location in
             let step = direction.step.dx + direction.step.dy
             return direction.axis == axis ? columns.element(at: location.column + step)?.activeMember : columns[location.column].heights.keys.element(at: location.member + step)

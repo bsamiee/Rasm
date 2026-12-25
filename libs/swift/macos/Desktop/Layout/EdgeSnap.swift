@@ -8,11 +8,11 @@ internal import MemberwiseInit
 public struct EdgeSnap: Hashable, Sendable {
     @MemberwiseInit(.public) public struct Area: Hashable, Codable, Sendable {
         public static let halvesAndThirds: [Self] =
-            [DisplayDirection.left, .right].flatMap { edge in strip(edge, [edge.snapRegions.low, edge.snapRegions.side, edge.snapRegions.side, edge.snapRegions.high]) }
+            [Direction.left, .right].flatMap { edge in strip(edge, [edge.snapRegions.low, edge.snapRegions.side, edge.snapRegions.side, edge.snapRegions.high]) }
             + strip(.up, (0..<3).map { column in WindowPlacement.gridRegion(columns: 3, column: column) })
             + strip(.down, (0..<2).map { column in WindowPlacement.gridRegion(columns: 2, column: column) })
 
-        public let edge: DisplayDirection
+        public let edge: Direction
         public let triggerRange: ClosedRange<Double>
         public let region: CGRect
 
@@ -23,7 +23,7 @@ public struct EdgeSnap: Hashable, Sendable {
                 + strip(.left, (0..<rows).map { row in cell(0, row) }) + strip(.right, (0..<rows).map { row in cell(columns - 1, row) })
         }
 
-        private static func strip(_ edge: DisplayDirection, _ regions: [CGRect]) -> [Self] {
+        private static func strip(_ edge: Direction, _ regions: [CGRect]) -> [Self] {
             let count = Double(regions.count)
             return regions.indexed().map { index, region in Self(edge: edge, triggerRange: Double(index) / count...Double(index + 1) / count, region: region) }
         }
@@ -36,7 +36,7 @@ public struct EdgeSnap: Hashable, Sendable {
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Policy: Hashable, Sendable {
-        public var edges: Set<DisplayDirection> = Set(DisplayDirection.allCases)
+        public var edges: Set<Direction> = Set(Direction.allCases)
         public var snapThreshold: Double = 2
         public var cornerFraction: Double = 1.0 / 3
         public var centerHysteresis: ClosedRange<Double> = 0.45...0.55
@@ -50,7 +50,7 @@ public struct EdgeSnap: Hashable, Sendable {
     public let displayID: Display.ID
     public let region: CGRect
     public let frame: CGRect
-    public let edge: DisplayDirection
+    public let edge: Direction
 
     public init?(
         at cursor: CGPoint, on display: Display, among displays: [Display] = [], velocity: CGVector = .zero, previous: Self? = nil, mode: Mode = .edgeAndCorner, policy: Policy = Policy(),
@@ -58,8 +58,8 @@ public struct EdgeSnap: Hashable, Sendable {
     ) {
         let (bounds, usable) = (display.bounds, display.usableBounds)
         let normalized = CGPoint(x: min(max((cursor.x - usable.minX) / usable.width, 0), 1), y: min(max((cursor.y - usable.minY) / usable.height, 0), 1))
-        let depth = { (edge: DisplayDirection) -> CGFloat in bounds.facing(edge).maxX - cursor.applying(edge.outward).x }
-        let near = { (edge: DisplayDirection, fraction: CGFloat) -> Bool in
+        let depth = { (edge: Direction) -> CGFloat in bounds.facing(edge).maxX - cursor.applying(edge.outward).x }
+        let near = { (edge: Direction, fraction: CGFloat) -> Bool in
             let menuBar: CGFloat =
                 switch edge {
                 case .up: max(0, usable.minY - bounds.minY) / 2
@@ -68,7 +68,7 @@ public struct EdgeSnap: Hashable, Sendable {
             return policy.edges.contains(edge) && depth(edge) <= max(policy.snapThreshold, usable.facing(edge).width * fraction, menuBar)
         }
         let crossing = displays.lazy.filter { other in other.id != display.id && other.isUsable }.contains { other in
-            DisplayDirection.allCases.contains { edge in
+            Direction.allCases.contains { edge in
                 let (origin, neighbor, point) = (bounds.facing(edge), other.bounds.facing(edge), cursor.applying(edge.outward))
                 let speed = CGPoint(x: velocity.dx, y: velocity.dy).applying(edge.outward).x
                 let seam = max(policy.snapThreshold, usable.facing(edge).width * policy.seamStripFraction)
@@ -76,24 +76,24 @@ public struct EdgeSnap: Hashable, Sendable {
                     && point.y <= min(origin.maxY, neighbor.maxY)
             }
         }
-        let eligible = display.isUsable && usable.isFiniteNonEmpty && DisplayDirection.allCases.allSatisfy { edge in depth(edge) >= 0 } && !crossing
-        let corner = { (edge: DisplayDirection) -> (region: CGRect, edge: DisplayDirection)? in
+        let eligible = display.isUsable && usable.isFiniteNonEmpty && Direction.allCases.allSatisfy { edge in depth(edge) >= 0 } && !crossing
+        let corner = { (edge: Direction) -> (region: CGRect, edge: Direction)? in
             switch normalized.applying(edge.outward).y {
             case let position where position < policy.cornerFraction: (edge.snapRegions.low, edge)
             case let position where position > 1 - policy.cornerFraction: (edge.snapRegions.high, edge)
             case _: nil
             }
         }
-        let side = { (edge: DisplayDirection) -> (region: CGRect, edge: DisplayDirection) in
+        let side = { (edge: Direction) -> (region: CGRect, edge: Direction) in
             let position = normalized.applying(edge.outward).y
             let retained = previous.map { prior in prior.displayID == display.id && prior.edge == edge && prior.region == edge.snapRegions.third } ?? false
             let centered = policy.centerHysteresis.contains(position) || retained && policy.retainedCenterHysteresis.contains(position)
             return (policy.squareAspectRange.contains(usable.width / max(1, usable.height)) && centered ? edge.snapRegions.third : edge.snapRegions.side, edge)
         }
-        let detected: (region: CGRect, edge: DisplayDirection)? =
+        let detected: (region: CGRect, edge: Direction)? =
             switch mode {
             case .edgeAndCorner where eligible:
-                [DisplayDirection.up, .down, .left, .right].lazy.filter { edge in near(edge, 0) }.compactMap(corner).first ?? DisplayDirection.allCases.first { edge in near(edge, 0) }.map(side)
+                [Direction.up, .down, .left, .right].lazy.filter { edge in near(edge, 0) }.compactMap(corner).first ?? Direction.allCases.first { edge in near(edge, 0) }.map(side)
             case .areas(let areas) where eligible:
                 areas.first { area in near(area.edge, policy.areaStripFraction) && area.triggerRange.contains(normalized.applying(area.edge.outward).y) }.map { area in (area.region, area.edge) }
             case .edgeAndCorner, .areas, .zones: nil
@@ -107,7 +107,7 @@ public struct EdgeSnap: Hashable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension DisplayDirection {
+extension Direction {
     fileprivate var snapRegions: (low: CGRect, high: CGRect, third: CGRect, side: CGRect) {
         let cell = { (column: Int, row: Int) in WindowPlacement.gridRegion(columns: 2, rows: 2, column: column, row: row) }
         return switch self {

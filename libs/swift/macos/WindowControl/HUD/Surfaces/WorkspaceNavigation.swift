@@ -27,14 +27,14 @@ internal import Tagged
             rimColor: rimColor, hdrBoost: max(0, hdrBoost))
     }
 
-    func band(along edge: DisplayDirection, of size: CGSize, highlighted: Bool = false) -> CGRect {
+    func band(along edge: Direction, of size: CGSize, highlighted: Bool = false) -> CGRect {
         let width = min(peekSize + (highlighted ? hitOutset : 0), size[keyPath: edge.axis.lanes.length])
         let strip = CGRect(origin: .zero, size: size).divided(atDistance: width, from: edge.rectEdge).slice
         let inset = size[keyPath: edge.axis.opposite.lanes.length] * marginRatio
         return strip.insetBy(dx: inset * CGFloat(abs(edge.step.dy)), dy: inset * CGFloat(abs(edge.step.dx)))
     }
 
-    func hitBand(along edge: DisplayDirection, of size: CGSize) -> CGRect { band(along: edge, of: size).insetBy(dx: -hitOutset, dy: -hitOutset).intersection(CGRect(origin: .zero, size: size)) }
+    func hitBand(along edge: Direction, of size: CGSize) -> CGRect { band(along: edge, of: size).insetBy(dx: -hitOutset, dy: -hitOutset).intersection(CGRect(origin: .zero, size: size)) }
 }
 
 @MainActor final class WorkspaceNavigationController {
@@ -66,7 +66,7 @@ internal import Tagged
                 return region.isFiniteNonEmpty
                     ? WorkspaceNavigationView.Tab(group: group, band: region.divided(atDistance: height, from: .minYEdge).slice.offsetBy(dx: -display.minX, dy: -display.minY)) : nil
             } : []
-        let segments = DisplayDirection.allCases.flatMap { side -> [WorkspaceNavigationView.Peek] in
+        let segments = Direction.allCases.flatMap { side -> [WorkspaceNavigationView.Peek] in
             let peeks = navigation.peeks.filter { $0.edge == side }
             return peeks.indexed().map { index, peek in WorkspaceNavigationView.Peek(item: peek, index: index, count: peeks.count) }
         }

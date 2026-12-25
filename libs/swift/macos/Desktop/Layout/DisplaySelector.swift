@@ -6,7 +6,7 @@ public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum DisplayDirection: String, Hashable, Codable, Sendable, CaseIterable {
+public enum Direction: String, Hashable, Codable, Sendable, CaseIterable {
     case left
     case right
     case up
@@ -35,7 +35,7 @@ public enum DisplayDirection: String, Hashable, Codable, Sendable, CaseIterable 
 @TaggedCodable(tag: "action") public enum DisplaySelector: Hashable, Sendable {
     case next
     case previous
-    case direction(direction: DisplayDirection)
+    case direction(direction: Direction)
     case index(slot: Int)
 
     public enum Order: String, Codable, Sendable {
@@ -109,7 +109,7 @@ extension Collection<Display> {
         }
     }
 
-    public func neighbor(of origin: Display.ID, toward direction: DisplayDirection, wraps: Bool = true, minimumAlignment: Double = 0.1) -> Display? {
+    public func neighbor(of origin: Display.ID, toward direction: Direction, wraps: Bool = true, minimumAlignment: Double = 0.1) -> Display? {
         let usable = usable
         return usable[id: origin].flatMap { (origin: Display) -> Display? in
             let others = usable.filter { display in display.id != origin.id }
@@ -128,7 +128,7 @@ extension Collection<Display> {
         }
     }
 
-    public func outermost(toward edge: DisplayDirection, from origin: Display.ID? = nil, minimumOverlap: Double? = nil) -> Display? {
+    public func outermost(toward edge: Direction, from origin: Display.ID? = nil, minimumOverlap: Double? = nil) -> Display? {
         let usable = usable
         let outward = { (display: Display) -> Display? in
             usable.filter { other in
@@ -158,7 +158,7 @@ extension Sequence where Element: Identifiable, Element.ID: Comparable {
     }
 
     private static func clockwise(_ items: [(item: Element, frame: CGRect)]) -> [Element] {
-        let sides: [(side: DisplayDirection, walk: DisplayDirection)] = [(.up, .right), (.right, .down), (.down, .left), (.left, .up)]
+        let sides: [(side: Direction, walk: Direction)] = [(.up, .right), (.right, .down), (.down, .left), (.left, .up)]
         let shells = sequence(state: items) { remaining -> [(item: Element, frame: CGRect)]? in
             let shell: [(item: Element, frame: CGRect)] = sides.flatMap { side, walk in
                 remaining.filter { entry in

@@ -23,8 +23,8 @@ struct PolicyTests {
         expectNoDifference(tracker.velocity(releasedAt: 30, time: 0.1, fallback: 7), 7)
     }
 
-    @Test(arguments: DisplayDirection.allCases, [StashPolicy(peekWidth: -40), StashPolicy(maxPeekFraction: -1), StashPolicy(maxPeekFraction: 0, peekWidth: 0)])
-    func aStashedWindowAlwaysLeavesThePointerSomethingToReach(edge: DisplayDirection, policy: StashPolicy) {
+    @Test(arguments: Direction.allCases, [StashPolicy(peekWidth: -40), StashPolicy(maxPeekFraction: -1), StashPolicy(maxPeekFraction: 0, peekWidth: 0)])
+    func aStashedWindowAlwaysLeavesThePointerSomethingToReach(edge: Direction, policy: StashPolicy) {
         let bounds = CGRect(x: 0, y: 0, width: 1000, height: 1000)
         let window = StashedWindow(id: 1, edge: edge, restoredFrame: CGRect(x: 100, y: 100, width: 300, height: 200), displayID: 1)
         let visible = window.frame(in: bounds, policy: policy).intersection(bounds)

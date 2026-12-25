@@ -96,8 +96,8 @@ struct StripAndDynamicsTests {
             }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test(arguments: [(.right, 4), (.down, 2), (.left, nil), (.up, nil)] as [(DisplayDirection, Int?)]) func stepsLeadAlongTheStripToTheNextColumnAndAcrossItToTheNextWindow(
-        direction: DisplayDirection, expected: Int?
+    @Test(arguments: [(.right, 4), (.down, 2), (.left, nil), (.up, nil)] as [(Direction, Int?)]) func stepsLeadAlongTheStripToTheNextColumnAndAcrossItToTheNextWindow(
+        direction: Direction, expected: Int?
     ) {
         let strip = StripWorkspace(columns: [StripColumn(members: [1, 2]), StripColumn(members: [3, 4], activeMemberIndex: 1)], in: CGSize(width: 1000, height: 800))
         expectNoDifference(strip.neighbor(toward: direction), expected)

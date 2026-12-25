@@ -14,7 +14,7 @@ internal import MemberwiseInit
 
 @MemberwiseInit(.public) public struct StashedWindow<WindowID: Hashable & Sendable>: Hashable, Identifiable, Sendable {
     public let id: WindowID
-    public let edge: DisplayDirection
+    public let edge: Direction
     public var restoredFrame: CGRect
     public var displayID: Display.ID
     public var peekWidth: Double? = nil

@@ -125,7 +125,7 @@ public struct MenuBarClearance: Hashable, Sendable {
     @Init(default: PaddingInsets.zero) public let safeAreaInsets: PaddingInsets
     @Init(default: nil) public let notch: CGRect?
     @Init(default: BezelRadii.zero) public let bezelRadii: BezelRadii
-    @Init(default: nil) public let stageManagerEdge: DisplayDirection?
+    @Init(default: nil) public let stageManagerEdge: Direction?
 
     public init(unobstructed configuration: Configuration) { self.init(configuration: configuration, usableBounds: configuration.bounds) }
 
@@ -208,7 +208,7 @@ public struct MenuBarClearance: Hashable, Sendable {
 extension Display.Configuration {
     package func display(
         named name: String? = nil, frame: CGRect, visibleFrame: CGRect, safeAreaInsets safe: PaddingInsets = .zero, besideNotch areas: (left: CGRect, right: CGRect)? = nil,
-        bezelRadii: BezelRadii = .zero, stageManagerEdge: DisplayDirection? = nil
+        bezelRadii: BezelRadii = .zero, stageManagerEdge: Direction? = nil
     ) -> Display? {
         let usable = PaddingInsets(
             top: max(safe.top, frame.maxY - visibleFrame.maxY), bottom: max(safe.bottom, visibleFrame.minY - frame.minY), left: max(safe.left, visibleFrame.minX - frame.minX),
@@ -298,7 +298,7 @@ extension UserDefaults {
     @objc(GloballyEnabled) fileprivate dynamic var stageManagerIsOn: Bool { bool(forKey: "GloballyEnabled") }
     @objc(AutoHide) fileprivate dynamic var stageManagerHidesStrip: Bool { bool(forKey: "AutoHide") }
 
-    fileprivate var stageManagerEdge: DisplayDirection? {
+    fileprivate var stageManagerEdge: Direction? {
         switch (stageManagerIsOn && !stageManagerHidesStrip, UserDefaults(suiteName: "com.apple.dock")?.string(forKey: "orientation"), Locale.preferredLocales.first?.language.characterDirection) {
         case (false, _, _): nil
         case (true, "left", _): .right

@@ -34,7 +34,7 @@ internal import MemberwiseInit
 extension Display {
     public func paddedBounds(using policy: PaddingPolicy = PaddingPolicy()) -> CGRect {
         let base = policy.ignoreNotch ? configuration.bounds : usableBounds
-        let strip = { (edge: DisplayDirection) in edge == stageManagerEdge ? policy.stageManagerStrip : 0 }
+        let strip = { (edge: Direction) in edge == stageManagerEdge ? policy.stageManagerStrip : 0 }
         return configuration.diagonalInches >= policy.minimumDiagonalInches
             ? PaddingInsets(top: policy.outer.top + policy.externalBar, bottom: policy.outer.bottom, left: policy.outer.left + strip(.left), right: policy.outer.right + strip(.right)).insetting(base)
             : base

@@ -67,7 +67,7 @@ struct MouseTriggerEvent: Hashable, Sendable {
 
 struct TrackpadGestureEvent: Hashable, Sendable {
     @CasePathable enum Kind: Hashable, Sendable {
-        case swipe(direction: DisplayDirection, fingerCount: Int)
+        case swipe(direction: Direction, fingerCount: Int)
         case pinch(scale: Double, fingerCount: Int)
         case rotation(radians: Double, fingerCount: Int)
     }

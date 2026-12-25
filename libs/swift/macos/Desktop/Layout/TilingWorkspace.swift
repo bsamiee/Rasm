@@ -8,7 +8,7 @@ internal import OrderedCollections
 public enum DropZone: Hashable, Codable, Sendable {
     case centerSwap
     case centerStack
-    case split(edge: DisplayDirection)
+    case split(edge: Direction)
 
     public static let centerHalfFraction: CGFloat = 0.25
 
@@ -119,13 +119,13 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
         } ?? self
     }
 
-    public func unstacking(_ id: WindowID, toward edge: DisplayDirection = .right) -> Self {
+    public func unstacking(_ id: WindowID, toward edge: Direction = .right) -> Self {
         root?.stack(holding: id)?.members.first { member in member != id }.map { other in dropping(.split(edge: edge), dragging: id, onto: other) } ?? self
     }
 
     // --- [DROPS]
 
-    public func swapping(_ id: WindowID, toward direction: DisplayDirection) -> Self {
+    public func swapping(_ id: WindowID, toward direction: Direction) -> Self {
         tiled()?.neighbor(of: id, toward: direction, includingTabs: false).map { neighbor in dropping(.centerSwap, dragging: id, onto: neighbor) } ?? self
     }
 

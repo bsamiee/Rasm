@@ -135,7 +135,7 @@ extension DesktopState {
     }
 
     private mutating func drop(
-        _ id: WindowSnapshot.ID, at zone: DropZone, ofNeighborToward direction: DisplayDirection, in key: LogicalWorkspaceKey, over shown: WorkspaceProjection
+        _ id: WindowSnapshot.ID, at zone: DropZone, ofNeighborToward direction: Direction, in key: LogicalWorkspaceKey, over shown: WorkspaceProjection
     ) -> [DesktopEffect] {
         shown.tree?.neighbor(of: id, toward: direction, includingTabs: false).map { neighbor in
             editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.dropping(zone, dragging: id, onto: neighbor) }
@@ -170,7 +170,7 @@ extension DesktopState {
         } ?? []
     }
 
-    private func layoutNeighbor(of id: WindowSnapshot.ID, direction: DisplayDirection, in shown: WorkspaceProjection) -> WindowSnapshot.ID? {
+    private func layoutNeighbor(of id: WindowSnapshot.ID, direction: Direction, in shown: WorkspaceProjection) -> WindowSnapshot.ID? {
         let tiled = shown.strip?.neighbor(of: id, toward: direction) ?? shown.tree?.neighbor(of: id, toward: direction)
         return tiled
             ?? (shown.frames[id] ?? shown.floatingFrames[id]).flatMap { source in
@@ -275,7 +275,7 @@ extension DesktopState {
 
     // --- [SPLIT_RESIZING]
 
-    func splitResize(at cursor: CGPoint, for windowID: WindowSnapshot.ID, touching edges: Set<DisplayDirection>, from origin: SplitResizePlan.Position) -> SplitResizePlan? {
+    func splitResize(at cursor: CGPoint, for windowID: WindowSnapshot.ID, touching edges: Set<Direction>, from origin: SplitResizePlan.Position) -> SplitResizePlan? {
         windows[windowID].flatMap { window in
             workspaceKey(for: window).flatMap { key in isWorkspaceVisible(key) ? key : nil }.flatMap { key in
                 let gap = policy.padding.windowGap
@@ -283,7 +283,7 @@ extension DesktopState {
                 let projected = projection(for: key)
                 switch (layoutWorkspaces[key], projected, projected?.frames[windowID]) {
                 case (let workspace?, let shown?, let frame?):
-                    let dividers = DisplayDirection.allCases.filter { edge in edges.isEmpty || edges.contains(edge) }.compactMap { edge in
+                    let dividers = Direction.allCases.filter { edge in edges.isEmpty || edges.contains(edge) }.compactMap { edge in
                         shown.tree?.divider(at: cursor, in: shown.bounds, gap: gap, minimumSize: minimum, for: windowID, touching: edge)
                     }
                     return dividers.isEmpty ? nil : SplitResizePlan(workspace: key, windowID: windowID, original: workspace.tiling, dividers: dividers, origin: origin, projectedAnchor: frame)

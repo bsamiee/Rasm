@@ -164,7 +164,7 @@ struct ZoneLayoutEditorView: View {
                 switch press.key {
                 case .space where press.phase == .down, .return where press.phase == .down: toggle
                 case .delete, .deleteForward: model.removal(of: zone)
-                default: DisplayDirection.allCases.first { direction in direction.editorKey == press.key }.flatMap { direction in model.moving(zone, toward: direction, by: distance) }
+                default: Direction.allCases.first { direction in direction.editorKey == press.key }.flatMap { direction in model.moving(zone, toward: direction, by: distance) }
                 }
             switch (press.modifiers.isDisjoint(with: [.command, .control, .option]), edit) {
             case (true, let edit?) where model.offers(edit):
@@ -205,12 +205,12 @@ private struct ZoneGeometryHandle: View {
         case move
         case resize
 
-        func traits(isDragging: Bool) -> (symbol: String, cursor: PointerStyle, axisLock: Drag.AxisLock, directions: [DisplayDirection]) {
+        func traits(isDragging: Bool) -> (symbol: String, cursor: PointerStyle, axisLock: Drag.AxisLock, directions: [Direction]) {
             switch self {
             case .divider(.horizontal): ("arrow.left.and.right", .columnResize, .horizontal, [.left, .right])
             case .divider(.vertical): ("arrow.up.and.down", .rowResize, .vertical, [.up, .down])
-            case .move: ("arrow.up.and.down.and.arrow.left.and.right", isDragging ? .grabActive : .grabIdle, .free, DisplayDirection.allCases)
-            case .resize: ("arrow.up.left.and.arrow.down.right", .frameResize(position: .bottomTrailing), .free, DisplayDirection.allCases)
+            case .move: ("arrow.up.and.down.and.arrow.left.and.right", isDragging ? .grabActive : .grabIdle, .free, Direction.allCases)
+            case .resize: ("arrow.up.left.and.arrow.down.right", .frameResize(position: .bottomTrailing), .free, Direction.allCases)
             }
         }
     }
@@ -264,7 +264,7 @@ private struct ZoneGeometryHandle: View {
             }
     }
 
-    private func nudge(_ direction: DisplayDirection, step: CGFloat) { adjust(CGSize(width: CGFloat(direction.step.dx) * step, height: CGFloat(direction.step.dy) * step), true) }
+    private func nudge(_ direction: Direction, step: CGFloat) { adjust(CGSize(width: CGFloat(direction.step.dx) * step, height: CGFloat(direction.step.dy) * step), true) }
 }
 
 // --- [DESKTOP_CAPTURE]
@@ -552,7 +552,7 @@ extension OverlappingZonesAlgorithm {
     }
 }
 
-extension DisplayDirection {
+extension Direction {
     fileprivate var editorKey: KeyEquivalent {
         switch self {
         case .left: .leftArrow

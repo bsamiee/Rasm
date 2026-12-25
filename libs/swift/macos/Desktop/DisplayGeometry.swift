@@ -67,30 +67,30 @@ extension CGRect {
         }
     }
 
-    public func neighbor<ID>(toward direction: DisplayDirection, among frames: some Sequence<(id: ID, frame: CGRect)>, minimumTravel: Double = 0.5) -> ID? {
+    public func neighbor<ID>(toward direction: Direction, among frames: some Sequence<(id: ID, frame: CGRect)>, minimumTravel: Double = 0.5) -> ID? {
         let source = facing(direction)
         return frames.lazy.map { candidate in (id: candidate.id, frame: candidate.frame.facing(direction)) }.filter { candidate in candidate.frame.midX - source.midX > minimumTravel }.min {
             lhs, rhs in hypot(lhs.frame.midX - source.midX, lhs.frame.midY - source.midY) < hypot(rhs.frame.midX - source.midX, rhs.frame.midY - source.midY)
         }?.id
     }
 
-    public func parked(beyond edge: DisplayDirection, of bounds: CGRect, peek: CGFloat, avoiding others: [CGRect] = []) -> CGRect {
-        let place = { (side: DisplayDirection) -> CGRect in
+    public func parked(beyond edge: Direction, of bounds: CGRect, peek: CGFloat, avoiding others: [CGRect] = []) -> CGRect {
+        let place = { (side: Direction) -> CGRect in
             let (rect, limit) = (facing(side), bounds.facing(side))
             return CGRect(x: limit.maxX - peek, y: rect.minY, width: rect.width, height: rect.height).turned(side.outward.inverted())
         }
         let covered = { (rect: Self) -> Double in others.reduce(0) { area, other in area + (rect.overlapArea(with: other) ?? 0) } }
-        return ([edge] + DisplayDirection.allCases).map(place).min { lhs, rhs in covered(lhs) < covered(rhs) } ?? place(edge)
+        return ([edge] + Direction.allCases).map(place).min { lhs, rhs in covered(lhs) < covered(rhs) } ?? place(edge)
     }
 
-    func facing(_ direction: DisplayDirection) -> CGRect { turned(direction.outward) }
+    func facing(_ direction: Direction) -> CGRect { turned(direction.outward) }
 
     fileprivate func turned(_ transform: CGAffineTransform) -> CGRect {
         let (near, far, extent) = (origin.applying(transform), CGPoint(x: maxX, y: maxY).applying(transform), size.applying(transform))
         return CGRect(x: min(near.x, far.x), y: min(near.y, far.y), width: abs(extent.width), height: abs(extent.height))
     }
 
-    func overlap(_ other: CGRect, across direction: DisplayDirection) -> (shared: CGFloat, shorter: CGFloat) {
+    func overlap(_ other: CGRect, across direction: Direction) -> (shared: CGFloat, shorter: CGFloat) {
         let (lhs, rhs) = (facing(direction), other.facing(direction))
         return (min(lhs.maxY, rhs.maxY) - max(lhs.minY, rhs.minY), min(lhs.height, rhs.height))
     }

@@ -41,7 +41,7 @@ public import OrderedCollections
         }
     }
 
-    fileprivate func steps(toward direction: DisplayDirection, includingTabs: Bool) -> Bool {
+    fileprivate func steps(toward direction: Direction, includingTabs: Bool) -> Bool {
         switch kind {
         case .tiles, .split, .accordion: axis == direction.axis
         case .tabbed: includingTabs && axis == direction.axis
@@ -92,7 +92,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
             return Double(before.bounds.facing(forward).maxX + after.bounds.facing(forward).minX) / 2
         }
 
-        public func edge(for id: WindowID) -> DisplayDirection? {
+        public func edge(for id: WindowID) -> Direction? {
             switch (before.node.contains(id), after.node.contains(id)) {
             case (true, false): axis.lanes.edges.far
             case (false, true): axis.lanes.edges.near
@@ -159,7 +159,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     public func contains(_ id: WindowID) -> Bool { stack(holding: id) != nil }
 
-    public func neighbor(of id: WindowID, toward direction: DisplayDirection, includingTabs: Bool = true) -> WindowID? {
+    public func neighbor(of id: WindowID, toward direction: Direction, includingTabs: Bool = true) -> WindowID? {
         switch self {
         case .stack: nil
         case .container(let container):
@@ -171,7 +171,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         }
     }
 
-    private func entered(toward direction: DisplayDirection) -> WindowID? {
+    private func entered(toward direction: Direction) -> WindowID? {
         switch self {
         case .container(let container) where container.style.tiledAxis == direction.axis:
             (direction == direction.axis.lanes.edges.far ? container.children.first : container.children.last)?.node.entered(toward: direction)
@@ -194,7 +194,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     public func divider(
         at point: CGPoint? = nil, in bounds: CGRect, gap: Double = 0, accordionOffset: Double = 24, minimumSize: CGSize = .zero, tolerance: Double = 12, for window: WindowID? = nil,
-        touching edge: DisplayDirection? = nil
+        touching edge: Direction? = nil
     ) -> Divider? {
         let distance = { (divider: Divider) in point.map(divider.distance(to:)) ?? 0 }
         return TilePlacement(self, window: minimumSize, gap: gap).filling(bounds, gap: gap, accordionOffset: accordionOffset).all.filter { placement in point.map(placement.bounds.contains) ?? true }

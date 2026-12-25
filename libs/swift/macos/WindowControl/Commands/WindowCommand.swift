@@ -106,13 +106,13 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
         case undo
         case initial
 
-        public static func half(_ edge: DisplayDirection) -> Self { .frame(by: .region(rect: WindowPlacement.gridRegion().divided(atDistance: 0.5, from: edge.rectEdge).slice)) }
+        public static func half(_ edge: Direction) -> Self { .frame(by: .region(rect: WindowPlacement.gridRegion().divided(atDistance: 0.5, from: edge.rectEdge).slice)) }
     }
 
     @TaggedCodable(tag: "action") public enum Tile: Hashable, Sendable {
-        case focus(direction: DisplayDirection)
-        case swap(direction: DisplayDirection)
-        case move(direction: DisplayDirection)
+        case focus(direction: Direction)
+        case swap(direction: Direction)
+        case move(direction: Direction)
         case promote
         case toggleFloating
         case balance
@@ -125,7 +125,7 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
         case resizeColumn(size: ProportionalSize)
         case centerColumn
         case toggleTabbed
-        case consume(direction: DisplayDirection)
+        case consume(direction: Direction)
         case expel
     }
 
@@ -151,8 +151,8 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
     case display(DisplaySelector)
     case space(SpaceSelector)
     case system(command: SystemWindowCommand)
-    case stash(edge: DisplayDirection)
-    case unstash(edge: DisplayDirection)
+    case stash(edge: Direction)
+    case unstash(edge: Direction)
     case cycle(id: String, steps: [Self], reverseOnShift: Bool = false)
     case paired(primary: Self, opposite: Self)
 
@@ -364,7 +364,7 @@ extension WorkspaceCommand {
     case maximize
     case inset(margin: Double)
     case maximizeAxis(axis: LayoutAxis)
-    case edgeBand(edge: DisplayDirection, fraction: Double)
+    case edgeBand(edge: Direction, fraction: Double)
     case anchor(anchor: CustomPlacement.Anchor)
     case reasonableSize
     case fill

@@ -70,7 +70,7 @@ private func event(_ code: Int, _ value: Int) -> DesktopEvent {
     let id = value % 4 + 1
     let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
     return switch code {
-    case 0: .execute(command: .place(.half(DisplayDirection.allCases[value % 4])))
+    case 0: .execute(command: .place(.half(Direction.allCases[value % 4])))
     case 1: .execute(command: .workspace(.setLayoutMode(mode: modes[value % modes.count])))
     case 2: .execute(command: .workspace(.switchTo(slot: .init(rawValue: value % 3 + 1))))
     case 3: .execute(command: .workspace(.moveWindow(workspace: LogicalWorkspaceKey(surface: surface, slot: .init(rawValue: value % 3 + 1)))), target: .window(id: .init(rawValue: CGWindowID(id))))
@@ -91,7 +91,7 @@ private func event(_ code: Int, _ value: Int) -> DesktopEvent {
     case 21: .execute(command: value.isMultiple(of: 2) ? .stash(edge: .left) : .unstash(edge: .left))
     case 22: .windowServer(.application(pid_t(100 + id), isResponsive: !value.isMultiple(of: 2)))
     case 23: .windowServer(.activeSpaceChanged)
-    case 24: .execute(command: .tile(.focus(direction: DisplayDirection.allCases[value % 4])))
+    case 24: .execute(command: .tile(.focus(direction: Direction.allCases[value % 4])))
     default: .windowServer(.secureInputChanged(enabled: value.isMultiple(of: 2)))
     }
 }

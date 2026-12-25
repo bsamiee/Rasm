@@ -16,7 +16,7 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable {
         }
     }
 
-    package var lanes: (length: KeyPath<CGSize, CGFloat>, center: KeyPath<CGRect, CGFloat>, edges: (near: DisplayDirection, far: DisplayDirection)) {
+    package var lanes: (length: KeyPath<CGSize, CGFloat>, center: KeyPath<CGRect, CGFloat>, edges: (near: Direction, far: Direction)) {
         switch self {
         case .horizontal: (\.width, \.midX, (.left, .right))
         case .vertical: (\.height, \.midY, (.up, .down))
@@ -112,13 +112,13 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable {
     case reasonableSize(ratio: Double = 0.6, maximum: CGSize = CGSize(width: 1025, height: 900))
     case maximizeAxis(axis: LayoutAxis)
     case move(delta: CGVector)
-    case resize(edges: Set<DisplayDirection>, delta: CGVector, pinThreshold: Double = 0)
+    case resize(edges: Set<Direction>, delta: CGVector, pinThreshold: Double = 0)
     case adjustSize(axis: LayoutAxis, delta: Double, pinThreshold: Double = 0)
     case scale(axes: Set<LayoutAxis>, factor: Double, minimum: CGSize? = nil)
     case proportional(from: CGRect)
     case fill(avoiding: [CGRect])
 
-    public static func resize(edge: DisplayDirection, delta: Double, pinThreshold: Double = 0) -> Self { .resize(edges: [edge], delta: edge.displacement(delta), pinThreshold: pinThreshold) }
+    public static func resize(edge: Direction, delta: Double, pinThreshold: Double = 0) -> Self { .resize(edges: [edge], delta: edge.displacement(delta), pinThreshold: pinThreshold) }
 }
 
 @MemberwiseInit(.public) public struct WindowPlacement: Hashable, Codable, Sendable {
@@ -192,7 +192,7 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable {
                 latest.map { latest in
                     let (near, far) = axis.lanes.edges
                     let alignment = Self.pinnedAlignment(of: latest, along: axis, in: workArea, threshold: pin)
-                    let grown = { (edge: DisplayDirection) in Self.resized(latest, edges: [edge], delta: edge.displacement(delta), pin: pin, minimum: minimumSize, in: workArea) }
+                    let grown = { (edge: Direction) in Self.resized(latest, edges: [edge], delta: edge.displacement(delta), pin: pin, minimum: minimumSize, in: workArea) }
                     let frame =
                         switch alignment {
                         case 0: grown(far)
@@ -266,12 +266,12 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable {
 
     // --- [RESIZING]
 
-    private static func resized(_ rect: CGRect, edges: Set<DisplayDirection>, delta: CGVector, pin: Double, minimum: CGSize, in bounds: CGRect) -> CGRect {
+    private static func resized(_ rect: CGRect, edges: Set<Direction>, delta: CGVector, pin: Double, minimum: CGSize, in bounds: CGRect) -> CGRect {
         let span = { (axis: LayoutAxis, delta: CGFloat, minimum: CGFloat) -> (origin: CGFloat, length: CGFloat) in
             let (near, far) = axis.lanes.edges
             let (lower, upper) = (bounds[keyPath: near.coordinate], bounds[keyPath: far.coordinate])
             let least = min(max(1, minimum), upper - lower)
-            let moved = { (edge: DisplayDirection, limit: CGFloat) -> CGFloat in
+            let moved = { (edge: Direction, limit: CGFloat) -> CGFloat in
                 let value = rect[keyPath: edge.coordinate]
                 return edges.contains(edge) ? value + delta : abs(value - limit) <= pin ? limit : value
             }
@@ -298,7 +298,7 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable {
     }
 
     private static func pinnedAlignment(of rect: CGRect, along axis: LayoutAxis, in bounds: CGRect, threshold: Double) -> CGFloat {
-        let pinned = { (edge: DisplayDirection) in abs(rect[keyPath: edge.coordinate] - bounds[keyPath: edge.coordinate]) <= threshold }
+        let pinned = { (edge: Direction) in abs(rect[keyPath: edge.coordinate] - bounds[keyPath: edge.coordinate]) <= threshold }
         return switch (pinned(axis.lanes.edges.near), pinned(axis.lanes.edges.far)) {
         case (true, false): 0
         case (false, true): 1
@@ -309,7 +309,7 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension DisplayDirection {
+extension Direction {
     fileprivate var coordinate: KeyPath<CGRect, CGFloat> {
         switch self {
         case .left: \.minX

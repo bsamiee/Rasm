@@ -131,7 +131,7 @@ struct ZoneEditorModel: Equatable, Sendable {
 
     func removal(of zone: Int) -> ZoneEdit { .remove(selection.contains(zone) ? selection : [zone]) }
 
-    func moving(_ zone: Int, toward direction: DisplayDirection, by distance: CGFloat) -> ZoneEdit? {
+    func moving(_ zone: Int, toward direction: Direction, by distance: CGFloat) -> ZoneEdit? {
         switch mode {
         case .canvas(let canvas) where canvas.zones.indices.contains(zone):
             .reshape(zone, to: canvas.zones[zone].offsetBy(dx: CGFloat(direction.step.dx) * distance, dy: CGFloat(direction.step.dy) * distance))

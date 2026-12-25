@@ -5,9 +5,9 @@ public import CoreGraphics
 extension Dictionary where Value == CGRect {
     public func resizingCooperatively(
         _ anchor: Key, to proposed: CGRect, in bounds: CGRect, tolerance: CGFloat = 6, minimumSize: (Key) -> CGSize = { _ in CGSize(width: 100, height: 100) },
-        maximumSize: (Key) -> CGSize? = { _ in nil }, moving edges: Set<DisplayDirection>? = nil
+        maximumSize: (Key) -> CGSize? = { _ in nil }, moving edges: Set<Direction>? = nil
     ) -> Self {
-        func resized(_ direction: DisplayDirection) -> Self {
+        func resized(_ direction: Direction) -> Self {
             let length = direction.axis.lanes.length
             let pinsEnd = edges.map { edges in edges.contains(direction.opposite) && !edges.contains(direction) }
             return self[anchor].flatMap { original -> Self? in
@@ -25,7 +25,7 @@ extension Dictionary where Value == CGRect {
 
 extension CGRect {
     fileprivate func resizing<Key>(
-        _ anchor: Key, along direction: DisplayDirection, among frames: [Key: CGRect], to proposed: CGRect, in bounds: CGRect, tolerance: CGFloat, pinEnd: Bool?, sizing: (Key) -> SpanConstraint
+        _ anchor: Key, along direction: Direction, among frames: [Key: CGRect], to proposed: CGRect, in bounds: CGRect, tolerance: CGFloat, pinEnd: Bool?, sizing: (Key) -> SpanConstraint
     ) -> [Key: CGRect] {
         let (current, proposal, limits) = (facing(direction), proposed.facing(direction), bounds.facing(direction))
         let coincident = frames.filter { _, frame in frame == self }

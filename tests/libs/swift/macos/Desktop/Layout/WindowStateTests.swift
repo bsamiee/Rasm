@@ -45,14 +45,14 @@ struct WindowStateTests {
 
     // --- [STASHING]
 
-    private static let edgeGapCases: [(DisplayDirection, CGRect, CGRect, CGRect)] = [
+    private static let edgeGapCases: [(Direction, CGRect, CGRect, CGRect)] = [
         (.left, CGRect(x: 0, y: 30, width: 200, height: 300), CGRect(x: 0, y: 429, width: 200, height: 100), CGRect(x: 0, y: 430, width: 200, height: 100)),
         (.right, CGRect(x: 0, y: 30, width: 200, height: 300), CGRect(x: 0, y: 429, width: 200, height: 100), CGRect(x: 0, y: 430, width: 200, height: 100)),
         (.up, CGRect(x: 50, y: 0, width: 200, height: 200), CGRect(x: 349, y: 0, width: 300, height: 100), CGRect(x: 350, y: 0, width: 300, height: 100)),
         (.down, CGRect(x: 50, y: 0, width: 200, height: 200), CGRect(x: 349, y: 0, width: 300, height: 100), CGRect(x: 350, y: 0, width: 300, height: 100))
     ]
 
-    @Test(arguments: Self.edgeGapCases) func stashesOnOneEdgeRequireActualEdgeGap(edge: DisplayDirection, existing: CGRect, tooClose: CGRect, enough: CGRect) {
+    @Test(arguments: Self.edgeGapCases) func stashesOnOneEdgeRequireActualEdgeGap(edge: Direction, existing: CGRect, tooClose: CGRect, enough: CGRect) {
         let first = StashedWindow(id: 1, edge: edge, restoredFrame: existing, displayID: 1)
         var (evicting, coexisting) = (stash(first), stash(first))
         expectNoDifference(evicting.stash(StashedWindow(id: 2, edge: edge, restoredFrame: tooClose, displayID: 1), in: Self.bounds), [first])

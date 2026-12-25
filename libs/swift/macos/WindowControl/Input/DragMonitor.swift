@@ -11,7 +11,7 @@ internal import WindowServer
 
 enum DragKind: Hashable, Sendable {
     case move
-    case resize(edges: Set<DisplayDirection>)
+    case resize(edges: Set<Direction>)
 }
 
 enum DragInput: Sendable {
@@ -53,8 +53,8 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
         let window = windows.first { candidate in candidate.bounds.contains(cursor) } ?? windows.first { candidate in candidate.bounds.insetBy(dx: -reach, dy: -reach).contains(cursor) }
         return window.flatMap { window in
             let frame = window.bounds
-            let horizontal: DisplayDirection = cursor.x <= frame.midX ? .left : .right
-            let vertical: DisplayDirection = cursor.y <= frame.midY ? .up : .down
+            let horizontal: Direction = cursor.x <= frame.midX ? .left : .right
+            let vertical: Direction = cursor.y <= frame.midY ? .up : .down
             let distances = [(horizontal, abs(abs(cursor.x - frame.midX) - frame.width / 2)), (vertical, abs(abs(cursor.y - frame.midY) - frame.height / 2))]
             let edges = Set(distances.filter { _, distance in distance <= reach }.map(\.0))
             let chord = flags.modifiers

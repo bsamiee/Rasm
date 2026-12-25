@@ -17,7 +17,7 @@ public enum WindowLayoutAction: Sendable {
     case undo
     case redo
     case cycle(id: String, placements: [WindowPlacement], transition: CycleTransition)
-    case stash(WindowPlacement, display: Display, edge: DisplayDirection, peek: Double)
+    case stash(WindowPlacement, display: Display, edge: Direction, peek: Double)
     case peek
     case reveal
     case restore(display: Display? = nil)

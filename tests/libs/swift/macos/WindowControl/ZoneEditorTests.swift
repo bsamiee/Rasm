@@ -37,8 +37,8 @@ struct ZoneEditorTests {
         expectNoDifference(edited.selection, selected)
     }
 
-    @Test(arguments: [(DisplayDirection.right, CGPoint(x: 11, y: 10)), (.up, CGPoint(x: 10, y: 9)), (.left, CGPoint(x: 9, y: 10)), (.down, CGPoint(x: 10, y: 11))]) func anArrowMovesTheZoneThatWay(
-        direction: DisplayDirection, expected: CGPoint
+    @Test(arguments: [(Direction.right, CGPoint(x: 11, y: 10)), (.up, CGPoint(x: 10, y: 9)), (.left, CGPoint(x: 9, y: 10)), (.down, CGPoint(x: 10, y: 11))]) func anArrowMovesTheZoneThatWay(
+        direction: Direction, expected: CGPoint
     ) throws {
         let editor = Self.canvas([CGPoint(x: 10, y: 10), CGPoint(x: 300, y: 10)])
         expectNoDifference(Self.origins(editor.applying(try #require(editor.moving(0, toward: direction, by: 1)))), [expected, CGPoint(x: 300, y: 10)])

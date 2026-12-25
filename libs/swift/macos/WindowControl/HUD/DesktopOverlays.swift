@@ -58,7 +58,7 @@ public struct ZonePreviewSnapshot: Equatable, Sendable {
 struct StripEdgePeek: Hashable, Sendable {
     let column: UUID
     let index: Int
-    let edge: DisplayDirection
+    let edge: Direction
     var titles: [String] = []
 }
 
@@ -139,7 +139,7 @@ extension StripWorkspace {
     func edgePeeks(parked: Set<WindowID> = []) -> [StripEdgePeek] {
         zip(columns.indexed(), tracks).compactMap { column, track -> StripEdgePeek? in
             let start = track.start - viewport.offset
-            let edge: DisplayDirection? =
+            let edge: Direction? =
                 switch start {
                 case ...(-track.length): axis.lanes.edges.near
                 case viewportLength...: axis.lanes.edges.far

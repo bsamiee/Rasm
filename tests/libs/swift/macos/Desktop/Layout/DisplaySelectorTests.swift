@@ -20,7 +20,7 @@ struct DisplaySelectorTests {
         }
     }
 
-    @Test(arguments: DisplayDirection.allCases) func aStepOnAGridLeadsToTheAdjoiningDisplayOrNowhere(direction: DisplayDirection) async {
+    @Test(arguments: Direction.allCases) func aStepOnAGridLeadsToTheAdjoiningDisplayOrNowhere(direction: Direction) async {
         await propertyCheck(
             input: Gen.int(in: 1...4), Gen.int(in: 1...4), Gen.int(in: 0...15),
             perform: { columns, rows, cell in
@@ -35,7 +35,7 @@ struct DisplaySelectorTests {
             }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test(arguments: [(DisplayDirection.left, 1), (.right, 3)] as [(DisplayDirection, Display.ID)]) func theOutermostDisplayStandsAtTheEndOfTheRow(edge: DisplayDirection, expected: Display.ID) {
+    @Test(arguments: [(Direction.left, 1), (.right, 3)] as [(Direction, Display.ID)]) func theOutermostDisplayStandsAtTheEndOfTheRow(edge: Direction, expected: Display.ID) {
         expectNoDifference(Self.row.outermost(toward: edge)?.id, expected)
     }
 
@@ -106,8 +106,8 @@ struct DisplaySelectorTests {
     }
 
     @Test(arguments: [
-        (DisplayDirection?.none, CGRect(x: 12, y: 68, width: 1704, height: 1039)), (.left, CGRect(x: 212, y: 68, width: 1504, height: 1039)), (.right, CGRect(x: 12, y: 68, width: 1504, height: 1039))
-    ]) func paddingLeavesTheStageManagerStripOnTheEdgeThatShowsIt(edge: DisplayDirection?, expected: CGRect) {
+        (Direction?.none, CGRect(x: 12, y: 68, width: 1704, height: 1039)), (.left, CGRect(x: 212, y: 68, width: 1504, height: 1039)), (.right, CGRect(x: 12, y: 68, width: 1504, height: 1039))
+    ]) func paddingLeavesTheStageManagerStripOnTheEdgeThatShowsIt(edge: Direction?, expected: CGRect) {
         let display = Display(
             configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1728, height: 1117), diagonalInches: 16.2), usableBounds: CGRect(x: 0, y: 38, width: 1728, height: 1079),
             stageManagerEdge: edge)

@@ -20,7 +20,7 @@ extension DesktopState {
 
     // --- [STASHING]
 
-    mutating func stashWindow(_ target: WindowTarget, at edge: DisplayDirection) -> [DesktopEffect] {
+    mutating func stashWindow(_ target: WindowTarget, at edge: Direction) -> [DesktopEffect] {
         let destination = resolveWindow(for: target).flatMap { window in (displays.outermost(toward: edge, from: window.displayID) ?? display(for: window)).map { display in (window, display) } }
         return destination.map { (window: WindowSnapshot, display: Display) -> [DesktopEffect] in
             switch self.display(for: window).flatMap({ source in activeSpaceByDisplay[source.uuid] }) {
@@ -39,7 +39,7 @@ extension DesktopState {
         } ?? []
     }
 
-    mutating func unstashWindows(at edge: DisplayDirection) -> [DesktopEffect] {
+    mutating func unstashWindows(at edge: Direction) -> [DesktopEffect] {
         let released = stash.filter { stashed in stashed.edge == edge }.restoredFrames
         deferredStashEdges = deferredStashEdges.filter { _, pendingEdge in pendingEdge != edge }
         forgetStash(Array(released.keys))

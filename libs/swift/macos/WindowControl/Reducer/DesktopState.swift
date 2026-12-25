@@ -56,7 +56,7 @@ public enum GestureBinding: Hashable, Codable, Sendable {
         case stripViewport(fallback: WindowCommand?)
     }
 
-    case swipe(direction: DisplayDirection, fingerCount: Int)
+    case swipe(direction: Direction, fingerCount: Int)
     case pinchIn(fingerCount: Int)
     case pinchOut(fingerCount: Int)
     case rotateClockwise(fingerCount: Int)
@@ -230,7 +230,7 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
     public var lockRadialMenuToCenter = false
     public var hideOnNoSelection = false
     public var gestureBindings: [GestureBinding: GestureBinding.Action] = Dictionary(
-        uniqueKeysWithValues: product(3...5, DisplayDirection.allCases).map { (count: Int, direction: DisplayDirection) -> (GestureBinding, GestureBinding.Action) in
+        uniqueKeysWithValues: product(3...5, Direction.allCases).map { (count: Int, direction: Direction) -> (GestureBinding, GestureBinding.Action) in
             (.swipe(direction: direction, fingerCount: count), count == 3 ? .stripViewport(fallback: .tile(.focus(direction: direction))) : .execute(.tile(.focus(direction: direction))))
         })
     public var stripDynamics = StripDynamicsPolicy()
@@ -320,7 +320,7 @@ struct DesktopState: Equatable, Sendable {
     var stash: IdentifiedArrayOf<StashedWindow<WindowSnapshot.ID>> = []
     var pendingStashReveals: Set<WindowSnapshot.ID> = []
     var deferredUnstashFrames: [WindowSnapshot.ID: CGRect] = [:]
-    var deferredStashEdges: [WindowSnapshot.ID: DisplayDirection] = [:]
+    var deferredStashEdges: [WindowSnapshot.ID: Direction] = [:]
     var lastStashHoverTimestamp: Duration?
     var zoneTabs: [ZoneSlotKey: InZoneTabGroup] = [:]
     var consumedOneShotRuleIDs: Set<UUID> = []
