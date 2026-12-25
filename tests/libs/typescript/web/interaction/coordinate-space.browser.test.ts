@@ -12,6 +12,8 @@ const Transform = Schema.Struct({ turn: within(-180, 180), lean: within(-30, 30)
 
 const Layout = Schema.Struct({ outer: Transform, inner: Transform, direction: Schema.Literals(['ltr', 'rtl']), gutter: Schema.Literals(['auto', 'stable both-edges']), border: within(0, 12), width: within(40, 400), isInShadow: Schema.Boolean });
 
+const Gesture = Schema.Struct({ layout: Layout, x: within(-300, 600), y: within(-300, 600), scroll: within(0, 300), scale: Schema.Literals([-1, 0.5, 0.8, 1.25, 2]) });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const styleOf = ({ turn, lean, across, down, zoom }: typeof Transform.Type) => `rotate:${turn}deg;scale:${across} ${down};transform:skewX(${lean}deg);zoom:${zoom};`;
@@ -54,27 +56,29 @@ const draw = Effect.fnUntraced(function* ({ outer, inner, direction, gutter, bor
     };
 });
 
+const findPlace = Effect.fnUntraced(function* ({ layout, x, y, scroll, scale }: typeof Gesture.Type) {
+    const { plane, box, missedBy } = yield* draw(layout);
+    const space = new CoordinateSpace(box);
+    const border = layout.outer.zoom * layout.inner.zoom === 1 ? 0 : rounding.zoomedBorder;
+    const bound = Math.hypot(rounding.width + rounding.scrollbar + border, rounding.width + border);
+
+    assert.isBelow(missedBy(space.fromClient(), x, y), bound);
+
+    scrollTo(scroll, scroll / 2);
+
+    assert.isBelow(missedBy(space.fromClient(), y, x), bound);
+
+    Object.assign(plane.style, { translate: `${scroll}px 21.5px`, scale: `${scale}` });
+
+    assert.isBelow(missedBy(space.fromClient(), x, y), bound);
+});
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.prop(
-    'finds the place in a box where a child of it would lie under the pointer, also once its plane was panned and zoomed',
-    { layout: Layout, x: within(-300, 600), y: within(-300, 600), scroll: within(0, 300), scale: Schema.Literals([-1, 0.5, 0.8, 1.25, 2]) },
-    Effect.fnUntraced(function* ({ layout, x, y, scroll, scale }) {
-        const { plane, box, missedBy } = yield* draw(layout);
-        const space = new CoordinateSpace(box);
-        const border = layout.outer.zoom * layout.inner.zoom === 1 ? 0 : rounding.zoomedBorder;
-        const bound = Math.hypot(rounding.width + rounding.scrollbar + border, rounding.width + border);
+it.effect.prop('finds the place in a box where a child of it would lie under the pointer, also once its plane was panned and zoomed', Gesture.fields, findPlace);
 
-        assert.isBelow(missedBy(space.fromClient(), x, y), bound);
-
-        scrollTo(scroll, scroll / 2);
-
-        assert.isBelow(missedBy(space.fromClient(), y, x), bound);
-
-        Object.assign(plane.style, { translate: `${scroll}px 21.5px`, scale: `${scale}` });
-
-        assert.isBelow(missedBy(space.fromClient(), x, y), bound);
-    }),
+it.effect.each([{ gutter: 'auto' }, { gutter: 'stable both-edges' }] as const)('finds the place beside a left scrollbar, gutter $gutter, whose zoomed border is drawn a pixel narrower than its style says', ({ gutter }) =>
+    findPlace({ layout: { outer: { ...still, across: -1.5, zoom: 1.5 }, inner: { ...still, zoom: 1.1 }, direction: 'rtl', gutter, border: 2.9999998807907104, width: 40, isInShadow: false }, x: 0, y: 0, scroll: 0, scale: 2 }),
 );
 
 it.effect(

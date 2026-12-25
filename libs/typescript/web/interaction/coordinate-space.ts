@@ -60,7 +60,7 @@ const middleOf = (node: HTMLElement): DOMPointReadOnly => {
     const { borderLeftWidth, borderRightWidth, borderTopWidth, direction } = getComputedStyle(node);
     const { left, right, top } = Record.map({ left: borderLeftWidth, right: borderRightWidth, top: borderTopWidth }, (width) => globalThis.Number.parseFloat(width));
     const rtlScrollbar = direction === 'rtl' ? Math.round(node.offsetWidth - node.clientWidth - left - right) : 0;
-    const scrollbar = Math.ceil(node.clientLeft - left - 1 / 2) || rtlScrollbar;
+    const scrollbar = Number.max(Math.ceil(node.clientLeft - left - 1 / 2), 0) || rtlScrollbar;
     return new DOMPointReadOnly(node.offsetWidth / 2 - left - scrollbar, node.offsetHeight / 2 - top);
 };
 
