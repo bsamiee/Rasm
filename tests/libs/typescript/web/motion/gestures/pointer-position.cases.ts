@@ -21,8 +21,8 @@ const Tile = Html.component({ name: 'Tile', props: PointerPosition.Options, mode
                         h.div.style({
                             inlineSize: '100%',
                             blockSize: '100%',
-                            background: 'radial-gradient(circle at calc(50% + var(--pointer-x) * 50%) calc(50% + var(--pointer-y) * 50%), var(--color-accent-tint, white), var(--color-accent-fill, teal))',
-                            transform: 'rotateX(calc(var(--pointer-y) * -12deg)) rotateY(calc(var(--pointer-x) * 12deg)) scale(calc(1 + var(--pointer-near) * 0.1))',
+                            background: 'radial-gradient(circle at calc(50% + var(--pointer-x) * 50%) calc(50% + var(--pointer-y) * 50%), color-mix(in oklab, white calc(var(--pointer-present) * 60%), var(--color-accent-fill, teal)), var(--color-accent-fill, teal))',
+                            transform: 'rotateX(calc(var(--pointer-y) * var(--pointer-present) * -12deg)) rotateY(calc(var(--pointer-x) * var(--pointer-present) * 12deg)) scale(calc(1 + var(--pointer-near) * 0.1))',
                         }),
                     ),
             ),

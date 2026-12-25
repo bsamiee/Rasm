@@ -161,6 +161,11 @@ const Pdfjs = {
         yield* Option.fromUndefinedOr(gestures).pipe(
             Option.map(({ bounds = DEFAULTS.bounds, drawingDelay, ...gesture }) => {
                 const delay = UndefinedOr.map(drawingDelay, Duration.toMillis);
+                const scroll = (held: Option.Option<{ readonly left: number; readonly top: number }>, { x, y }: { readonly x: number; readonly y: number }) => {
+                    const start = Option.getOrElse(held, () => ({ left: container.scrollLeft, top: container.scrollTop }));
+                    container.scrollTo({ left: start.left - x, top: start.top - y, behavior: 'instant' });
+                    return start;
+                };
                 return Effect.tryPromise({ try: () => import('@rasm/web-motion/gestures/pan-zoom'), catch: unavailable }).pipe(
                     Effect.flatMap(({ PanZoom }) =>
                         PanZoom.stream(container, { ...gesture, pan }, SubscriptionRef.changes(panning).pipe(Stream.map((held) => ({ ...gesture, pan: held })))).pipe(
@@ -169,14 +174,13 @@ const Pdfjs = {
                                 (state, event) =>
                                     Effect.sync(() =>
                                         PanZoom.Event.match(event, {
-                                            Previewed: ({ change }) => {
-                                                const start = Option.getOrElse(state.start, () => ({ left: container.scrollLeft, top: container.scrollTop }));
-                                                const { x, y } = Option.match(change, { onNone: () => ({ x: 0, y: 0 }), onSome: ({ delta }) => delta });
-                                                container.scrollTo({ left: start.left - x, top: start.top - y, behavior: 'instant' });
-                                                return { ...state, start: Option.as(change, start) };
+                                            Previewed: ({ change }) => ({ ...state, start: Option.some(scroll(state.start, change.delta)) }),
+                                            Cancelled: () => {
+                                                scroll(state.start, { x: 0, y: 0 });
+                                                return { ...state, start: Option.none() };
                                             },
                                             Committed: ({ change: { origin, factor, delta } }) => {
-                                                container.scrollBy({ left: -delta.x, top: -delta.y, behavior: 'instant' });
+                                                scroll(state.start, delta);
                                                 const current = viewer.currentScale;
                                                 const held = Option.filter(state.zoom, ({ landed }) => landed === current).pipe(
                                                     Option.map(({ target }) => target),
@@ -184,7 +188,7 @@ const Pdfjs = {
                                                 );
                                                 const target = factor === 1 ? current : Number.clamp(held * factor, bounds);
                                                 viewer.updateScale({ scaleFactor: target / current, origin: Array.zipWith(viewer.containerTopLeft.toReversed(), [origin.x + delta.x, origin.y + delta.y], Number.sum), drawingDelay: delay });
-                                                return { ...state, zoom: factor === 1 ? state.zoom : Option.some({ target, landed: viewer.currentScale }) };
+                                                return { start: Option.none(), zoom: factor === 1 ? state.zoom : Option.some({ target, landed: viewer.currentScale }) };
                                             },
                                         }),
                                     ),

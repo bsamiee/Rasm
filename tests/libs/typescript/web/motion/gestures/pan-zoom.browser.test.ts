@@ -1,6 +1,7 @@
 import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { Array, Effect, Number } from 'effect';
+import { TestClock } from 'effect/testing';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
@@ -111,5 +112,45 @@ it.effect(
         assert.isTrue(turns.every(({ defaultPrevented }) => defaultPrevented));
         yield* settles(committed, '1');
         assert.deepStrictEqual(shown(), [-200, -100, 2]);
+    }),
+);
+
+it.effect(
+    'turns with two fingers, around the point between them',
+    Effect.fnUntraced(function* () {
+        const { sheet, at } = yield* open(PanZoomCases.turning);
+        const drawing = page.getByRole('img', { name: 'Drawing' }).element();
+        touch(sheet, 'pointerdown', 1, at([100, 100]));
+        touch(sheet, 'pointerdown', 2, at([200, 100]));
+        touch(sheet, 'pointermove', 1, at([150, 50]));
+        touch(sheet, 'pointermove', 2, at([150, 150]));
+        yield* settles(() => {
+            const { a, b, e, f } = new DOMMatrix(getComputedStyle(drawing).transform);
+            return [a, b, e, f].map((value) => Number.round(value, 2) + 0);
+        }, [0, 1, 250, -50]);
+        touch(sheet, 'pointerup', 2, at([150, 150]));
+
+        yield* settles(committed, '1');
+    }),
+);
+
+it.effect(
+    'pans by the wheel while an axis has room, and leaves the wheel to the page where none has',
+    Effect.fnUntraced(function* () {
+        const { sheet, shown, at } = yield* open(PanZoomCases.scrolling);
+        const turn = (deltaY: number) => {
+            const event = new WheelEvent('wheel', { ...at([200, 100]), deltaY, bubbles: true, cancelable: true });
+            sheet.dispatchEvent(event);
+            return event.defaultPrevented;
+        };
+        assert.isFalse(turn(-40));
+        yield* TestClock.adjust('150 millis');
+        assert.deepStrictEqual([turn(40), turn(-10)], [true, true]);
+        yield* settles(shown, [0, -30, 1]);
+        assert.strictEqual(committed(), '0');
+        yield* TestClock.adjust('150 millis');
+
+        yield* settles(committed, '1');
+        assert.deepStrictEqual(shown(), [0, -30, 1]);
     }),
 );

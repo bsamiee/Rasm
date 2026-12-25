@@ -18,8 +18,8 @@ const open = Effect.fnUntraced(function* (state: (typeof DragCases)[keyof typeof
     const card = page.getByRole('img', { name: 'Card' }).element();
     yield* Effect.promise(() => vi.waitUntil(() => card.matches('[style*="--drag-x"]')));
     const home = card.getBoundingClientRect();
-    const touch = (type: string, x: number, y: number) => {
-        card.dispatchEvent(new PointerEvent(type, { clientX: home.left + 10 + x, clientY: home.top + 10 + y, pointerId: 1, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true }));
+    const touch = (type: string, x: number, y: number, target: Element = card) => {
+        target.dispatchEvent(new PointerEvent(type, { clientX: home.left + 10 + x, clientY: home.top + 10 + y, pointerId: 1, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true }));
     };
     return {
         touch,
@@ -103,5 +103,57 @@ it.effect(
         yield* flight.finish;
 
         yield* settles(at, [0, 0]);
+    }),
+);
+
+it.effect(
+    'stays under a hand that catches it on its way back from past the edge',
+    Effect.fnUntraced(function* () {
+        const { touch, flight, at } = yield* open(DragCases.framed);
+        touch('pointerdown', 0, 0);
+        touch('pointermove', 0, -90);
+        yield* settles(at, [0, -40]);
+        touch('pointerup', 0, -90);
+        yield* flight.seek(() => 0);
+        assert.deepStrictEqual(at(), [0, -40]);
+        touch('pointerdown', 0, 0);
+        touch('pointermove', 0, 4);
+
+        yield* settles(at, [0, -38]);
+    }),
+);
+
+it.effect(
+    'goes on to where it was going after a press that never moved',
+    Effect.fnUntraced(function* () {
+        const { touch, flight, at } = yield* open(DragCases.sliding);
+        touch('pointerdown', 0, 0);
+        touch('pointermove', 200, 0);
+        yield* settles(at, [200, 0]);
+        touch('pointerup', 200, 0);
+        yield* flight.seek(() => 0);
+        touch('pointerdown', 0, 0);
+        assert.deepStrictEqual(at(), [200, 0]);
+        touch('pointerup', 0, 0);
+        yield* flight.finish;
+
+        yield* settles(at, [300, 0]);
+        yield* settles(heard, 'Started Released Settled');
+    }),
+);
+
+it.effect(
+    'moves by its handle alone where it has one',
+    Effect.fnUntraced(function* () {
+        const { touch, at } = yield* open(DragCases.handled);
+        const handle = document.querySelector('[data-handle]') ?? document.body;
+        touch('pointerdown', 0, 30);
+        touch('pointermove', 50, 30);
+        touch('pointerup', 50, 30);
+        touch('pointerdown', 0, 0, handle);
+        touch('pointermove', 20, 10, handle);
+        yield* settles(at, [20, 10]);
+
+        assert.strictEqual(heard(), 'Started');
     }),
 );

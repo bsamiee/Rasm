@@ -22,7 +22,8 @@ const Card = Html.component({ name: 'Card', props: Drag.Options, model: Schema.S
                     h.div
                         .attrs({ role: 'img', 'aria-label': 'Card' })
                         .style({ inlineSize: '100px', blockSize: '60px', background: 'var(--color-accent-fill, teal)', translate: 'var(--drag-x) var(--drag-y)' })
-                        .onMount(Drag({ ...h.props, offset }).pipe(Mount.map((event) => Message.Reported({ event })))),
+                        .onMount(Drag({ ...h.props, offset }).pipe(Mount.map((event) => Message.Reported({ event }))))
+                        .children(h.props.handle === undefined ? undefined : h.div.attr('data-handle', '').style({ blockSize: '12px', background: 'var(--color-separator-strong, slategray)' })),
                 ),
             h.button.on('click', Message.Returned()).children('Return the card'),
             h.output(heard),
@@ -32,21 +33,10 @@ const Card = Html.component({ name: 'Card', props: Drag.Options, model: Schema.S
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const DragCases = Case.make(Card, {
+    handled: { props: { handle: '[data-handle]' } },
     free: { props: {} },
     framed: { props: Drag.Options.make({ bounds: { _tag: 'Within', selector: '[data-frame]' } }) },
-    sliding: {
-        props: Drag.Options.make({
-            axis: 'x',
-            bounds: { _tag: 'Within', selector: '[data-frame]' },
-            rest: {
-                _tag: 'Nearest',
-                points: [
-                    { x: 0, y: 0 },
-                    { x: 300, y: 0 },
-                ],
-            },
-        }),
-    },
+    sliding: { props: Drag.Options.make({ axis: 'x', bounds: { _tag: 'Within', selector: '[data-frame]' }, snap: { x: { _tag: 'Edges' } } }) },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

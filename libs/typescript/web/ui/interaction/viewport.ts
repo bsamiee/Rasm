@@ -67,7 +67,7 @@ const Frame = Mount.makeStream('ViewportFrame', { args: { gesture: PanZoom.Optio
             Stream.map(Struct.get('gesture')),
             Stream.changesWith(Schema.toEquivalence(PanZoom.Options)),
             (gestures) => PanZoom.stream(node, initial.gesture, gestures),
-            Stream.flatMap(PanZoom.Event.match({ Previewed: ({ change }) => change.pipe(show, Stream.fromEffectDrain), Committed: ({ change }) => Stream.succeed(Action.Moved({ change })) })),
+            Stream.flatMap(PanZoom.Event.match({ Previewed: ({ change }) => Option.some(change).pipe(show, Stream.fromEffectDrain), Committed: ({ change }) => Stream.succeed(Action.Moved({ change })), Cancelled: () => Option.none().pipe(show, Stream.fromEffectDrain) })),
         ),
     );
 });
@@ -89,7 +89,7 @@ const Viewport = Object.assign(
             const messages = Messages.builtin(p.reads.locale);
             const limits = room(model);
             const pannable = limits.x > 0 || limits.y > 0;
-            const moved = (factor: number, x = 0, y = 0) => Action.Moved({ change: { factor, delta: { x, y }, origin: { x: width / 2, y: height / 2 } } });
+            const moved = (factor: number, x = 0, y = 0) => Action.Moved({ change: PanZoom.Change.make({ factor, delta: { x, y }, origin: { x: width / 2, y: height / 2 } }) });
             const pan = (ok: boolean, [a, b]: readonly [string, string], [x, y]: readonly [number, number]) => (ok ? [a, b].map((key, i) => ({ key, repeat: true, message: moved(1, x * (1 - 2 * i) * (1 - 1 / step), y * (1 - 2 * i) * (1 - 1 / step)) })) : []);
             const shortcuts = [...Record.collect({ '+': step, '=': step, '-': 1 / step }, (key, f) => ({ key, repeat: true, message: moved(f) })), { key: '0', message: Action.Reset() }, ...pan(limits.x > 0, ['ArrowLeft', 'ArrowRight'], [width, 0]), ...pan(limits.y > 0, ['ArrowUp', 'ArrowDown'], [0, height])];
             return p.child(Toolbar, {

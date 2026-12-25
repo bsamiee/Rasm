@@ -48,3 +48,15 @@ it('shows leaving items alone while its list waits', () => {
     exit(story);
     assert.strictEqual(shown(story), 'bc');
 });
+
+it('lets an item enter once, and no more as its list changes around it', () => {
+    const entering = (story: Shown) =>
+        Story.parts(Letters, { props: story.current.props, model: story.current.model })
+            .items.filter(({ key }) => story.current.model.entered.includes(key))
+            .map(({ key }) => key)
+            .join('');
+    const story = Story.start(Letters, { items: ['a', 'b'] }).props({ items: ['a', 'c', 'b'] });
+
+    assert.strictEqual(entering(story), 'c');
+    assert.strictEqual(entering(story.props({ items: ['b', 'c', 'a'] })), '');
+});
