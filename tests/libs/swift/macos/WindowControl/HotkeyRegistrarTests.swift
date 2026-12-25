@@ -175,6 +175,17 @@ private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChor
         expectNoDifference(delivered, [.hotKey(bindingID: link.id, shortcut: shortcut, phase: .pressed), .hotKey(bindingID: link.id, shortcut: shortcut, phase: .cancelled)])
     }
 
+    @Test(.temporaryFolder) func aShortcutThePersonTurnedOffAfterARestartStaysOff() throws {
+        let double = TestHotKeyState()
+        let journal = try FilePath(TemporaryFolder.current.url.appending(component: "overrides.json").path(percentEncoded: false))
+        let crashed = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal, boot: UUID())
+        _ = try crashed.configure(bindings: BindingStore(), input: input(symbolicHotKeys: [79]))
+        let restarted = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal, boot: UUID())
+        expectNoDifference(restarted.restoreSymbolicHotKeys().restored, [])
+        expectNoDifference(double.enabledSymbolic, [])
+        withExtendedLifetime(crashed) {}
+    }
+
     @Test(.temporaryFolder, .timeLimit(.minutes(1)), arguments: [false, true]) func aKilledProcessStartsItsRecoveryUnlessItGaveEverythingBack(gaveBack: Bool) async throws {
         let folder = try TemporaryFolder.current.url.path(percentEncoded: false)
         await #expect(processExitsWith: .signal(SIGKILL)) { [folder = folder as String, gaveBack] in

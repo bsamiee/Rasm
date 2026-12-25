@@ -7,6 +7,7 @@ internal import Desktop
 internal import Encoding
 internal import Files
 internal import Foundation
+internal import Host
 public import Keyboard
 internal import OrderedCollections
 internal import Processes
@@ -66,6 +67,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         let previous: [UInt64]
     }
 
+    var boot: UUID?
     var symbolicHotKeys: [SymbolicHotKey] = []
     var keyMappings: [KeyMapping] = []
 }
@@ -105,20 +107,26 @@ struct SystemOverrides: Codable, Hashable, Sendable {
     private let client: HotKeyClient
     private let journal: JSONFile<SystemOverrides>?
     private let recovery: (executable: FilePath, arguments: [String])?
+    private let boot: UUID?
     private let broadcast: Broadcast<InputEvent>
     private let logger = Logger()
     private nonisolated let suspended = Mutex(false)
     private var registered: OrderedDictionary<SystemShortcut, Registration> = [:]
-    private var overrides = SystemOverrides()
+    private var overrides: SystemOverrides
     private var exitCommand: ExitCommand?
     private var hyperKey: HyperKeyPolicy?
     private var layout: KeyboardLayout?
     private var reserved: (shortcuts: Set<SystemShortcut>, fetchedAt: ContinuousClock.Instant)?
     private weak var eventTap: EventTapRouter?
 
-    init(broadcast: Broadcast<InputEvent>, client: HotKeyClient = .carbon, journal: FilePath? = nil, recovery: (executable: FilePath, arguments: [String])? = nil) {
+    init(
+        broadcast: Broadcast<InputEvent>, client: HotKeyClient = .carbon, journal: FilePath? = nil, recovery: (executable: FilePath, arguments: [String])? = nil,
+        boot: UUID? = try? ProcessInfo.processInfo.bootSessionUUID
+    ) {
         self.client = client
+        self.boot = boot
         self.recovery = recovery
+        overrides = SystemOverrides(boot: boot)
         self.journal = journal.map { path in JSONFile(path.url) }
         self.broadcast = broadcast
     }
@@ -374,7 +382,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
 
     private func pending() throws(WindowControlError) -> SystemOverrides {
         switch journal {
-        case let journal?: try WindowControlError.catching { try journal.read() ?? SystemOverrides() }
+        case let journal?: try WindowControlError.catching { try journal.read() }.flatMap { recorded in recorded.boot == boot ? recorded : nil } ?? SystemOverrides(boot: boot)
         case nil: overrides
         }
     }
@@ -388,7 +396,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         default: ()
         }
         do throws(Errno) {
-            switch (overrides == SystemOverrides(), next == SystemOverrides()) {
+            switch (overrides == SystemOverrides(boot: boot), next == SystemOverrides(boot: boot)) {
             case (true, false): exitCommand = try recovery.map { command throws(Errno) in try ExitCommand(command.executable, arguments: command.arguments) }
             case (false, true):
                 switch exitCommand.take() {
