@@ -1,4 +1,5 @@
 public import AppKit
+internal import CasePaths
 internal import CoreGraphics
 public import Foundation
 internal import OrderedCollections
@@ -109,17 +110,10 @@ package enum WheelDelivery {
         }
     }
 
-    private enum Destination {
+    @CasePathable @dynamicMemberLookup private enum Destination {
         case receiver(Receiver)
         case native(NativeRoute)
         case detached
-
-        var receiver: Receiver? {
-            switch self {
-            case .receiver(let receiver): receiver
-            case .native, .detached: nil
-            }
-        }
     }
 
     private struct Candidates {
@@ -128,20 +122,16 @@ package enum WheelDelivery {
         let fallback: NativeRoute?
     }
 
-    private static let windows = NSMapTable<NSWindow, WindowWheels>.weakToStrongObjects()
-    private static let monitor = EventMonitor.local(matching: .scrollWheel) { event in
-        let wheels = event.window.flatMap(windows.object(forKey:))
-        return wheels?.handles(event) == true ? nil : event
-    }
+    private static let windows = NSMapTable<NSWindow, WindowWheels>.weakToWeakObjects()
+    private static var scrolling: WindowWheels?
+    private static let monitor = EventMonitor.local(matching: .scrollWheel) { event in event.window.flatMap(windows.object(forKey:))?.handles(event) == true ? nil : event }
 
-    private weak var window: NSWindow?
     private var receivers: OrderedDictionary<ObjectIdentifier, Receiver> = [:]
     private var capture: WheelCapture<Destination>?
     private var awaitingDirection: Candidates?
     private var observation: WindowObservation?
 
     private init(window: NSWindow) {
-        self.window = window
         observation = WindowObservation(for: window) { [weak self, weak window] event, state in
             switch WindowInputInterruption.classify(event, state: state, window: window) {
             case .some: self?.interrupt()
@@ -169,10 +159,7 @@ package enum WheelDelivery {
             view.interrupt()
         default: break
         }
-        retireIfIdle()
     }
-
-    private func retireIfIdle() { (receivers.isEmpty && capture == nil && awaitingDirection == nil ? window : nil).map(Self.windows.removeObject(forKey:)) }
 
     // --- [ROUTING]
 
@@ -184,7 +171,7 @@ package enum WheelDelivery {
     }
 
     private func handles(_ event: NSEvent, sample: WheelEvent) -> Bool {
-        defer { retireIfIdle() }
+        defer { Self.scrolling = capture == nil && awaitingDirection == nil ? nil : self }
         let timing = sample.timing
         let location = sample.locationInWindow
         let pending = awaitingDirection
@@ -267,7 +254,7 @@ package enum WheelDelivery {
         let interrupted = capture.take()
         awaitingDirection = nil
         interrupted?.owner.receiver?.view?.interrupt()
-        retireIfIdle()
+        Self.scrolling = Self.scrolling === self ? nil : Self.scrolling
     }
 }
 

@@ -52,7 +52,7 @@ public struct FocusModalityState: Equatable, Sendable {
 
     private struct Trap { weak var root: NSView? }
 
-    private static let trackers = NSMapTable<NSWindow, FocusModalityTracker>.weakToStrongObjects()
+    private static let trackers = NSMapTable<NSWindow, FocusModalityTracker>.weakToWeakObjects()
 
     private static let monitor = EventMonitor.local(matching: [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp, .mouseCancelled])
     { event in
@@ -81,8 +81,23 @@ public struct FocusModalityState: Equatable, Sendable {
 
     @ObservationIgnored private var traps: [Trap] = []
     @ObservationIgnored private var observation: WindowObservation?
+    @ObservationIgnored private var touches: TouchObservation?
 
-    private init(window: NSWindow) { isKey = window.isKeyWindow }
+    private init(window: NSWindow) {
+        isKey = window.isKeyWindow
+        touches = TouchObservation(in: window) { [weak self] _ in self?.record(.pointerDown) }
+        observation = WindowObservation(for: window) { [weak self, weak window] event, state in
+            switch event {
+            case .becameKey: self?.isKey = true
+            case .resignedKey, .willClose: self?.isKey = false
+            default: break
+            }
+            switch WindowInputInterruption.classify(event, state: state, window: window) {
+            case .some: self?.publish(buttons: [], flags: NSEvent.modifierFlags)
+            case nil: break
+            }
+        }
+    }
 
     package static func `for`(_ window: NSWindow) -> FocusModalityTracker {
         _ = monitor
@@ -90,28 +105,6 @@ public struct FocusModalityState: Equatable, Sendable {
             ?? {
                 let tracker = FocusModalityTracker(window: window)
                 trackers.setObject(tracker, forKey: window)
-                tracker.observation = WindowObservation(for: window) { [weak tracker, weak window] event, state in
-                    switch event {
-                    case .becameKey: tracker?.isKey = true
-                    case .resignedKey:
-                        tracker?.isKey = false
-                        tracker?.publish(buttons: [], flags: NSEvent.modifierFlags)
-                    case .willClose:
-                        tracker?.isKey = false
-                        switch window {
-                        case let closing?: trackers.removeObject(forKey: closing)
-                        case nil: break
-                        }
-                        tracker?.publish(buttons: [], flags: NSEvent.modifierFlags)
-                        tracker?.traps.removeAll()
-                        tracker?.observation = nil
-                    default:
-                        switch WindowInputInterruption.classify(event, state: state, window: window) {
-                        case .some: tracker?.publish(buttons: [], flags: NSEvent.modifierFlags)
-                        case nil: break
-                        }
-                    }
-                }
                 return tracker
             }()
     }

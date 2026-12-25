@@ -67,7 +67,6 @@ public enum WindowEvent: Equatable, Sendable {
     public private(set) var isActiveApplication: Bool
 
     @ObservationIgnored public private(set) var currentState: WindowState
-    @ObservationIgnored private var isClosed = false
     @ObservationIgnored private var observations: [NotificationCenter.ObservationToken] = []
     @ObservationIgnored private var contentFrameObservation: NotificationCenter.ObservationToken?
     @ObservationIgnored private weak var observedContentView: NSView?
@@ -101,17 +100,14 @@ public enum WindowEvent: Equatable, Sendable {
     public var visibility: WindowVisibility { WindowVisibility(windowNumber: windowNumber, isVisible: isVisible, isOccluded: isOccluded, isMiniaturized: isMiniaturized) }
 
     public static func observing(_ window: NSWindow) -> WindowObserver {
-        switch registry.object(forKey: window) {
-        case let existing? where !existing.isClosed: existing
-        default:
-            {
+        registry.object(forKey: window)
+            ?? {
                 let observer = WindowObserver(state: WindowState(window: window))
                 registry.setObject(observer, forKey: window)
                 observer.window = window
                 observer.installObservers(on: window, workspace: .shared)
                 return observer
             }()
-        }
     }
 
     private func installObservers(on window: NSWindow, workspace: NSWorkspace) {
@@ -141,23 +137,18 @@ public enum WindowEvent: Equatable, Sendable {
         trackContentView(of: window)
     }
 
-    public static func existing(for window: NSWindow) -> WindowObserver? {
-        switch registry.object(forKey: window) {
-        case let existing? where !existing.isClosed: existing
-        default: nil
-        }
-    }
+    public static func existing(for window: NSWindow) -> WindowObserver? { registry.object(forKey: window) }
 
     public func synchronize(emitting event: WindowEvent? = nil) {
-        switch (isClosed, window) {
-        case (false, let window?):
+        switch window {
+        case let window?:
             trackContentView(of: window)
             let updated = WindowState(window: window)
             switch isParkedRedundant(event: event, updated: updated) ? nil as WindowState? : updated {
             case let next?: receive(event, state: next)
             case nil: break
             }
-        default: ()
+        case nil: ()
         }
     }
 
@@ -183,25 +174,13 @@ public enum WindowEvent: Equatable, Sendable {
     }
 
     func receive(_ event: WindowEvent?, state updated: WindowState) {
-        switch isClosed ? nil as WindowState? : updated {
-        case nil: break
-        case let next?:
-            let changed = currentState != next
-            apply(next)
-            event.map { emit($0, state: next) }
-            switch event {
-            case .willClose:
-                isClosed = true
-                window.map { Self.registry.removeObject(forKey: $0) }
-                window = nil
-                apply(.detached)
-                observations = []
-                contentFrameObservation = nil
-                observedContentView = nil
-                handlers.removeAll()
-            case _ where changed && currentState == next: emit(.stateChanged(next), state: next)
-            default: break
-            }
+        let changed = currentState != updated
+        apply(updated)
+        event.map { emit($0, state: updated) }
+        switch event {
+        case .willClose: apply(.detached)
+        case _ where changed && currentState == updated: emit(.stateChanged(updated), state: updated)
+        default: break
         }
     }
 
@@ -240,6 +219,7 @@ public enum WindowEvent: Equatable, Sendable {
     @ObservationIgnored private var attachment: Task<Void, Never>?
     @ObservationIgnored private weak var pendingWindow: NSWindow?
     @ObservationIgnored private var hasPendingWindow = false
+    @ObservationIgnored private weak var shown: NSWindow?
 
     isolated deinit { attachment?.cancel() }
 
@@ -274,17 +254,25 @@ public enum WindowEvent: Equatable, Sendable {
         switch observation?.observer {
         case let current where current === next: break
         default:
-            observation = next.map { observer in
-                WindowObservation(observer) { [weak self] event, state in
-                    self?.onEvent?(event, state)
-                    switch event {
-                    case .willClose: self?.schedule(nil)
-                    default: break
-                    }
-                }
-            }
-            onChange?(window)
+            observation = next.map { observer in WindowObservation(observer) { [weak self] event, state in self?.receive(event, state: state) } }
+            show(window)
         }
+    }
+
+    private func receive(_ event: WindowEvent, state: WindowState) {
+        onEvent?(event, state)
+        switch (event, shown) {
+        case (.willClose, .some): show(nil)
+        case (.becameKey, nil),
+            (.changedOcclusion, nil) where state.isVisible && !state.isOccluded:
+            show(observation?.observer.window)
+        default: ()
+        }
+    }
+
+    private func show(_ window: NSWindow?) {
+        shown = window
+        onChange?(window)
     }
 }
 

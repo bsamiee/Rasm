@@ -273,13 +273,17 @@ enum WindowCommandAdmission: Equatable {
     @ObservationIgnored private var monitor: EventMonitor?
     @ObservationIgnored private var observation: WindowObservation?
     @ObservationIgnored private var responderObservation: NSKeyValueObservation?
+    @ObservationIgnored private var touches: TouchObservation?
+    private let focusInput: FocusModalityTracker
     @ObservationIgnored private var keys = PhysicalKeys()
     @ObservationIgnored private var consumedKeys: Set<UInt16> = []
 
     private init(window: NSWindow) {
         self.window = window
+        focusInput = .for(window)
         self.observedResponder = FocusRestoreStack.unwrapResponder(window.firstResponder)
         monitor = EventMonitor.local(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in self?.handle(event) == true ? nil : event }
+        touches = TouchObservation(in: window) { [weak self] location in self?.selectScope(at: location) }
         observation = WindowObservation(for: window) { [weak self] event, _ in self?.handleWindowEvent(event) }
         responderObservation = window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.followResponder() } }
     }
@@ -333,6 +337,7 @@ enum WindowCommandAdmission: Equatable {
         window = nil
         observation = nil
         responderObservation = nil
+        touches = nil
         pointerSelection = nil
         monitor.take()?.cancel()
         reset()
@@ -431,14 +436,16 @@ enum WindowCommandAdmission: Equatable {
 
     // --- [INPUT]
 
+    private func selectScope(at location: CGPoint) {
+        pointerSelection = owner(at: CGRect(origin: location, size: .zero), among: eligibleCenters).map { .scope(ObjectIdentifier($0)) } ?? .outsideScopes
+        reconcile()
+    }
+
     private func handle(_ event: NSEvent) -> Bool {
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             switch window {
-            case let window? where event.window === window:
-                let location = CGRect(origin: event.locationInWindow, size: .zero)
-                pointerSelection = owner(at: location, among: eligibleCenters).map { .scope(ObjectIdentifier($0)) } ?? .outsideScopes
-                reconcile()
+            case let window? where event.window === window: selectScope(at: event.locationInWindow)
             default: break
             }
             return false
@@ -467,7 +474,7 @@ enum WindowCommandAdmission: Equatable {
     private func routeKeyboard(_ event: NSEvent, in window: NSWindow, centers: [CommandCenter]) -> Bool {
         switch event.type {
         case .keyDown:
-            FocusModalityTracker.for(window).recordKeyboardInput(event)
+            focusInput.recordKeyboardInput(event)
             return handleKeyDown(event, in: window, centers: centers)
         case .keyUp:
             _ = keys.updateModifiers(event)

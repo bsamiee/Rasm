@@ -16,7 +16,7 @@ internal import Testing
         expectNoDifference(WindowState(frame: state.frame, contentLayoutRect: state.contentLayoutRect).availableScreenHeight, 0)
     }
 
-    @Test func windowEventsPreserveTransitionOrderAndDetachObserversOnClose() {
+    @Test func windowEventsPreserveTransitionOrder() {
         let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: false)
         let covered = WindowState(windowNumber: 1, isVisible: true, isOccluded: true)
         let observer = WindowObserver(state: visible)
@@ -40,5 +40,17 @@ internal import Testing
         expectNoDifference(interruptions, [.visibility, .visibility, .visibility])
         withExtendedLifetime(recording) {}
         expectNoDifference(recorded, [.changedOcclusion, .willMiniaturize, .changedOcclusion, .stateChanged(covered), .activeSpaceChanged, .stateChanged(visible), .willClose])
+    }
+
+    @Test func aWindowShownAgainAfterItsCloseIsStillObserved() {
+        let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: false)
+        let observer = WindowObserver(state: visible)
+        let gate = SurfaceSleepGate()
+        gate.attach(to: observer)
+        observer.receive(.willClose, state: visible)
+        expectNoDifference(gate.activity, .paused)
+        observer.receive(.changedOcclusion, state: visible)
+        expectNoDifference(observer.state, visible)
+        expectNoDifference(gate.activity, .active)
     }
 }

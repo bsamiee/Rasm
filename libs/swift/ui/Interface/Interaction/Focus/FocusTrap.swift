@@ -1,56 +1,51 @@
 internal import Algorithms
 public import AppKit
 public import Foundation
+public import IdentifiedCollections
 internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Sendable {
-    @MemberwiseInit(.public) public struct Entry: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Entry: Identifiable, Equatable, Sendable {
         public let target: Target?
         public var id: UUID = UUID()
     }
 
-    public private(set) var entries: [Entry] = []
+    public private(set) var entries: IdentifiedArrayOf<Entry> = []
 
-    public init(entries: [Entry] = []) { self.entries = entries }
+    public init(entries: [Entry] = []) { self.entries = IdentifiedArray(entries, uniquingIDsWith: { _, latest in latest }) }
 
     public var isEmpty: Bool { entries.isEmpty }
     public var count: Int { entries.count }
     public var topTarget: Target? { entries.last?.target }
 
     @discardableResult public mutating func push(_ target: Target?, id: UUID = UUID()) -> UUID {
-        entries.removeAll { entry in entry.id == id }
+        entries.remove(id: id)
         entries.append(Entry(target: target, id: id))
         return id
     }
 
     public mutating func pop(id: UUID? = nil) -> (restoredTop: Bool, target: Target?) {
-        let index =
-            switch id {
-            case let id?: entries.lastIndex { entry in entry.id == id }
-            case nil: entries.indices.last
-            }
-        return index.map { index in
-            let entry = entries.remove(at: index)
-            let isTop = index == entries.endIndex
-            return (isTop, isTop ? entry.target : nil)
-        } ?? (false, nil)
+        let top = entries.last
+        let removed = (id ?? top?.id).flatMap { id in entries.remove(id: id) }
+        let isTop = removed != nil && removed?.id == top?.id
+        return (isTop, isTop ? top?.target : nil)
     }
 
     public mutating func removeAll(where shouldRemove: (Entry) -> Bool) { entries.removeAll(where: shouldRemove) }
 }
 
 @MainActor public final class FocusRestoreStack {
-    private struct WeakEntry {
+    private struct WeakEntry: Identifiable {
         let id: UUID
         weak var view: NSView?
         weak var window: NSWindow?
         weak var root: NSView?
     }
 
-    private var entries: [WeakEntry] = []
+    private var entries: IdentifiedArrayOf<WeakEntry> = []
 
     public init() {}
 
@@ -84,7 +79,7 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
     @discardableResult public func push(view: NSView?, in window: NSWindow?, id: UUID = UUID()) -> UUID { push(view: view, in: window, root: nil, id: id) }
 
     fileprivate func push(view: NSView?, in window: NSWindow?, root: NSView?, id: UUID = UUID()) -> UUID {
-        entries.removeAll { entry in entry.id == id }
+        entries.remove(id: id)
         entries.append(WeakEntry(id: id, view: view, window: window, root: root))
         return id
     }
@@ -92,12 +87,7 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
     @discardableResult public func popAndRestore(id: UUID? = nil, requireKeyWindow: Bool = true) -> Bool { pop(id: id, restoresFocus: true, requireKeyWindow: requireKeyWindow) }
 
     fileprivate func pop(id: UUID?, restoresFocus: Bool, requireKeyWindow: Bool) -> Bool {
-        let index =
-            switch id {
-            case let id?: entries.lastIndex { entry in entry.id == id }
-            case nil: entries.indices.last
-            }
-        return index.map { index in
+        (id ?? entries.ids.last).flatMap(entries.index(id:)).map { index in
             let removed = entries.remove(at: index)
             switch (entries.indices.contains(index), removed.root) {
             case (true, let root?) where FocusTrap.containsResponder(entries[index].view, inside: root):
@@ -223,7 +213,7 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
                     case (.becameKey, _): self?.focusWhenReady()
                     case (.willClose, let closing?):
                         self?.stack?.removeEntries(in: closing)
-                        self?.deactivate()
+                        self?.activation?.initialFocus = .pending
                     default: break
                     }
                 }

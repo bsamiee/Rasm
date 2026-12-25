@@ -215,6 +215,7 @@ private struct EditingRegionReader: ViewModifier {
     private var inputMonitors: [EventMonitor] = []
     private var childFocusObservation: NotificationCenter.ObservationToken?
     private var focusCheck: Task<Void, Never>?
+    private var focusInput: FocusModalityTracker?
     weak var focusOwner: NSWindow?
     private var pendingFocusRestore: FocusTarget?
     private var previousActiveApplication: NSRunningApplication?
@@ -366,7 +367,8 @@ private struct EditingRegionReader: ViewModifier {
         }
         switch (refit(pressedAt: point), panelWindow) {
         case (.some, let panel?) where !isPresented:
-            input.map { FocusModalityTracker.for(panel).record($0) }
+            focusInput = .for(panel)
+            input.map { focusInput?.record($0) }
             let keyboard = input == .keyDown || input == .accessibilityFocus
             present(panel, explicitKeyboardRequest: keyboard)
             switch panel.firstResponder {
