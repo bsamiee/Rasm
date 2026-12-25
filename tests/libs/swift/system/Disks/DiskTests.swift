@@ -27,12 +27,12 @@ private func disk(_ node: String? = nil, at path: String? = nil, named name: Str
             kDADiskDescriptionMediaUUIDKey as String: "no identifier"
         ]
         let disk = try #require(Disk(node: "disk4s1", Disk.Fields(values: values)))
-        #expect(disk.id == .device("disk4s1"))
+        expectNoDifference(disk.id, .device("disk4s1"))
         #expect(disk.volume.uuid == UUID(uuidString: identifier))
-        #expect(disk.volume.isMountable == true)
-        #expect(disk.media.size == 5_000_000_000)
-        #expect(disk.media.uuid == nil)
-        #expect(Disk(node: nil, Disk.Fields(values: values)) == nil)
+        expectNoDifference(disk.volume.isMountable, true)
+        expectNoDifference(disk.media.size, 5_000_000_000)
+        expectNoDifference(disk.media.uuid, nil)
+        expectNoDifference(Disk(node: nil, Disk.Fields(values: values)), nil)
     }
 
     @Test func listsNothingBeforeTheListIsWholeAndForgetsAShareOnceItIsUnmounted() throws {
@@ -47,7 +47,7 @@ private func disk(_ node: String? = nil, at path: String? = nil, named name: Str
     @Test func aRefusalStatesItsReasonAndTheProcessBehindIt() {
         let refusal = Disk.Refusal(DADissenterCreate(nil, DAReturn(truncatingIfNeeded: kDAReturnBusy), "held by Finder" as CFString))
         #expect(refusal.status == MachStatus(DAReturn(truncatingIfNeeded: kDAReturnBusy)))
-        #expect(refusal.explanation == "held by Finder")
+        expectNoDifference(refusal.explanation, "held by Finder")
         #expect(Disk.Refusal(status: refusal.status, explanation: "held by Finder", process: 7).description == "held by Finder (process 7)")
     }
 
@@ -66,6 +66,6 @@ private func disk(_ node: String? = nil, at path: String? = nil, named name: Str
         let absent = try disk(at: "/Volumes/No volume")
         await #expect(throws: DiskError.absent(absent.id)) { try await absent.rename(to: "Work") }
         let connected = try #require(await Task.withDeadline(in: .seconds(30)) { () throws(DiskError) in try await Disk.connected().first { _ in true } })
-        #expect(connected?.contains { disk in disk.volume.path?.filePath == "/" } == true)
+        expectNoDifference(connected?.contains { disk in disk.volume.path?.filePath == "/" }, true)
     }
 }

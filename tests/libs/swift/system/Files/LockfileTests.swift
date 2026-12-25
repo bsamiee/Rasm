@@ -97,8 +97,8 @@ private struct WorkError: Error, Equatable {}
             }
         }
         expectNoDifference([typed, untyped].map { failure in failure?.errors.map { error in error[case: \.lockLost] } }, [[nil, lock], [nil, lock]])
-        #expect(typed?.errors.first?.is(\.invalidPath) == true)
-        #expect(untyped?.errors.first?.is(\.foundation) == true)
+        expectNoDifference(typed?.errors.first?.is(\.invalidPath), true)
+        expectNoDifference(untyped?.errors.first?.is(\.foundation), true)
     }
 
     @Test func aLockIsRenewedForAsLongAsItsWorkRunsAfterItsCallerLeft() async throws {
@@ -117,7 +117,7 @@ private struct WorkError: Error, Equatable {}
         _ = await started.outcome()
         holder.cancel()
         let before = await renewals.prefix(3).reduce(0) { count, _ in count + 1 }
-        #expect(before == 3)
+        expectNoDifference(before, 3)
         #expect(try lock.path.url.status() != nil)
         finished.resolve()
         try await holder.value
@@ -139,6 +139,6 @@ private struct WorkError: Error, Equatable {}
             try await Lockfile.withLocks([Lockfile(path, policy: .init(stale: .seconds(10), update: .seconds(5)))], within: .seconds(20), clock: HeldClock(), wallClock: wallClock) {}
         }
         expectNoDifference(failure?[case: \.alreadyLocked], path)
-        #expect(attempts.load(ordering: .relaxed) == 5)
+        expectNoDifference(attempts.load(ordering: .relaxed), 5)
     }
 }

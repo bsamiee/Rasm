@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import CustomDump
 internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -12,7 +13,7 @@ struct QueueDeadlineTests {
             deadline.completed(id, at: .milliseconds(100 * id + 100))
             return verdict
         }
-        #expect(verdicts.filter { verdict in verdict != .waiting(.milliseconds(2_901)) } == [])
+        expectNoDifference(verdicts.filter { verdict in verdict != .waiting(.milliseconds(2_901)) }, [])
         #expect(deadline.verdict(at: .seconds(60)) == .idle)
     }
 

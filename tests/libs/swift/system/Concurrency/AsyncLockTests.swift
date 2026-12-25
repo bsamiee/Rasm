@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import CustomDump
 internal import Synchronization
 internal import TestSupport
 internal import Testing
@@ -24,7 +25,7 @@ internal import Testing
         try await holder.value
         try await queued[0].value
         try await queued[1].value
-        #expect(log.withLock(\.self) == ["alpha 1 starts", "beta", "alpha 1 ends", "alpha 2", "alpha 3"])
+        expectNoDifference(log.withLock(\.self), ["alpha 1 starts", "beta", "alpha 1 ends", "alpha 2", "alpha 3"])
     }
 
     @Test func cancelledWaitersGiveUpTheirTurnAndLetNobodyInEarly() async throws {
@@ -34,18 +35,16 @@ internal import Testing
         let executor = ManualExecutor()
         let holder = Task.immediate { try await lock.withLock { () async throws(CancellationError) in try await held.value() } }
         let waiting = (0..<5).map { turn in
-            Task(executorPreference: executor) {
-                await Result { () async throws(Refusal) in try await lock.withLock { () async throws(Refusal) in log.withLock { entries in entries.append(turn) } } }
-            }
+            Task(executorPreference: executor) { await Result { () async throws(Refusal) in try await lock.withLock { () async throws(Refusal) in log.withLock { entries in entries.append(turn) } } } }
         }
         executor.runUntilIdle()
         [0, 2, 4].forEach { turn in waiting[turn].cancel() }
         executor.runUntilIdle()
-        #expect(log.withLock(\.self) == [])
+        expectNoDifference(log.withLock(\.self), [])
         held.resolve()
         try await holder.value
         executor.runUntilIdle()
-        #expect(log.withLock(\.self) == [1, 3])
+        expectNoDifference(log.withLock(\.self), [1, 3])
         await #expect(throws: Refusal.cancelled) { try await waiting[0].value.get() }
     }
 
@@ -68,11 +67,11 @@ internal import Testing
                 }
             }
         }
-        #expect(entered.withLock(\.self) == [0, 1])
+        expectNoDifference(entered.withLock(\.self), [0, 1])
         releases[1].resolve()
         try await holders[1].value
         [0, 2].forEach { turn in releases[turn].resolve() }
         try await holders[2].value
-        #expect(entered.withLock(\.self) == [0, 1, 2])
+        expectNoDifference(entered.withLock(\.self), [0, 1, 2])
     }
 }

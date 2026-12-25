@@ -1,5 +1,6 @@
 internal import AsyncAlgorithms
 internal import Concurrency
+internal import CustomDump
 internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -36,12 +37,12 @@ private func read(_ changes: [Change], limit: Int = .max) async -> [Change] {
     @Test func keepsTheLatestOfEachKeyWhileItsReaderIsBusy() async {
         let received = await read((0..<1_000).map { value in Change(key: 1, value: value) } + [Change(key: 2, value: 0)])
         #expect(received.count <= 3)
-        #expect(received.suffix(2) == [Change(key: 1, value: 999), Change(key: 2, value: 0)])
+        expectNoDifference(received.suffix(2), [Change(key: 1, value: 999), Change(key: 2, value: 0)])
     }
 
     @Test func movesARepeatedKeyBehindWhatCameSince() async {
         let received = await read([Change(key: 0, value: 0), Change(key: 1, value: 1), Change(key: 2, value: 2), Change(key: 1, value: 3)])
-        #expect(received.suffix(2) == [Change(key: 2, value: 2), Change(key: 1, value: 3)])
+        expectNoDifference(received.suffix(2), [Change(key: 2, value: 2), Change(key: 1, value: 3)])
     }
 
     @Test func holdsNoMoreThanItsLimitOfElementsWithoutAKey() async {
@@ -58,7 +59,7 @@ private func read(_ changes: [Change], limit: Int = .max) async -> [Change] {
             continuation.yield(value)
             received += [await iterator.next(isolation: nil)].compactMap(\.self)
         }
-        #expect(received == [0, 1, 2])
+        expectNoDifference(received, [0, 1, 2])
     }
 
     @Test func releasingItEndsItsSource() async {

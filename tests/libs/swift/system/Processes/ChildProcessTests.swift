@@ -1,5 +1,6 @@
 internal import CasePathsCore
 internal import Concurrency
+internal import CustomDump
 internal import Darwin
 internal import Encoding
 internal import Files
@@ -37,19 +38,19 @@ private func all(_ lines: any AsyncSequence<String, ProcessError> & Sendable) as
     func failsWithTheStatusAndWholeStandardErrorOfItsChild(script: String, status: TerminationStatus, standardError: String) async throws {
         let failure = try await #require(throws: ProcessError.self) { try await shell(script).output() }
         let exit = try #require(failure[case: \.exit])
-        #expect(exit.0 == .path("/bin/sh"))
+        expectNoDifference(exit.0, .path("/bin/sh"))
         #expect(exit.1 == status)
-        #expect(exit.standardError == standardError)
+        expectNoDifference(exit.standardError, standardError)
     }
 
     @Test func returnsTheOutputOfAnAcceptedStatus() async throws {
         let output = try await shell("cat; exit 3").output(.data(limit: 16), input: .string("text")) { status in status == .exited(3) }
-        #expect(output == Data("text".utf8))
+        expectNoDifference(output, Data("text".utf8))
     }
 
     @Test func splitsLinesAtTheirSeparatorAlone() async throws {
         let lines = try await shell(#"printf '{"text":"a\342\200\250b"}\n2\n'"#).lines(all)
-        #expect(lines == ["{\"text\":\"a\u{2028}b\"}", "2"])
+        expectNoDifference(lines, ["{\"text\":\"a\u{2028}b\"}", "2"])
     }
 
     @Test(arguments: ["exec yes", "echo y; sleep 5; echo finished >&$0", "trap '' PIPE; while echo y; do :; done; exit 1"]) func endsAChildWhoseReaderHasTheLinesItWanted(script: String) async throws {
@@ -59,31 +60,25 @@ private func all(_ lines: any AsyncSequence<String, ProcessError> & Sendable) as
         let first = try await shell(script, inheriting: [writeEnd]).lines(first)
         try writer.close()
         let written = try await reader.descriptor.chunks().reduce(into: Data()) { written, chunk in written.append(chunk) }
-        #expect(first == "y")
-        #expect(String(decoding: written, as: UTF8.self) == "")
+        expectNoDifference(first, "y")
+        expectNoDifference(String(decoding: written, as: UTF8.self), "")
     }
 
     @Test func failsWithTheSignalOfAChildThatWroteItsLastLine() async throws {
-        let failure = try await #require(throws: ProcessError.self) {
-            try await shell("echo y; kill -PIPE $$").lines(all)
-        }
-        #expect(failure[case: \.exit]?.1 == .signaled(SIGPIPE))
+        let failure = try await #require(throws: ProcessError.self) { try await shell("echo y; kill -PIPE $$").lines(all) }
+        expectNoDifference(failure[case: \.exit]?.1, .signaled(SIGPIPE))
     }
 
     @Test func keepsTheStandardErrorOfAChildFailingUnderItsReader() async throws {
-        let failure = try await #require(throws: ProcessError.self) {
-            try await shell("echo why >&2; exit 3").lines(all)
-        }
-        #expect(failure[case: \.exit]?.standardError == "why\n")
+        let failure = try await #require(throws: ProcessError.self) { try await shell("echo why >&2; exit 3").lines(all) }
+        expectNoDifference(failure[case: \.exit]?.standardError, "why\n")
     }
 
     @Test func refusesALineOverItsLimit() async throws {
-        let read: @Sendable (Int) async throws(ProcessError) -> [String] = { limit async throws(ProcessError) in
-            try await shell("printf 12345").lines(maxLineBytes: limit, all)
-        }
+        let read: @Sendable (Int) async throws(ProcessError) -> [String] = { limit async throws(ProcessError) in try await shell("printf 12345").lines(maxLineBytes: limit, all) }
         #expect(try await read(5) == ["12345"])
         let failure = try await #require(throws: ProcessError.self) { try await read(4) }
-        #expect(failure[case: \.subprocess]?.code == .outputLimitExceeded)
+        expectNoDifference(failure[case: \.subprocess]?.code, .outputLimitExceeded)
     }
 
     // --- [ENDINGS]
@@ -124,7 +119,7 @@ private func all(_ lines: any AsyncSequence<String, ProcessError> & Sendable) as
             }
         }.value
         let endings = try String(contentsOf: log.url, encoding: .utf8)
-        #expect(endings == "grandchild\nchild\n")
+        expectNoDifference(endings, "grandchild\nchild\n")
     }
 
     @Test func asksACancelledChildOnce() async throws {
@@ -142,7 +137,7 @@ private func all(_ lines: any AsyncSequence<String, ProcessError> & Sendable) as
             }.value
             return try String(contentsOf: log.url, encoding: .utf8)
         }
-        #expect(requests.filter { log in log != "asked\n" } == [])
+        expectNoDifference(requests.filter { log in log != "asked\n" }, [])
     }
 
     @Test func startsNoChildForACancelledCaller() async throws {
@@ -162,9 +157,7 @@ private func all(_ lines: any AsyncSequence<String, ProcessError> & Sendable) as
     @Test func reportsCancellationInPlaceOfTheSignalThatEndedItsChild() async throws {
         let (started, start) = AsyncStream<Void>.makeStream()
         let child = Task {
-            await Result { () async throws(ProcessError) in
-                try await shell("echo ready; exec sleep 60").lines { lines async throws(ProcessError) in try await lines.forEach { _ in start.yield() } }
-            }
+            await Result { () async throws(ProcessError) in try await shell("echo ready; exec sleep 60").lines { lines async throws(ProcessError) in try await lines.forEach { _ in start.yield() } } }
         }
         _ = await started.first { _ in true }
         child.cancel()
@@ -183,13 +176,13 @@ private func all(_ lines: any AsyncSequence<String, ProcessError> & Sendable) as
             pid.withLock { held in held = stated }
         }
         let failure = try await #require(throws: ProcessError.self) { try await shell("echo $$ >&$0; exec sleep 60", inheriting: [writeEnd]).output(within: .seconds(1), clock: clock) }
-        #expect(failure[case: \.timedOut] == .seconds(1))
+        expectNoDifference(failure[case: \.timedOut], .seconds(1))
         let ended = try #require(pid.withLock { held in held })
-        #expect(kill(ended, 0) == -1)
+        expectNoDifference(kill(ended, 0), -1)
     }
 
     @Test func startsNoChildWithoutTime() async throws {
         let failure = try await #require(throws: ProcessError.self) { try await shell("exit 0").output(within: .zero) }
-        #expect(failure[case: \.timedOut] == .zero)
+        expectNoDifference(failure[case: \.timedOut], .zero)
     }
 }

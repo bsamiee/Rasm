@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import CustomDump
 internal import Synchronization
 internal import TestSupport
 internal import Testing
@@ -21,7 +22,7 @@ private func read(_ stream: ThrowingStream<Int, Refusal>) async -> (elements: [I
         continuation.finish(throwing: Refusal(field: "second"))
         continuation.finish()
         let received = await read(stream)
-        #expect(received.elements == [2, 3])
+        expectNoDifference(received.elements, [2, 3])
         #expect(received.failure == Refusal(field: "first"))
     }
 
@@ -31,7 +32,7 @@ private func read(_ stream: ThrowingStream<Int, Refusal>) async -> (elements: [I
                 continuation.yield(1)
                 throw Refusal(field: "producer")
             })
-        #expect(received.elements == [1])
+        expectNoDifference(received.elements, [1])
         #expect(received.failure == Refusal(field: "producer"))
     }
 
@@ -44,7 +45,7 @@ private func read(_ stream: ThrowingStream<Int, Refusal>) async -> (elements: [I
             }
         }
         let results = await stream.results().prefix(3).reduce(into: []) { results, result in results.append(result) }
-        #expect(results == [.success(1), .failure(Refusal(field: "source"))])
+        expectNoDifference(results, [.success(1), .failure(Refusal(field: "source"))])
     }
 
     @Test func cancellingTheReaderOfAnUnfoldedStreamReachesItsSource() async {

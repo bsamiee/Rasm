@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import CustomDump
 internal import Dispatch
 internal import MemberwiseInit
 internal import Synchronization
@@ -49,13 +50,13 @@ private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream
         var streams = [subscribe(), subscribe()]
         streams.removeFirst()
         streams.append(subscribe())
-        #expect(events.withLock(\.self) == ["start"])
+        expectNoDifference(events.withLock(\.self), ["start"])
         streams.removeAll()
         await stopped.next()
         streams = [subscribe()]
         streams.removeAll()
         await stopped.next()
-        #expect(events.withLock(\.self) == ["start", "stop", "start", "stop"])
+        expectNoDifference(events.withLock(\.self), ["start", "stop", "start", "stop"])
     }
 
     @Test func subscribersArrivingTogetherShareOneSource() {
@@ -90,11 +91,11 @@ private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream
                 stopped.resolve()
             }
         }
-        #expect(nested.withLock(\.self) == 0)
+        expectNoDifference(nested.withLock(\.self), 0)
         withExtendedLifetime(stream) {}
         stream = nil
         _ = await stopped.outcome()
-        #expect(nested.withLock(\.self) == 1)
+        expectNoDifference(nested.withLock(\.self), 1)
     }
 
     @Test func aFailedStartIsThrownAndTheNextSubscriberStartsAgain() throws {
@@ -166,7 +167,7 @@ private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream
         let seen = Mutex<[Bool]>([])
         let stream = broadcast.stream(bufferingPolicy: .bufferingNewest(1))
         (0..<2).forEach { _ in broadcast.yield(Snapshot { seen.withLock { answers in answers.append(broadcast.hasSubscribers) } }) }
-        #expect(seen.withLock(\.self) == [true])
+        expectNoDifference(seen.withLock(\.self), [true])
         broadcast.finish()
         #expect(await stream.reduce(0) { count, _ in count + 1 } == 1)
     }

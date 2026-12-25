@@ -45,7 +45,7 @@ private func open(_ path: FilePath) throws -> OwnedFileDescriptor { OwnedFileDes
         try await free.descriptor.lock(.exclusive)
         try free.close()
         try next()
-        #expect(refused.withLock(\.self) == 0)
+        expectNoDifference(refused.withLock(\.self), 0)
     }
 
     @Test func waitersTakeALockOneAtATime() async throws {
@@ -98,6 +98,7 @@ private func open(_ path: FilePath) throws -> OwnedFileDescriptor { OwnedFileDes
                 return remaining < 0 ? 7 : -1
             }
         }
-        #expect(result == answer.map(Result.success) ?? .failure(.interrupted))
+        let expected = answer.map(Result.success) ?? .failure(.interrupted)
+        expectNoDifference(result, expected)
     }
 }

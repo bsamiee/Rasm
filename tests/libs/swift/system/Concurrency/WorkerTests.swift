@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import CustomDump
 internal import Synchronization
 internal import Testing
 
@@ -19,7 +20,7 @@ internal import Testing
         (1...3).forEach { element in worker.yield(element) }
         await worker.finish()
         worker.yield(4)
-        #expect(receiver.elements == [1, 2, 3])
+        expectNoDifference(receiver.elements, [1, 2, 3])
     }
 
     @Test func releasingItCancelsTheWorkInHand() async {
@@ -48,6 +49,6 @@ internal import Testing
         _ = await first.outcome()
         worker.cancel()
         await worker.finish()
-        #expect(started.withLock(\.self) == [1])
+        expectNoDifference(started.withLock(\.self), [1])
     }
 }

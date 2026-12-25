@@ -1,3 +1,4 @@
+internal import CustomDump
 internal import Foundation
 internal import TestSupport
 internal import Testing
@@ -44,7 +45,7 @@ struct Refusal: CancellableError, Equatable {
             group.addTask { await deferred.outcome() }
             return await group.next(isolation: #isolation).flatMap(\.self)
         }
-        #expect(outcome == nil)
+        expectNoDifference(outcome, nil)
     }
 
     @Test func aWaiterCancelledBeforeItReadsItsAnswerGetsNoValue() async {
@@ -65,6 +66,6 @@ struct Refusal: CancellableError, Equatable {
         _ = await AsyncStream { await Task.yield() }.first { _ in deferred.waiterCount == 4 }
         deferred.resolve(7)
         let values = await waking.prefix(4).reduce(into: [Int]()) { values, value in values.append(value) }
-        #expect(values == [7, 7, 7, 7])
+        expectNoDifference(values, [7, 7, 7, 7])
     }
 }

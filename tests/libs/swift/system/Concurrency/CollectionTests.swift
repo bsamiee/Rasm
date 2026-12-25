@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import CustomDump
 internal import Synchronization
 internal import Testing
 
@@ -24,7 +25,7 @@ internal import Testing
         #expect(Set(first) == [0, 1])
         #expect(third == 2)
         #expect(await mapped == [0, 10, 20, 30, 40])
-        #expect(active.withLock(\.peak) == 2)
+        expectNoDifference(active.withLock(\.peak), 2)
     }
 
     @Test func theFirstFailureEndsTheRest() async {
@@ -39,6 +40,6 @@ internal import Testing
             }
         }
         #expect(throws: Refusal(field: "1")) { try outcome.get() }
-        #expect(starts.withLock(\.self) == [0, 1])
+        expectNoDifference(starts.withLock(\.self), [0, 1])
     }
 }
