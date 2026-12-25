@@ -27,8 +27,9 @@ const open = Effect.fnUntraced(function* (state: (typeof DragCases)[keyof typeof
     const card = page.getByRole('group', { name: 'Card' }).element();
     yield* Effect.promise(() => vi.waitUntil(() => card.matches('[style*="--drag-x"]')));
     const startBox = card.getBoundingClientRect();
-    const touch = (type: string, x: number, y: number, target: Element = card) => {
-        target.dispatchEvent(new PointerEvent(type, { clientX: startBox.left + 10 + x, clientY: startBox.top + 10 + y, pointerId: 11, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true }));
+    const touch = (type: string, x: number, y: number, { target = card, timeStamp }: { readonly target?: Element; readonly timeStamp?: number } = {}) => {
+        const event = new PointerEvent(type, { clientX: startBox.left + 10 + x, clientY: startBox.top + 10 + y, pointerId: 11, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true });
+        target.dispatchEvent(timeStamp === undefined ? event : Object.defineProperty(event, 'timeStamp', { value: timeStamp }));
     };
     const mouse = (...actions: readonly ({ readonly x: number; readonly y: number } | string)[]) => Effect.promise(() => userEvent.pointer(actions.map((action) => (typeof action === 'string' ? { keys: action } : { coords: { x: startBox.left + 10 + action.x, y: startBox.top + 10 + action.y } }))));
     return {
@@ -81,17 +82,27 @@ it.effect(
     }),
 );
 
-it.effect(
-    'stays where a hand stopped before it let go, though no frame was drawn since its last move',
-    Effect.fnUntraced(function* () {
+it.effect.each([
+    { page: 'draws no frame after its last move', moveTimes: [10], isDrawn: false },
+    { page: 'draws its last move just before the release', moveTimes: [10], isDrawn: true },
+    { page: 'hears it move on the spot as it lets go', moveTimes: [10, 138], isDrawn: false },
+])(
+    'stays where a hand rested before it let go, on a page that $page',
+    Effect.fnUntraced(function* ({ moveTimes, isDrawn }) {
         const { touch, flight, at } = yield* open(DragCases.free);
-        touch('pointerdown', 0, 0);
-        touch('pointermove', 40, 30);
-        yield* expectEventually(at, [38, 28]);
-        touch('pointermove', 160, 120);
-        yield* Effect.promise(() => Promise.resolve());
-        const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 150);
-        touch('pointerup', 160, 120);
+        const startTime = performance.now();
+        const clock = vi.spyOn(performance, 'now');
+        const touchAt = (type: string, x: number, y: number, time: number) =>
+            Effect.promise(() => {
+                clock.mockReturnValue(startTime + time);
+                touch(type, x, y, { timeStamp: startTime + time });
+                return Promise.resolve();
+            });
+        yield* touchAt('pointerdown', 0, 0, 0);
+        yield* Effect.forEach(moveTimes, (time) => touchAt('pointermove', 160, 120, time));
+        clock.mockReturnValue(startTime + 138);
+        yield* isDrawn ? expectEventually(at, [158, 118]) : Effect.void;
+        yield* touchAt('pointerup', 160, 120, 140);
         clock.mockRestore();
         yield* flight.finish;
 
@@ -198,8 +209,8 @@ it.effect(
         touch('pointerdown', 0, 30);
         touch('pointermove', 50, 30);
         touch('pointerup', 50, 30);
-        touch('pointerdown', 0, 0, handle);
-        touch('pointermove', 20, 10, handle);
+        touch('pointerdown', 0, 0, { target: handle });
+        touch('pointermove', 20, 10, { target: handle });
         yield* expectEventually(at, [17, 9]);
 
         assert.strictEqual(reports(), 'Started');
