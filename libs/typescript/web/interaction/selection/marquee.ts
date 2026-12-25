@@ -1,6 +1,6 @@
 import { Array, Duration, Effect, MutableHashMap, Number, Schema, Stream, UndefinedOr } from 'effect';
 import { Mount } from 'effect/ui';
-import { Boxes } from '#/boxes';
+import { Box } from '#/box';
 import { CoordinateSpace } from '#/coordinate-space';
 import { Move } from '#/pointer/move';
 import { EdgeScroll } from '#/scroll/edge';
@@ -41,7 +41,7 @@ const findCovered = (node: Element, item: string, { from, itemBoxes, space }: Dr
     node.querySelectorAll(`[${CSS.escape(item)}]`).forEach((element) => {
         MutableHashMap.set(itemBoxes, element.getAttribute(item) ?? '', boxOf(element, content));
     });
-    return { box, ids: Array.fromIterable(itemBoxes).flatMap(([id, itemBox]) => (Boxes.intersects(itemBox, box) ? [id] : [])) };
+    return { box, ids: Array.fromIterable(itemBoxes).flatMap(([id, itemBox]) => (Box.intersects(itemBox, box) ? [id] : [])) };
 };
 
 const combine = ({ shift, ctrl, meta }: { readonly shift: boolean; readonly ctrl: boolean; readonly meta: boolean }) => {

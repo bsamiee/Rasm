@@ -55,12 +55,12 @@ const toRanges = (segments: readonly Segment[], limit: number, maximum: number) 
 };
 
 const FeedbackProgress = <Msg>(h: Localized<Msg>, options: Options<Msg>) => {
-    const { label, value, presentation = 'bar', labels = 'stacked', status, thresholds = [], secondaryValues = [], divisions, stale = false, cancel, size, tone: defaultTone = 'accent', variant, density, scheme } = options;
+    const { label, value, presentation = 'bar', labels = 'stacked', status, thresholds = [], secondaryValues = [], divisions, stale = false, cancel, maximum: statedMaximum, role = isSegments(value) ? 'meter' : 'progressbar', text: statedText, tone: defaultTone = 'accent', ...styles } = options;
     const text = texts(h.reads.locale);
     const format = Format.of(h.reads.locale ?? text.locale);
     const segments = isSegments(value) ? value : [{ id: 'value', label, value: value ?? 0 }];
     const total = Number.sumAll(segments.map((segment) => toAmount(segment.value)));
-    const { maximum = isSegments(value) ? total : 1, role = isSegments(value) ? 'meter' : 'progressbar' } = options;
+    const maximum = statedMaximum ?? (isSegments(value) ? total : 1);
     const isDeterminate = isSegments(value) || (value !== null && globalThis.Number.isFinite(value));
     const fraction = toFraction(total, maximum);
     const isComplete = isDeterminate && fraction >= 1;
@@ -88,30 +88,32 @@ const FeedbackProgress = <Msg>(h: Localized<Msg>, options: Options<Msg>) => {
                 .attrs({ class: `part-FeedbackProgress-${part}`, 'data-tone': rangeTone })
                 .style({ '--start': `${start}`, '--end': `${Math.min(1, end)}` }),
         );
-    const valueText = options.text ?? (isDeterminate ? formatPercent(fraction) : undefined);
+    const valueText = statedText ?? (isDeterminate ? formatPercent(fraction) : undefined);
     const isLabelHidden = labels === 'hidden' || labels === 'value';
-    return h.div.attrs({ class: 'part-FeedbackProgress', 'data-tone': tone, 'data-size': size, 'data-variant': variant, 'data-density': density, 'data-scheme': scheme, 'data-presentation': presentation, 'data-labels': labels, 'data-stale': stale ? '' : undefined }).children(
-        h.div.attrs({ class: 'part-FeedbackProgress-root', role, 'aria-label': label, 'aria-valuemin': '0', 'aria-valuemax': `${maximum}`, 'aria-valuenow': isDeterminate ? `${Math.min(total, maximum)}` : undefined, 'aria-valuetext': valueText }).children(
-            h.span.attrs({ class: 'part-FeedbackProgress-label', 'data-visually-hidden': isLabelHidden ? '' : undefined }).children(label),
-            labels === 'hidden' ? undefined : h.span.class('part-FeedbackProgress-value').children(valueText),
-            h.div
-                .attrs({ class: 'part-FeedbackProgress-track', 'data-indeterminate': isDeterminate ? undefined : '' })
-                .style({ '--divisions': divisions === undefined ? undefined : `${divisions}` })
-                .children(presentation === 'ring' ? renderRing() : renderBar()),
-        ),
-        cancel === undefined ? undefined : Button(h, { element: decorate(h.button.attr('aria-label', text.cancelLabel({ label })), 'button', { size: 's', variant: 'ghost', tone: 'neutral' }), onPress: cancel }).children(text.cancel),
-        legendRanges.length === 0
-            ? undefined
-            : h.ul.class('part-FeedbackProgress-legend').children(
-                  legendRanges.map(({ id, label: itemLabel, text: itemText, tone: itemTone, fraction: roundedFraction }) =>
-                      h.li
-                          .key(id)
-                          .attr('data-tone', itemTone)
-                          .children(h.span.attrs({ class: 'part-FeedbackProgress-swatch', 'aria-hidden': 'true' }), h.span.children(itemLabel), h.span.class('part-FeedbackProgress-share').children(itemText ?? formatPercent(roundedFraction))),
+    return decorate(h.div, 'FeedbackProgress', { ...styles, tone })
+        .attrs({ 'data-presentation': presentation, 'data-labels': labels, 'data-stale': stale ? '' : undefined })
+        .children(
+            h.div.attrs({ class: 'part-FeedbackProgress-root', role, 'aria-label': label, 'aria-valuemin': '0', 'aria-valuemax': `${maximum}`, 'aria-valuenow': isDeterminate ? `${Math.min(total, maximum)}` : undefined, 'aria-valuetext': valueText }).children(
+                h.span.attrs({ class: 'part-FeedbackProgress-label', 'data-visually-hidden': isLabelHidden ? '' : undefined }).children(label),
+                labels === 'hidden' ? undefined : h.span.class('part-FeedbackProgress-value').children(valueText),
+                h.div
+                    .attrs({ class: 'part-FeedbackProgress-track', 'data-indeterminate': isDeterminate ? undefined : '' })
+                    .style({ '--divisions': divisions === undefined ? undefined : `${divisions}` })
+                    .children(presentation === 'ring' ? renderRing() : renderBar()),
+            ),
+            cancel === undefined ? undefined : Button(h, { element: decorate(h.button.attr('aria-label', text.cancelLabel({ label })), 'button', { size: 's', variant: 'ghost', tone: 'neutral' }), onPress: cancel }).children(text.cancel),
+            legendRanges.length === 0
+                ? undefined
+                : h.ul.class('part-FeedbackProgress-legend').children(
+                      legendRanges.map(({ id, label: itemLabel, text: itemText, tone: itemTone, fraction: roundedFraction }) =>
+                          h.li
+                              .key(id)
+                              .attr('data-tone', itemTone)
+                              .children(h.span.attrs({ class: 'part-FeedbackProgress-swatch', 'aria-hidden': 'true' }), h.span.children(itemLabel), h.span.class('part-FeedbackProgress-share').children(itemText ?? formatPercent(roundedFraction))),
+                      ),
                   ),
-              ),
-        status === undefined ? undefined : decorate(h.p.attrs({ role: 'status', 'aria-live': role === 'progressbar' && !isComplete ? 'off' : undefined }), 'description').children(status),
-    );
+            status === undefined ? undefined : decorate(h.p.attrs({ role: 'status', 'aria-live': role === 'progressbar' && !isComplete ? 'off' : undefined }), 'description').children(status),
+        );
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

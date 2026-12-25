@@ -2,7 +2,7 @@ import { detectPlatform } from '@tanstack/hotkeys';
 import { Array, Data, Duration, Effect, Equal, FiberHandle, Function, HashSet, MutableRef, Number, Option, Order, Queue, Record, Schema, Stream, Struct } from 'effect';
 import { Mount, Renderer, UiSchema } from 'effect/ui';
 import { ancestors } from '#/ancestors';
-import { Boxes } from '#/boxes';
+import { Box } from '#/box';
 import { CoordinateSpace } from '#/coordinate-space';
 import { ExternalDrop } from '#/drag/external';
 import { DragImage } from '#/drag/image';
@@ -106,7 +106,7 @@ interface Page {
 interface PointerDrag {
     readonly payload: Payload;
     readonly start: Point;
-    readonly box: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number };
+    readonly box: Box;
     readonly size: { readonly width: number; readonly height: number };
     readonly position: Point;
     readonly target: Target;
@@ -144,9 +144,9 @@ const createTarget = (host: Host, operation: Operation, place: Option.Option<Pla
 
 const getContainer = DragPlacement.Place.match({ Between: ({ list }) => list, On: ({ id }) => id, At: ({ id }) => id });
 
-const getMiddle = ({ left, top, right, bottom }: PointerDrag['box']): Point => ({ x: (left + right) / 2, y: (top + bottom) / 2 });
+const getMiddle = ({ left, top, right, bottom }: Box): Point => ({ x: (left + right) / 2, y: (top + bottom) / 2 });
 
-const getDistance = ({ x, y }: Point, { left, top, right, bottom }: PointerDrag['box']): number => Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom));
+const getDistance = ({ x, y }: Point, { left, top, right, bottom }: Box): number => Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom));
 
 const clampInside = (value: number, start: number, end: number): number => Number.clamp(value, { minimum: start + 1, maximum: Number.max(start + 1, end - 1) });
 
@@ -294,16 +294,16 @@ const listHoveredZones = (source: Host, path: readonly Element[]) =>
         return host === undefined || !(area instanceof HTMLElement) || (host !== source && host.args().disabled === true) ? [] : [{ host, area, path }];
     });
 
-const findNearbyZone = (source: Host, payload: Payload, point: Point, reach: PointerDrag['box'], hovered: ReturnType<typeof listHoveredZones>) => {
+const findNearbyZone = (source: Host, payload: Payload, point: Point, reach: Box, hovered: ReturnType<typeof listHoveredZones>) => {
     const inner = hovered[0]?.area;
-    const isInReach = (area: HTMLElement) => Boxes.intersects(area.getBoundingClientRect(), reach) && (inner === undefined || inner.contains(area)) && !hovered.some((other) => other.area === area) && !isCarried(source, payload, area);
+    const isInReach = (area: HTMLElement) => Box.intersects(area.getBoundingClientRect(), reach) && (inner === undefined || inner.contains(area)) && !hovered.some((other) => other.area === area) && !isCarried(source, payload, area);
     const candidates = listHosts(source)
         .flatMap((host) => host.zones().map((area) => ({ host, area })))
         .filter(({ area }) => isInReach(area))
         .map(({ host, area }) => {
-            const visible = Boxes.meet([area.getBoundingClientRect(), ...scrollContainers(area).map((container) => container.visible())]);
+            const visible = Box.intersect([area.getBoundingClientRect(), ...scrollContainers(area).map((container) => container.visible())]);
             const nearest = { x: clampInside(point.x, visible.left, visible.right), y: clampInside(point.y, visible.top, visible.bottom) };
-            return { host, area, nearest, isVisible: Boxes.intersects(visible, reach), distance: getDistance(point, visible) };
+            return { host, area, nearest, isVisible: Box.intersects(visible, reach), distance: getDistance(point, visible) };
         })
         .filter(({ isVisible }) => isVisible)
         .toSorted(Order.mapInput(Number.Order, ({ distance }) => distance));
@@ -318,7 +318,7 @@ const listUndeclaredZones = (host: Host) => {
         .filter(({ place: { id } }) => !Record.has(lists, id) && !Record.has(zones, id));
 };
 
-const alignToStart = (host: Host, hovered: Place, reach: PointerDrag['box']): Place => {
+const alignToStart = (host: Host, hovered: Place, reach: Box): Place => {
     const undeclaredZones = listUndeclaredZones(host).map(({ area, place }) => ({ area, place, box: area.getBoundingClientRect() }));
     return Option.match(
         Array.findFirst(undeclaredZones, ({ place }) => Equal.equals(place, hovered)),
@@ -399,7 +399,7 @@ const trackPointer = Effect.fnUntraced(function* (host: Host, changes: Stream.St
             ({ payload }) => {
                 const rows = new Map(query(host, item).map((element) => [element.getAttribute(item) ?? '', element] as const));
                 const view = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
-                const visibleRows = [payload.activeId ?? '', ...payload.ids.filter((id) => id !== payload.activeId)].flatMap((id) => Array.fromNullishOr(rows.get(id)).map((element) => ({ id, element, box: element.getBoundingClientRect() }))).filter(({ box }, index) => index === 0 || Boxes.intersects(box, view));
+                const visibleRows = [payload.activeId ?? '', ...payload.ids.filter((id) => id !== payload.activeId)].flatMap((id) => Array.fromNullishOr(rows.get(id)).map((element) => ({ id, element, box: element.getBoundingClientRect() }))).filter(({ box }, index) => index === 0 || Box.intersects(box, view));
                 return Option.map(Array.head(visibleRows), ({ element: { offsetWidth, offsetHeight }, box }) => {
                     const size = { width: offsetWidth, height: offsetHeight };
                     const start = { x, y };
@@ -520,7 +520,7 @@ const findUndeclaredOrigin = (host: Host, id: string): Option.Option<Place> =>
         const x = getComputedStyle(row).direction === 'rtl' ? right - 1 : left + 1;
         const corner = { left: x, top: top + 1, right: x, bottom: top + 1 };
         return Option.map(
-            Array.findFirst(listUndeclaredZones(host), ({ area }) => Boxes.intersects(corner, area.getBoundingClientRect())),
+            Array.findFirst(listUndeclaredZones(host), ({ area }) => Box.intersects(corner, area.getBoundingClientRect())),
             ({ place }) => place,
         );
     });
@@ -562,12 +562,12 @@ const findPositionBeside = (source: Host, payload: Payload, operation: Operation
     const cell = measure(findCell(from.place));
     const groups = listGroups(source, payload, operation);
     const current = groups.findIndex((group) => includesPosition(group, from));
-    const findToward = <A extends { readonly box: DOMRect }>(origin: DOMRect, candidates: readonly A[]) => Option.flatMap(Boxes.toward(axis, sign)({ boxes: candidates.map(({ box }) => box), origin, view: origin, rtl: false, wrap: false }), (index) => Array.get(candidates, index));
+    const findToward = <A extends { readonly box: DOMRect }>(origin: DOMRect, candidates: readonly A[]) => Option.flatMap(Box.findToward(axis, sign)({ boxes: candidates.map(({ box }) => box), origin }), (index) => Array.get(candidates, index));
     const inLines =
         axis === 'block'
             ? findToward(
                   cell,
-                  (groups[current]?.places ?? []).map((place) => ({ host: from.host, place, box: measure(findCell(place)) })).filter(({ box }) => !Boxes.sameRow(box, cell)),
+                  (groups[current]?.places ?? []).map((place) => ({ host: from.host, place, box: measure(findCell(place)) })).filter(({ box }) => !Box.isSameRow(box, cell)),
               )
             : Option.none();
     const enter = ({ host, places }: (typeof groups)[number]): Position => {
@@ -605,7 +605,7 @@ const findArrowPosition = (source: Host, payload: Payload, operation: Operation,
     const line = element === undefined ? undefined : readLine(element, rows[0]);
     const cell = findCell(place);
     const index = cell === undefined ? -1 : rows.indexOf(cell);
-    const isBeside = [rows[index - 1], rows[index + 1]].some((row) => row !== undefined && cell !== undefined && Boxes.sameRow(row.getBoundingClientRect(), cell.getBoundingClientRect()));
+    const isBeside = [rows[index - 1], rows[index + 1]].some((row) => row !== undefined && cell !== undefined && Box.isSameRow(row.getBoundingClientRect(), cell.getBoundingClientRect()));
     const direction = (isBeside || line?.axis === 'inline' ? inline * sign : block) * (line?.isReversed === true ? -1 : 1);
     const toPosition = (next: Place): Option.Option<Position> => (Equal.equals(next, place) ? Option.none() : Option.some({ host, place: next }));
     const step = (to: Parameters<typeof rules.step>[2]) => toPosition(rules.step(payload, place, to, operation));

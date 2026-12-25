@@ -1,6 +1,6 @@
 import { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
-import { Clock, DateTime, Duration, Record, Schema, Stream } from 'effect';
+import { Clock, DateTime, Duration, Schema, Stream, Struct } from 'effect';
 import { Subscription, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
@@ -87,12 +87,12 @@ const renderSteps = <Msg, R>(h: Localized<Msg>, key: string, steps: readonly Ste
     });
 };
 
-const Steps = <Msg, R = never>(h: Localized<Msg>, { label, size, tone, variant, density, scheme, ...options }: Run<Msg, R> | Position) => {
-    const styleOptions = { size, tone, variant, density, scheme };
-    return 'count' in options
-        ? FeedbackProgress(h, { ...styleOptions, label, value: options.current, maximum: options.count, divisions: options.count, text: LocaleProvider.text(h.reads.locale).position({ position: options.current, count: options.count }) })
-        : h.div.attrs({ class: 'part-Steps', 'data-axis': options.axis, ...Record.mapKeys(styleOptions, (name) => `data-${name}`) }).children(h.ol.attrs({ class: 'part-Steps-list', 'aria-label': label }).children(renderSteps(h, options.key ?? label, options.steps, options.onSelect)));
-};
+const Steps = <Msg, R = never>(h: Localized<Msg>, options: Run<Msg, R> | Position) =>
+    'count' in options
+        ? FeedbackProgress(h, { ...Struct.omit(options, ['current', 'count']), value: options.current, maximum: options.count, divisions: options.count, text: LocaleProvider.text(h.reads.locale).position({ position: options.current, count: options.count }) })
+        : decorate(h.div, 'Steps', Struct.omit(options, ['key', 'label', 'steps', 'axis', 'onSelect']))
+              .attr('data-axis', options.axis)
+              .children(h.ol.attrs({ class: 'part-Steps-list', 'aria-label': options.label }).children(renderSteps(h, options.key ?? options.label, options.steps, options.onSelect)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

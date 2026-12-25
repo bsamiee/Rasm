@@ -58,7 +58,7 @@ const OverlayPopover = <Msg, R = never>(h: Html.H<Msg>, options: SharedOptions<M
                                     .positioner(h.div)
                                     .children(
                                         popover
-                                            .popup(decorate(h.div, 'popup', Struct.pick(options, ['size', 'tone', 'variant', 'density', 'scheme'])).attr('aria-labelledby', title === undefined ? (popover.triggerId ?? undefined) : undefined))
+                                            .popup(decorate(h.div, 'popup', Struct.pick(options, decorate.options)).attr('aria-labelledby', title === undefined ? (popover.triggerId ?? undefined) : undefined))
                                             .children(
                                                 title === undefined ? undefined : popover.title(heading).children(title),
                                                 description === undefined ? undefined : popover.description(h.p).children(description),

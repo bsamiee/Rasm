@@ -137,7 +137,7 @@ const OverlayTour = <Msg, R = never>(h: Localized<Msg>, options: Options<Msg, R>
                                         .positioner(h.div)
                                         .children(
                                             tour
-                                                .popup(decorate(h.div, 'popup', Struct.pick(options, ['size', 'tone', 'variant', 'density', 'scheme'])))
+                                                .popup(decorate(h.div, 'popup', Struct.pick(options, decorate.options)))
                                                 .children(
                                                     h.p.attrs({ class: 'part-description part-Tour-position' }).children(`${label}, `, position),
                                                     tour.title(heading).children(title),

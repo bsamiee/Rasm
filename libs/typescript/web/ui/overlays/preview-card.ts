@@ -25,8 +25,7 @@ const OverlayPreviewCard = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg
         ...(key !== undefined && { key }),
         props: Struct.pick(options, ['side', 'align', 'open']),
         onEmit: { RequestedOpen: () => onOpen?.(true), RequestedClose: () => onOpen?.(false), Settled: () => undefined },
-        view: (card) =>
-            h.span.style({ display: 'contents' }).children(card.trigger({ element: trigger }), card.portal(h.div)?.children(card.positioner(h.div).children(card.popup(decorate(h.div, 'popup', Struct.pick(options, ['size', 'tone', 'variant', 'density', 'scheme']))).children(card.mounted ? children() : undefined)))),
+        view: (card) => h.span.style({ display: 'contents' }).children(card.trigger({ element: trigger }), card.portal(h.div)?.children(card.positioner(h.div).children(card.popup(decorate(h.div, 'popup', Struct.pick(options, decorate.options))).children(card.mounted ? children() : undefined)))),
     });
 };
 

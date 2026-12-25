@@ -14,6 +14,8 @@ const presenceParts: ReadonlySet<string> = new Set([
     'Tooltip-positioner',
 ]);
 
+const options = ['size', 'tone', 'variant', 'density', 'scheme'] as const satisfies readonly (keyof Style)[];
+
 const componentPart = /^[A-Z][^\-]*-(?<part>.+)$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -33,7 +35,7 @@ type Rows<
 
 type Names<Value> = Value extends unknown ? keyof Value & string : never;
 
-interface StyleOptions {
+interface Style {
     readonly size?: Names<Rows<'sizes'>> | undefined;
     readonly tone?: Names<Rows<'tones', Rows<'color'>>> | undefined;
     readonly variant?: Names<Rows<'variants'>> | undefined;
@@ -41,7 +43,11 @@ interface StyleOptions {
     readonly scheme?: 'light' | 'dark' | undefined;
 }
 
-type PartOptions<Name extends string, Value = Rows<'parts'>> = Value extends Readonly<Record<Name, infer Row>> ? { readonly [Key in Exclude<keyof Row, keyof StyleOptions>]?: (Row[Key] extends readonly (infer Item)[] ? Item : never) | undefined } : never;
+type PartRow<Name extends string, Table = Rows<'parts'>> = Table extends Readonly<Record<Name, infer Row>> ? Row : never;
+
+type Choice<Row, Option extends string> = Row extends Readonly<Record<Option, readonly (infer Value)[]>> ? Value : never;
+
+type StyleOptions<Name extends string = never> = Style & { readonly [Option in Exclude<Names<PartRow<Name>>, keyof Style>]?: Choice<PartRow<Name>, Option> | undefined };
 
 type Builder = View.ElementBuilder<unknown, unknown, unknown, unknown>;
 
@@ -67,20 +73,22 @@ const nameParts = <Parts extends object>(parts: Parts, component: string): Parts
 
 const readComponentName = (target: object): string => (Predicate.hasProperty(target, 'definition') && Predicate.hasProperty(target.definition, 'name') && Predicate.isString(target.definition.name) ? target.definition.name : '');
 
-function decorate<B extends View.PartTarget<string>, const Name extends Names<Rows<'parts'> | Rows<'text'>>>(element: B, name: Name, options?: StyleOptions & ([PartOptions<Name>] extends [never] ? unknown : PartOptions<Name>)): ReturnType<B['attr']>;
-function decorate<C extends Component & { readonly definition: { readonly name: string } }>(component: C): C;
-function decorate<C extends Component>(component: C, name: string): C;
-function decorate<Parts extends NonElement & Readonly<Record<string, unknown>>>(parts: Parts, name: string): Parts;
-function decorate(target: object, name = readComponentName(target), options: object = {}): unknown {
+function decoratePart<B extends View.PartTarget<string>, const Name extends Names<Rows<'parts'> | Rows<'text'>> | Capitalize<string>>(element: B, name: Name, options?: StyleOptions<Name>): ReturnType<B['attr']>;
+function decoratePart<C extends Component & { readonly definition: { readonly name: string } }>(component: C): C;
+function decoratePart<C extends Component>(component: C, name: string): C;
+function decoratePart<Parts extends NonElement & Readonly<Record<string, unknown>>>(parts: Parts, name: string): Parts;
+function decoratePart(target: object, name = readComponentName(target), chosenOptions: object = {}): unknown {
     return Match.value(target).pipe(
         Match.when(View.isElementBuilder, (element) => {
-            const attributes = Object.entries<string | undefined>({ ...options }).flatMap(([option, value]) => Array.fromNullishOr(value).map((attribute) => [`data-${option}`, attribute] as const));
+            const attributes = Object.entries<string | undefined>({ ...chosenOptions }).flatMap(([option, value]) => Array.fromNullishOr(value).map((attribute) => [`data-${option}`, attribute] as const));
             return addParts(element, [...Array.fromNullishOr(componentPart.exec(name)?.groups?.['part']), name]).attrs(Object.fromEntries(attributes));
         }),
         Match.when(Predicate.isFunction, (kit) => new Proxy(kit, { apply: (component, self, [h, props]: [h: unknown, props: { readonly view: (parts: object) => unknown }]): unknown => Reflect.apply(component, self, [h, { ...props, view: (parts: object) => props.view(nameParts(parts, name)) }]) })),
         Match.orElse((parts) => nameParts(parts, name)),
     );
 }
+
+const decorate = Object.assign(decoratePart, { options });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

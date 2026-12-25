@@ -1,5 +1,5 @@
 import { Array, Equal, Function, HashMap, HashSet, MutableHashMap, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
-import { Boxes } from '#/boxes';
+import { Box } from '#/box';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -44,23 +44,16 @@ interface Point {
     readonly y: number;
 }
 
-interface Rect {
-    readonly left: number;
-    readonly top: number;
-    readonly right: number;
-    readonly bottom: number;
-}
-
 interface Area {
     readonly zone: string;
-    readonly rows: readonly { readonly id: string; readonly rect: () => Rect }[];
+    readonly rows: readonly { readonly id: string; readonly rect: () => Box }[];
     readonly hoveredId: Option.Option<string>;
-    readonly box: Rect;
+    readonly box: Box;
     readonly rtl: boolean;
     readonly line: { readonly axis: 'inline' | 'block'; readonly isReversed: boolean };
     readonly point: Point;
     readonly isUnderPointer: boolean;
-    readonly dragged: { readonly id: string; readonly rect: Rect };
+    readonly dragged: { readonly id: string; readonly rect: Box };
     readonly travel: number;
     readonly scroll: Point;
     readonly extent: Point;
@@ -93,7 +86,7 @@ const memoizeByOperation = <A extends object>(create: (payload: typeof Payload.T
 
 const fractionOf = (value: number, start: number, end: number) => (end > start ? (value - start) / (end - start) : 0);
 
-const findInsertion = (rows: Area['rows'], isPassed: (rect: Rect, index: number) => boolean): number => {
+const findInsertion = (rows: Area['rows'], isPassed: (rect: Box, index: number) => boolean): number => {
     const search = (low: number, high: number): number => {
         const middle = Math.floor((low + high) / 2);
         const rect = low < high ? rows[middle]?.rect() : undefined;
@@ -105,7 +98,7 @@ const findInsertion = (rows: Area['rows'], isPassed: (rect: Rect, index: number)
 
 const readFlow = ({ rows, line }: Area, index: number): 'block' | 'inline' | 'wrapped' => {
     const rectAt = (position: number) => rows[position]?.rect();
-    const isBeside = (one: Rect | undefined, other: Rect | undefined) => one !== undefined && other !== undefined && Boxes.sameRow(one, other);
+    const isBeside = (one: Box | undefined, other: Box | undefined) => one !== undefined && other !== undefined && Box.isSameRow(one, other);
     const isInline = rows.length === 1 ? line.axis === 'inline' : [0, index - 1, index].some((first) => isBeside(rectAt(first), rectAt(first + 1)));
     const flow = rows.length < 2 || isBeside(rectAt(0), rectAt(rows.length - 1)) ? 'inline' : 'wrapped';
     return isInline ? flow : 'block';
@@ -122,7 +115,7 @@ const findLineInsertion = (area: Area, flow: 'block' | 'inline', source: number)
 const findWrappedInsertion = ({ rows, point, rtl, hoveredId, line: { isReversed } }: Area, source: number): number => {
     const line = findInsertion(rows, ({ bottom }) => bottom <= point.y);
     const first = rows[line]?.rect();
-    const cells = first === undefined ? [] : Array.takeWhile(rows.slice(line), (row) => Boxes.sameRow(row.rect(), first));
+    const cells = first === undefined ? [] : Array.takeWhile(rows.slice(line), (row) => Box.isSameRow(row.rect(), first));
     const nearest = Array.match(cells, {
         onEmpty: () => -1,
         onNonEmpty: (row) =>

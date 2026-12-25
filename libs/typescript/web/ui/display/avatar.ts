@@ -21,19 +21,17 @@ const texts = translate(
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Person {
+interface Person extends StyleOptions<'avatar'> {
     readonly name: string;
     readonly src?: string | undefined;
     readonly seed?: string | undefined;
     readonly presence?: 'online' | 'away' | 'busy' | 'offline' | undefined;
-    readonly shape?: 'person' | 'entity' | undefined;
 }
 
-interface People {
+interface People extends StyleOptions<'avatars'> {
     readonly label: string;
     readonly people: readonly Person[];
     readonly total?: number | undefined;
-    readonly topmost?: 'first' | 'last' | undefined;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -49,10 +47,10 @@ const getInitials = (name: string, locale = english): string => {
     return [...letters.slice(0, 1), ...letters.slice(1).slice(-1)].join(arabicScript.test(name) ? '\u{200C}' : '').toLocaleUpperCase(locale);
 };
 
-const drawPerson = <Msg>(h: Localized<Msg>, { name, src, seed = name, presence, shape, ...styleOptions }: Person & StyleOptions, tag: 'span' | 'li', decorative: boolean) => {
+const drawPerson = <Msg>(h: Localized<Msg>, { name, src, seed = name, presence, ...styles }: Person, tag: 'span' | 'li', decorative: boolean) => {
     const text = texts(h.reads.locale);
     const accessibility = decorative ? ({ 'aria-hidden': 'true' } as const) : ({ role: 'img', 'aria-label': name } as const);
-    return decorate(h[tag], 'avatar', { ...styleOptions, shape }).children(
+    return decorate(h[tag], 'avatar', styles).children(
         h.span
             .attrs({ class: 'part-portrait', ...accessibility })
             .style({ '--avatar-hue': `${(Hash.string(seed) >>> 0) % 360}` })
@@ -61,10 +59,10 @@ const drawPerson = <Msg>(h: Localized<Msg>, { name, src, seed = name, presence, 
     );
 };
 
-const drawPeople = <Msg>(h: Localized<Msg>, { label, people, total = people.length, topmost = 'first', ...styleOptions }: People & StyleOptions) => {
+const drawPeople = <Msg>(h: Localized<Msg>, { label, people, total = people.length, topmost = 'first', ...styles }: People) => {
     const text = texts(h.reads.locale);
     const hiddenCount = total - people.length;
-    return decorate(h.ul, 'avatars', { ...styleOptions, topmost })
+    return decorate(h.ul, 'avatars', { ...styles, topmost })
         .attrs({ role: 'list', 'aria-label': label })
         .children(
             people.map((person, index) => drawPerson(h, person, 'li', false).key(`${index}`)),
@@ -74,9 +72,9 @@ const drawPeople = <Msg>(h: Localized<Msg>, { label, people, total = people.leng
         );
 };
 
-function DisplayAvatar<Msg>(h: Localized<Msg>, person: StyleOptions & Person & { readonly decorative?: boolean | undefined }): ReturnType<typeof drawPerson<Msg>>;
-function DisplayAvatar<Msg>(h: Localized<Msg>, people: StyleOptions & People): ReturnType<typeof drawPeople<Msg>>;
-function DisplayAvatar<Msg>(h: Localized<Msg>, options: StyleOptions & ((Person & { readonly decorative?: boolean | undefined }) | People)) {
+function DisplayAvatar<Msg>(h: Localized<Msg>, person: Person & { readonly decorative?: boolean | undefined }): ReturnType<typeof drawPerson<Msg>>;
+function DisplayAvatar<Msg>(h: Localized<Msg>, people: People): ReturnType<typeof drawPeople<Msg>>;
+function DisplayAvatar<Msg>(h: Localized<Msg>, options: (Person & { readonly decorative?: boolean | undefined }) | People) {
     return 'people' in options ? drawPeople(h, options) : (({ decorative = true, ...person }) => drawPerson(h, person, 'span', decorative))(options);
 }
 

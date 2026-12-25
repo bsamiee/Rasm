@@ -2,7 +2,7 @@ import { Array, type Duration, Number, Option, Record, Schema, Stream, Undefined
 import { Mount, UiSchema } from 'effect/ui';
 import { HtmlMount } from 'effect/ui/html';
 import { Typeahead } from 'effect/ui/kit';
-import { type Box, Boxes } from '#/boxes';
+import { Box } from '#/box';
 import { scrollContainers } from '#/scroll/containers';
 import { track } from '#/track';
 
@@ -23,17 +23,17 @@ const arrowKeyElements = [
 
 const vertical: ReadonlySet<string> = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
 
-const steps: Record.ReadonlyRecord<string, ReturnType<typeof Boxes.toward>> = {
-    ArrowLeft: Boxes.toward('inline', -1),
-    ArrowRight: Boxes.toward('inline', 1),
-    ArrowUp: Boxes.toward('block', -1),
-    ArrowDown: Boxes.toward('block', 1),
-    PageUp: Boxes.page(-1),
-    PageDown: Boxes.page(1),
-    Home: Boxes.rowEnd('start'),
-    End: Boxes.rowEnd('end'),
-    'Control+Home': Boxes.listEnd('start'),
-    'Control+End': Boxes.listEnd('end'),
+const steps: Record.ReadonlyRecord<string, ReturnType<typeof Box.findToward>> = {
+    ArrowLeft: Box.findToward('inline', -1),
+    ArrowRight: Box.findToward('inline', 1),
+    ArrowUp: Box.findToward('block', -1),
+    ArrowDown: Box.findToward('block', 1),
+    PageUp: Box.findPage(-1),
+    PageDown: Box.findPage(1),
+    Home: Box.findRowEnd('start'),
+    End: Box.findRowEnd('end'),
+    'Control+Home': Box.findListEnd('start'),
+    'Control+End': Box.findListEnd('end'),
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -119,7 +119,7 @@ const updateTabStops = (node: HTMLElement, id: string | undefined): void => {
         .forEach(({ element, tabindex }) => element.setAttribute('tabindex', tabindex));
 };
 
-const viewOf = (node: HTMLElement) => Boxes.meet([node.getBoundingClientRect(), ...scrollContainers(node).map(({ visible }) => visible())]);
+const viewOf = (node: HTMLElement) => Box.intersect([node.getBoundingClientRect(), ...scrollContainers(node).map(({ visible }) => visible())]);
 
 const measureRows = (rows: readonly HTMLElement[], origin: Box, view: Box): readonly Box[] => {
     const width = view.right - view.left;
@@ -129,7 +129,7 @@ const measureRows = (rows: readonly HTMLElement[], origin: Box, view: Box): read
         Array.fromIterable(Map.groupBy(rows, ({ parentElement }) => parentElement)).flatMap(([parent, siblings]) => {
             const bounds = parent?.getBoundingClientRect() ?? new DOMRect();
             const rowHeight = bounds.height / siblings.length;
-            const isNear = bounds.width * bounds.height === 0 || Boxes.intersects(bounds, reach);
+            const isNear = bounds.width * bounds.height === 0 || Box.intersects(bounds, reach);
             return siblings.map((row, index) => [row, isNear ? row.getBoundingClientRect() : new DOMRect(bounds.left, bounds.top + index * rowHeight, bounds.width, rowHeight)] as const);
         }),
     );
