@@ -39,7 +39,7 @@ it.effect(
     }, Effect.provide(overlays)),
 );
 
-it.effect(
+it.live(
     'shows a toast accessibly and removes it when closed',
     Effect.fnUntraced(function* () {
         const container = yield* attachElement('main');

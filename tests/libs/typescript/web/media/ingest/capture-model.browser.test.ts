@@ -1,4 +1,4 @@
-import { assert, it } from '@effect/vitest';
+import { assert, it, vi } from '@effect/vitest';
 import { captureModel } from '@rasm/web-media/ingest/capture-model';
 import { Effect, Schema } from 'effect';
 
@@ -40,9 +40,11 @@ it.effect(
 it.effect(
     'refuses a file that holds no model and removes the viewer it opened',
     Effect.fnUntraced(function* () {
+        using logged = vi.spyOn(console, 'error').mockReturnValue(undefined);
         const refused = yield* Effect.flip(captureModel(new File(['no model'], 'broken.glb', { type: 'model/gltf-binary' }), 64));
 
         assert.deepInclude(refused, { reason: { _tag: 'Unreadable' }, subject: 'broken.glb' });
+        assert.strictEqual(logged.mock.calls.length, 1);
         assert.isNull(document.querySelector('model-viewer'));
     }),
 );
