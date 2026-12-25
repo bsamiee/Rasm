@@ -1,3 +1,4 @@
+internal import CasePaths
 public import CoreGraphics
 internal import Desktop
 internal import Effects
@@ -220,19 +221,12 @@ private struct CanvasPlacementModifier: ViewModifier {
 }
 
 private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & Sendable>: ViewModifier {
-    private enum Movement {
+    @CasePathable @dynamicMemberLookup fileprivate enum Movement {
         case idle
         case dragging(CanvasPlacementDrag<ID>)
         case interrupted
 
-        var draft: CanvasPlacementDrag<ID>? {
-            switch self {
-            case .dragging(let drag): drag
-            case .idle, .interrupted: nil
-            }
-        }
-
-        var cancelled: Self { draft == nil ? self : .interrupted }
+        var cancelled: Self { self.dragging == nil ? self : .interrupted }
     }
 
     @Binding var position: CGPoint
@@ -260,7 +254,7 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
         }
     }
 
-    private var activeDrag: CanvasPlacementDrag<ID>? { movement.draft.flatMap { canMove && $0.origin == position ? $0 : nil } }
+    private var activeDrag: CanvasPlacementDrag<ID>? { movement.dragging.flatMap { canMove && $0.origin == position ? $0 : nil } }
 
     private var placementContext: CanvasPlacementDrag<ID>.Context? { projection?.viewport.map { viewport in CanvasPlacementDrag<ID>.Context(viewport: viewport, snapping: snapping) } }
 

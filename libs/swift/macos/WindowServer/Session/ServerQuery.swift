@@ -1,4 +1,5 @@
 internal import AppKit
+public import CasePaths
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
@@ -191,7 +192,7 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
 }
 
 @MemberwiseInit(.public) public struct ManagedDisplayRecord: Hashable, Sendable {
-    public enum Activation: Hashable, Sendable {
+    @CasePathable @dynamicMemberLookup public enum Activation: Hashable, Sendable {
         case current(UInt64)
         case transitioning
         case unavailable
@@ -206,14 +207,7 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
         self.init(displayUUID: displayUUID, spaces: spaces, activation: activation)
     }
 
-    public var currentSpaceID: UInt64? {
-        switch activation {
-        case .current(let id): id
-        case .transitioning, .unavailable: nil
-        }
-    }
-
-    public var showsFullScreenSpace: Bool { spaces.first { $0.id == currentSpaceID }?.isFullscreen == true }
+    public var showsFullScreenSpace: Bool { spaces.first { $0.id == activation.current }?.isFullscreen == true }
 
     public var managedSpaceIDs: [UInt64] { spaces.compactMap { $0.isManaged && $0.id != 0 ? $0.id : nil } }
 
@@ -222,7 +216,7 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
         case .space(let ordinal): ordinal > 0 ? managedSpaceIDs.dropFirst(ordinal - 1).first : nil
         case .spaceID(let id): id != 0 && spaces.contains { $0.id == id } ? id : nil
         case .previous, .next:
-            spaces.firstIndex { $0.id == currentSpaceID }.flatMap { current in
+            spaces.firstIndex { $0.id == activation.current }.flatMap { current in
                 let index = current + (target == .next ? 1 : -1)
                 return spaces.indices.contains(index) && spaces[index].id != 0 ? spaces[index].id : nil
             }
@@ -306,7 +300,7 @@ extension ServerConnection {
     public func managedDisplays() -> [ManagedDisplayRecord] { withQueryConnection(transport.managedDisplays) }
 
     public func currentSpacesByDisplay() -> [UUID: UInt64] {
-        Dictionary(managedDisplays().compactMap { display in display.currentSpaceID.map { spaceID in (display.displayUUID, spaceID) } }, uniquingKeysWith: { first, _ in first })
+        Dictionary(managedDisplays().compactMap { display in display.activation.current.map { spaceID in (display.displayUUID, spaceID) } }, uniquingKeysWith: { first, _ in first })
     }
 
     public func spaceMembership(of windowID: CGWindowID) -> [UInt64]? { windowID == kCGNullWindowID ? nil : withQueryConnection { queryID in transport.windowSpaces(queryID, windowID, 0x7) } }
@@ -325,7 +319,7 @@ extension ServerConnection {
             let workspaceChanges = transport.spaceChanges()
             let submitted = transport.setCurrentSpace(sharedConnectionID, resolved.displayUUID, resolved.spaceID)
             try WindowServerError.check(submitted ? .success : .cannotComplete)
-            let active: @Sendable () -> UInt64? = { [self] in managedDisplays().first { display in display.displayUUID == resolved.displayUUID }?.currentSpaceID }
+            let active: @Sendable () -> UInt64? = { [self] in managedDisplays().first { display in display.displayUUID == resolved.displayUUID }?.activation.current }
             switch active() {
             case resolved.spaceID: return resolved
             case _ where timeout > .zero:

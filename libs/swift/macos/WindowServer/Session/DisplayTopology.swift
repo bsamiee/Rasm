@@ -35,7 +35,7 @@ public struct DisplayTopology: Equatable, Sendable {
                     return record.map { (area.uuid, $0) }
                 }, uniquingKeysWith: { first, _ in first })
             return Self(
-                displays: areas, spacesByDisplay: surfaces.compactMapValues(\.currentSpaceID), activeDisplayID: selected, managedSpaces: surfaces.mapValues(\.managedSpaceIDs),
+                displays: areas, spacesByDisplay: surfaces.compactMapValues(\.activation.current), activeDisplayID: selected, managedSpaces: surfaces.mapValues(\.managedSpaceIDs),
                 fullScreenDisplays: Set(surfaces.filter { _, record in record.showsFullScreenSpace }.keys))
         }
     }

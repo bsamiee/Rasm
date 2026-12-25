@@ -1,4 +1,4 @@
-internal import CasePathsCore
+public import CasePaths
 public import CoreGraphics
 public import Desktop
 internal import Encoding
@@ -123,7 +123,7 @@ private struct NativeTabGroup: Hashable {
 
 // --- [LAYOUTS]
 
-@TaggedCodable public enum WorkspaceLaunchTarget: Hashable, Sendable {
+@CasePathable @dynamicMemberLookup @TaggedCodable public enum WorkspaceLaunchTarget: Hashable, Sendable {
     case appBundle(bundleID: String)
     case file(url: URL)
     case url(url: URL)
@@ -146,14 +146,7 @@ private struct NativeTabGroup: Hashable {
     public var windowTitle: String? = nil
     public var documentURL: URL? = nil
 
-    fileprivate var files: [URL] {
-        let launched: URL? =
-            switch launchTarget {
-            case .file(let url): url
-            case .appBundle, .url, .executable, nil: nil
-            }
-        return [documentURL, launched].compactMap(\.self).filter(\.isFileURL)
-    }
+    fileprivate var files: [URL] { [documentURL, launchTarget?.file].compactMap(\.self).filter(\.isFileURL) }
 
     fileprivate func replacingFiles(with current: (URL) -> URL) -> Self {
         var app = self

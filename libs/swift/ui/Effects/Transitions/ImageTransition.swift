@@ -1,3 +1,4 @@
+public import CasePaths
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
@@ -60,7 +61,7 @@ public enum ImageTransition: Equatable, Sendable {
         }
     }
 
-    public enum Map: Equatable, Sendable {
+    @CasePathable @dynamicMemberLookup public enum Map: Equatable, Sendable {
         case coverage(Coverage, along: Angle = .zero, influence: CGFloat = 0.35)
         case direction(Angle)
         case radial(UnitPoint = .center)
@@ -172,10 +173,8 @@ public enum ImageTransition: Equatable, Sendable {
     case swirl(radius: CGFloat = 0.75, angle: Angle = .radians(8), center: UnitPoint = .center, falloff: Float = 2)
     case pixelate(maxBlockSize: CGFloat = 42, steps: Int? = nil)
     case radialSweep(feather: CGFloat = 0.06, center: UnitPoint = .center, start: Angle = .degrees(-180), clockwise: Bool = true)
-    case windDissolve(
-        edge: SwiftUI.Edge = .leading, distance: CGFloat = 18, grain: CGSize = CGSize(width: 2, height: 2), feather: CGFloat = 0.08, seed: UInt32 = 37, edgeNoise: CGFloat = 0.3)
-    case geometricGrid(
-        cellSize: CGFloat = 24, stagger: CGFloat = 0.4, feather: CGFloat = 0.04, order: Map = .direction(.degrees(45)), power: Float = 1, inverted: Bool = false)
+    case windDissolve(edge: SwiftUI.Edge = .leading, distance: CGFloat = 18, grain: CGSize = CGSize(width: 2, height: 2), feather: CGFloat = 0.08, seed: UInt32 = 37, edgeNoise: CGFloat = 0.3)
+    case geometricGrid(cellSize: CGFloat = 24, stagger: CGFloat = 0.4, feather: CGFloat = 0.04, order: Map = .direction(.degrees(45)), power: Float = 1, inverted: Bool = false)
     case fluidDust(edge: SwiftUI.Edge = .bottom, drift: CGFloat = 32, frequency: CGFloat = 5, seed: UInt32 = 91, edgeNoise: CGFloat = 0.85, feather: CGFloat = 0.1)
     case linearCrossfade(highlightWeight: CGFloat = 0)
     case mapWipe(Map, softness: CGFloat = 0.04, edge: Edge? = nil, inverted: Bool = false)
@@ -343,7 +342,7 @@ public enum ImageTransition: Equatable, Sendable {
             Resolved(
                 GeometricGrid(
                     order: sampled ? .sampled : order.record(at: context.time, over: extent), cell: max(Float(context.pixelLength), positive(cell)), stagger: positive(stagger),
-                    feather: positive(feather), power: min(max(1, power), 16), inverted: inverted ? 1 : 0), reach: SIMD2(repeating: Double(positive(cell))), grid: order.grid)
+                    feather: positive(feather), power: min(max(1, power), 16), inverted: inverted ? 1 : 0), reach: SIMD2(repeating: Double(positive(cell))), grid: order.sampled)
         case .fluidDust(let edge, let drift, let frequency, let seed, let noise, let feather):
             Resolved(
                 FluidDust(flow: flow(toward: edge.opposite), drift: positive(drift), noise: transitionProgress(noise), feather: positive(feather), frequency: positive(frequency), seed: seed),
@@ -354,7 +353,7 @@ public enum ImageTransition: Equatable, Sendable {
                 MapWipe(
                     leading: ink(edge?.leading, .arriving), trailing: ink(edge?.trailing, .arriving), map: sampled ? .sampled : map.record(at: context.time, over: extent),
                     softness: Float(max(0, softness)), edge: edge.map { edge in Float(max(0, edge.width)) } ?? 0, inverted: inverted ? 1 : 0, refraction: positive(edge?.refraction ?? 0)),
-                reach: SIMD2(repeating: Double(positive(edge?.refraction ?? 0))), grid: map.grid)
+                reach: SIMD2(repeating: Double(positive(edge?.refraction ?? 0))), grid: map.sampled)
         case .containerMorph(let from, let to, let fromRadius, let toRadius, let overlap, let shadow, let feather):
             Resolved(
                 ContainerMorph(
@@ -413,7 +412,7 @@ public enum ImageTransition: Equatable, Sendable {
                 let record = TileFlip(
                     ground: ink(color, .leaving), map: sampled ? .sampled : delay.record(at: context.time, over: extent), count: SIMD2<Float>(count), angle: Float(axis.radians),
                     perspective: Float(max(0, perspective)), delay: min(0.95, transitionProgress(amount)), material: material.record(ambient: transitionProgress(shade), context: context))
-                return Resolved(record, reach: extent / count, grid: delay.grid)
+                return Resolved(record, reach: extent / count, grid: delay.sampled)
             }()
         case .panelFold(let folds, let axis, let depth, let shade, let material):
             {
@@ -466,13 +465,6 @@ extension ImageTransition.Map {
         case .grid(let count): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: 0, frequency: Float(max(1, count)), kind: .grid, seed: 0, influence: 0)
         case .noise(let frequency, let seed): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: 0, frequency: Float(max(0.01, frequency)), kind: .noise, seed: seed, influence: 0)
         case .sampled: .sampled
-        }
-    }
-
-    fileprivate var grid: TransitionFieldGrid? {
-        switch self {
-        case .sampled(let grid): grid
-        case .coverage, .direction, .radial, .clock, .blinds, .grid, .noise: nil
         }
     }
 }
@@ -615,8 +607,7 @@ private func filterablePyramid(_ source: any MTLTexture, pixels: PixelEncoding, 
         let origin = TransitionFrame(progress: 0, source: pixels, destination: PixelEncoding(), output: PixelEncoding())
         let passes = try pyramid.passes { base throws(RenderingError) in
             switch (linearize, source.makeTextureView(pixelFormat: source.pixelFormat, textureType: .type2D, levels: 0..<1, slices: 0..<1)) {
-            case (true, _):
-                EffectLibrary.pass("pair_\(LinearCrossfade.name)_kernel", textures: [base, source, nil, nil, nil, nil], buffers: [.value(origin), .value(LinearCrossfade())])
+            case (true, _): EffectLibrary.pass("pair_\(LinearCrossfade.name)_kernel", textures: [base, source, nil, nil, nil, nil], buffers: [.value(origin), .value(LinearCrossfade())])
             case (false, let first?): Pass.copy(from: first, to: base)
             case (false, nil): throw .unavailable(.texture(width: source.width, height: source.height))
             }
