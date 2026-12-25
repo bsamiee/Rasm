@@ -23,7 +23,7 @@ public import Tagged
             let value = try decoder.singleValueContainer()
             self =
                 try value.decodeIfMatching(Bool.self).map(Self.bool) ?? value.decodeIfMatching(Double.self).map(Self.number) ?? value.decodeIfMatching(CGRect.self).map(Self.rect)
-                ?? value.decodeIfMatching(Date.self).map(Self.date) ?? .text(value.decode(String.self))
+                ?? .text(value.decode(String.self))
         }
 
         public func encode(to encoder: any Encoder) throws(any Error) {

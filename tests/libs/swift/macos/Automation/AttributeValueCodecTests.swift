@@ -21,8 +21,8 @@ struct AttributeValueCodecTests {
     }
 
     @Test func decodesScalarsAndEvaluatesMaskedAndToleranceMatches() throws {
-        let scalars = try JSONDecoder().decode([AttributeValue.Scalar].self, from: Data(#"[true,1,1.5,"1.5"]"#.utf8))
-        expectNoDifference(scalars, [.bool(true), .number(1), .number(1.5), .text("1.5")])
+        let scalars = try JSONDecoder(dateDecodingStrategy: .iso8601).decode([AttributeValue.Scalar].self, from: Data(#"[true,1,1.5,"1.5","hello","2026-12-25T00:00:00Z"]"#.utf8))
+        expectNoDifference(scalars, [.bool(true), .number(1), .number(1.5), .text("1.5"), .text("hello"), .text("2026-12-25T00:00:00Z")])
         expectNoDifference(AttributeValue.Scalar.text("••••").states(.text("pass"), masked: true), true)
         expectNoDifference(AttributeValue.Scalar.text("••").states(.text("pass"), masked: true), false)
         expectNoDifference(AttributeValue.Scalar.number(1.0).states(.bool(true)), true)
