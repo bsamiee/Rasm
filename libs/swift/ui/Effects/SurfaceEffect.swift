@@ -343,7 +343,7 @@ public struct ShaderEffect: InlineSurfaceEffect {
             case .value(let argument): argument
             case .theme(let token): .color(context.themeColor(token))
             case .time: .float(context.time)
-            case .pointer: .float2(context.interaction.normalizedLocation)
+            case .pointer: .float2(context.interaction.location().x, context.interaction.location().y)
             case .pixelLength: .float(context.pixelLength)
             }
         }
