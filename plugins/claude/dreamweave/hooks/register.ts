@@ -220,7 +220,7 @@ const register = (on: On, options: PluginOptions) => {
         runHook($, mod, next, (proceed) =>
             Effect.gen(function* () {
                 const [answer, folders, capture] = yield* Effect.all([proceed(e), MemoryFolder, Capture]);
-                const isFresh = e.agentId === undefined && (yield* capture.end);
+                const isFresh = e.agentId === undefined && (yield* capture.endTurn);
                 yield* e.agentId === undefined && e.reason === 'answer' ? folders.within((folder) => finishTurn(folder, isFresh)) : Effect.void;
                 return answer;
             }),

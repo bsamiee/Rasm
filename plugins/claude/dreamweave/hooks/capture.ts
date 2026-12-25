@@ -56,7 +56,7 @@ class Capture extends Context.Service<Capture>()('@rasm/dreamweave/hooks/capture
         return {
             recordPrompt: (isOwner: boolean, isMidTurn: boolean) => Ref.update(turn, (held) => ({ ...held, isPrompted: isOwner || (isMidTurn && held.isPrompted) })),
             recordWrite: Ref.update(turn, (held) => ({ ...held, isTouched: true })),
-            end: endTurn,
+            endTurn,
             run: Effect.fnUntraced(function* (folder: string) {
                 const [{ isBackgroundEnabled }, surfaces, turns] = yield* Effect.all([engine.agent.limits(), engine.session.surfaces(), engine.session.turns()]);
                 const isInteractive = Array.isReadonlyArrayNonEmpty(surfaces);
