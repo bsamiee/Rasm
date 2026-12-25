@@ -70,9 +70,7 @@ struct WindowServerSession: Sendable {
                 let clearance = settings.overlays.avoidsOccupiedMenuBar ? await menuBar.clearances() : []
                 await hud.flash(title: title, subtitle: subtitle, on: displayID, under: settings.policy, clearance: clearance.first { area in area.displayID == displayID ?? display?.id })
             case .launchTarget(let target, let bundleID): _ = try await launch(target, bundleID: bundleID)
-            case .switchNativeSpace, .writeFrames, .animateStrip, .persistWorkspaceLayout, .deleteWorkspaceLayout, .scheduleWorkspacePlacementExpiry, .scheduleStashReveal, .cancelStashReveal,
-                .reconcileHotKeys:
-                ()
+            case .switchNativeSpace, .writeFrames, .persistWorkspaceLayout, .deleteWorkspaceLayout, .reconcileHotKeys: ()
             }
         }
     }

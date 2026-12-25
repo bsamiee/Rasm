@@ -93,9 +93,7 @@ public actor WindowController: Service {
     private var multitouch: MultitouchRecognizer?
     private var focusObservation: (pid: pid_t, task: Task<Void, Never>)?
     private var settingsLoaded = false
-    private var animations: [LogicalWorkspaceKey: Task<Void, Never>] = [:]
-    private var reveals: [WindowSnapshot.ID: Task<Void, Never>] = [:]
-    private var workspacePlacementExpiry: Task<Void, Never>?
+    private var timers: [DesktopTimer: Task<Void, Never>] = [:]
 
     public static var defaultDirectory: URL { .applicationSupportDirectory.appending(component: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName) }
 
@@ -132,9 +130,7 @@ public actor WindowController: Service {
 
     deinit {
         focusObservation?.task.cancel()
-        workspacePlacementExpiry?.cancel()
-        animations.values.forEach { $0.cancel() }
-        reveals.values.forEach { $0.cancel() }
+        timers.values.forEach { timer in timer.cancel() }
     }
 
     public var snapshot: DesktopSnapshot {
@@ -299,9 +295,7 @@ public actor WindowController: Service {
     }
 
     func shutdown() async throws(WindowControlError) {
-        exchange(&animations, with: [:]).values.forEach { $0.cancel() }
-        exchange(&reveals, with: [:]).values.forEach { reveal in reveal.cancel() }
-        workspacePlacementExpiry.take()?.cancel()
+        exchange(&timers, with: [:]).values.forEach { timer in timer.cancel() }
         _ = try await lock.withLock { () async throws(WindowControlError) in try await apply(.shutdown) }
     }
 
@@ -994,15 +988,9 @@ public actor WindowController: Service {
                 logger.error("\(error)")
             }
         }
-        animations.keys.filter { key in !next.isWorkspaceVisible(key) || next.layoutWorkspaces[key]?.stripMotion == nil }.forEach { key in
-            animations.removeValue(forKey: key)?.cancel()
-            next.layoutWorkspaces[key]?.stripMotion = nil
-        }
-        switch next.pendingWorkspacePlacement {
-        case let placement? where placement.hasPending: ()
-        default: workspacePlacementExpiry.take()?.cancel()
-        }
+        next.endHiddenMotions()
         let previous = exchange(&state, with: next)
+        schedule(next.timers)
         let unsettled = await WindowControlError.failure { () async throws(WindowControlError) in try await show(next.overlays, in: next) }
         failures += [unsettled].compactMap(\.self)
         let live = previous.windows.keys == next.windows.keys ? nil : session
@@ -1092,33 +1080,46 @@ public actor WindowController: Service {
         switch (effect, effects) {
         case (.persistWorkspaceLayout(let layout), _): try await layoutPersistence?.save(layout)
         case (.deleteWorkspaceLayout(let id), _): try await layoutPersistence?.delete(id)
-        case (.scheduleStashReveal(let windowID, let delay), _):
-            reveals.updateValue(Task { [weak self, clock] in await clock.ticks(every: delay, limit: 1) { _ = await self?.dispatch(.stashRevealDue(windowID: windowID)) } }, forKey: windowID)?.cancel()
-        case (.cancelStashReveal(let windowID), _): reveals.removeValue(forKey: windowID)?.cancel()
-        case (.scheduleWorkspacePlacementExpiry(let revision, let delay), _):
-            exchange(
-                &workspacePlacementExpiry, with: Task { [weak self, clock] in await clock.ticks(every: delay, limit: 1) { _ = await self?.dispatch(.workspacePlacementExpired(revision: revision)) } })?
-                .cancel()
         case (_, let injected?): await injected(effect)
-        case (.animateStrip(let key, let motion), nil):
-            let display = desktop.display(uuid: key.surface.displayUUID)?.id
-            let task = Task { @MainActor [weak self] in
-                let screen = NSScreen.screens.first { $0.cgDirectDisplayID == display?.rawValue }
-                switch screen {
-                case let screen? where !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion:
-                    let (ticks, continuation) = AsyncStream<Double>.makeStream(bufferingPolicy: .bufferingNewest(1))
-                    let pacer = FramePacer { tick in _ = continuation.yield(tick.elapsed) }
-                    pacer.attach(to: screen)
-                    defer {
-                        pacer.stop()
-                        continuation.finish()
-                    }
-                    await ticks.forEach { elapsed in _ = await self?.dispatch(.stripMotionTick(workspace: key, motion: motion, elapsed: elapsed)) }
-                default: _ = await self?.dispatch(.stripMotionTick(workspace: key, motion: motion, elapsed: motion.duration))
-                }
-            }
-            animations.updateValue(task, forKey: key)?.cancel()
         case (_, nil): try await liveSession().perform(effect, settings: desktop.settings, on: desktop.activeDisplay)
+        }
+    }
+
+    // --- [TIMERS]
+
+    private func schedule(_ wanted: Set<DesktopTimer>) {
+        timers.filter { timer, _ in !wanted.contains(timer) }.values.forEach { task in task.cancel() }
+        let started = wanted.subtracting(timers.keys).compactMap { timer in start(timer).map { task in (timer, task) } }
+        timers = timers.filter { timer, _ in wanted.contains(timer) }.merging(started) { running, _ in running }
+    }
+
+    private func start(_ timer: DesktopTimer) -> Task<Void, Never>? {
+        switch timer {
+        case .stashReveal(let id): fire(.stashRevealDue(windowID: id), after: state.policy.stash.hoverRevealDebounce)
+        case .placementExpiry(let revision): fire(.workspacePlacementExpired(revision: revision), after: state.policy.windowReadinessTimeout)
+        case .stripMotion(let key, _): effects == nil ? state.layoutWorkspaces[key]?.stripMotion.map { motion in animate(motion, of: key, on: state.display(uuid: key.surface.displayUUID)?.id) } : nil
+        }
+    }
+
+    private func fire(_ event: DesktopEvent, after delay: Duration) -> Task<Void, Never> { Task { [weak self, clock] in await clock.ticks(every: delay, limit: 1) { await self?.carryOut(event) } } }
+
+    private func carryOut(_ event: DesktopEvent) async { _ = await withTaskCancellationShield { await dispatch(event) } }
+
+    private func animate(_ motion: StripMotion, of key: LogicalWorkspaceKey, on display: Display.ID?) -> Task<Void, Never> {
+        Task { @MainActor [weak self] in
+            let screen = NSScreen.screens.first { $0.cgDirectDisplayID == display?.rawValue }
+            switch screen {
+            case let screen? where !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion:
+                let (ticks, continuation) = AsyncStream<Double>.makeStream(bufferingPolicy: .bufferingNewest(1))
+                let pacer = FramePacer { tick in _ = continuation.yield(tick.elapsed) }
+                pacer.attach(to: screen)
+                defer {
+                    pacer.stop()
+                    continuation.finish()
+                }
+                await ticks.forEach { elapsed in await self?.carryOut(.stripMotionTick(workspace: key, motion: motion, elapsed: elapsed)) }
+            default: await self?.carryOut(.stripMotionTick(workspace: key, motion: motion, elapsed: motion.duration))
+            }
         }
     }
 

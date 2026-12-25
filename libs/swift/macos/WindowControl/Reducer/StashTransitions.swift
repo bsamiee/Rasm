@@ -33,8 +33,8 @@ extension DesktopState {
                     policy: policy.stash.geometry)
                 deferredStashEdges[window.id] = nil
                 deferredUnstashFrames[window.id] = nil
-                let timers = ([window.id] + evicted.ids.sorted()).compactMap { id in cancelReveal(id) }
-                return timers + release(evicted.restoredFrames, parking: window.id)
+                pendingStashReveals.subtract([window.id] + evicted.ids)
+                return release(evicted.restoredFrames, parking: window.id)
             }
         } ?? []
     }
@@ -42,8 +42,8 @@ extension DesktopState {
     mutating func unstashWindows(at edge: DisplayDirection) -> [DesktopEffect] {
         let released = stash.filter { stashed in stashed.edge == edge }.restoredFrames
         deferredStashEdges = deferredStashEdges.filter { _, pendingEdge in pendingEdge != edge }
-        let timers = forgetStash(released.keys.sorted())
-        return timers + release(released)
+        forgetStash(Array(released.keys))
+        return release(released)
     }
 
     private mutating func release(_ frames: [WindowSnapshot.ID: CGRect], parking parked: WindowSnapshot.ID? = nil) -> [DesktopEffect] {
@@ -55,11 +55,11 @@ extension DesktopState {
         return written(writes) + homes.flatMap { key in reconcile(key) }
     }
 
-    mutating func forgetStash(_ ids: [WindowSnapshot.ID]) -> [DesktopEffect] {
+    mutating func forgetStash(_ ids: [WindowSnapshot.ID]) {
         ids.forEach { id in stash.remove(id: id) }
         deferredStashEdges = deferredStashEdges.filter { id, _ in !ids.contains(id) }
         deferredUnstashFrames = deferredUnstashFrames.filter { id, _ in !ids.contains(id) }
-        return ids.compactMap { id in cancelReveal(id) }
+        pendingStashReveals.subtract(ids)
     }
 
     mutating func restoreDeferredStash() -> [DesktopEffect] {
@@ -71,10 +71,10 @@ extension DesktopState {
     }
 
     mutating func restoreStashOnShutdown() -> [DesktopEffect] {
-        let timers = pendingStashReveals.sorted().compactMap { id in cancelReveal(id) }
+        pendingStashReveals = []
         let restored = policy.stash.restoreOnShutdown ? exchange(&stash, with: []).restoredFrames : nil
         let writes = restored.map { frames in settle(frames.merging(deferredUnstashFrames) { stashed, _ in stashed }, animates: false, within: nil) }
-        return timers + written(writes ?? [])
+        return written(writes ?? [])
     }
 
     private mutating func settle(_ frames: [WindowSnapshot.ID: CGRect], animates: Bool, within spaces: Set<Tagged<Space, UInt64>>?) -> [FrameWriteRequest?] {
@@ -133,25 +133,24 @@ extension DesktopState {
             })
     }
 
-    mutating func revealStash(_ targets: [(WindowSnapshot.ID, StashReveal)]) -> [DesktopEffect] {
-        let steps = targets.map { id, target in transition(id, to: target) }
-        return steps.compactMap(\.timer) + written(steps.map(\.write))
-    }
+    mutating func revealStash(_ targets: [(WindowSnapshot.ID, StashReveal)]) -> [DesktopEffect] { written(targets.map { id, target in transition(id, to: target) }) }
 
-    private mutating func transition(_ id: WindowSnapshot.ID, to target: StashReveal) -> (timer: DesktopEffect?, write: FrameWriteRequest?) {
+    private mutating func transition(_ id: WindowSnapshot.ID, to target: StashReveal) -> FrameWriteRequest? {
         let current: StashReveal =
             switch (stash[id: id]?.isRevealed, pendingStashReveals.contains(id)) {
             case (true?, _): .revealed
             case (false?, true), (nil, true): .pending
             case (false?, false), (nil, false): .hidden
             }
+        switch target {
+        case .pending where current == .hidden: pendingStashReveals.insert(id)
+        case .hidden, .revealed: pendingStashReveals.remove(id)
+        case .pending: ()
+        }
         return switch (current, target) {
-        case (.hidden, .hidden), (.pending, .pending), (.revealed, .revealed), (.revealed, .pending): (nil, nil)
-        case (.hidden, .pending): (scheduleReveal(id), nil)
-        case (.pending, .hidden): (cancelReveal(id), nil)
-        case (.pending, .revealed): (cancelReveal(id), place(id, revealed: true))
-        case (.hidden, .revealed): (nil, place(id, revealed: true))
-        case (.revealed, .hidden): (nil, place(id, revealed: false))
+        case (.hidden, .revealed), (.pending, .revealed): place(id, revealed: true)
+        case (.revealed, .hidden): place(id, revealed: false)
+        case (.hidden, .hidden), (.hidden, .pending), (.pending, .hidden), (.pending, .pending), (.revealed, .pending), (.revealed, .revealed): nil
         }
     }
 
@@ -159,13 +158,6 @@ extension DesktopState {
         stash[id: id]?.isRevealed = revealed
         return park(id, animates: true)
     }
-
-    private mutating func scheduleReveal(_ id: WindowSnapshot.ID) -> DesktopEffect {
-        pendingStashReveals.insert(id)
-        return .scheduleStashReveal(windowID: id, delay: policy.stash.hoverRevealDebounce)
-    }
-
-    private mutating func cancelReveal(_ id: WindowSnapshot.ID) -> DesktopEffect? { pendingStashReveals.remove(id).map(DesktopEffect.cancelStashReveal(windowID:)) }
 }
 
 extension IdentifiedArrayOf<StashedWindow<WindowSnapshot.ID>> {

@@ -725,9 +725,7 @@ extension DesktopState {
             let missing = plan.phases.indices.filter { index in plan.phases[index] == .resolving && !matchingSlots.contains(index) }
             missing.forEach { index in pendingWorkspacePlacement?.phases[index] = .launching }
             let launches = OrderedSet(missing.map(plan.launch(for:))).map { launch in DesktopEffect.launchTarget(target: launch.target, bundleID: launch.bundleID) }
-            let expires = plan.phases.contains(where: \.awaitsWindow)
-            let expiry = DesktopEffect.scheduleWorkspacePlacementExpiry(revision: plan.revision, delay: policy.windowReadinessTimeout)
-            return (expires ? [expiry] : []) + writes + launches
+            return writes + launches
         } ?? writes
     }
 

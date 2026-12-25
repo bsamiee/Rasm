@@ -37,7 +37,7 @@ struct TilingZoneStashWorkspaceTests {
         expectNoDifference(state.overlays.border?.id, 2)
     }
 
-    @Test func stripModeReconcilesEmitsEdgePeeksAndCyclesVerticalMembers() {
+    @Test func stripModeReconcilesEmitsEdgePeeksAndCyclesVerticalMembers() throws {
         let windows = [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2), DesktopFixtures.makeWindow(id: 3)]
         var state = DesktopFixtures.makeState(windows: windows, focusedWindowID: windows.last?.id)
 
@@ -50,8 +50,10 @@ struct TilingZoneStashWorkspaceTests {
         let upEffects = state.reduce(.execute(command: .tileFocus(direction: .up)))
         #expect(upEffects.contains { effect in effect[case: \.focusWindow]?.windowID == windows.last?.id })
 
-        let centerEffects = state.reduce(.execute(command: .stripCenter))
-        #expect(centerEffects.contains { effect in effect.is(\.animateStrip) })
+        _ = state.reduce(.execute(command: .stripCenter))
+        let centered = try #require(state.workspaceKey(for: 10))
+        let motion = try #require(state.layoutWorkspaces[centered]?.stripMotion)
+        expectNoDifference(state.timers, [.stripMotion(centered, revision: motion.revision)])
 
         _ = state.reduce(.execute(command: .stripToggleTabbed))
         let strip = state.workspaceKey(for: 10).flatMap { key in state.layoutWorkspaces[key] }?.strip
@@ -189,13 +191,15 @@ struct TilingZoneStashWorkspaceTests {
 
         let hoverSchedule = state.reduce(.input(.pointerMoved(location: CGPoint(x: 4, y: 250), timestamp: .milliseconds(100))))
         expectNoDifference(state.stash[id: 40]?.isRevealed, false)
-        expectNoDifference(hoverSchedule, [.scheduleStashReveal(windowID: 40, delay: .milliseconds(80))])
+        expectNoDifference(hoverSchedule, [])
+        expectNoDifference(state.timers, [.stashReveal(40)])
 
         let throttledEffects = state.reduce(.input(.pointerMoved(location: CGPoint(x: 900, y: 250), timestamp: .milliseconds(105))))
         #expect(throttledEffects.isEmpty)
 
         let cancelSchedule = state.reduce(.input(.pointerMoved(location: CGPoint(x: 900, y: 250), timestamp: .milliseconds(200))))
-        expectNoDifference(cancelSchedule, [.cancelStashReveal(windowID: 40)])
+        expectNoDifference(cancelSchedule, [])
+        expectNoDifference(state.timers, [])
 
         _ = state.reduce(.input(.pointerMoved(location: CGPoint(x: 4, y: 250), timestamp: .milliseconds(300))))
         let revealEffects = state.reduce(.stashRevealDue(windowID: 40))

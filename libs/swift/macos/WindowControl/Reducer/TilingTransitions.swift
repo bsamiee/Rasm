@@ -519,7 +519,7 @@ extension DesktopState {
                 layoutWorkspaces[key]?.strip = stored
                 layoutWorkspaces[key]?.motionRevision = next.revision
                 layoutWorkspaces[key]?.stripMotion = next
-                return next.duration > 0 ? [.animateStrip(workspace: key, motion: next)] : advanceStripMotion(for: key, expected: next, elapsed: 0)
+                return next.duration > 0 ? [] : advanceStripMotion(for: key, expected: next, elapsed: 0)
             } ?? []
         case (_, _, _, _): return []
         }
@@ -820,7 +820,7 @@ extension DesktopState {
     }
 
     private mutating func forget(_ windowID: WindowSnapshot.ID, reconciling: Bool = true) -> [DesktopEffect] {
-        let released = forgetStash([windowID])
+        forgetStash([windowID])
         windows[windowID] = nil
         histories[windowID] = nil
         cycles[windowID] = nil
@@ -834,7 +834,7 @@ extension DesktopState {
                 return reconciling ? reconcile(workspaceKey(on: key.surface)) : []
             } ?? []
         let focus = focusedWindowID == windowID ? observeFocus(nil) : []
-        return released + focus + layout
+        return focus + layout
     }
 
     // --- [FOCUS]

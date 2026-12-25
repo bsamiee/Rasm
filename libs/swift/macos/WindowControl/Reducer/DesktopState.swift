@@ -87,7 +87,6 @@ enum DesktopEvent: Equatable, Sendable {
 }
 
 @CasePathable enum DesktopEffect: Equatable, Sendable {
-    case animateStrip(workspace: LogicalWorkspaceKey, motion: StripMotion)
     case writeFrames([FrameWriteRequest])
     case focusWindow(windowID: WindowSnapshot.ID, pid: pid_t, sameAppHandoff: Bool)
     case activateApplication(pid: pid_t)
@@ -101,12 +100,15 @@ enum DesktopEvent: Equatable, Sendable {
     case switchNativeSpace(NativeSpaceTarget)
     case flashToast(title: String, subtitle: String?, displayID: Display.ID?)
     case launchTarget(target: WorkspaceLaunchTarget, bundleID: String)
-    case scheduleWorkspacePlacementExpiry(revision: UInt64, delay: Duration)
     case persistWorkspaceLayout(WorkspaceLayoutSnapshot)
     case deleteWorkspaceLayout(id: WorkspaceLayoutSnapshot.ID)
     case reconcileHotKeys
-    case scheduleStashReveal(windowID: WindowSnapshot.ID, delay: Duration)
-    case cancelStashReveal(windowID: WindowSnapshot.ID)
+}
+
+enum DesktopTimer: Hashable, Sendable {
+    case stashReveal(WindowSnapshot.ID)
+    case placementExpiry(revision: UInt64)
+    case stripMotion(LogicalWorkspaceKey, revision: UInt64)
 }
 
 public struct WindowSnapshot: Identifiable, Hashable, Codable, Sendable {
@@ -374,6 +376,16 @@ struct DesktopState: Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DesktopState {
+    var timers: Set<DesktopTimer> {
+        let motions = layoutWorkspaces.compactMap { key, workspace in workspace.stripMotion.map { motion in DesktopTimer.stripMotion(key, revision: motion.revision) } }
+        let placement = pendingWorkspacePlacement.flatMap { plan in plan.hasPending ? DesktopTimer.placementExpiry(revision: plan.revision) : nil }
+        return Set(pendingStashReveals.map(DesktopTimer.stashReveal) + motions + [placement].compactMap(\.self))
+    }
+
+    mutating func endHiddenMotions() {
+        layoutWorkspaces.keys.filter { key in layoutWorkspaces[key]?.stripMotion != nil && !isWorkspaceVisible(key) }.forEach { key in layoutWorkspaces[key]?.stripMotion = nil }
+    }
+
     var readsPointer: Bool {
         switch interactionMode {
         case .radial: true
