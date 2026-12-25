@@ -69,35 +69,34 @@ def measured(rows: numpy.ndarray) -> dict[str, numpy.ndarray]:
 
 
 def main(jobs: Path) -> None:
-    work = jobs.parent
-    subjects = json.loads(jobs.read_text())
+    work, began = jobs.parent, time.perf_counter()
     library = ctypes.CDLL(str(BUILT / "libplates.so"))
     channels = json.loads((BUILT / "channels.json").read_text())["channels"]
-    ready, missing = [], []
-    for subject in subjects:
+    ready, refused = [], []
+    for subject in json.loads(jobs.read_text()):
         name, chain, extent, close, side = subject["name"], subject["chain"], subject["size"], subject["close"], subject.get("side", 1024)
         try:
             planes = {view: rows_of(library, chain, width, side, origin) for view, width, origin in (("whole", extent, (0.0, 0.0)), ("close", close, (0.31 * extent, 0.37 * extent)))}
         except (AttributeError, ValueError) as error:
-            missing.append(name)
-            print(f"{name}: MISSING {error}", flush=True)
+            refused.append(name)
+            print(f"{name}: MISSING {str(error).rsplit(':', 1)[-1].strip()}", flush=True)
             continue
         found = [f"{view}: {fault}" for view, rows in planes.items() for fault in faults(channels, rows)]
-        height = planes["whole"][18, ..., 0]
-        print(f"[{time.perf_counter():.0f}s] {name}: {'; '.join(found) or 'sound'}. Relief {1e6 * numpy.ptp(height):.0f} um whole, {1e6 * numpy.ptp(planes['close'][18, ..., 0]):.0f} um close", flush=True)
+        relief = {view: round(1e6 * float(numpy.ptp(rows[18, ..., 0])), 1) for view, rows in planes.items()}
+        print(f"[{time.perf_counter() - began:.0f}s] {name}: {'; '.join(found) or 'sound'}. Relief {relief['whole']:.0f} um whole, {relief['close']:.0f} um close", flush=True)
+        print("FACTS " + json.dumps({"name": name, "chain": chain, "size": extent, "close": close, "faults": found, "relief_um": {view: value if numpy.isfinite(value) else None for view, value in relief.items()}}), flush=True)
         if any("not finite" in fault for fault in found):
-            missing.append(name)
+            refused.append(name)
             continue
         for view, rows in planes.items():
             numpy.save(work / f"{name}-{view}.npy", rows)
-        if os.environ.get("PLANES"):
+        if subject.get("planes"):
             numpy.savez_compressed(work / f"{name}.npz", **{f"{view}_{key}": value for view, rows in planes.items() for key, value in measured(rows).items()}, whole_m=extent, close_m=close)
-        ready.append({**subject, "faults": found})
+        ready.append(subject)
     jobs.write_text(json.dumps(ready))
-    if ready:
-        subprocess.run([os.environ["BLENDER_BIN"], "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(HERE / "scene.py"), "--", str(jobs)], check=True)
-    if missing:
-        raise SystemExit(f"Not drawn: {', '.join(missing)}")
+    status = subprocess.run([os.environ["BLENDER_BIN"], "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(HERE / "scene.py"), "--", str(jobs)], check=False).returncode if ready else 0
+    if refused or status:
+        raise SystemExit(f"Not drawn: {', '.join(refused) or 'see FAILED above'}")
 
 
 main(Path(sys.argv[1]).resolve())

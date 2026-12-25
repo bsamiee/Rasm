@@ -189,7 +189,9 @@ static inline auto chosen(const float draw, const float share) -> Choice {
 
 template <typename First, typename Second>
 static inline auto mixed(const float share, const First first, const Second second) {
-    return share <= 0.0F ? first() : share >= 1.0F ? second() : first() * (1.0F - share) + second() * share;
+    using Value = decltype(first());
+    const float part = metal::saturate(share);
+    return (part < 1.0F ? first() : Value{}) * (1.0F - part) + (part > 0.0F ? second() : Value{}) * part;
 }
 
 // --- [ENERGY]

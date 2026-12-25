@@ -41,6 +41,8 @@ static_assert(sizeof(Nearby_tone) == 112U && alignof(Nearby_tone) == 4U);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+#include "../../shading/sampling.h"
+
 namespace toning {
 
 static inline auto reference_count(const Local_tone tone) -> uint { return metal::clamp(tone.references, 2U, uint(local_tone_references)); }
@@ -63,17 +65,19 @@ static inline auto tone_change(const T level, const Local_tone tone) -> T {
     return (contrast - 1.0F) * level + lift * squared / (squared + tone.reach * tone.reach);
 }
 
+template <typename T>
 struct Remapped {
-    float4 tone;
-    float4 detail;
-    float4 nearness;
+    T tone;
+    T detail;
+    T nearness;
 };
 
-static inline auto remapped(const float4 levels, const float reference, const Local_tone tone) -> Remapped {
-    const float4 difference = levels - reference;
-    const float4 squared = difference * difference;
-    const float4 falloff = 1.0F / (1.0F + squared / (tone.edge * tone.edge));
-    const float4 nearness = falloff * falloff;
+template <typename T>
+static inline auto remapped(const T levels, const float reference, const Local_tone tone) -> Remapped<T> {
+    const T difference = levels - reference;
+    const T squared = difference * difference;
+    const T falloff = 1.0F / (1.0F + squared / (tone.edge * tone.edge));
+    const T nearness = falloff * falloff;
     const float grain = tone.noise * tone.noise * metal::exp2(-reference);
     const float kept = reference < 0.0F ? tone.detail.x : tone.detail.y;
     return {tone_change(levels - difference * metal::sqrt(falloff), tone), kept * difference * nearness * squared / (squared + grain + FLT_MIN), nearness};
@@ -81,12 +85,10 @@ static inline auto remapped(const float4 levels, const float reference, const Lo
 
 template <typename Tap>
 static inline auto nearby(const float level, const Nearby_tone record, const Tap tap) -> float {
-    constexpr uint rings = 4U;
-    const float2 detail = fold(Steps<rings>(), float2(0.0F), [&](const uint ring, const float2 held) {
-        const float2 arm = record.radius * metal::sqrt((float(ring) + 0.5F) / float(rings)) * bearing(float(ring) * math_golden_angle);
-        const float2 turned(-arm.y, arm.x);
-        const metal::float2x4 seen = metal::transpose(metal::float4x2(tap(arm), tap(turned), tap(-arm), tap(-turned)));
-        return held + float2(metal::dot(remapped(seen[0], level, record.tone).detail, seen[1]), metal::dot(seen[1], float4(1.0F)));
+    const auto disc = disc_taps(Steps<16U>(), [&](const float share) { return record.radius * metal::sqrt(share); });
+    const float2 detail = disc(float2(0.0F), [&](const float2 offset, const float2 held) {
+        const float2 seen = tap(offset);
+        return held + seen.y * float2(remapped(seen.x, level, record.tone).detail, 1.0F);
     });
     return tone_change(level, record.tone) - record.tone.gain * safe_div(detail.x, detail.y);
 }

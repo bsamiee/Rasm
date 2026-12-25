@@ -1,5 +1,3 @@
-#include <metal_stdlib>
-
 #include "graphics/imaging/filters/local_tone.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/grid.h"
@@ -17,8 +15,10 @@ auto field_at(const metal::texture2d_array<float, metal::access::sample> fields,
     const uint last = toning::reference_count(tone) - 1U;
     const float place = metal::clamp((level - tone.first_reference) / tone.reference_spacing, 0.0F, float(last));
     const uint low = metal::min(uint(place), last - 1U);
-    const float4 near = fields.sample(half_step, at, first + low / 2U);
-    return low % 2U == 0U ? metal::mix(near.xy, near.zw, place - float(low)) : metal::mix(near.zw, fields.sample(half_step, at, first + low / 2U + 1U).xy, place - float(low));
+    const auto pair = [&](const uint index) { return fields.sample(half_step, at, first + index / 2U); };
+    const float4 held = pair(low);
+    const float4 ends = low % 2U == 0U ? held : float4(held.zw, pair(low + 1U).xy);
+    return metal::mix(ends.xy, ends.zw, place - float(low));
 }
 
 auto local_change(const metal::texture2d_array<float, metal::access::sample> fields, const float2 at, const float level, const Local_tone tone) -> float2 {
@@ -40,11 +40,12 @@ auto air_toward(const metal::texture2d<float, metal::access::sample> measured, c
     constexpr float4 across(0.125F, 0.375F, 0.375F, 0.125F);
     const uint2 position = grid_position();
     const Local_tone tone = parameters;
-    const bool hazy = tone.haze.strength != 0.0F;
-    const float3 light = hazy ? air_toward(air, 2.0F * shading::sample_position(position) / float2(texture_extent(picture)), tone) : float3(1.0F);
+    const uint pairs = toning::reference_pairs(tone);
+    const bool veiled = output.get_array_size() > 1U + pairs;
+    const float3 light = veiled ? air_toward(air, 2.0F * shading::sample_position(position) / float2(texture_extent(picture)), tone) : float3(1.0F);
     const auto placed = [&](const float4 stored) {
         const float4 color = unpremultiply_translucent(stored);
-        const float passed = hazy ? metal::powr(dehazing::least_transmission(color.rgb, light), tone.veil_power) : 0.0F;
+        const float passed = veiled ? metal::powr(dehazing::least_transmission(color.rgb, light), tone.veil_power) : 0.0F;
         return float3(toning::light_level(color.rgb, tone), metal::saturate(color.a), passed);
     };
     const auto row = [&](const int y, const float weight) {
@@ -65,12 +66,11 @@ auto air_toward(const metal::texture2d<float, metal::access::sample> measured, c
             return float4(metal::dot(field.tone, taps[1]), metal::dot(field.detail, taps[1]), metal::dot(taps[2], near), metal::dot(near, whole));
         });
     };
-    const uint pairs = toning::reference_pairs(tone);
     each(Steps<local_tone_references / 2U>(pairs), [&](const uint pair) {
         const float4 low = filtered(2U * pair);
         const float4 high = filtered(2U * pair + 1U);
         output.write(float4(low.xy, high.xy), position, 1U + pair);
-        return each(Steps<1U>(uint(hazy)), [&](const uint) { output.write(float4(low.zw, high.zw), position, 1U + pairs + pair); });
+        return each(Steps<1U>(uint(veiled)), [&](const uint) { output.write(float4(low.zw, high.zw), position, 1U + pairs + pair); });
     });
 }
 
@@ -128,7 +128,7 @@ auto air_toward(const metal::texture2d<float, metal::access::sample> measured, c
                 return passed.y > 0.0F ? metal::powr(metal::saturate(passed.x / passed.y), 1.0F / tone.veil_power) : 1.0F;
             };
             const auto given = [&] { return metal::max(1.0F - metal::saturate(veil.read(position).r), dehazing::least_transmission(straight, light)); };
-            return dehazing::dehazed(color, metal::is_null_texture(veil) ? found() : given(), {packed_float3(light), tone.haze.strength, tone.haze.minimum_transmission, tone.haze.air_tolerance});
+            return dehazing::dehazed(color, metal::is_null_texture(veil) ? found() : given(), with<&Haze::air>(tone.haze, packed_float3(light)));
         };
         const float4 clear = tone.haze.strength != 0.0F ? cleared() : color;
         return float4(clear.rgb * (metal::is_null_texture(change) ? 1.0F : metal::exp2(toned())), clear.a);

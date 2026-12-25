@@ -42,17 +42,17 @@ constexpr constant uint airlight_side = 32U;
     lights[index] = seen.light.a > 0.0F ? placed() : float4(0.0F, 0.0F, 0.0F, -INFINITY);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const float2 reach = extent / (metal::min(extent.x, extent.y) * parameters.spread * float(airlight_side));
-    struct Direction {
+    struct Gathered {
         float4 light;
         float peak;
     };
-    const Direction air = fold(Steps<cells>(), Direction{float4(0.0F), -INFINITY}, [&](const uint other, const Direction held) {
+    const Gathered air = fold(Steps<cells>(), Gathered{float4(0.0F), -INFINITY}, [&](const uint other, const Gathered held) {
         const float4 light = lights[other];
         const float2 offset = (float2(uint2(other % airlight_side, other / airlight_side)) - float2(cell)) * reach;
         const float score = light.a - 2.0F * metal::log2(1.0F + metal::length_squared(offset));
         const float peak = metal::max(held.peak, score);
         const auto joined = [&] { return held.light * metal::exp2(held.peak - peak) + float4(light.rgb, 1.0F) * metal::exp2(score - peak); };
-        return Direction{metal::isfinite(peak) ? joined() : held.light, peak};
+        return Gathered{metal::isfinite(peak) ? joined() : held.light, peak};
     });
     output.write(float4(air.light.a > 0.0F ? air.light.rgb / air.light.a : float3(1.0F), 1.0F), cell);
 }

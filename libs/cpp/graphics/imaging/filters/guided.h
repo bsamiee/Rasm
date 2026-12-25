@@ -5,6 +5,7 @@
 
 #ifdef __METAL_VERSION__
 #include "../../shading/color.h"
+#include "../../shading/sampling.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -37,10 +38,12 @@ namespace guided {
 
 static inline auto level_of(const float4 color, const packed_float3 weights) -> float { return metal::dot(float3(weights), unpremultiply_translucent(color).rgb); }
 
-static inline auto line(const float4 value, const float4 product, const float2 level, const float tolerance) -> metal::float2x4 {
-    const float variance = metal::max(0.0F, metal::fma(-level.x, level.x, level.y));
-    const float4 slope = metal::fma(value, -level.x, product) / (variance + tolerance);
-    return {slope, metal::fma(slope, -level.x, value)};
+static inline auto moments(const float4 color, const float level) -> metal::float3x4 { return {color, color * level, float4(level, level * level, 0.0F, 0.0F)}; }
+
+static inline auto line(const metal::float3x4 mean, const float tolerance) -> metal::float2x4 {
+    const float2 level = mean[2].xy;
+    const float4 slope = metal::fma(mean[0], -level.x, mean[1]) / (metal::max(0.0F, metal::fma(-level.x, level.x, level.y)) + tolerance);
+    return {slope, metal::fma(slope, -level.x, mean[0])};
 }
 
 static inline auto color_at(const metal::float2x4 line, const float level) -> float4 {
@@ -50,13 +53,14 @@ static inline auto color_at(const metal::float2x4 line, const float level) -> fl
 
 template <typename Tap>
 static inline auto nearby(const float4 center, const Nearby_guided record, const Tap tap) -> float4 {
-    constexpr uint side = 3U;
-    const metal::float3x4 mean = fold(Steps<side * side>(), metal::float3x4(0.0F), [&](const uint index, const metal::float3x4 held) {
-        const float4 color = tap(record.radius * (float2(index % side, index / side) - 1.0F));
-        const float level = level_of(color, record.luminance);
-        return held + metal::float3x4(color, color * level, float4(level, level * level, 0.0F, 0.0F)) * (1.0F / float(side * side));
+    constexpr uint taps = 8U;
+    const float level = level_of(center, record.luminance);
+    const auto disc = disc_taps(Steps<taps>(), [&](const float share) { return record.radius * metal::sqrt(share); });
+    const metal::float3x4 sum = disc(moments(center, level), [&](const float2 offset, const metal::float3x4 held) {
+        const float4 color = tap(offset);
+        return held + moments(color, level_of(color, record.luminance));
     });
-    return color_at(line(mean[0], mean[1], mean[2].xy, record.tolerance), level_of(center, record.luminance));
+    return color_at(line(sum * (1.0F / float(taps + 1U)), record.tolerance), level);
 }
 
 }

@@ -1,5 +1,6 @@
 """Lights surface rows and reference maps in one scene and lays them out on a sheet."""
 
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -11,6 +12,7 @@ from mathutils import Vector
 work = Path(sys.argv[-1]).parent
 PIXELS, SAMPLES = 480, 48
 TRUSTED = 0.5
+KEPT = Path.home() / ".local/share/plates/references"
 EMPTY = numpy.array((0.055, 0.055, 0.06, 1.0), numpy.float32)
 
 
@@ -275,24 +277,48 @@ def reference_maps(folder):
     return of("base", lambda held: held), of("rough", lambda held: held[..., 0]), of("height", lambda held: leveled(held[..., 0]))
 
 
-for subject in json.loads(Path(sys.argv[-1]).read_text()):
+def compared(folder, subject):
+    """The reference in the same light, kept between jobs under its files, its sizes and this scene."""
+    held = hashlib.sha256(Path(__file__).read_bytes() + f"{subject['size']} {subject['close']}".encode())
+    for file in sorted(folder.rglob("*.*")):
+        held.update(file.relative_to(folder).as_posix().encode() + file.read_bytes())
+    stored = KEPT / f"{held.hexdigest()[:24]}.npy"
+    if not stored.exists():
+        views = [*lit(subject["size"], lambda: photographed(folder / "whole", subject["size"]), True), *lit(subject["close"], lambda: photographed(folder / "close", subject["close"]), False), *reference_maps(folder / "whole")]
+        KEPT.mkdir(parents=True, exist_ok=True)
+        numpy.save(stored, numpy.concatenate(views, 1).astype(numpy.float16))
+    return numpy.load(stored).astype(numpy.float32)
+
+
+def shown(photograph):
+    seen = loaded(photograph)
+    side = min(seen.shape[:2])
+    return numpy.concatenate([fitted(seen[:side, :side, :3]), fitted(seen[side // 4 : side // 2, side // 4 : side // 2, :3])] + 4 * [numpy.broadcast_to(EMPTY, (PIXELS, PIXELS, 4))], 1)
+
+
+def sheet(subject):
     name = subject["name"]
     whole, close = (numpy.load(work / f"{name}-{view}.npy") for view in ("whole", "close"))
-    blank = [numpy.broadcast_to(EMPTY, (PIXELS, PIXELS, 4))]
-    views = [[*lit(subject["size"], lambda: surface(whole), True), *lit(subject["close"], lambda: surface(close), False), *flat_maps(whole)]]
     reference = work / f"{name}-reference"
-    if (reference / "whole").is_dir():
-        views.append([*lit(subject["size"], lambda: photographed(reference / "whole", subject["size"]), True), *lit(subject["close"], lambda: photographed(reference / "close", subject["close"]), False), *reference_maps(reference / "whole")])
-    for photograph in sorted(reference.glob("photograph.*")):
-        seen = loaded(photograph)
-        side = min(seen.shape[:2])
-        views.append([fitted(seen[:side, :side, :3]), fitted(seen[side // 4 : side // 2, side // 4 : side // 2, :3])] + 4 * blank)
-    sheet = numpy.concatenate([numpy.concatenate(row, 1) for row in views], 0)
-    image = bpy.data.images.new("sheet", sheet.shape[1], sheet.shape[0])
-    image.pixels.foreach_set(sheet[::-1].ravel())
+    ours = numpy.concatenate([*lit(subject["size"], lambda: surface(whole), True), *lit(subject["close"], lambda: surface(close), False), *flat_maps(whole)], 1)
+    rows = [ours, *([compared(reference, subject)] if (reference / "whole").is_dir() else []), *(shown(photograph) for photograph in sorted(reference.glob("photograph.*")))]
+    values = numpy.concatenate(rows, 0)
+    image = bpy.data.images.new("sheet", values.shape[1], values.shape[0])
+    image.pixels.foreach_set(values[::-1].ravel())
     image.filepath_raw, image.file_format = str(work / f"{name}.png"), "PNG"
     image.save()
+
+
+failed = []
+for subject in json.loads(Path(sys.argv[-1]).read_text()):
+    try:
+        sheet(subject)
+        print("DRAWN", subject["name"], flush=True)
+    except Exception as error:
+        failed.append(subject["name"])
+        print("FAILED", subject["name"], f"{type(error).__name__}: {error}", flush=True)
     for view in ("whole", "close"):
-        (work / f"{name}-{view}.npy").unlink()
-    print("DRAWN", name, flush=True)
+        (work / f"{subject['name']}-{view}.npy").unlink(missing_ok=True)
 (work / ".view.png").unlink(missing_ok=True)
+if failed:
+    raise SystemExit(1)
