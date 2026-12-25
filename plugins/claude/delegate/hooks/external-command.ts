@@ -17,7 +17,7 @@ type Processes = Effect.Success<ProcessTable['Service']['processes']>;
 
 const Fields = Schema.Record(Schema.String, Schema.Json);
 
-class OutsideCommand extends Data.Class<{ readonly label: string; readonly model: Option.Option<string>; readonly cwd: string; readonly files: readonly string[]; readonly process: ChildProcess.StandardCommand }> {
+class ExternalCommand extends Data.Class<{ readonly label: string; readonly model: Option.Option<string>; readonly cwd: string; readonly files: readonly string[]; readonly process: ChildProcess.StandardCommand }> {
     static readonly read = Effect.fnUntraced(
         function* (source: string, agentId?: string) {
             const shell = yield* Bash.use((bash) => bash.shell(agentId));
@@ -33,10 +33,10 @@ class OutsideCommand extends Data.Class<{ readonly label: string; readonly model
                   )
                 : Option.none();
             const fields = invocations.flatMap(({ writes, words: named }) => [...writes, ...named.map(Struct.get('field'))]);
-            return new OutsideCommand({
+            return new ExternalCommand({
                 label: label === '' ? source : label,
                 model: Option.flatMap(
-                    Option.orElse(Array.head(invocation.values('--model')), () => following),
+                    Option.orElse(Array.head(invocation.flagValues('--model')), () => following),
                     ({ text }) => text,
                 ),
                 cwd: shell.path.resolve(),
@@ -47,10 +47,10 @@ class OutsideCommand extends Data.Class<{ readonly label: string; readonly model
         Effect.mapError(({ message }) => message),
     );
 
-    static readonly quieted = (pid: number, after: Duration.Duration) =>
+    static readonly awaitIdle = (pid: number, duration: Duration.Duration) =>
         Stream.fromEffectSchedule(
             Effect.tapError(sample(pid), (error) => Effect.logWarning('quiet time unread', Cause.fail(error))),
-            Schedule.spaced(Duration.divideUnsafe(after, SAMPLES)),
+            Schedule.spaced(Duration.divideUnsafe(duration, SAMPLES)),
         ).pipe(
             Stream.sliding(SAMPLES + 1),
             Stream.filter((window) => window.every(Equal.equals(Array.headNonEmpty(window)))),
@@ -58,11 +58,11 @@ class OutsideCommand extends Data.Class<{ readonly label: string; readonly model
             Effect.flatMap(Effect.fromOption),
             Effect.map((window) => {
                 const { processes, cpu, write } = Array.headNonEmpty(window);
-                return [`${FORMAT.count(processes.length, { one: 'process', other: 'processes' })} held unchanged at ${Duration.format(cpu)} of cpu time over ${Duration.format(after)}`, ...Option.toArray(write).map(({ path, modified }) => `last write to ${path} at ${DateTime.formatIso(modified)}`)];
+                return [`${FORMAT.count(processes.length, { one: 'process', other: 'processes' })} held unchanged at ${Duration.format(cpu)} of cpu time over ${Duration.format(duration)}`, ...Option.toArray(write).map(({ path, modified }) => `last write to ${path} at ${DateTime.formatIso(modified)}`)];
             }),
         );
 
-    written = Effect.fnUntraced(function* (this: OutsideCommand, since: DateTime.Utc) {
+    describeWrites = Effect.fnUntraced(function* (this: ExternalCommand, since: DateTime.Utc) {
         const { cwd, files } = this;
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const from = since.pipe(DateTime.startOf('second'), DateTime.toDate);
@@ -83,7 +83,7 @@ class OutsideCommand extends Data.Class<{ readonly label: string; readonly model
 const decodeFields = Schema.decodeOption(Schema.fromJsonString(Fields));
 const isFields = Schema.is(Fields);
 
-const subtree = (processes: Processes, root: Processes[number]): Processes => [root, ...processes.filter(({ parent }) => parent === root.pid).flatMap((child) => subtree(processes, child))];
+const subtree = (processes: Processes, root: Processes[number]): Processes => [root, ...processes.filter(({ parentPid }) => parentPid === root.pid).flatMap((child) => subtree(processes, child))];
 
 const sample = Effect.fnUntraced(function* (pid: number) {
     const table = yield* ProcessTable;
@@ -113,4 +113,4 @@ const summarize = (text: string): readonly string[] => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { OutsideCommand };
+export { ExternalCommand };

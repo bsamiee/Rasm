@@ -38,11 +38,11 @@ Every `agy` command runs through `mcp__delegate__run` (found through tool search
 {
     "command": "agy -p \"$(< <brief>)\" --disable-slash-commands --model gemini-4-neon --effort <effort> <mode> --output-format json --print-timeout 60m > <result.json>",
     "description": "<job> <subject>",
-    "limit": "70 minutes"
+    "timeout": "70 minutes"
 }
 ```
 
-- Limit: the run ends at `limit`, so it sits above `--print-timeout`, which lets `agy` answer first
+- Timeout: the run ends at `timeout`, so it sits above `--print-timeout`, which lets `agy` answer first
 - Folder: run from the folder holding the files, `--add-dir <dir>` adds another with read and write access
 - Skills: runs inside this checkout load its skills, a body past 24,000 bytes is cut, so a build brief names its coding skill file to read
 - Slash: `-p` reads a prompt opening with `/` as a slash command, so a brief opening with a path needs `--disable-slash-commands`
@@ -86,7 +86,7 @@ Rebuild runs as a fresh swarm, so its builders start from finished plan files an
 {
     "command": "agy -p \"$(< <brief>)\" [--conversation <id>] --model gemini-pro-orchestrator-neon --settings '{\"orchestrator\":{\"planner\":\"Gemini 4 Neon (XHigh)\",\"executor\":\"Gemini 4 Neon (High)\"}}' --output-format json --print-timeout 150m > <result.json>",
     "description": "<plan or rebuild> <subject>",
-    "limit": "160 minutes"
+    "timeout": "160 minutes"
 }
 ```
 

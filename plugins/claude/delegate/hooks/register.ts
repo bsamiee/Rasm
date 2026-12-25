@@ -11,7 +11,7 @@ import { ProcessTable } from '@rasm/process/table';
 import type { AgentStatus, On, PluginOptions } from 'claude-code';
 import { Array, DateTime, Duration, Effect, FileSystem, flow, Layer, Option, Path, Predicate, Result, Schema } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
-import { OutsideCommand } from '#/hooks/outside-command';
+import { ExternalCommand } from '#/hooks/external-command';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ const ACTIVE_STATUSES: ReadonlySet<AgentStatus> = new Set(['pending', 'running',
 const Run = Schema.Struct({
     command: Schema.NonEmptyString.annotate({ description: 'One command: literal program, words, redirects, $(...) inside words, with no pipeline, list, &, or leading assignment' }),
     description: Schema.NonEmptyString.annotate({ description: 'Run name shown on its agent row' }),
-    limit: Schema.DurationFromString.annotate({ description: 'Time the run ends after, as "90 minutes"' }),
+    timeout: Schema.DurationFromString.annotate({ description: 'Time the run ends after, as "90 minutes"' }),
     quiet: Schema.DurationFromString.annotate({ description: 'Time the run ends after once nothing in it moves, "20 minutes" unless stated, longer for a program that waits on another machine' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed('20 minutes'))),
 });
 
@@ -36,7 +36,7 @@ const isRunner = (agentId: string | undefined) => (agentId === undefined ? Effec
 
 const launch = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: string | undefined) {
     const engine = yield* Engine;
-    const [{ label }, prompt] = yield* Effect.all([OutsideCommand.read(input.command, agentId), encodeRun(input)]);
+    const [{ label }, prompt] = yield* Effect.all([ExternalCommand.read(input.command, agentId), encodeRun(input)]);
     const started = yield* Effect.result(engine.agent.launch({ subagent_type: 'run', prompt, description: input.description, agentId }));
     const [limits, agents] = yield* Effect.all([engine.agent.limits(), engine.agent.list()]);
     const running = agents.filter(({ status }) => status === 'running').length;
@@ -46,7 +46,7 @@ const launch = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
 
 const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: string) {
     const [engine, detached] = yield* Effect.all([Engine, DetachedProcesses]);
-    const command = yield* OutsideCommand.read(input.command, agentId);
+    const command = yield* ExternalCommand.read(input.command, agentId);
     const recorded = yield* detached.find(agentId);
     const child = yield* Option.match(recorded, { onSome: detached.claim, onNone: () => detached.start({ key: agentId, name: command.label, command: command.process }) });
     const report = (state: string, end: DateTime.Utc, lines: readonly string[]) => [`${[command.label, ...Option.toArray(command.model)].join(' on ')} ${state} after ${Duration.format(DateTime.distance(child.start, end))}`, ...lines].join('\n');
@@ -58,7 +58,7 @@ const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
     const reportExit = DetachedProcesses.Ending.$match({
         Lost: () => Effect.map(DateTime.now, (end) => report('failed', end, ['failure: the run ended with no exit status'])),
         Exited: Effect.fnUntraced(function* ({ code, end }) {
-            const written = yield* command.written(child.start);
+            const written = yield* command.describeWrites(child.start);
             const last = code === 0 ? '' : (yield* engine.process.run(['sh', '-c', 'grep "[^[:space:]]" "$1" | tail -n 1', 'sh', child.stderr])).stdout.trim();
             return report(`exited ${code}`, end, [...written, ...(last === '' ? [] : [`last stderr line: ${last}`])]);
         }),
@@ -66,8 +66,8 @@ const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
     const elapsed = Effect.map(DateTime.now, (now) => DateTime.distance(child.start, now));
     const outcome = yield* Effect.raceAll([
         Effect.match(detached.wait(child), { onSuccess: reportExit, onFailure: ({ message }) => Effect.fail(`${command.label} runs on as pid ${child.pid}, watched again by the next call: ${message}`) }),
-        Effect.flatMap(elapsed, (elapsedTime) => input.limit.pipe(Duration.subtract(elapsedTime), Duration.max(Duration.zero), Effect.sleep)).pipe(Effect.as(stopAndReport('ended at its limit'))),
-        Effect.map(OutsideCommand.quieted(child.pid, input.quiet), (lines) => stopAndReport('ended quiet', lines)),
+        Effect.flatMap(elapsed, (elapsedTime) => input.timeout.pipe(Duration.subtract(elapsedTime), Duration.max(Duration.zero), Effect.sleep)).pipe(Effect.as(stopAndReport('ended at its timeout'))),
+        Effect.map(ExternalCommand.awaitIdle(child.pid, input.quiet), (lines) => stopAndReport('ended idle', lines)),
     ]);
     return yield* outcome;
 });
@@ -91,7 +91,7 @@ const answerStep = Effect.fnUntraced(function* (agentId: string, index: number) 
 const toolkit = Toolkit.make(
     Tool.make('run', {
         description:
-            "Runs one outside agent command (codex exec, agy -p, any CLI agent) as a background agent and returns its agent id at once. The agent reports exit, time, model, each file the run wrote with its fields, and a failed run's last stderr line. A run ends at its limit, after its quiet time with no process started or ended in its tree, no CPU use, and no write to its open files, or at TaskStop with the agent id",
+            "Runs one external agent command (codex exec, agy -p, any CLI agent) as a background agent and returns its agent id at once. The agent reports exit, time, model, each file the run wrote with its fields, and a failed run's last stderr line. A run ends at its timeout, after its quiet time with no process started or ended in its tree, no CPU use, and no write to its open files, or at TaskStop with the agent id",
         parameters: Run,
         success: Schema.String,
         failure: Schema.String,
@@ -101,7 +101,7 @@ const toolkit = Toolkit.make(
 
 const mod = new Mod({
     toolkit,
-    agents: { run: { description: 'Runs one outside agent command and reports its verdict', prompt: 'Call run with your first message, then report its result.', background: true, omitClaudeMd: true, isOffered: false } },
+    agents: { run: { description: 'Runs one external agent command and reports its verdict', prompt: 'Call run with your first message, then report its result.', background: true, omitClaudeMd: true, isOffered: false } },
     layer: toolkit
         .toLayer({
             run: (input) =>

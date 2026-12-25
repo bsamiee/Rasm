@@ -37,11 +37,11 @@ Every `codex` command runs through `mcp__delegate__run` (found through tool sear
 {
     "command": "codex exec <mode> -m <model> -c model_reasoning_effort='\"xhigh\"' -c service_tier='\"default\"' -o <answer> \"$(< <brief>)\" </dev/null",
     "description": "<job> <subject>",
-    "limit": "90 minutes"
+    "timeout": "90 minutes"
 }
 ```
 
-- Limit: `codex exec` has no time limit of its own, so `limit` ends a hung run, reported `ended at limit`
+- Timeout: `codex exec` has no time limit of its own, so `timeout` ends a hung run, reported `ended at its timeout`
 - Options: every option precedes `review` and `resume`, and a resumed run inherits none
 - Input: piped stdin joins the prompt as a `<stdin>` block, `</dev/null` keeps it empty
 - Folder: `--cd <dir>` sets the working root, `--skip-git-repo-check` allows one outside a repository
