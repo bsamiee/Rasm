@@ -199,7 +199,7 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
 
     func usage(of account: Account, in store: LoginStore) async throws(AccountError) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
         let (login, saved) = (try await read(store).login(of: account, in: store), LoginStore.saved(account.id))
-        switch store == .active ? try await read(saved).login?.refreshToken : login.refreshToken {
+        switch store == .active ? try await read(saved).held?.refreshToken : login.refreshToken {
         case login.refreshToken: break
         default: try await write(login, to: saved)
         }

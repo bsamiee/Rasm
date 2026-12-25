@@ -50,8 +50,8 @@ private func appears(_ file: URL, within checks: Int = 200) async -> Bool {
         let (signedIn, saved) = (UUID(), UUID())
         try await CodexLogin.file(in: locations.codexHome(signedIn)).write(Data(#"{"auth_mode":"chatgpt","tokens":{"id_token":"a.\#(claims).c","account_id":"org"}}"#.utf8))
         try await CodexLogin.file(in: home.appending(path: ".codex")).write(Data(#"{"auth_mode":"chatgpt","tokens":{"account_id":"org"}}"#.utf8))
-        let login = try #require(try CodexLogin.stored(in: locations.codexHome(signedIn)).login)
+        let login = try #require(try CodexLogin.stored(in: locations.codexHome(signedIn)).held)
         try await CodexClient(locations: locations, environment: [:]).write(login, to: .saved(saved))
-        expectNoDifference(try CodexLogin.stored(in: locations.codexHome(saved)).login?.identity.accountID, "ada")
+        expectNoDifference(try CodexLogin.stored(in: locations.codexHome(saved)).held?.identity.accountID, "ada")
     }
 }

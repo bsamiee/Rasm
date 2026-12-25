@@ -62,7 +62,7 @@ actor CodexClient: ProviderClient {
 
     func write(_ login: CodexLogin, to store: LoginStore) async throws(AccountError) {
         let isDue = store != .active && login.renewsAt.map { renewal in renewal <= .now } == true
-        let active = isDue ? try read(.active).login : nil
+        let active = isDue ? try read(.active).held : nil
         switch active?.data == login.data ? try clients() : [] {
         case []: try await CodexLogin.file(in: home(of: store)).write(login.data)
         case let holders: throw AccountError.loginRenewing(holders)
@@ -124,7 +124,7 @@ actor CodexClient: ProviderClient {
             try await daemon("stop", executable: executable, within: Self.daemonLimit)
             value = try await AccountError.withCleanup(work) { () async throws(AccountError) in try await daemon("start", executable: executable, within: Self.daemonLimit, overrides: overrides) }
         }
-        let expected = try read(.active).login?.identity
+        let expected = try read(.active).held?.identity
         let held = try await connection(for: activeHome).request(.accountRead, .init(refreshToken: false))
         return switch expected.map(held.holds) {
         case false?: throw AccountError.otherAccountActive(Self.provider, held: held.account?.email)

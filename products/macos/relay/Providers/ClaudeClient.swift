@@ -200,7 +200,7 @@ actor ClaudeClient: ProviderClient {
         let moved = await Array((previous == nil ? [] : accounts).async.map { @Sendable [self] account in await moveStore(of: account, from: previous) }).allSatisfy(\.self)
         let (shown, items) = await (readItem(of: .active), accounts.concurrentMap { account in await self.readItem(of: .saved(account.id)) })
         let token = accessToken(in: shown)
-        let current = shown[case: \.success].flatMap { item in Result { () throws(AccountError) in try active.login(in: item) }[case: \.success]?.login?.identity }
+        let current = shown[case: \.success].flatMap { item in Result { () throws(AccountError) in try active.login(in: item) }[case: \.success]?.held?.identity }
         zip(accounts, items).forEach { account, saved in
             let isActive = current?.isSameAccount(as: account.identity) == true
             log(isActive ? shown : saved, in: isActive ? .active : .saved(account.id), of: account)

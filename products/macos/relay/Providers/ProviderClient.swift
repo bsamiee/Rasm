@@ -1,5 +1,6 @@
 internal import Applications
 internal import AsyncAlgorithms
+internal import CasePaths
 internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
@@ -31,17 +32,10 @@ nonisolated struct ActiveLogin: Sendable {
     let isNew: Bool
 }
 
-nonisolated enum StoredLogin<Login: ProviderLogin>: Sendable {
+@CasePathable @dynamicMemberLookup nonisolated enum StoredLogin<Login: ProviderLogin>: Sendable {
     case held(Login)
     case unidentified(AccountError)
     case ended(SignInCause, of: AccountIdentity?)
-
-    var login: Login? {
-        switch self {
-        case .held(let login): login
-        case .unidentified, .ended: nil
-        }
-    }
 
     var identity: AccountIdentity? {
         switch self {
@@ -51,16 +45,9 @@ nonisolated enum StoredLogin<Login: ProviderLogin>: Sendable {
         }
     }
 
-    private var signIn: SignInCause? {
-        switch self {
-        case .ended(let cause, _): cause
-        case .held, .unidentified: nil
-        }
-    }
-
     func active(after previous: Login?) -> ActiveLogin? {
         identity.map { identity in
-            ActiveLogin(identity: identity, signIn: signIn, isNew: login.map { login in login.renewed != previous?.renewed || previous?.identity.isSameAccount(as: identity) != true } ?? false)
+            ActiveLogin(identity: identity, signIn: ended?.0, isNew: held.map { login in login.renewed != previous?.renewed || previous?.identity.isSameAccount(as: identity) != true } ?? false)
         }
     }
 
@@ -171,7 +158,7 @@ extension ProviderClient {
             Logger(label: String(reflecting: Self.self)).notice(kept ? "saved login replaced outside Relay" : "kept saved login after an outside sign-in", metadata: account.metadata())
         default: break
         }
-        remembered = stored.login
+        remembered = stored.held
         return stored.active(after: last)
     }
 
@@ -181,7 +168,7 @@ extension ProviderClient {
     }
 
     private func keepNewer(_ login: Login, in store: LoginStore) async throws(AccountError) -> Bool {
-        switch (try await read(store).login?.renewed, login.renewed) {
+        switch (try await read(store).held?.renewed, login.renewed) {
         case (let saved?, let last) where last.map({ last in last > saved }) != true: return false
         default:
             try await write(login, to: store)
@@ -197,7 +184,7 @@ extension ProviderClient {
         let login = try await locking([.active, incoming] + (outgoing.map { outgoing in [.saved(outgoing.id)] } ?? [])) { [remembered] () async throws(AccountError) in
             let stored = try await self.read(.active).identified()
             let entering: Login
-            switch stored.login {
+            switch stored.held {
             case let current? where current.belongs(to: account): entering = current
             case let current? where outgoing.map(current.belongs(to:)) != true: throw AccountError.activeAccountChanged(Self.provider)
             case .some, nil: entering = try await self.read(incoming).login(of: account, in: incoming)
@@ -210,7 +197,7 @@ extension ProviderClient {
                 case (let outgoing?, _, let last?) where last.belongs(to: outgoing): _ = try await self.keepNewer(last, in: .saved(outgoing.id))
                 default: break
                 }
-                switch stored.login {
+                switch stored.held {
                 case let current? where current.belongs(to: account): break
                 case .some, nil: try await self.write(entering, to: .active)
                 }
