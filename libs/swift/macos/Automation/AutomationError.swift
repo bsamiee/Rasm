@@ -37,14 +37,14 @@ public import WindowServer
     case notOpen(nearest: NearestContainer?)
     case disabled
     case secureField
-    case readBack(AttributeValue.Scalar?)
+    case readBack(AttributeScalar?)
     case noChangeSeen
     case refused
     case undelivered(routes: [ActionStep.StepOutcome.Attempt])
     case frontKept(String?)
     case covered(by: String?)
     case closedToCapture
-    case invalidValue(AttributeValue.Scalar)
+    case invalidValue(AttributeScalar)
     case invalidStep(field: ActionStep.Field, rules: [ActionStep.Rule])
     case pastReplyDeadline(Duration)
     case frontListHeld(entries: Int)

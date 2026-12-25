@@ -6,7 +6,6 @@ internal import Concurrency
 internal import CoreGraphics
 internal import Encoding
 internal import System
-internal import Tagged
 internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

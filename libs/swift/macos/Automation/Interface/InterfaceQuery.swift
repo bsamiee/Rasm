@@ -14,7 +14,6 @@ internal import OrderedCollections
 internal import Processes
 internal import Search
 internal import System
-internal import Tagged
 public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -94,7 +93,7 @@ public struct InterfaceQuery: Decodable, Sendable {
         @Init(default: nil) public var role: NSAccessibility.Role?
         @Init(default: nil) public var identifier: String?
         @Init(default: nil) public var label: String?
-        @Init(default: nil) public var value: AttributeValue.Scalar?
+        @Init(default: nil) public var value: AttributeScalar?
 
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -118,7 +117,7 @@ public struct InterfaceQuery: Decodable, Sendable {
             }
         }
 
-        fileprivate var tests: [(attributes: [NSAccessibility.Attribute], accepts: (AttributeValue) -> Bool)] {
+        fileprivate var tests: [(attributes: [NSAccessibility.Attribute], accepts: (AttributeValue<AXElementHandle>) -> Bool)] {
             [
                 role.map { role in ([.role], { value in value.text == role.rawValue }) }, identifier.map { identifier in ([.identifier], { value in value.text == identifier }) },
                 label.map { label in ([.title, .description], { value in value.text == label }) }, value.map { wanted in ([.value], { value in value.scalar == wanted }) }
@@ -127,12 +126,22 @@ public struct InterfaceQuery: Decodable, Sendable {
     }
 
     public struct Results: Encodable, Sendable {
-        @TaggedEncodable public enum Observation: Sendable {
-            case value(value: AttributeValue)
+        @TaggedEncodable public enum Observation<Element: Hashable & Sendable>: Sendable {
+            case value(value: AttributeValue<Element>)
             case refused(code: Int32)
             case unanswered
             case malformed
             case protected
+
+            func compactMap<Other: Hashable & Sendable>(_ transform: (Element) -> Other?) -> Observation<Other> {
+                switch self {
+                case .value(let value): value.compactMap(transform).map(Observation<Other>.value(value:)) ?? .malformed
+                case .refused(let code): .refused(code: code)
+                case .unanswered: .unanswered
+                case .malformed: .malformed
+                case .protected: .protected
+                }
+            }
         }
 
         public enum Limit: String, Encodable, Hashable, Sendable {
@@ -144,14 +153,7 @@ public struct InterfaceQuery: Decodable, Sendable {
 
         public struct Attribute: Encodable, Sendable {
             public let name: String
-            public let observation: Observation
-
-            func referring(to slots: [AccessibilityElement.ID: Int]) -> Self {
-                switch observation {
-                case .value(let value): Self(name: name, observation: value.referring(to: slots).map(Observation.value(value:)) ?? .malformed)
-                case .refused, .unanswered, .malformed, .protected: self
-                }
-            }
+            public let observation: Observation<ElementReference>
         }
 
         public struct Match: Encodable, Sendable {
@@ -217,10 +219,10 @@ public struct InterfaceQuery: Decodable, Sendable {
     }
 }
 
-extension InterfaceQuery.Results.Observation {
-    private static let metadata: Set<NSAccessibility.Attribute> = [.role, .subrole, .identifier, .title, .description, .help, .enabled, .position, .size]
+extension InterfaceQuery { fileprivate static let metadata: Set<NSAccessibility.Attribute> = [.role, .subrole, .identifier, .title, .description, .help, .enabled, .position, .size] }
 
-    fileprivate init(_ observed: AccessibilityElement.Observation) {
+extension InterfaceQuery.Results.Observation<AXElementHandle> {
+    fileprivate init(_ observed: AXUIElement.Observation) {
         self =
             switch observed {
             case .value(let value): .value(value: value)
@@ -230,7 +232,7 @@ extension InterfaceQuery.Results.Observation {
             }
     }
 
-    fileprivate var value: AttributeValue? {
+    fileprivate var value: AttributeValue<AXElementHandle>? {
         switch self {
         case .value(let value): value
         case .refused, .unanswered, .malformed, .protected: nil
@@ -247,7 +249,7 @@ extension InterfaceQuery.Results.Observation {
 
     fileprivate func guarded(_ attribute: NSAccessibility.Attribute, by subrole: Self) -> Self {
         switch subrole {
-        case _ where Self.metadata.contains(attribute): self
+        case _ where InterfaceQuery.metadata.contains(attribute): self
         case .value(let value) where value.text == NSAccessibility.Subrole.secureTextField.rawValue: .protected
         case .value(let value) where value.text == nil: .malformed
         case .value, .refused, .unanswered, .malformed, .protected: subrole.isAnswered ? self : subrole
@@ -258,7 +260,7 @@ extension InterfaceQuery.Results.Observation {
 extension InterfaceQuery {
     fileprivate func matches(
         under root: ScopedQueryElement, in scope: ProcessInstance, via service: AccessibilityService, budget: Int
-    ) async throws(WindowServerError) -> Traversal<AXElementHandle, (target: ScopedQueryElement, attributes: [Results.Attribute], handles: [AXElementHandle])> {
+    ) async throws(WindowServerError) -> Traversal<AXElementHandle, (target: ScopedQueryElement, attributes: [(name: String, observation: Results.Observation<AXElementHandle>)])> {
         let top = [AXElementHandle(root.element)]
         let plan: (starts: [AXElementHandle], levels: Int?, countsBelow: Bool, order: Order, cuts: OrderedSet<Results.Limit>)
         switch candidates {
@@ -294,8 +296,7 @@ extension InterfaceQuery {
                 let element = visit.node.element
                 switch (answers[element], targets[element]) {
                 case (.success(let answer)?, let target?) where current.contains(target.receiver):
-                    return .init(
-                        children: answer.children, isTruncated: answer.isTruncated, match: answer.attributes.map { attributes in (target, attributes, answer.handles) }, isComplete: answer.isComplete)
+                    return .init(children: answer.children, isTruncated: answer.isTruncated, match: answer.attributes.map { attributes in (target, attributes) }, isComplete: answer.isComplete)
                 case (.failure(let failure)?, _) where element == root.element: throw failure
                 case (_, _) where element == root.element: throw .noSuchProcess
                 case (_, _): return nil
@@ -306,32 +307,32 @@ extension InterfaceQuery {
 
     private func read(
         _ element: AXUIElement, children childLimit: Int?, projecting isCandidate: Bool
-    ) -> (children: [AXElementHandle], isTruncated: Bool, attributes: [Results.Attribute]?, handles: [AXElementHandle], isComplete: Bool) {
+    ) -> (children: [AXElementHandle], isTruncated: Bool, attributes: [(name: String, observation: Results.Observation<AXElementHandle>)]?, isComplete: Bool) {
         let (children, isTruncated, isListed): ([AXUIElement], Bool, Bool) =
             switch childLimit.map({ limit in Result { () throws(WindowServerError) in try element.elements(.children, limit: limit) } }) {
             case .success(let page)?: (page.elements, page.truncated, true)
             case .failure?: ([], false, false)
             case nil: ([], false, true)
             }
-        let projected = isCandidate ? project(element) : (attributes: nil, handles: [], isComplete: true)
-        return (children.map(AXElementHandle.init), isTruncated, projected.attributes, projected.handles, projected.isComplete && isListed)
+        let projected = isCandidate ? project(element) : (attributes: nil, isComplete: true)
+        return (children.map(AXElementHandle.init), isTruncated, projected.attributes, projected.isComplete && isListed)
     }
 
-    private func project(_ element: AXUIElement) -> (attributes: [Results.Attribute]?, handles: [AXElementHandle], isComplete: Bool) {
+    private func project(_ element: AXUIElement) -> (attributes: [(name: String, observation: Results.Observation<AXElementHandle>)]?, isComplete: Bool) {
         let tests = criteria.tests
         let tested = tests.flatMap(\.attributes)
         let read = { (names: [NSAccessibility.Attribute]) in
             let read = element.attributes([.subrole] + names)
-            let subrole = read.observations[.subrole].map(Results.Observation.init) ?? .malformed
-            let guarded = read.observations.map { name, observation in (name, Results.Observation(observation).guarded(name, by: subrole)) }
-            return (answer: read.answer, observed: Dictionary(uniqueKeysWithValues: guarded), handles: read.handles.map(AXElementHandle.init))
+            let subrole = read.observations[.subrole].map(Results.Observation<AXElementHandle>.init) ?? .malformed
+            let guarded = read.observations.map { name, observation in (name, Results.Observation<AXElementHandle>(observation).guarded(name, by: subrole)) }
+            return (answer: read.answer, observed: Dictionary(uniqueKeysWithValues: guarded))
         }
         let first = read(tests.isEmpty ? attributes : tested)
         let isMatch = tests.allSatisfy { test in test.attributes.compactMap { name in first.observed[name]?.value }.contains(where: test.accepts) }
         let shown = isMatch && !tests.isEmpty ? read(attributes) : first
-        let projected: [Results.Attribute] = isMatch ? attributes.map { name in Results.Attribute(name: name.rawValue, observation: shown.observed[name] ?? .malformed) } : []
+        let projected: [(name: String, observation: Results.Observation<AXElementHandle>)] = isMatch ? attributes.map { name in (name.rawValue, shown.observed[name] ?? .malformed) } : []
         let isAnswered: Bool = tested.allSatisfy { name in first.observed[name]?.isAnswered == true }
-        return (isMatch ? projected : nil, shown.handles, first.answer == .success && shown.answer == .success && isAnswered)
+        return (isMatch ? projected : nil, first.answer == .success && shown.answer == .success && isAnswered)
     }
 }
 
@@ -457,9 +458,9 @@ extension ApplicationSession {
         let found = try await AutomationError.catching { try await request.matches(under: root, in: instance.process, via: accessibility, budget: min(policy.walkBudget, policy.handleLimit)) }
         try requireOpen()
         let matches = found.matches.map { match in
-            let slots = Dictionary(
-                uniqueKeysWithValues: match.handles.enumerated().compactMap { position, handle in bind(handle.element).map { bound in (AccessibilityElement.ID(rawValue: position), bound.slot) } })
-            return InterfaceQuery.Results.Match(reference: bind(match.target), attributes: match.attributes.map { attribute in attribute.referring(to: slots) })
+            InterfaceQuery.Results.Match(
+                reference: bind(match.target),
+                attributes: match.attributes.map { name, observation in InterfaceQuery.Results.Attribute(name: name, observation: observation.compactMap { handle in bind(handle.element) }) })
         }
         pruneHandles()
         return InterfaceQuery.Results(matches: matches, visited: found.visited, limits: found.limits)

@@ -70,7 +70,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
     enum Action: Sendable {
         case arrange(ref: Int, arrangement: WindowLayoutAction, motion: WindowMotion)
         case press(ref: Int, action: NSAccessibility.Action)
-        case set(ref: Int, value: AttributeValue.Scalar)
+        case set(ref: Int, value: AttributeScalar)
         case select(ref: Int, range: TextRange)
         case replace(ref: Int, range: TextRange, text: String)
         case input(contact: Input.Contact, path: [PointerTarget], focus: Int?, hold: Duration, modifiers: Set<Modifier>, schedule: Input.Schedule, edges: Set<Edge>, windows: [CGWindowID])
@@ -371,7 +371,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         case posting
         case change
         case pixels
-        case value(attribute: NSAccessibility.Attribute, before: AttributeValue.Scalar?, after: AttributeValue.Scalar, masked: Bool = false)
+        case value(attribute: NSAccessibility.Attribute, before: AttributeScalar?, after: AttributeScalar, masked: Bool = false)
         case position(before: [Double])
 
         init(contact: Input.Contact, edges: Set<Edge>, observing: Set<ActionPolicy.Observation> = []) {
@@ -387,7 +387,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
     struct PressExpectation: Sendable {
         let checkMark: Bool
         let beforeMark: String?
-        let beforeValue: AttributeValue.Scalar?
+        let beforeValue: AttributeScalar?
     }
 
     @CasePathable enum ExecutionPlan: Sendable {
@@ -455,7 +455,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         case pointer(
             pointer: ActionStep.PointerTarget, path: [ActionStep.PointerTarget]?, by: SIMD2<Double>?, button: ActionStep.Button?, unit: ActionStep.ScrollUnit?, modifiers: Set<Modifier>?,
             windows: [CGWindowID]?, hold: ActionStep.Milliseconds?, count: Int?, every: ActionStep.Milliseconds?, jitter: ActionStep.Milliseconds?, edge: ActionStep.Edge?, from: InputRoute.Kind?)
-        case press(at: ActionStep.WireReference, action: String?, to: AttributeValue.Scalar?, range: ActionStep.TextRange?, from: InputRoute.Kind?)
+        case press(at: ActionStep.WireReference, action: String?, to: AttributeScalar?, range: ActionStep.TextRange?, from: InputRoute.Kind?)
         case hold(modifiers: Set<Modifier>, hold: ActionStep.Milliseconds)
     }
 
@@ -611,9 +611,9 @@ extension ActionStep {
         return Self(action: step.action, from: step.from, reference: ref)
     }
 
-    public static func set(_ ref: Int, to value: AttributeValue.Scalar, from route: InputRoute.Kind? = nil) -> Self { Self(action: .set(ref: ref, value: value), from: route) }
+    public static func set(_ ref: Int, to value: AttributeScalar, from route: InputRoute.Kind? = nil) -> Self { Self(action: .set(ref: ref, value: value), from: route) }
 
-    public static func set(_ ref: ElementReference, to value: AttributeValue.Scalar, from route: InputRoute.Kind? = nil) -> Self {
+    public static func set(_ ref: ElementReference, to value: AttributeScalar, from route: InputRoute.Kind? = nil) -> Self {
         Self(action: .set(ref: ref.binding, value: value), from: route, reference: ref)
     }
 

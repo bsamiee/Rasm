@@ -2,15 +2,14 @@ internal import AppKit
 internal import CoreGraphics
 internal import Foundation
 internal import OrderedCollections
-internal import Tagged
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct AccessibilitySnapshot: Sendable {
     struct Page: Sendable {
-        let collection: AccessibilityElement.ID
-        let rows: [AccessibilityElement.ID]
+        let collection: ElementID
+        let rows: [ElementID]
     }
 
     struct Anchor: Sendable {
@@ -23,29 +22,29 @@ struct AccessibilitySnapshot: Sendable {
     private static let hostRoles: Set<NSAccessibility.Role> = [.window, .sheet, .popover, .drawer, .menu]
     private static let levels = (popUps: Set([CGWindowLevelForKey(.modalPanelWindow), CGWindowLevelForKey(.popUpMenuWindow)]), menuBar: CGWindowLevelForKey(.mainMenuWindow))
 
-    var elements: [AccessibilityElement]
-    var roots: [AccessibilityElement.ID]
+    var elements: [AccessibilityElement<ElementID>]
+    var roots: [ElementID]
     let windows: [InstanceState.Window]
     let documents: [URL]
     let regular: Bool
-    let focused: AccessibilityElement.ID?
-    var truncated: [AccessibilityElement.ID]
-    let bars: OrderedDictionary<AccessibilityElement.ID, NSAccessibility.Attribute>
-    var listedWindows: Set<AccessibilityElement.ID>?
-    var full: Set<AccessibilityElement.ID> = []
-    var headers: Set<AccessibilityElement.ID> = []
+    let focused: ElementID?
+    var truncated: [ElementID]
+    let bars: OrderedDictionary<ElementID, NSAccessibility.Attribute>
+    var listedWindows: Set<ElementID>?
+    var full: Set<ElementID> = []
+    var headers: Set<ElementID> = []
     var prioritized = false
     var recognized: [CGWindowID: [RecognizedText]] = [:]
-    var runs: [AccessibilityElement.ID: [Control.Run]] = [:]
+    var runs: [ElementID: [Control.Run<ElementID>]] = [:]
     var page: Page?
-    var anchors: [AccessibilityElement.ID: Anchor] = [:]
+    var anchors: [ElementID: Anchor] = [:]
 
     consuming func with(_ edit: (inout Self) -> Void) -> Self {
         edit(&self)
         return self
     }
 
-    func window(of element: AccessibilityElement, within tolerance: CGFloat) -> CGWindowID? {
+    func window(of element: AccessibilityElement<ElementID>, within tolerance: CGFloat) -> CGWindowID? {
         let measured =
             element.role.map(Self.hostRoles.contains) == true
             ? element.frame.flatMap { frame in
@@ -60,14 +59,14 @@ struct AccessibilitySnapshot: Sendable {
         }
     }
 
-    func coverage(within tolerance: CGFloat) -> (described: Set<CGWindowID>, hosts: [CGWindowID: AccessibilityElement.ID], drawn: [(window: InstanceState.Window, popUp: Bool)]) {
+    func coverage(within tolerance: CGFloat) -> (described: Set<CGWindowID>, hosts: [CGWindowID: ElementID], drawn: [(window: InstanceState.Window, popUp: Bool)]) {
         let read = Set(elements.map(\.id))
         let cut = Set(truncated)
         let described = Set(
             elements.filter { element in !element.children.isEmpty && (cut.contains(element.id) || element.children.contains(where: read.contains)) }.compactMap { element in
                 window(of: element, within: tolerance)
             })
-        let hosts: [CGWindowID: AccessibilityElement.ID] = Dictionary(
+        let hosts: [CGWindowID: ElementID] = Dictionary(
             elements.filter { element in !headers.contains(element.id) && element.role.map(Self.hostRoles.contains) == true }.compactMap { element in
                 window(of: element, within: tolerance).flatMap { number in described.contains(number) ? nil : (number, element.id) }
             }

@@ -16,7 +16,7 @@ public import WindowServer
 public enum InterfaceCondition: Sendable {
     case focused
     case selected(Bool)
-    case value(AttributeValue.Scalar)
+    case value(AttributeScalar)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -87,7 +87,7 @@ extension ApplicationSession {
         }
     }
 
-    public func text<Value: Sendable>(_ projection: AccessibilityElement.Projection<Value>, on reference: ElementReference) async throws(AutomationError) -> Value? {
+    public func text<Value: Sendable>(_ projection: AXUIElement.Projection<Value>, on reference: ElementReference) async throws(AutomationError) -> Value? {
         try requireOpen()
         let target = try scopedElement(reference)
         let read = try await AutomationError.catching {

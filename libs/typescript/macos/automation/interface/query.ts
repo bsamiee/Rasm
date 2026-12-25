@@ -24,7 +24,7 @@ class InterfaceQuery extends Schema.Opaque<InterfaceQuery>()(
     static readonly ElementReference = ElementReference;
     static readonly ElementAction = Schema.Struct({ identifier: Schema.String, label: Schema.optionalKey(Schema.String) });
     static readonly Results = Schema.Struct({
-        matches: Schema.Array(Schema.Struct({ reference: ElementReference, attributes: Schema.Array(Schema.Struct({ name: Schema.String, observation: Schema.TaggedUnion({ value: { value: InterfaceElement.AttributeValue }, refused: { code: Schema.Int }, unanswered: {}, malformed: {}, protected: {} }) })) })),
+        matches: Schema.Array(Schema.Struct({ reference: ElementReference, attributes: Schema.Array(Schema.Struct({ name: Schema.String, observation: Schema.TaggedUnion({ value: { value: InterfaceElement.attributeValue(ElementReference) }, refused: { code: Schema.Int }, unanswered: {}, malformed: {}, protected: {} }) })) })),
         visited: Schema.Natural,
         limits: Schema.Array(Schema.Literals(['nodes', 'depth', 'results', 'unavailable'])),
     });

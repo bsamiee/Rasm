@@ -10,7 +10,6 @@ internal import OrderedCollections
 internal import Processes
 internal import Synchronization
 internal import System
-internal import Tagged
 internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -72,7 +71,7 @@ extension ApplicationSession {
         let element = try window(ref, held: id)
         let worker = try worker(for: element)
         let read = await worker.attributes([.role, .enabled, .position, .size], of: [element])[0]
-        let values: [NSAccessibility.Attribute: AttributeValue] = read[case: \.success]?.values ?? [:]
+        let values: [NSAccessibility.Attribute: AttributeValue<AXElementHandle>] = read[case: \.success]?.values ?? [:]
         let (number, before, display): (CGWindowID, CGRect, Display) =
             switch (
                 element.process == instance.process.pid ? element.drawingWindow(using: connection.windows()) : nil, read, values.role, values[.enabled], values.frame,
@@ -133,7 +132,7 @@ extension ApplicationSession {
             tried: reached.failure.map { failure in [ActionStep.StepOutcome.Attempt(route: .accessibility, failure: failure)] } ?? [], restored: restored)
     }
 
-    private func window(_ ref: Int, held id: AccessibilityElement.ID?, as expected: AXUIElement? = nil, allowCancelled: Bool = false) throws(AutomationError) -> AXUIElement {
+    private func window(_ ref: Int, held id: ElementID?, as expected: AXUIElement? = nil, allowCancelled: Bool = false) throws(AutomationError) -> AXUIElement {
         let halts: [(halted: Bool, reason: AutomationError)] = [(closed, .system(.noSuchProcess)), (!allowCancelled && Task.isCancelled, .cancelled)]
         let held: AXUIElement? =
             switch ref {

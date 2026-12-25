@@ -8,7 +8,6 @@ internal import Foundation
 internal import OrderedCollections
 internal import Processes
 internal import System
-internal import Tagged
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -97,16 +96,18 @@ struct ReferenceSlots<Handle: Hashable & Sendable, Peer: Equatable & Sendable>: 
     mutating func remove(_ handle: Handle) { held.removeValue(forKey: handle).map { reference in handles[reference.slot] = nil } }
 }
 
+struct ElementID: RawRepresentable, Hashable, Sendable { let rawValue: Int }
+
 extension ApplicationSession {
     struct HandleStore: ~Copyable {
         private(set) var table: LocatorTable
-        private(set) var identities: [AXUIElement: AccessibilityElement.ID] = [:]
-        private(set) var handles: [AccessibilityElement.ID: AXUIElement] = [:]
+        private(set) var identities: [AXUIElement: ElementID] = [:]
+        private(set) var handles: [ElementID: AXUIElement] = [:]
         private var next = 0
-        private var references: ReferenceSlots<AccessibilityElement.ID, ProcessInstance>
-        var located: [Int: AccessibilityElement.ID] = [:]
+        private var references: ReferenceSlots<ElementID, ProcessInstance>
+        var located: [Int: ElementID] = [:]
         var drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:]
-        var owners: [AccessibilityElement.ID: Int] = [:]
+        var owners: [ElementID: Int] = [:]
         var controls: [Int: (control: Control, container: Int)] = [:]
         var optionOwners: [Int: (control: Int, container: Int)] = [:]
         var lists: [Int: Int] = [:]
@@ -120,11 +121,11 @@ extension ApplicationSession {
 
         var locators: OrderedSet<Locator> { table.locators }
 
-        mutating func intern(_ element: AXUIElement) -> AccessibilityElement.ID {
+        mutating func intern(_ element: AXUIElement) -> ElementID {
             switch identities[element] {
             case let known?: return known
             case nil:
-                let id = AccessibilityElement.ID(rawValue: next)
+                let id = ElementID(rawValue: next)
                 (identities[element], handles[id], next) = (id, element, next + 1)
                 return id
             }
@@ -149,7 +150,7 @@ extension ApplicationSession {
 
         // --- [REFERENCES]
 
-        var liveHandleIDs: some Collection<AccessibilityElement.ID> { references.live }
+        var liveHandleIDs: some Collection<ElementID> { references.live }
 
         mutating func bind(_ target: ScopedQueryElement) -> Int { references.bind(intern(target.element), owner: target.owner, receiver: target.receiver) }
 

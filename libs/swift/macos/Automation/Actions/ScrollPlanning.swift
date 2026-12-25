@@ -7,15 +7,14 @@ internal import Encoding
 internal import IdentifiedCollections
 internal import Processes
 internal import System
-internal import Tagged
 internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ActionStep {
     private static let bars: [NSAccessibility.Attribute] = [.horizontalScrollBar, .verticalScrollBar]
-    private static let rowRequest = AccessibilityElement.Request(attributes: [.position, .size, .index, .title, .description, .attributedDescription, .filename, .children], details: [])
-    private static let cellRequest = AccessibilityElement.Request(attributes: [.title, .description, .attributedDescription, .filename, .value, .children], details: [])
+    private static let rowRequest = AXUIElement.Request(attributes: [.position, .size, .index, .title, .description, .attributedDescription, .filename, .children], details: [])
+    private static let cellRequest = AXUIElement.Request(attributes: [.title, .description, .attributedDescription, .filename, .value, .children], details: [])
 
     // --- [LOOKUPS]
 
@@ -294,7 +293,7 @@ extension ActionStep {
         return StepOutcome.Scrolled(horizontal: values[0], vertical: values[1], rows: total, showing: rows)
     }
 
-    private static func label(of row: AXUIElement, read placed: AccessibilityElement.Read, within budget: Int) throws(AutomationError) -> Control.Label? {
+    private static func label(of row: AXUIElement, read placed: AXUIElement.Read, within budget: Int) throws(AutomationError) -> Control.Label? {
         switch placed.element.label(recognized: nil) {
         case let label?: label
         case nil:

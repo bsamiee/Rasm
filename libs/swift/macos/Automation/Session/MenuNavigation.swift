@@ -10,7 +10,6 @@ internal import Encoding
 internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Processes
-internal import Tagged
 internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -53,36 +52,36 @@ extension ApplicationSession {
     }
 
     func track(_ menus: [(menu: AXUIElement, opener: Control?)]) async throws(AutomationError) -> InterfaceTree? {
-        let reads = await readBatch(menus.map { entry in (element: entry.menu, request: AccessibilityElement.Request.menu) })
-        let shown: [(root: AccessibilityElement, menu: AXUIElement, control: Control?)] = try zip(menus, reads).map {
-            entry, read throws(AutomationError) -> (root: AccessibilityElement, menu: AXUIElement, control: Control?)? in
+        let reads = await readBatch(menus.map { entry in (element: entry.menu, request: AXUIElement.Request.menu) })
+        let shown: [(root: AccessibilityElement<ElementID>, menu: AXUIElement, control: Control?)] = try zip(menus, reads).map {
+            entry, read throws(AutomationError) -> (root: AccessibilityElement<ElementID>, menu: AXUIElement, control: Control?)? in
             try read.available(as: AutomationError.init).flatMap { root in root.role == .menu ? (root: root, menu: entry.menu, control: entry.opener) : nil }
         }.compactMap(\.self)
         return shown.isEmpty ? nil : try await tree(of: shown)
     }
 
-    private func tree(of shown: [(root: AccessibilityElement, menu: AXUIElement, control: Control?)]) async throws(AutomationError) -> InterfaceTree {
+    private func tree(of shown: [(root: AccessibilityElement<ElementID>, menu: AXUIElement, control: Control?)]) async throws(AutomationError) -> InterfaceTree {
         let rows = try await rows(drawing: shown.map { entry in (root: entry.root, menu: entry.menu) })
         _ = Set(rows.values.map(\.number)).isSubset(of: reconciliation.rows.map(\.number)) ? nil : refresh()
-        let openers: [AccessibilityElement.ID: (control: Control, container: Int)] = Dictionary(
-            shown.compactMap { entry -> (AccessibilityElement.ID, (control: Control, container: Int))? in
+        let openers: [ElementID: (control: Control, container: Int)] = Dictionary(
+            shown.compactMap { entry -> (ElementID, (control: Control, container: Int))? in
                 let listing: Int? = handleStore.owners[entry.root.id].flatMap { ref in handleStore.locators.firstIndex(of: Locator(steps: Array(handleStore.locators[ref].steps.dropLast()))) }
                 let parent: Int? = entry.root.values[.parent]?.element.flatMap { parent in handleStore.owners[parent] }
                 return [entry.control?.ref, listing, parent].firstNonNil { ref in ref.flatMap { ref in handleStore.controls[ref] } }.map { opener in (entry.root.id, opener) }
             }
         ) { first, _ in first }
         let depth: Int = policy.menuWalkDepth - 1
-        let starts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)] = depth < 0 ? [] : shown.flatMap(\.root.elementChildren).map { child in (id: child, reach: .menu, depth: depth) }
+        let starts: [(id: ElementID, reach: Reach, depth: Int)] = depth < 0 ? [] : shown.flatMap(\.root.elementChildren).map { child in (id: child, reach: .menu, depth: depth) }
         let walked = try await walk(starts, page: nil, trees: shown.count)
-        let headed: [AccessibilityElement] = shown.map(\.root).map { (root: AccessibilityElement) -> AccessibilityElement in
+        let headed: [AccessibilityElement<ElementID>] = shown.map(\.root).map { (root: AccessibilityElement<ElementID>) -> AccessibilityElement<ElementID> in
             rows[root.id].map { row in
-                AccessibilityElement(
+                AccessibilityElement<ElementID>(
                     id: root.id, values: root.merging([.position: .point(value: row.frame.origin), .size: .size(value: row.frame.size)]).values, actions: root.actions, window: row.number,
                     descriptions: root.descriptions, settable: root.settable, rows: root.rows)
             } ?? root
         }
         reconciliation.walked.merge(headed.map { root in (root.id, ContinuousClock.now) }) { _, latest in latest }
-        let anchors: [AccessibilityElement.ID: AccessibilitySnapshot.Anchor] = openers.mapValues { opener in
+        let anchors: [ElementID: AccessibilitySnapshot.Anchor] = openers.mapValues { opener in
             AccessibilitySnapshot.Anchor(
                 locator: opener.control.opens.map { ref in handleStore.locators[ref] } ?? opener.control.locator.appending(Locator.Step(role: .element(.menu), key: .sole)), parent: opener.container,
                 window: nil, title: opener.control.label?.text)
@@ -109,16 +108,16 @@ extension ApplicationSession {
         return tree
     }
 
-    private func rows(drawing menus: [(root: AccessibilityElement, menu: AXUIElement)]) async throws(AutomationError) -> [AccessibilityElement.ID: InstanceState.Window] {
+    private func rows(drawing menus: [(root: AccessibilityElement<ElementID>, menu: AXUIElement)]) async throws(AutomationError) -> [ElementID: InstanceState.Window] {
         let remote = menus.filter { entry in entry.root.window != nil && entry.menu.isRemoteWebContent }
         let records: IdentifiedArrayOf<WindowRecord> = remote.isEmpty ? [] : connection.windows()
         let answers = await accessibility.access(records.isEmpty ? [] : remote.map(\.menu)) { target throws(WindowServerError) -> CGWindowID? in target.drawingWindow(using: records) }
-        let drawing: [(AccessibilityElement.ID, CGWindowID?)] = try zip(remote, answers).map { entry, answer throws(AutomationError) -> (AccessibilityElement.ID, CGWindowID?) in
+        let drawing: [(ElementID, CGWindowID?)] = try zip(remote, answers).map { entry, answer throws(AutomationError) -> (ElementID, CGWindowID?) in
             try (entry.root.id, answer.mapError(AutomationError.init).get())
         }
-        let numbers: [AccessibilityElement.ID: CGWindowID?] = Dictionary(drawing) { first, _ in first }
+        let numbers: [ElementID: CGWindowID?] = Dictionary(drawing) { first, _ in first }
         return Dictionary(
-            menus.compactMap { entry -> (AccessibilityElement.ID, InstanceState.Window)? in
+            menus.compactMap { entry -> (ElementID, InstanceState.Window)? in
                 let number: CGWindowID? = numbers[entry.root.id] ?? entry.root.window
                 let row: InstanceState.Window? = number.flatMap { number in InstanceState.Window.described(number, in: connection) }
                 return row.flatMap { row in row.onScreen && row.owner == instance.process.pid ? (entry.root.id, row) : nil }
@@ -310,7 +309,7 @@ extension ApplicationSession {
             }
         case nil: ()
         }
-        let shown: AccessibilityElement = try await read(element).mapError(AutomationError.init).get()
+        let shown: AccessibilityElement<ElementID> = try await read(element).mapError(AutomationError.init).get()
         let action: NSAccessibility.Action = terminal ? requested : [requested, .showMenu, .press].first { candidate in shown.actions.contains(candidate) } ?? requested
         let process: pid_t = instance.process.pid
         let activating: Bool = try barKind == .menuBar ? ProcessSerial.frontPID != process : false
@@ -384,7 +383,7 @@ extension ApplicationSession {
     }
 
     private func presented(by opener: Control, collapsed: Bool) async throws(AutomationError) -> (containers: [Container], frames: [Int: CGRect]) {
-        let shown: AccessibilityElement? =
+        let shown: AccessibilityElement<ElementID>? =
             switch handleStore.element(opener.ref) {
             case let element?:
                 switch await read(element) {
@@ -394,7 +393,7 @@ extension ApplicationSession {
                 }
             case nil: nil
             }
-        let children: [AccessibilityElement.ID] = shown?.elementChildren ?? []
+        let children: [ElementID] = shown?.elementChildren ?? []
         let related = OrderedSet(children + (shown?.values[.linkedUIElements]?.elements ?? []))
         let relatedElements = related.compactMap { id in handleStore.handles[id] }
         let relatedRoles = await accessibility.attributes([.role], of: relatedElements)

@@ -1,4 +1,5 @@
 internal import AppKit
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
 internal import CoreGraphics
 internal import CustomDump
@@ -306,17 +307,27 @@ struct AccessibilityTests {
 
     // --- [ELEMENTS]
 
+    @Test func anAnswerNamesTheElementsItHoldsAndNoPlaceInAList() {
+        let (first, second) = (AXUIElementCreateApplication(11), AXUIElementCreateApplication(12))
+        let answer: CFTypeRef = [first, ["SectionObject": second] as CFDictionary] as CFArray
+        let decoded = AttributeValue.decode(answer)
+        expectNoDifference(decoded?.elements.map(\.element), [first])
+        expectNoDifference(decoded?.list?.compactMap(\.record).first?["SectionObject"]?.element?.element, second)
+        let numbered = decoded?.compactMap { handle in handle.element == first ? 11 : nil }
+        expectNoDifference(numbered, .list(values: [.element(id: 11), .record(fields: [:])]))
+    }
+
     @Test(
         arguments: [
             ([.subrole: .value(.text(value: NSAccessibility.Subrole.secureTextField.rawValue))], .success(true)),
             ([.subrole: .refused(.noValue), .containsProtectedContent: .value(.bool(value: true))], .success(true)),
             ([.subrole: .refused(.noValue), .containsProtectedContent: .refused(.attributeUnsupported)], .success(false)), ([.subrole: .unanswered], .failure(.unanswered)),
             ([.subrole: .refused(.invalidUIElement)], .failure(.notOpen)), ([.subrole: .refused(.noValue), .containsProtectedContent: .unanswered], .failure(.unanswered))
-        ] as [([NSAccessibility.Attribute: AccessibilityElement.Observation], Result<Bool, WindowServerError>)]) func aFieldWhoseProtectionCouldNotBeReadIsNoOpenField(
-            observations: [NSAccessibility.Attribute: AccessibilityElement.Observation], expected: Result<Bool, WindowServerError>
+        ] as [([NSAccessibility.Attribute: AXUIElement.Observation], Result<Bool, WindowServerError>)]) func aFieldWhoseProtectionCouldNotBeReadIsNoOpenField(
+            observations: [NSAccessibility.Attribute: AXUIElement.Observation], expected: Result<Bool, WindowServerError>
         )
     {
-        let read = AccessibilityElement.Attributes(answer: .success, observations: observations, handles: [])
+        let read = AXUIElement.Attributes(answer: .success, observations: observations, process: nil)
         expectNoDifference(Result { () throws(WindowServerError) in try read.isProtected() }, expected)
     }
 

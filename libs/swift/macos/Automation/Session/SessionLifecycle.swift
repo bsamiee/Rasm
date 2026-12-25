@@ -616,7 +616,7 @@ extension ApplicationSession {
         await switches.filter(\.value.isOwed).keys.async.compactMap { attribute in await self.turn(attribute, on: false) }.forEach { failure in self.send(.failure(failure)) }
     }
 
-    func completeWebContent(of elements: some Sequence<AccessibilityElement>) async {
+    func completeWebContent(of elements: some Sequence<AccessibilityElement<ElementID>>) async {
         let areas =
             switches[.manualAccessibility]?.isServed == true || switches[.enhancedUserInterface]?.isSettled == true
             ? [] : elements.filter { element in element.role == .webAreaRole }.compactMap { area in handleStore.handles[area.id] }

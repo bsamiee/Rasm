@@ -93,7 +93,7 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
 
         public var hidden: Bool { !onScreen && spaces.contains(where: \.shown) }
 
-        public var description: String { title.map { title in "window \(AttributeValue.Scalar.text(title))" } ?? "window \(SIMD2(frame.minX, frame.minY).coordinates)" }
+        public var description: String { title.map { title in "window \(AttributeScalar.text(title))" } ?? "window \(SIMD2(frame.minX, frame.minY).coordinates)" }
     }
 
     public struct Termination: Equatable, Sendable {

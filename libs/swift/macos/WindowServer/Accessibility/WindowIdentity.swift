@@ -30,7 +30,7 @@ internal import System
 }
 
 private struct WindowRead: Sendable {
-    let attributes: AccessibilityElement.Attributes
+    let attributes: AXUIElement.Attributes
     let tabs: TabMembership?
 }
 
@@ -82,8 +82,8 @@ extension ServerConnection {
         let tabs: [CGWindowID: String] = reads.compactMapValues(\.tabs).groups(in: desired, retaining: prior.compactMapValues(\.tabGroupID))
         let process: ProcessInstance? = owner[case: \.success]
         let identities: [(CGWindowID, WindowIdentity)] = desired.map { (id: CGWindowID) -> (CGWindowID, WindowIdentity) in
-            let attributes: AccessibilityElement.Attributes? = reads[id]?.attributes
-            let values: [NSAccessibility.Attribute: AttributeValue] = attributes?.values ?? [:]
+            let attributes: AXUIElement.Attributes? = reads[id]?.attributes
+            let values: [NSAccessibility.Attribute: AttributeValue<AXElementHandle>] = attributes?.values ?? [:]
             let document: URL? =
                 switch attributes?.observations[.document] {
                 case .value(.url(value: let url)): url

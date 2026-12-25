@@ -10,7 +10,6 @@ internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Processes
 internal import System
-internal import Tagged
 internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -43,21 +42,21 @@ extension AXUIElement {
 
     // --- [READING]
 
-    func element(requesting request: AccessibilityElement.Request = .standard) throws(AutomationError) -> AccessibilityElement.Read {
+    func element(requesting request: AXUIElement.Request = .standard) throws(AutomationError) -> AXUIElement.Read {
         let read = snapshot(requesting: request)
         _ = try AutomationError.catching { try read.attributes.answered() }
         return read
     }
 
-    func readAttributes(_ names: [NSAccessibility.Attribute]) throws(AutomationError) -> AccessibilityElement.Attributes { try AutomationError.catching { try attributes(names).answered() } }
+    func readAttributes(_ names: [NSAccessibility.Attribute]) throws(AutomationError) -> AXUIElement.Attributes { try AutomationError.catching { try attributes(names).answered() } }
 
-    func value(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> AttributeValue? { try AutomationError.catching { try self.WindowServer::value(attribute) } }
+    func value(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> AttributeValue<AXElementHandle>? { try AutomationError.catching { try self.WindowServer::value(attribute) } }
 
     func value(_ attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef) throws(AutomationError) -> CFTypeRef? {
         try AutomationError.catching { try self.WindowServer::value(attribute, passing: parameter) }
     }
 
-    func value<Value>(_ projection: AccessibilityElement.Projection<Value>) throws(AutomationError) -> Value? { try AutomationError.catching { try self.WindowServer::value(projection) } }
+    func value<Value>(_ projection: AXUIElement.Projection<Value>) throws(AutomationError) -> Value? { try AutomationError.catching { try self.WindowServer::value(projection) } }
 
     func elements(_ attribute: NSAccessibility.Attribute, in range: Range<Int>? = nil) throws(AutomationError) -> [AXUIElement] {
         try AutomationError.catching { try self.WindowServer::elements(attribute, in: range) }
@@ -78,7 +77,7 @@ extension AXUIElement {
 
     // --- [TEXT]
 
-    func runs(of read: AccessibilityElement) throws(AutomationError) -> (runs: [Control.Run], handles: [AXUIElement]) {
+    func runs(of read: AccessibilityElement<some Hashable & Sendable>) throws(AutomationError) -> [Control.Run<AXElementHandle>] {
         let offered: Set<NSAccessibility.ParameterizedAttribute> = try AutomationError.catching { try read.subrole == .secureTextField ? [] : parameterizedAttributes() }
         let visible = read.values[.visibleCharacterRange]?.range.flatMap { range in range.length > 0 ? range.location..<(range.location + range.length) : nil }
         let counted = read.values[.numberOfCharacters]?.index.flatMap { count in count > 0 ? 0..<count : nil }
@@ -96,7 +95,7 @@ extension AXUIElement {
                 )
             }
         let styled: NSAttributedString? = source.styled.flatMap { styled in styled.length > 0 ? styled : nil }
-        return try styled.map { (styled: NSAttributedString) throws(AutomationError) -> (runs: [Control.Run], handles: [AXUIElement]) in
+        return try styled.map { (styled: NSAttributedString) throws(AutomationError) -> [Control.Run<AXElementHandle>] in
             let end = source.start.addingReportingOverflow(styled.length)
             let bounds = try (end.overflow ? Result<Range<Int>, AutomationError>.failure(AutomationError(.illegalArgument, process: process)) : .success(source.start..<end.partialValue)).get()
             let ends = source.indexed.isSuperset(of: [.lineForIndex, .rangeForLine]) ? [bounds.lowerBound, bounds.upperBound - 1] : []
@@ -108,20 +107,18 @@ extension AXUIElement {
                 }
             let starts: [Int?] = try following.map { (line: Int) throws(AutomationError) -> Int? in try value(.range(ofLine: line))?.lowerBound }
             let breaks = Set(starts.compactMap(\.self).filter(bounds.contains)).map { start in start - source.start }.sorted()
-            let segments = sequence(state: 0) { (next: inout Int) -> (range: NSRange, attributes: [NSAttributedString.Key: Any])? in
-                (next < styled.length ? next : nil).map { index in
-                    var effective = NSRange()
-                    let attributes = unsafe styled.attributes(at: index, effectiveRange: &effective)
-                    next = NSMaxRange(effective)
-                    return (effective, attributes)
-                }
-            }
-            let styledSegments = Array(segments)
-            let handles = OrderedSet(styledSegments.flatMap { segment in segment.attributes.values.flatMap { value in AXUIElement.referenced(in: value as CFTypeRef) } })
-            let intern = { (element: AXUIElement) in handles.firstIndex(of: element).map(AccessibilityElement.ID.init(rawValue:)) }
-            let pieces: [(range: NSRange, attributes: [String: AttributeValue])] = styledSegments.flatMap { segment in
-                let attributes: [String: AttributeValue] = Dictionary(
-                    uniqueKeysWithValues: segment.attributes.compactMap { key, value in AttributeValue.decode(value as CFTypeRef, interning: intern).map { decoded in (key.rawValue, decoded) } })
+            let segments = Array(
+                sequence(state: 0) { (next: inout Int) -> (range: NSRange, attributes: [NSAttributedString.Key: Any])? in
+                    (next < styled.length ? next : nil).map { index in
+                        var effective = NSRange()
+                        let attributes = unsafe styled.attributes(at: index, effectiveRange: &effective)
+                        next = NSMaxRange(effective)
+                        return (effective, attributes)
+                    }
+                })
+            let pieces: [(range: NSRange, attributes: [String: AttributeValue<AXElementHandle>])] = segments.flatMap { segment in
+                let attributes: [String: AttributeValue<AXElementHandle>] = Dictionary(
+                    uniqueKeysWithValues: segment.attributes.compactMap { key, value in AttributeValue.decode(value as CFTypeRef).map { decoded in (key.rawValue, decoded) } })
                 let end = NSMaxRange(segment.range)
                 let first = breaks.partitioningIndex { $0 > segment.range.location }
                 let last = breaks.partitioningIndex { $0 >= end }
@@ -129,15 +126,14 @@ extension AXUIElement {
                 return cuts.adjacentPairs().map { lower, upper in (range: NSRange(location: lower, length: upper - lower), attributes: attributes) }
             }
             let text = styled.string as NSString
-            let runs = try pieces.map { piece throws(AutomationError) -> Control.Run in
+            return try pieces.map { piece throws(AutomationError) -> Control.Run<AXElementHandle> in
                 let bounds = (source.start + piece.range.location)..<(source.start + NSMaxRange(piece.range))
                 let frame = try source.indexed.contains(.boundsForRange) ? value(.bounds(of: bounds)) : nil
                 return Control.Run(
                     range: Control.TextRange(location: bounds.lowerBound, length: bounds.count), text: text.substring(with: piece.range), attributes: piece.attributes,
                     frame: frame.flatMap { rect in rect.isEmpty ? nil : rect })
             }
-            return (runs, handles.elements)
-        } ?? ([], [])
+        } ?? []
     }
 
     // --- [WRITING]

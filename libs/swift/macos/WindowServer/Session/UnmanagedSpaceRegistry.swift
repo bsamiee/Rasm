@@ -201,7 +201,7 @@ public actor UnmanagedSpaceRegistry {
         case .offscreen(let hidden):
             switch try client.frame(entry.id, pid) {
             case hidden: ()
-            case let observed: throw .readBack(observed.map(AttributeValue.Scalar.rect))
+            case let observed: throw .readBack(observed.map(AttributeScalar.rect))
             }
         }
     }

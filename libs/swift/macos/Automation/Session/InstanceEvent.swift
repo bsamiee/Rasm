@@ -40,7 +40,7 @@ struct InstanceEvent: Encodable, Sendable {
             activation: ApplicationSession.ActivationState?)
         case consenting(granted: Bool?)
         case focused(control: Int, kind: Control.Kind)
-        case value(control: Int, kind: Control.Kind, value: AttributeValue)
+        case value(control: Int, kind: Control.Kind, value: AttributeValue<Int>)
         case selection(control: Int, kind: Control.Kind, evidence: Control.Evidence)
         case hidden(hidden: Bool)
         case status(status: InstanceState.Activity.Status)

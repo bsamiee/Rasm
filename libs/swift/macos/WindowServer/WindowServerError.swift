@@ -54,12 +54,12 @@ public enum AccessibilityCall: Sendable {
     case foundation(NSError)
     case rendering(RenderingError)
     case absent
-    case invalidValue(AttributeValue.Scalar)
+    case invalidValue(AttributeScalar)
     case unanswered
     case unansweredMayHaveRun
     case notOpen
     case refused
-    case readBack(AttributeValue.Scalar?)
+    case readBack(AttributeScalar?)
     case recoveryPending([Self])
     case aggregate([Self])
     case noSuchProcess

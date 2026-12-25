@@ -12,7 +12,6 @@ internal import OrderedCollections
 package import Processes
 internal import Synchronization
 internal import System
-internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -61,7 +60,7 @@ package final class ProcessAXWorker: Sendable {
         var running: Set<UUID> = []
         var waiting: [Turn] = []
         var observers: [UUID: Observation] = [:]
-        var facts: BoundedCache<AXUIElement, AccessibilityElement.Facts>
+        var facts: BoundedCache<AXUIElement, AXUIElement.Facts>
 
         mutating func enter(_ turn: Turn, limit: Int) -> Turn? {
             waiting.insert(turn, at: waiting.firstIndex { queued in turn.priority > queued.priority } ?? waiting.endIndex)
@@ -322,14 +321,14 @@ package final class ProcessAXWorker: Sendable {
 
     package func attributes(
         _ names: [NSAccessibility.Attribute], of elements: [AXUIElement], priority: AccessibilityService.Priority = .medium, maxConcurrent: Int? = nil
-    ) async -> [Result<AccessibilityElement.Attributes, WindowServerError>] {
+    ) async -> [Result<AXUIElement.Attributes, WindowServerError>] {
         await access(elements, priority: priority, maxConcurrent: maxConcurrent) { element throws(WindowServerError) in try element.attributes(names).answered() }
     }
 
     package func read(
-        _ elements: [AXUIElement], requesting request: @escaping @Sendable (AXUIElement) -> AccessibilityElement.Request = { _ in .standard }, priority: AccessibilityService.Priority = .medium,
+        _ elements: [AXUIElement], requesting request: @escaping @Sendable (AXUIElement) -> AXUIElement.Request = { _ in .standard }, priority: AccessibilityService.Priority = .medium,
         maxConcurrent: Int? = nil
-    ) async -> [Result<AccessibilityElement.Read, WindowServerError>] {
+    ) async -> [Result<AXUIElement.Read, WindowServerError>] {
         await access(elements, priority: priority, maxConcurrent: maxConcurrent) { [self] element throws(WindowServerError) in
             let (read, facts) = element.snapshot(requesting: request(element), known: state.withLock { held in held.live?.facts[element] })
             switch facts {
@@ -426,7 +425,7 @@ package struct AXWindowAccess: Sendable {
     package let frame: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> CGRect?
     package let role: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> NSAccessibility.Role?
     package let isSettable: @Sendable (NSAccessibility.Attribute, CGWindowID, pid_t) throws(WindowServerError) -> Bool
-    package let writeFrameAttribute: @Sendable (NSAccessibility.Attribute, AttributeValue.Scalar, CGWindowID, pid_t) throws(WindowServerError) -> Void
+    package let writeFrameAttribute: @Sendable (NSAccessibility.Attribute, AttributeScalar, CGWindowID, pid_t) throws(WindowServerError) -> Void
     package let enhancedUserInterface: @Sendable (pid_t) throws(WindowServerError) -> Bool
     package let setEnhancedUserInterface: @Sendable (Bool, pid_t) throws(WindowServerError) -> Void
     package let performRaise: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> Void

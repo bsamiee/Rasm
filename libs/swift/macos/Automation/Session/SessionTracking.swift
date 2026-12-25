@@ -16,7 +16,6 @@ internal import Privacy
 internal import Processes
 internal import Synchronization
 internal import System
-internal import Tagged
 internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -39,8 +38,8 @@ extension ApplicationSession {
 
     private static let surfaceRoles: Set<NSAccessibility.Role> = [.sheet, .drawer, .popover]
     private static let dialogSubroles: Set<NSAccessibility.Subrole> = [.dialog, .systemDialog, .applicationDialog, .applicationAlertDialog]
-    private static let unplacedRequest = AccessibilityElement.Request(attributes: [.role, .subrole, .parent, .topLevelUIElement, .window, .modal], details: [])
-    private static let valueChangedRequest = AccessibilityElement.Request(attributes: [.role, .topLevelUIElement, .value, .visibleCharacterRange, .numberOfCharacters], details: [])
+    private static let unplacedRequest = AXUIElement.Request(attributes: [.role, .subrole, .parent, .topLevelUIElement, .window, .modal], details: [])
+    private static let valueChangedRequest = AXUIElement.Request(attributes: [.role, .topLevelUIElement, .value, .visibleCharacterRange, .numberOfCharacters], details: [])
 
     // --- [EVENTS]
 
@@ -223,7 +222,7 @@ extension ApplicationSession {
 
     // --- [HANDLES]
 
-    func intern(_ element: AXUIElement) -> AccessibilityElement.ID { handleStore.intern(element) }
+    func intern(_ element: AXUIElement) -> ElementID { handleStore.intern(element) }
 
     func intern(_ locator: Locator) -> Int { handleStore.intern(locator) }
 
@@ -238,7 +237,7 @@ extension ApplicationSession {
 
     func reference(of element: AXUIElement) -> Int? { handleStore.identities[element].flatMap { id in handleStore.owners[id] } }
 
-    func root(of locator: Locator) -> AccessibilityElement.ID? { handleStore.locators.firstIndex(of: Locator(steps: Array(locator.steps.prefix(1)))).flatMap { ref in handleStore.located[ref] } }
+    func root(of locator: Locator) -> ElementID? { handleStore.locators.firstIndex(of: Locator(steps: Array(locator.steps.prefix(1)))).flatMap { ref in handleStore.located[ref] } }
 
     func locate(_ tree: InterfaceTree) {
         handleStore.located.merge(tree.located) { _, read in read }
@@ -260,7 +259,7 @@ extension ApplicationSession {
     }
 
     func pruneHandles() {
-        let live: Set<AccessibilityElement.ID>? =
+        let live: Set<ElementID>? =
             handleStore.identities.count > policy.handleLimit
             ? Set(handleStore.located.values).union(handleStore.liveHandleIDs).union(
                 ([applicationElement] + reconciliation.notifiedWindows.values).compactMap { element in handleStore.identities[element] }) : nil
@@ -301,7 +300,7 @@ extension ApplicationSession {
         }.forEach(emit)
         let changed: [AXUIElement] = marked.filter { (_: AXUIElement, held: Mark) -> Bool in held.names.contains(.valueChanged) && !held.includes(anyOf: tracking.invalidatingNotifications) }.map(
             \.key)
-        let settledRead = { (result: Result<AccessibilityElement, WindowServerError>) throws(AutomationError) -> AccessibilityElement? in
+        let settledRead = { (result: Result<AccessibilityElement<ElementID>, WindowServerError>) throws(AutomationError) -> AccessibilityElement<ElementID>? in
             switch result {
             case .success(let shown): shown
             case .failure(let failure) where failure == .notOpen || failure.isAbsent || [.illegalArgument, .failure].contains(failure[case: \.accessibility]?.code): nil
@@ -309,12 +308,12 @@ extension ApplicationSession {
             }
         }
         let changedReads = await readBatch(changed.map { element in (element, Self.valueChangedRequest) })
-        let read: [(element: AXUIElement, shown: AccessibilityElement)] = try zip(changed, changedReads).map {
-            element, result throws(AutomationError) -> (element: AXUIElement, shown: AccessibilityElement)? in try settledRead(result).map { shown in (element: element, shown: shown) }
+        let read: [(element: AXUIElement, shown: AccessibilityElement<ElementID>)] = try zip(changed, changedReads).map {
+            element, result throws(AutomationError) -> (element: AXUIElement, shown: AccessibilityElement<ElementID>)? in try settledRead(result).map { shown in (element: element, shown: shown) }
         }.compactMap(\.self)
-        let (values, scrollers) = read.partitioned { (entry: (element: AXUIElement, shown: AccessibilityElement)) -> Bool in entry.shown.role == .scrollBar }
+        let (values, scrollers) = read.partitioned { (entry: (element: AXUIElement, shown: AccessibilityElement<ElementID>)) -> Bool in entry.shown.role == .scrollBar }
         reconciliation.scrolled.formUnion(scrollers.compactMap { bar in bar.shown.values[.topLevelUIElement]?.element })
-        let restated = values.compactMap { element, shown -> (element: AXUIElement, held: (control: Control, container: Int), index: Int, value: AttributeValue?, characters: Int?)? in
+        let restated = values.compactMap { element, shown -> (element: AXUIElement, held: (control: Control, container: Int), index: Int, value: AttributeValue<Int>?, characters: Int?)? in
             let held: (control: Control, container: Int)? = reference(of: element).flatMap { ref in handleStore.controls[ref] }.flatMap { held in
                 held.control.kind.traits.holdsValueAttribute && held.control.subrole != .secureTextField ? held : nil
             }
@@ -322,7 +321,7 @@ extension ApplicationSession {
                 open[held.container]?.controls.firstIndex { control in control.ref == held.control.ref }.map { index in
                     let scrollable = held.control.scroll?.verticalScrollBar != nil || held.control.scroll?.horizontalScrollBar != nil
                     return (
-                        element, held, index, shown.visibleValue(scrollable: scrollable).flatMap { value in value.elements.isEmpty ? value : nil },
+                        element, held, index, shown.visibleValue(scrollable: scrollable).flatMap { value in value.elements.isEmpty ? value.compactMap { id in handleStore.owners[id] } : nil },
                         held.control.numberOfCharacters.flatMap { _ in shown.values[.numberOfCharacters]?.index }
                     )
                 }
@@ -359,11 +358,11 @@ extension ApplicationSession {
 
     private func reread(
         _ marked: [AXUIElement: Mark], rewalked: [AXUIElement], destroyed: Set<AXUIElement>,
-        settledRead: (Result<AccessibilityElement, WindowServerError>) throws(AutomationError) -> AccessibilityElement?
+        settledRead: (Result<AccessibilityElement<ElementID>, WindowServerError>) throws(AutomationError) -> AccessibilityElement<ElementID>?
     ) async throws(AutomationError) -> [AXUIElement: Mark] {
         let creations = merge(merge(notices(of: .windowCreated), notices(of: .sheetCreated)), merge(notices(of: .drawerCreated), windowAppeared.stream()))
         let app = try await application()
-        let focus: AccessibilityElement.ID? = app.values[.focusedUIElement]?.element.flatMap { element in element == focused ? nil : element }
+        let focus: ElementID? = app.values[.focusedUIElement]?.element.flatMap { element in element == focused ? nil : element }
         focused = focus ?? focused
         switch focus.flatMap({ element in handleStore.owners[element] }).flatMap({ control in
             handleStore.controls[control].map { held in InstanceEvent.Change.focused(control: control, kind: held.control.kind) }
@@ -372,10 +371,10 @@ extension ApplicationSession {
         case nil: ()
         }
         let windows = Set(self.windows(of: app))
-        let known: Set<AccessibilityElement.ID> = Set(open.values.filter { container in container.kind != .menu }.compactMap { container in handleStore.located[container.ref] })
+        let known: Set<ElementID> = Set(open.values.filter { container in container.kind != .menu }.compactMap { container in handleStore.located[container.ref] })
         let vanished = app.values[.windows]?.list != nil && !reconciliation.listedWindows.intersection(known).isSubset(of: windows)
         let (touched, surfacing) = rewalked.partitioned { element in marked[element].map { held in held.includes(anyOf: passiveSessionNotifications) } == true }
-        let placed: [(element: AXUIElement, scope: AccessibilityElement.ID, above: [Int], created: Bool)] = touched.compactMap { element in
+        let placed: [(element: AXUIElement, scope: ElementID, above: [Int], created: Bool)] = touched.compactMap { element in
             reference(of: element).flatMap(holder).flatMap { ref in handleStore.located[ref].map { scope in (element, scope, Array(enclosing(ref).dropFirst()), false) } }
         }
         let covered: Bool = windows.isSubset(of: placed.map(\.scope))
@@ -386,22 +385,22 @@ extension ApplicationSession {
         let unplacedReads = await readBatch(unplaced.map { element in (element, Self.unplacedRequest) })
         let decoded = try zip(unplaced, unplacedReads).map {
             element, result throws(AutomationError) -> (
-                element: AXUIElement, shown: AccessibilityElement?, parent: Int?, freshSurface: Bool, within: (ref: Int, scope: AccessibilityElement.ID)?, top: AccessibilityElement.ID?,
-                topIsNew: Bool, parentElement: AXUIElement?
+                element: AXUIElement, shown: AccessibilityElement<ElementID>?, parent: Int?, freshSurface: Bool, within: (ref: Int, scope: ElementID)?, top: ElementID?, topIsNew: Bool,
+                parentElement: AXUIElement?
             ) in
-            let shown: AccessibilityElement? = try settledRead(result)
-            let parentID: AccessibilityElement.ID? = shown?.values[.parent]?.element
+            let shown: AccessibilityElement<ElementID>? = try settledRead(result)
+            let parentID: ElementID? = shown?.values[.parent]?.element
             let parent: Int? = parentID.flatMap { parent in handleStore.owners[parent] }.flatMap(holder)
             let creation = marked[element].map { held in held.includes(anyOf: passiveSessionNotifications) } == true
             let isSurface: Bool =
                 shown.map { shown in
                     shown.role.map(Self.surfaceRoles.contains) == true || (shown.role == .window && (shown.flag(.modal) == true || shown.subrole.map(Self.dialogSubroles.contains) == true || creation))
                 } == true
-            let top: AccessibilityElement.ID? = [NSAccessibility.Attribute.topLevelUIElement, .window].firstNonNil { attribute in shown?.values[attribute]?.element }
+            let top: ElementID? = [NSAccessibility.Attribute.topLevelUIElement, .window].firstNonNil { attribute in shown?.values[attribute]?.element }
             let topIsNew: Bool = top.map { top in handleStore.owners[top].flatMap { ref in open[ref] } == nil } ?? false
             let openRef: Int? = shown.flatMap { shown in handleStore.owners[shown.id] }.flatMap(holder)
             let freshSurface: Bool = isSurface && openRef.flatMap { ref in open[ref] } == nil
-            let within: (ref: Int, scope: AccessibilityElement.ID)? = parent.flatMap { ref in handleStore.located[ref].map { scope in (ref, scope) } }
+            let within: (ref: Int, scope: ElementID)? = parent.flatMap { ref in handleStore.located[ref].map { scope in (ref, scope) } }
             let parentElement: AXUIElement? = !freshSurface && within == nil && !topIsNew ? parentID.flatMap { id in handleStore.handles[id] } : nil
             return (element, shown, parent, freshSurface, within, top, topIsNew, parentElement)
         }
@@ -431,7 +430,7 @@ extension ApplicationSession {
         let climbedMap: [AXUIElement: AncestorScope] = Dictionary(
             zip(climbTargets, climbed).compactMap { element, outcome in outcome[case: \.success].flatMap(\.self).map { scope in (element, scope) } }
         ) { first, _ in first }
-        let found: [(element: AXUIElement, scope: AccessibilityElement.ID, above: [Int], created: Bool)] = decoded.compactMap { entry in
+        let found: [(element: AXUIElement, scope: ElementID, above: [Int], created: Bool)] = decoded.compactMap { entry in
             let shown = entry.freshSurface ? entry.shown : nil
             let freshTop = entry.topIsNew ? entry.top : nil
             let ancestor = entry.parentElement.flatMap { parent in climbedMap[parent] }
@@ -446,15 +445,15 @@ extension ApplicationSession {
             }
         }
         let units = placed + found
-        let scopes: Set<AccessibilityElement.ID> = Set(units.map(\.scope))
+        let scopes: Set<ElementID> = Set(units.map(\.scope))
         let kept = units.filter { unit in unit.created || !unit.above.contains { ref in handleStore.located[ref].map(scopes.contains) == true } }
         let (rest, created) = kept.partitioned(by: \.created)
-        let surfacedScopes: Set<AccessibilityElement.ID> = Set(created.map(\.scope))
-        let newWindows: Set<AccessibilityElement.ID> = windows.subtracting(known).subtracting(surfacedScopes)
-        let opening: Set<AccessibilityElement.ID> = surfacedScopes.isEmpty ? newWindows : surfacedScopes
-        let remaining: Set<AccessibilityElement.ID> = Set(rest.map(\.scope)).subtracting(opening).union(surfacedScopes.isEmpty ? [] : newWindows)
+        let surfacedScopes: Set<ElementID> = Set(created.map(\.scope))
+        let newWindows: Set<ElementID> = windows.subtracting(known).subtracting(surfacedScopes)
+        let opening: Set<ElementID> = surfacedScopes.isEmpty ? newWindows : surfacedScopes
+        let remaining: Set<ElementID> = Set(rest.map(\.scope)).subtracting(opening).union(surfacedScopes.isEmpty ? [] : newWindows)
         let deferring: Bool = !opening.isEmpty && !remaining.isEmpty
-        let content: Set<AccessibilityElement.ID>? = !deferring && (!remaining.isEmpty || (opening.isEmpty && vanished)) ? remaining : nil
+        let content: Set<ElementID>? = !deferring && (!remaining.isEmpty || (opening.isEmpty && vanished)) ? remaining : nil
         switch opening.isEmpty {
         case true: ()
         case false: _ = try await merged(try await snapshot(of: app, full: opening))

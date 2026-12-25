@@ -15,7 +15,7 @@ internal import WindowServer
 
 extension ActionStep.Delivery {
     struct TextState: Equatable, Sendable {
-        let value: AttributeValue.Scalar?
+        let value: AttributeScalar?
         let characters: Int?
         let selection: Control.TextRange?
         let marked: String?
@@ -112,22 +112,22 @@ extension ActionStep.Delivery {
             case (nil, false, nil): missing
             }
         case .value(let attribute, let before, let after, let masked):
-            let read = { @Sendable () async throws(AutomationError) -> AttributeValue.Scalar? in
+            let read = { @Sendable () async throws(AutomationError) -> AttributeScalar? in
                 try await session.perform(on: target.control) { element throws(AutomationError) in
                     let direct = try element?.value(attribute)?.scalar
                     return switch (attribute, masked, after, direct) {
-                    case (.value, false, .text, nil), (.value, false, .text, .text("")): try element?.textViaMarkers().map(AttributeValue.Scalar.text) ?? direct
+                    case (.value, false, .text, nil), (.value, false, .text, .text("")): try element?.textViaMarkers().map(AttributeScalar.text) ?? direct
                     default: direct
                     }
                 }
             }
             let first = try await read()
-            let awaited: Result<AttributeValue.Scalar?, AutomationError>? =
+            let awaited: Result<AttributeScalar?, AutomationError>? =
                 try await first.states(after, masked: masked, emptyAllowsNewline: true)
                 ? .success(first)
                 : settling(after: delivered) { limit async throws(AutomationError) in
                     try await session.next(
-                        { (message: ApplicationSession.Message) async -> Result<AttributeValue.Scalar?, AutomationError>? in
+                        { (message: ApplicationSession.Message) async -> Result<AttributeScalar?, AutomationError>? in
                             switch await session.evidence(of: message, target: target) {
                             case .some:
                                 switch await Result(catching: read) {
@@ -139,7 +139,7 @@ extension ActionStep.Delivery {
                             }
                         }, in: events, clock: clock, within: limit)
                 }
-            let value: AttributeValue.Scalar? =
+            let value: AttributeScalar? =
                 switch awaited {
                 case let awaited?: try awaited.get()
                 case nil: try await read()

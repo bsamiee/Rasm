@@ -101,16 +101,14 @@ public import WindowServer
         public let length: Int
     }
 
-    public struct Run: Encodable, Equatable, Sendable {
+    public struct Run<Reference: Hashable & Sendable>: Equatable, Sendable {
         public let range: TextRange
         public let text: String
-        public let attributes: [String: AttributeValue]
+        public let attributes: [String: AttributeValue<Reference>]
         public let frame: CGRect?
 
-        func referring(to refs: [AccessibilityElement.ID: Int], in held: [AccessibilityElement.ID: AccessibilityElement]) -> Self {
-            let attachment = NSAttributedString.Key.accessibilityAttachment.rawValue
-            let attached: [String: AttributeValue] = attributes[attachment]?.element.flatMap { id in held[id]?.text(.title) }.map { title in [attachment: .text(value: title)] } ?? [:]
-            return Self(range: range, text: text, attributes: attributes.compactMapValues { attribute in attribute.referring(to: refs) }.merging(attached) { _, title in title }, frame: frame)
+        func compactMap<Other: Hashable & Sendable>(_ transform: (Reference) -> Other?) -> Run<Other> {
+            Run<Other>(range: range, text: text, attributes: attributes.compactMapValues { attribute in attribute.compactMap(transform) }, frame: frame)
         }
     }
 
@@ -146,7 +144,7 @@ public import WindowServer
             case current
         }
 
-        public internal(set) var value: AttributeValue?
+        public internal(set) var value: AttributeValue<Int>?
         public let enabled: Bool?
         public let focused: Bool?
         public let selected: Evidence?
@@ -196,7 +194,7 @@ public import WindowServer
         public let selectedTextRanges: [TextRange]?
         public internal(set) var numberOfCharacters: Int?
         public let insertionPointLineNumber: Int?
-        public let runs: [Run]?
+        public let runs: [Run<Int>]?
     }
 
     private enum CodingKeys: CodingKey {
@@ -329,7 +327,7 @@ public struct Container: Encodable, Equatable, Sendable {
     public let close: Int?
     public let windowButtons: [Int]?
     public let text: [String]
-    public let runs: [Control.Run]?
+    public let runs: [Control.Run<Int>]?
     public let truncated: Bool
     public let opaque: Bool
     public internal(set) var controls: [Control]
@@ -337,31 +335,56 @@ public struct Container: Encodable, Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension AccessibilityElement {
+extension Control.Run: Encodable where Reference: Encodable {}
 
-    // --- [CLASSIFICATION]
+extension Control.Run<ElementID> {
+    func referring(to refs: [ElementID: Int], in held: [ElementID: AccessibilityElement<ElementID>]) -> Control.Run<Int> {
+        let attachment = NSAttributedString.Key.accessibilityAttachment.rawValue
+        let attached: [String: AttributeValue<Int>] = attributes[attachment]?.element.flatMap { id in held[id]?.text(.title) }.map { title in [attachment: .text(value: title)] } ?? [:]
+        let named = compactMap { id in refs[id] }
+        return Control.Run<Int>(range: range, text: text, attributes: named.attributes.merging(attached) { _, title in title }, frame: frame)
+    }
+}
 
-    private static let controlRoles: [NSAccessibility.Role: Control.Kind] = [
+extension Control.Kind {
+    fileprivate static let roles: [NSAccessibility.Role: Control.Kind] = [
         .menuBarItem: .item, .menuItem: .item, .checkBox: .toggle, .radioButton: .toggle, .disclosureTriangle: .toggle, .textField: .text, .textArea: .text, .popUpButton: .choice, .comboBox: .choice,
         .radioGroup: .choice, .tabGroup: .choice, .table: .collection, .outline: .collection, .list: .collection, .browser: .collection, .grid: .collection, .row: .row, .slider: .number,
         .incrementor: .number, .valueIndicator: .number, .levelIndicator: .number, .progressIndicator: .number, .busyIndicator: .number, .relevanceIndicator: .number, .splitter: .number,
         .colorWell: .color, .dateField: .date, .timeField: .date, .dateTimeAreaRole: .date, .menuButton: .action, .link: .action
     ]
 
-    private static let controlSubroles: [NSAccessibility.Subrole: Control.Kind] = [.switch: .toggle, .toggle: .toggle, .searchField: .text, .secureTextField: .text]
+    fileprivate static let subroles: [NSAccessibility.Subrole: Control.Kind] = [.switch: .toggle, .toggle: .toggle, .searchField: .text, .secureTextField: .text]
+}
 
-    private static let containerRoles: [NSAccessibility.Role: Container.Kind] = [
+extension Container.Kind {
+    fileprivate static let roles: [NSAccessibility.Role: Container.Kind] = [
         .window: .window, .menuBar: .menuBar, .menu: .menu, .sheet: .sheet, .popover: .popover, .drawer: .drawer, .toolbar: .toolbar, .webAreaRole: .web, .layoutArea: .panel
     ]
 
-    private static let containerSubroles: [NSAccessibility.Subrole: Container.Kind] = [
+    fileprivate static let subroles: [NSAccessibility.Subrole: Container.Kind] = [
         .dialog: .dialog, .systemDialog: .dialog, .applicationDialog: .dialog, .applicationAlertDialog: .dialog, .floatingWindow: .panel, .systemFloatingWindow: .panel
     ]
+}
+
+extension Control.Sort { fileprivate static let directions: [NSAccessibility.SortDirectionValue: Control.Sort] = [.ascending: .ascending, .descending: .descending] }
+
+extension Control.Label.Source { fileprivate static let named: [NSAccessibility.Attribute: Control.Label.Source] = [.value: .value, .roleDescription: .roleDescription] }
+
+extension KeyChord {
+    fileprivate static let menuKeys: [Key.Special] = Key.Special.allCases.filter { special in special.codes.glyph != nil && special != .capsLock }
+
+    fileprivate static let menuModifiers: [(mask: AXMenuItemModifiers, modifier: Modifier)] = [(.shift, .shift), (.option, .option), (.control, .control), (.function, .function)]
+}
+
+extension AccessibilityElement {
+
+    // --- [CLASSIFICATION]
 
     func controlKind(measured: Bool, recognized: RecognizedText? = nil) -> Control.Kind? {
         let role = self.role ?? .unknown
         let value = values[.value]
-        return switch (Self.controlRoles[role], subrole.flatMap { subrole in Self.controlSubroles[subrole] }) {
+        return switch (Control.Kind.roles[role], subrole.flatMap { subrole in Control.Kind.subroles[subrole] }) {
         case (.item, _) where role == .menuItem && label(recognized: recognized) == nil: nil
         case (.item, _): .item
         case _ where subrole == .secureTextField || subrole == .searchField: .text
@@ -378,24 +401,6 @@ extension AccessibilityElement {
         }
     }
 
-    func containerKind(root: Bool, in snapshot: AccessibilitySnapshot) -> Container.Kind? {
-        let stated = subrole.flatMap { subrole in Self.containerSubroles[subrole] } ?? role.flatMap { role in Self.containerRoles[role] }
-        let modal: Container.Kind? = flag(.modal) == true ? .prompt : nil
-        let surface: Container.Kind? = root ? modal ?? stated ?? .window : nil
-        return switch (role, stated, surface) {
-        case (.some(.application), _, _): nil
-        case (_, .menuBar, _?) where snapshot.bars[id] == .extrasMenuBar: .statusItem
-        case (_, _, .prompt) where snapshot.regular: .dialog
-        case (_, _, .prompt): .prompt
-        case (_, .menuBar, _?), (_, .menu, _?), (_, .sheet, _), (_, .popover, _), (_, .drawer, _), (_, .toolbar, _), (_, .web, _), (_, .window, _), (_, .prompt, _), (_, .statusItem, _),
-            (_, .dialog, _):
-            stated
-        case (_, .panel, nil) where role == .window || (role == .layoutArea && !children.isEmpty): .panel
-        case (_, _, let surface?): surface
-        case (_, .menuBar, nil), (_, .menu, nil), (_, .panel, nil), (_, nil, nil): nil
-        }
-    }
-
     // --- [HIERARCHY]
 
     var elementChildren: [ID] {
@@ -408,31 +413,6 @@ extension AccessibilityElement {
     var columns: [ID] { (values[.header]?.elements ?? []) + (values[.visibleColumns]?.elements ?? []) }
 
     var position: Int? { values[.ariaPosInSet]?.index.flatMap { place in place > 0 ? place - 1 : nil } }
-
-    func children(paging page: AccessibilitySnapshot.Page?) -> [ID] {
-        let visible: [ID]? =
-            switch role {
-            case .table?, .outline?: (values[.visibleRows]?.elements).flatMap { rows in rows.isEmpty ? nil : rows + columns }
-            case .list?: (values[.visibleChildren]?.elements).flatMap { items in !items.isEmpty && items.count < children.count ? items : nil }
-            default: nil
-            }
-        return page.flatMap { page in page.collection == id ? page.rows + columns : nil } ?? visible ?? elementChildren
-    }
-
-    func members(in held: [ID: Self], paging page: AccessibilitySnapshot.Page?, within window: Range<Int>? = nil) -> [ID] {
-        let members = children(paging: page).flatMap { child -> [ID] in
-            let positioned: [ID] = sequence(state: (pending: [child], seen: Set<ID>())) { state -> ID?? in
-                state.pending.popLast().map { next in
-                    let node = state.seen.insert(next).inserted ? held[next] : nil
-                    let below: [ID] = node.flatMap { node in node.position == nil ? node.elementChildren : nil } ?? []
-                    state.pending.append(contentsOf: below.reversed())
-                    return node?.position.map { _ in next }
-                }
-            }.compactMap(\.self)
-            return positioned.isEmpty ? [child] : positioned
-        }
-        return window.map { window in Array(members[window.clamped(to: members.indices)]) } ?? members
-    }
 
     func indices(of members: [ID], in held: [ID: Self]) -> [(ID, Int)] {
         let listed: [Self] = members.compactMap { member in held[member] }
@@ -452,7 +432,7 @@ extension AccessibilityElement {
 
     func flag(_ attribute: NSAccessibility.Attribute) -> Bool? { values[attribute].flatMap { value in value.bool ?? value.integer.map { integer in integer != 0 } } }
 
-    func visibleValue(scrollable: Bool) -> AttributeValue? {
+    func visibleValue(scrollable: Bool) -> AttributeValue<Reference>? {
         let clipped: String? =
             role == .textArea
             ? values[.value]?.text.flatMap { value in
@@ -460,7 +440,7 @@ extension AccessibilityElement {
                     (scrollable || range.location > 0) ? Range(NSRange(location: range.location, length: range.length), in: value).map { shown in String(value[shown]) } : nil
                 }
             } : nil
-        return clipped.map(AttributeValue.text(value:)) ?? values[.value]
+        return clipped.map(AttributeValue<Reference>.text(value:)) ?? values[.value]
     }
 
     var valueRange: Control.Range? {
@@ -470,13 +450,7 @@ extension AccessibilityElement {
         }
     }
 
-    private static let sortDirections: [NSAccessibility.SortDirectionValue: Control.Sort] = [.ascending: .ascending, .descending: .descending]
-
-    var sort: Control.Sort? { text(.sortDirection).flatMap { direction in Self.sortDirections[NSAccessibility.SortDirectionValue(rawValue: direction)] } }
-
-    private static let shortcutKeys: [Key.Special] = Key.Special.allCases.filter { special in special.codes.glyph != nil && special != .capsLock }
-
-    private static let shortcutModifiers: [(mask: AXMenuItemModifiers, modifier: Modifier)] = [(.shift, .shift), (.option, .option), (.control, .control), (.function, .function)]
+    var sort: Control.Sort? { text(.sortDirection).flatMap { direction in Control.Sort.directions[NSAccessibility.SortDirectionValue(rawValue: direction)] } }
 
     var shortcut: KeyChord? {
         let mask = AXMenuItemModifiers(rawValue: UInt32(clamping: values[.menuItemCmdModifiers]?.integer ?? 0))
@@ -484,10 +458,10 @@ extension AccessibilityElement {
         let key: Key? =
             typed
             ?? values[.menuItemCmdVirtualKey]?.integer.map { (code: Int) -> Key in
-                let glyph: Key.Special? = values[.menuItemCmdGlyph]?.integer.flatMap { glyph in Key.Special.glyphs[glyph] }.flatMap { special in Self.shortcutKeys.contains(special) ? special : nil }
-                return (glyph ?? Self.shortcutKeys.first { special in special.codes.key == CGKeyCode(clamping: code) }).map(Key.special) ?? .code(CGKeyCode(clamping: code))
+                let glyph: Key.Special? = values[.menuItemCmdGlyph]?.integer.flatMap { glyph in Key.Special.glyphs[glyph] }.flatMap { special in KeyChord.menuKeys.contains(special) ? special : nil }
+                return (glyph ?? KeyChord.menuKeys.first { special in special.codes.key == CGKeyCode(clamping: code) }).map(Key.special) ?? .code(CGKeyCode(clamping: code))
             }
-        let modifiers: [Modifier] = (mask.contains(.noCommand) ? [] : [.command]) + Self.shortcutModifiers.filter { entry in mask.contains(entry.mask) }.map(\.modifier)
+        let modifiers: [Modifier] = (mask.contains(.noCommand) ? [] : [.command]) + KeyChord.menuModifiers.filter { entry in mask.contains(entry.mask) }.map(\.modifier)
         return key.map { key in KeyChord(key, Set(modifiers)) }
     }
 
@@ -506,8 +480,6 @@ extension AccessibilityElement {
 
     // --- [IDENTIFICATION]
 
-    private static let labelSources: [NSAccessibility.Attribute: Control.Label.Source] = [.value: .value, .roleDescription: .roleDescription]
-
     func label(recognized: RecognizedText?) -> Control.Label? {
         let primary: Control.Label? = labelled(.title) ?? labelled(.description)
         let secondary: Control.Label? = labelled(.attributedDescription) ?? labelled(.filename)
@@ -516,7 +488,7 @@ extension AccessibilityElement {
 
     func labelled(_ attribute: NSAccessibility.Attribute) -> Control.Label? {
         (values[attribute].map { value in value.list ?? [value] } ?? []).lazy.compactMap { value in value.text?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { text in !text.isEmpty }.map {
-            text in Control.Label(text: text, source: Self.labelSources[attribute])
+            text in Control.Label(text: text, source: Control.Label.Source.named[attribute])
         }
     }
 
@@ -541,5 +513,50 @@ extension AccessibilityElement {
             label.flatMap { label in Locator.Step.Key.label(folding: label.text, withholding: names) }
         ]
         return (role ?? .unknown, keys.compactMap(\.self))
+    }
+}
+
+extension AccessibilityElement<ElementID> {
+    func containerKind(root: Bool, in snapshot: AccessibilitySnapshot) -> Container.Kind? {
+        let stated = subrole.flatMap { subrole in Container.Kind.subroles[subrole] } ?? role.flatMap { role in Container.Kind.roles[role] }
+        let modal: Container.Kind? = flag(.modal) == true ? .prompt : nil
+        let surface: Container.Kind? = root ? modal ?? stated ?? .window : nil
+        return switch (role, stated, surface) {
+        case (.some(.application), _, _): nil
+        case (_, .menuBar, _?) where snapshot.bars[id] == .extrasMenuBar: .statusItem
+        case (_, _, .prompt) where snapshot.regular: .dialog
+        case (_, _, .prompt): .prompt
+        case (_, .menuBar, _?), (_, .menu, _?), (_, .sheet, _), (_, .popover, _), (_, .drawer, _), (_, .toolbar, _), (_, .web, _), (_, .window, _), (_, .prompt, _), (_, .statusItem, _),
+            (_, .dialog, _):
+            stated
+        case (_, .panel, nil) where role == .window || (role == .layoutArea && !children.isEmpty): .panel
+        case (_, _, let surface?): surface
+        case (_, .menuBar, nil), (_, .menu, nil), (_, .panel, nil), (_, nil, nil): nil
+        }
+    }
+
+    func children(paging page: AccessibilitySnapshot.Page?) -> [ID] {
+        let visible: [ID]? =
+            switch role {
+            case .table?, .outline?: (values[.visibleRows]?.elements).flatMap { rows in rows.isEmpty ? nil : rows + columns }
+            case .list?: (values[.visibleChildren]?.elements).flatMap { items in !items.isEmpty && items.count < children.count ? items : nil }
+            default: nil
+            }
+        return page.flatMap { page in page.collection == id ? page.rows + columns : nil } ?? visible ?? elementChildren
+    }
+
+    func members(in held: [ID: Self], paging page: AccessibilitySnapshot.Page?, within window: Range<Int>? = nil) -> [ID] {
+        let members = children(paging: page).flatMap { child -> [ID] in
+            let positioned: [ID] = sequence(state: (pending: [child], seen: Set<ID>())) { state -> ID?? in
+                state.pending.popLast().map { next in
+                    let node = state.seen.insert(next).inserted ? held[next] : nil
+                    let below: [ID] = node.flatMap { node in node.position == nil ? node.elementChildren : nil } ?? []
+                    state.pending.append(contentsOf: below.reversed())
+                    return node?.position.map { _ in next }
+                }
+            }.compactMap(\.self)
+            return positioned.isEmpty ? [child] : positioned
+        }
+        return window.map { window in Array(members[window.clamped(to: members.indices)]) } ?? members
     }
 }

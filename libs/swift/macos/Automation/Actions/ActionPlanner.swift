@@ -14,7 +14,6 @@ internal import Processes
 internal import Search
 internal import Synchronization
 internal import System
-internal import Tagged
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,8 +24,8 @@ extension ActionStep {
 
         let step: ActionStep
         let element: AXUIElement
-        let read: AccessibilityElement
-        let attributes: AccessibilityElement.Attributes
+        let read: AccessibilityElement<AXElementHandle>
+        let attributes: AXUIElement.Attributes
         let session: ApplicationSession
         let presented: Bool
         let policy: ActionPolicy
@@ -41,7 +40,7 @@ extension ActionStep {
         var asyncValueWrite: Bool { read.values[.chromeAXNodeId] != nil || read.values[.domIdentifier] != nil || element.isRemoteWebContent }
         var nonAtomicEditable: Bool { read.values[.chromeAXNodeId] != nil && read.values[.editableAncestor] != nil && (!read.children.isEmpty || (read.role != .textField && read.role != .textArea)) }
         var attribute: NSAccessibility.Attribute { read.role == .row ? .selected : .value }
-        var shown: AttributeValue.Scalar? { read.values[attribute]?.scalar }
+        var shown: AttributeScalar? { read.values[attribute]?.scalar }
         var increment: Double? { read.values[.valueIncrement]?.number.flatMap { increment in increment > 0 ? increment : nil } }
 
         func planned(_ plan: ExecutionPlan, _ tried: [StepOutcome.Attempt] = []) -> Planned { Planned(window: located, plan: plan, tried: tried) }
@@ -216,13 +215,13 @@ extension ActionStep {
 
         // --- [ASSIGNMENT]
 
-        func assign(_ target: AttributeValue.Scalar, at ref: Int) async throws(AutomationError) -> Planned {
+        func assign(_ target: AttributeScalar, at ref: Int) async throws(AutomationError) -> Planned {
             let allowed = read.values[.allowedValues]?.list?.compactMap(\.scalar) ?? []
-            let value: AttributeValue.Scalar =
+            let value: AttributeScalar =
                 switch shown {
-                case .bool: target.text.flatMap(Bool.init).map(AttributeValue.Scalar.bool) ?? target
-                case .number: target.number.map(AttributeValue.Scalar.number) ?? target
-                case .date: try target.text.map { text throws(AutomationError) -> AttributeValue.Scalar in .date(try AutomationError.catching { try Date(text, strategy: .iso8601) }) } ?? target
+                case .bool: target.text.flatMap(Bool.init).map(AttributeScalar.bool) ?? target
+                case .number: target.number.map(AttributeScalar.number) ?? target
+                case .date: try target.text.map { text throws(AutomationError) -> AttributeScalar in .date(try AutomationError.catching { try Date(text, strategy: .iso8601) }) } ?? target
                 case .text, .rect, nil: target
                 }
             let settable = try accessible && !(nonAtomicEditable && target.text != nil) ? element.settable(attribute) : false
@@ -256,7 +255,7 @@ extension ActionStep {
             }
         }
 
-        func written(_ value: AttributeValue.Scalar) async throws(AutomationError) -> AutomationError? {
+        func written(_ value: AttributeScalar) async throws(AutomationError) -> AutomationError? {
             let answer: AXError =
                 switch value.accessibility {
                 case let boxed?: element.writeAttribute(attribute, value: boxed)
@@ -288,13 +287,13 @@ extension ActionStep {
             return (childReads + nestedReads).flatMap { read in labelling.compactMap { attribute in read.values[attribute]?.text } }
         }
 
-        func entered(_ value: AttributeValue.Scalar, as target: AttributeValue.Scalar, at ref: Int, after tried: [StepOutcome.Attempt]) async throws(AutomationError) -> Planned {
+        func entered(_ value: AttributeScalar, as target: AttributeScalar, at ref: Int, after tried: [StepOutcome.Attempt]) async throws(AutomationError) -> Planned {
             let commit: [Input] = read.role == .textArea || read.values[.chromeAXNodeId] != nil || read.values[.domIdentifier] != nil ? [] : [Input(.key(.special(.return)))]
             switch (target.text, value) {
             case (let text?, _):
-                let current: AttributeValue.Scalar? =
+                let current: AttributeScalar? =
                     switch (nonAtomicEditable, shown) {
-                    case (true, nil), (true, .text("")): try element.textViaMarkers().map(AttributeValue.Scalar.text) ?? shown
+                    case (true, nil), (true, .text("")): try element.textViaMarkers().map(AttributeScalar.text) ?? shown
                     default: shown
                     }
                 let clear: [Input] = current.map { current in current.states(.text(""), emptyAllowsNewline: emptyAllowsNewline) } == true ? [] : [Input(.key(.character("a")), modifiers: [.command])]
@@ -311,12 +310,11 @@ extension ActionStep {
         }
 
         func approach(_ goal: Double) throws(AutomationError) -> Planned {
-            let reads = sequence(state: (reached: shown, budget: policy.stepLimit)) {
-                (state: inout (reached: AttributeValue.Scalar?, budget: Int)) -> Result<AttributeValue.Scalar?, AutomationError>? in
-                let stepped: (read: Result<AttributeValue.Scalar?, AutomationError>, next: (reached: AttributeValue.Scalar?, budget: Int))? =
+            let reads = sequence(state: (reached: shown, budget: policy.stepLimit)) { (state: inout (reached: AttributeScalar?, budget: Int)) -> Result<AttributeScalar?, AutomationError>? in
+                let stepped: (read: Result<AttributeScalar?, AutomationError>, next: (reached: AttributeScalar?, budget: Int))? =
                     switch state.reached?.number {
                     case let number? where number != goal && state.budget > 0 && !Task.isCancelled:
-                        switch Result(catching: { () throws(AutomationError) -> AttributeValue.Scalar? in
+                        switch Result(catching: { () throws(AutomationError) -> AttributeScalar? in
                             switch element.performAction(number < goal ? .increment : .decrement) {
                             case .success: try element.value(attribute)?.scalar
                             case let refused: throw .init(refused, process: element.process, call: .action)
@@ -431,7 +429,7 @@ extension ActionStep {
                         try replaceSelection(with: text, at: NSRange(location: actual.location, length: actual.length), in: value)
                     case .some, nil: try replaceSelected(text, readBack: .change)
                     }
-                case _ where (returned as? String) == sought: throw .readBack(selected.map(AttributeValue.Scalar.text))
+                case _ where (returned as? String) == sought: throw .readBack(selected.map(AttributeScalar.text))
                 default: throw unmatched()
                 }
             case (_, .failure(let failure)?): throw failure
@@ -470,7 +468,7 @@ extension ActionStep {
                 case (_, _): nil
                 }
             let held = read.values[.selectedText]?.scalar
-            let chosen: AttributeValue.Scalar = .text((value as NSString).substring(with: span))
+            let chosen: AttributeScalar = .text((value as NSString).substring(with: span))
             let settled = landed.map { landed in landed == (span.location, span.length) } == true
             let unmoved = landed.flatMap { landed in read.values[.selectedTextRange]?.range.map { stated in landed == stated } } == true
             return switch (selected, settled, text) {
@@ -506,7 +504,7 @@ extension ActionStep {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ActionStep {
-    private static let planRequest = AccessibilityElement.Request(
+    private static let planRequest = AXUIElement.Request(
         attributes: [
             .role, .subrole, .position, .size, .activationPoint, .window, .enabled, .chromeAXNodeId, .domIdentifier, .editableAncestor, .hasPopup, .value, .selected, .valueIncrement, .allowedValues,
             .selectedTextRange, .selectedText, .menuItemMarkChar, .children
@@ -545,7 +543,7 @@ extension ActionStep {
 }
 
 extension ApplicationSession {
-    private static let placeRequest = AccessibilityElement.Request(attributes: [.role, .subrole, .enabled, .position, .size], details: [.settableValue, .window])
+    private static let placeRequest = AXUIElement.Request(attributes: [.role, .subrole, .enabled, .position, .size], details: [.settableValue, .window])
 
     func plan(_ step: ActionStep, on ref: Int, presented: Bool, policy: ActionPolicy) async throws(AutomationError) -> ActionStep.Planned {
         let element = try await resolve(ref)
@@ -605,7 +603,7 @@ extension Input {
     fileprivate init(entering text: String) { self.init(text.isEmpty ? .key(.special(.delete)) : .text(text)) }
 }
 
-extension AttributeValue.Scalar {
+extension AttributeScalar {
     func states(_ asked: Self, within step: Double? = nil, masked: Bool = false, emptyAllowsNewline: Bool = false) -> Bool {
         let numericPair: (Double, Double)? = number.flatMap { shown in asked.number.map { goal in (shown, goal) } }
         return switch (self, asked, numericPair) {
@@ -626,8 +624,8 @@ extension AttributeValue.Scalar {
     }
 }
 
-extension AttributeValue.Scalar? {
-    func states(_ asked: AttributeValue.Scalar, within step: Double? = nil, masked: Bool = false, emptyAllowsNewline: Bool = false) -> Bool {
+extension AttributeScalar? {
+    func states(_ asked: AttributeScalar, within step: Double? = nil, masked: Bool = false, emptyAllowsNewline: Bool = false) -> Bool {
         switch (self, asked) {
         case (let held?, _): held.states(asked, within: step, masked: masked, emptyAllowsNewline: emptyAllowsNewline)
         case (nil, .text("")): true

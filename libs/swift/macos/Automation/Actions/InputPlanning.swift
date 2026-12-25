@@ -10,7 +10,6 @@ internal import Keyboard
 internal import OrderedCollections
 internal import Processes
 internal import System
-internal import Tagged
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------

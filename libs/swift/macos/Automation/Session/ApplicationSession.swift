@@ -17,7 +17,6 @@ internal import OrderedCollections
 internal import Processes
 internal import Synchronization
 public import System
-internal import Tagged
 internal import WindowServer
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -161,10 +160,10 @@ public actor ApplicationSession {
         var windowsChanged = false
         var rows: [InstanceState.Window] = []
         var notifiedWindows: OrderedDictionary<CGWindowID, AXUIElement> = [:]
-        var scrolled: Set<AccessibilityElement.ID> = []
+        var scrolled: Set<ElementID> = []
         var accessibility: (asked: ContinuousClock.Instant, silence: (since: ContinuousClock.Instant, checked: ContinuousClock.Instant)?)?
-        var walked: [AccessibilityElement.ID: ContinuousClock.Instant] = [:]
-        var listedWindows: Set<AccessibilityElement.ID> = []
+        var walked: [ElementID: ContinuousClock.Instant] = [:]
+        var listedWindows: Set<ElementID> = []
 
         func accessibilityStalled(after timeout: Duration) -> Bool { accessibility?.silence.map { range in range.since.duration(to: range.checked) >= timeout } == true }
 
@@ -247,7 +246,7 @@ public actor ApplicationSession {
     var sent: [Int: InterfaceSnapshot] = [:]
     var openedBy: [Int: (control: Control, container: Int)] = [:]
     var bars: OrderedDictionary<Int, Container> = [:]
-    var focused: AccessibilityElement.ID?
+    var focused: ElementID?
     var activation: (active: Bool, hidden: Bool)
     var sampling: (began: ContinuousClock.Instant, task: Task<Void, Never>)?
     var sequence = 0

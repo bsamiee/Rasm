@@ -11,24 +11,21 @@ internal import OrderedCollections
 internal import Processes
 internal import Synchronization
 internal import System
-internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct AccessibilityNotification: Sendable {
     public let name: NSAccessibility.Notification
     public let element: AXUIElement
-    public let fields: [NSAccessibility.NotificationUserInfoKey: AttributeValue]
-    public let handles: [AXUIElement]
+    public let fields: [NSAccessibility.NotificationUserInfoKey: AttributeValue<AXElementHandle>]
     public internal(set) var window: Result<CGWindowID?, WindowServerError> = .success(nil)
 
     init(name: NSAccessibility.Notification, element: AXUIElement, fields: [NSAccessibility.NotificationUserInfoKey: Any]) {
-        let handles = OrderedSet(fields.values.flatMap { value in AXUIElement.referenced(in: value as CFTypeRef) })
-        (self.name, self.element, self.handles) = (name, element, handles.elements)
-        self.fields = fields.compactMapValues { value in AttributeValue.decode(value as CFTypeRef) { element in handles.firstIndex(of: element).map(AccessibilityElement.ID.init(rawValue:)) } }
+        (self.name, self.element) = (name, element)
+        self.fields = fields.compactMapValues { value in AttributeValue.decode(value as CFTypeRef) }
     }
 
-    public func elements(_ field: NSAccessibility.NotificationUserInfoKey) -> [AXUIElement] { (fields[field]?.elements ?? []).map { id in handles[id.rawValue] } }
+    public func elements(_ field: NSAccessibility.NotificationUserInfoKey) -> [AXUIElement] { (fields[field]?.elements ?? []).map(\.element) }
 }
 
 @MemberwiseInit(.package) public final class AccessibilityService: Sendable {
@@ -150,13 +147,13 @@ public struct AccessibilityNotification: Sendable {
 
     public func attributes(
         _ names: [NSAccessibility.Attribute], of elements: [AXUIElement], priority: Priority = .medium, maxConcurrent: Int? = nil
-    ) async -> [Result<AccessibilityElement.Attributes, WindowServerError>] {
+    ) async -> [Result<AXUIElement.Attributes, WindowServerError>] {
         await fanOut(elements) { worker, group in await worker.attributes(names, of: group, priority: priority, maxConcurrent: maxConcurrent) }
     }
 
     public func read(
-        _ elements: [AXUIElement], requesting request: @escaping @Sendable (AXUIElement) -> AccessibilityElement.Request = { _ in .standard }, priority: Priority = .medium, maxConcurrent: Int? = nil
-    ) async -> [Result<AccessibilityElement.Read, WindowServerError>] {
+        _ elements: [AXUIElement], requesting request: @escaping @Sendable (AXUIElement) -> AXUIElement.Request = { _ in .standard }, priority: Priority = .medium, maxConcurrent: Int? = nil
+    ) async -> [Result<AXUIElement.Read, WindowServerError>] {
         await fanOut(elements) { worker, group in await worker.read(group, requesting: request, priority: priority, maxConcurrent: maxConcurrent) }
     }
 
@@ -181,7 +178,7 @@ public struct AccessibilityNotification: Sendable {
         try await access(element, priority: priority) { element throws(WindowServerError) in try element.perform(action) }
     }
 
-    public func set(_ attribute: NSAccessibility.Attribute, to value: AttributeValue, on element: AXUIElement, priority: Priority = .high) async throws(WindowServerError) {
+    public func set(_ attribute: NSAccessibility.Attribute, to value: AttributeValue<AXElementHandle>, on element: AXUIElement, priority: Priority = .high) async throws(WindowServerError) {
         try await access(element, priority: priority) { element throws(WindowServerError) in try element.set(attribute, to: value) }
     }
 
