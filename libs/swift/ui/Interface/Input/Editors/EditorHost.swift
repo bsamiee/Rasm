@@ -129,6 +129,13 @@ internal import os
         return lower >= 0 && upper > lower && upper <= gutterView.lineIndex.utf16Length ? lower..<upper : nil
     }
 
+    private func textRange(_ range: Range<Int>) -> NSTextRange? {
+        let start = contentStorage.documentRange.location
+        return contentStorage.location(start, offsetBy: range.lowerBound).flatMap { lower in
+            contentStorage.location(start, offsetBy: range.upperBound).flatMap { upper in NSTextRange(location: lower, end: upper) }
+        }
+    }
+
     // --- [LIFECYCLE]
 
     private func configureTextKit() {
@@ -452,8 +459,11 @@ internal import os
     private func settleViewport() { (updatePhase == nil && !isEditingTransaction && !parking.isParked ? scrollView : nil)?.settle(find: mounted?.find?.active) }
 
     private func refreshMarkdownLayout() {
-        let ready = !isEditingTransaction && !parking.isParked && highlighting.takeMarkdownLayout()
-        (ready ? layoutManager : nil)?.invalidateLayout(for: contentStorage.documentRange)
+        let restyled = isEditingTransaction || parking.isParked ? RangeSet() : highlighting.takeRestyled()
+        let lines = gutterView.lineIndex.covering(restyled.ranges.map(NSRange.init)).ranges
+        lines.compactMap { block in textRange(gutterView.lineIndex.lineStart(forLine: block.lowerBound)..<gutterView.lineIndex.lineRange(forLine: block.upperBound - 1).upperBound) }.forEach { range in
+            layoutManager.invalidateLayout(for: range)
+        }
     }
 
     func textContentManager(_: NSTextContentManager, shouldEnumerate element: NSTextElement, options _: NSTextContentManager.EnumerationOptions) -> Bool {
@@ -562,12 +572,8 @@ internal import os
     private func applyRenderingColor(_ color: PerceptualColor, key: NSAttributedString.Key, range: NSRange, within fragment: Range<Int>) {
         let lower = max(range.location, fragment.lowerBound)
         let upper = min(range.upperBound, fragment.upperBound)
-        let docStart = contentStorage.documentRange.location
-        let locations = upper > lower ? contentStorage.location(docStart, offsetBy: lower).flatMap { start in contentStorage.location(docStart, offsetBy: upper).map { (start, $0) } } : nil
-        switch locations.flatMap({ start, end in NSTextRange(location: start, end: end) }).flatMap({ textRange in NSColor(cgColor: color.cgColor).map { (range: textRange, value: $0) } }) {
-        case let attribute?: layoutManager.addRenderingAttribute(key, value: attribute.value, for: attribute.range)
-        case nil: break
-        }
+        let covered = upper > lower ? textRange(lower..<upper) : nil
+        covered.map { covered in layoutManager.addRenderingAttribute(key, value: NSColor(color.swiftUIColor), for: covered) }
     }
 
     private func refreshGutter() { (parking.requestGutterRefresh() ? gutterView : nil)?.needsDisplay = true }

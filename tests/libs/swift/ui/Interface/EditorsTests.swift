@@ -1,6 +1,7 @@
 internal import CasePathsCore
 internal import CustomDump
 internal import Foundation
+internal import Synchronization
 internal import Testing
 
 @testable internal import Interface
@@ -8,7 +9,8 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EditorsTests {
-    @MainActor private func mounted(_ text: String, mode: EditorHost.Mode = .code(nil), configuration: CodeEditorConfiguration = .init()) -> (controller: EditorTextController, session: EditorSession) {
+    @MainActor private func mounted(_ text: String, mode: EditorHost.Mode = .code(nil), configuration: CodeEditorConfiguration = .init()) -> (controller: EditorTextController, session: EditorSession)
+    {
         let session = EditorSession(document: EditorDocument(.source(text)))
         let controller = EditorTextController()
         controller.sync(EditorHost(title: "Source", session: session, presentation: session.presentation, mode: mode, configuration: configuration))
@@ -22,6 +24,44 @@ struct EditorsTests {
         view.insertText("two ", replacementRange: NSRange(0..<0))
         expectNoDifference(session.document.content, .source("two one"))
         #expect(!session.document.hasActiveInput)
+    }
+
+    @Test(arguments: [
+        "one **two**\n\n# three\n\n- a\n\n  *b*\n- c\n\nafter `d`\n", "```swift\nlet a = 1\n\n**b**\n```\n\n*c*\n", "~~~\n**open**\n\n*d*", "<!-- **a**\n\n*b* -->\n\n**c**\n",
+        "[a] and [B  c] and **d**\n\n[a]: https://a.example\n[b c]: <https://b.example> \"title\"\n\n1. *e*\n\n10. **f**\n", "\n\n    code\n\n    more\n\n> *quote*\n\n***\n\n**end**"
+    ]) func markdownParsedByBlockIsStyledAsTheWholeText(_ source: String) async {
+        let configuration = MarkdownEditingConfiguration.standard
+        let whole = configuration.parse(source).sourceRuns(in: source)
+        let rendering = await MarkdownSourceRendering.render(source, configuration: configuration).whole
+        expectNoDifference(rendering.runs.map(\.range), whole.map(\.range))
+        expectNoDifference(rendering.runs.map(\.target?.url), whole.map(\.run.link))
+    }
+
+    @Test func aKeyParsesTheParagraphItIsTypedInAlone() async {
+        let styled = Mutex(0)
+        let configuration = MarkdownEditingConfiguration(role: { _ in
+            styled.withLock { count in count += 1 }
+            return nil
+        })
+        let source = (0..<100).map { index in "paragraph \(index)" }.joined(separator: "\n\n")
+        let (_, blocks) = await MarkdownSourceRendering.render(source, configuration: configuration)
+        styled.withLock { count in count = 0 }
+        let (whole, _) = await MarkdownSourceRendering.render(source.replacing("paragraph 50", with: "paragraph 50x"), configuration: configuration, reusing: blocks)
+        expectNoDifference(styled.withLock { count in count }, 1)
+        expectNoDifference(whole.runs.count, 100)
+    }
+
+    @Test func emphasisOnAWrappedLineIsStyledWhereItStands() {
+        let source = "> one\nlazy **bold**"
+        let runs = MarkdownEditingConfiguration.standard.parse(source).sourceRuns(in: source)
+        let bold = runs.filter { entry in entry.run.inlinePresentationIntent == .stronglyEmphasized }.map { entry in (source as NSString).substring(with: entry.range) }
+        expectNoDifference(bold, ["bold"])
+    }
+
+    @Test(arguments: [(4, "x", NSRange(2..<8)), (7, "x", NSRange(2..<8)), (0, "x", NSRange(3..<8)), (9, "x", NSRange(2..<7)), (4, "\n", nil), (0, "\n", NSRange(3..<8))])
+    func aStyleFollowsTheTextTypedIntoIt(_ location: Int, _ text: String, _ expected: NSRange?) {
+        let edit = EditorSourceEdit([.init(range: NSRange(location: location, length: 0), text: text)])
+        expectNoDifference(edit.following(NSRange(2..<7), documentLength: 11), expected)
     }
 
     @MainActor @Test func editingCommandsWaitForCompositionInAnotherPane() {

@@ -348,10 +348,7 @@ extension CodeLineIndex {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Array where Element == CodeSyntaxSpan {
-    func shifted(by edit: EditorSourceEdit, documentLength: Int) -> Self {
-        switch edit.isEmpty {
-        case true: return self
-        case false: return compactMap { span in edit.shiftedUntouchedRange(span.range, documentLength: documentLength).map { CodeSyntaxSpan(range: $0, role: span.role) } }
-        }
+    func following(_ edit: EditorSourceEdit, documentLength: Int) -> Self {
+        compactMap { span in edit.following(span.range, documentLength: documentLength).map { range in CodeSyntaxSpan(range: range, role: span.role) } }
     }
 }

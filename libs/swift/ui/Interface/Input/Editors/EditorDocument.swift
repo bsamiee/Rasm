@@ -322,12 +322,14 @@ struct EditorSourceEdit {
     }
 
     private let changes: [Change]
+    private let breaksLine: Bool
 
     init(_ replacements: [Replacement]) {
         let shifts = replacements.reductions(0) { shift, replacement in shift + replacement.text.utf16.count - replacement.range.length }
         changes = zip(replacements, shifts).map { replacement, shift in
             Change(replacement: replacement, inserted: NSRange(location: replacement.range.location + shift, length: replacement.text.utf16.count))
         }
+        breaksLine = replacements.contains { replacement in replacement.text.utf8.contains { byte in byte == 10 || byte == 13 } }
     }
 
     init(from before: String, to after: String) {
@@ -437,7 +439,12 @@ struct EditorSourceEdit {
         }
     }
 
-    func shiftedUntouchedRange(_ range: NSRange, documentLength: Int) -> NSRange? {
+    func following(_ range: NSRange, documentLength: Int) -> NSRange? {
+        let grown = translate(range)
+        return breaksLine ? shiftedUntouchedRange(range, documentLength: documentLength) : grown.length > 0 && grown.upperBound <= documentLength ? grown : nil
+    }
+
+    private func shiftedUntouchedRange(_ range: NSRange, documentLength: Int) -> NSRange? {
         let index = changes.partitioningIndex { change in change.replacement.range.upperBound > range.location }
         let overlaps = index < changes.count && changes[index].replacement.range.location < range.upperBound
         let shift = changes.prefix(index).last.map { change in change.inserted.upperBound - change.replacement.range.upperBound } ?? 0

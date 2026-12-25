@@ -1,4 +1,5 @@
 internal import Algorithms
+private import Concurrency
 public import Foundation
 public import SwiftUI
 
@@ -14,7 +15,7 @@ public struct CodeHighlighter: Sendable {
 }
 
 public struct MarkdownEditingConfiguration: Sendable {
-    public enum Link: Equatable, Sendable {
+    public enum Link: Hashable, Sendable {
         case document(URL)
         case media(URL)
 
@@ -33,29 +34,14 @@ public struct MarkdownEditingConfiguration: Sendable {
     let highlight: CodeHighlighter?
     let open: (@MainActor @Sendable (Link) -> Bool)?
 
-    public init(baseURL: URL? = nil, highlight: CodeHighlighter? = nil, open: (@MainActor @Sendable (Link) -> Bool)? = nil) {
-        parse = { source in
-            switch Result(catching: { try AttributedString(markdown: source, options: .init(failurePolicy: .returnPartiallyParsedIfPossible, appliesSourcePositionAttributes: true), baseURL: baseURL) }
-            ) {
-            case .success(let parsed): parsed
-            case .failure: AttributedString(source)
-            }
-        }
-        directiveRole = { _ in nil }
-        self.highlight = highlight
-        self.open = open
-    }
-
     public init<Scope: AttributeScope>(
-        directives: Scope.Type, baseURL: URL? = nil, highlight: CodeHighlighter? = nil, role: @escaping @Sendable (AttributeContainer) -> SyntaxRole?,
-        open: (@MainActor @Sendable (Link) -> Bool)? = nil
+        directives: Scope.Type = AttributeScopes.FoundationAttributes.self, allowsExtendedAttributes: Bool? = nil, baseURL: URL? = nil, highlight: CodeHighlighter? = nil,
+        role: @escaping @Sendable (AttributeContainer) -> SyntaxRole? = { _ in nil }, open: (@MainActor @Sendable (Link) -> Bool)? = nil
     ) {
+        let extends = allowsExtendedAttributes ?? (Scope.self != AttributeScopes.FoundationAttributes.self)
         parse = { source in
-            switch Result(catching: {
-                try AttributedString(
-                    markdown: source, including: directives, options: .init(allowsExtendedAttributes: true, failurePolicy: .returnPartiallyParsedIfPossible, appliesSourcePositionAttributes: true),
-                    baseURL: baseURL)
-            }) {
+            let options = AttributedString.MarkdownParsingOptions(allowsExtendedAttributes: extends, failurePolicy: .returnPartiallyParsedIfPossible, appliesSourcePositionAttributes: true)
+            return switch Result(catching: { try AttributedString(markdown: source, including: directives, options: options, baseURL: baseURL) }) {
             case .success(let parsed): parsed
             case .failure: AttributedString(source)
             }
@@ -67,89 +53,62 @@ public struct MarkdownEditingConfiguration: Sendable {
 }
 
 struct MarkdownSourceRendering: Sendable {
-    struct Run: Sendable {
-        let range: NSRange
+    struct Run: Hashable, Sendable {
+        var range: NSRange
         let intent: InlinePresentationIntent
         let level: Int?
         let target: MarkdownEditingConfiguration.Link?
         let role: SyntaxRole?
     }
 
-    let runs: [Run]
-    let spans: [CodeSyntaxSpan]
+    var runs: [Run]
+    var spans: [CodeSyntaxSpan]
 
-    func shifted(by edit: EditorSourceEdit, documentLength: Int) -> Self {
-        let shiftedRuns: [Run] = runs.compactMap { run in
-            edit.shiftedUntouchedRange(run.range, documentLength: documentLength).map { next in Run(range: next, intent: run.intent, level: run.level, target: run.target, role: run.role) }
+    func following(_ edit: EditorSourceEdit, documentLength: Int) -> Self { moved { range in edit.following(range, documentLength: documentLength) } }
+
+    private func moved(_ move: (NSRange) -> NSRange?) -> Self {
+        let movedRuns = runs.compactMap { run in
+            move(run.range).map { range in
+                var next = run
+                next.range = range
+                return next
+            }
         }
-        return Self(runs: shiftedRuns, spans: spans.shifted(by: edit, documentLength: documentLength))
+        return Self(runs: movedRuns, spans: spans.compactMap { span in move(span.range).map { range in CodeSyntaxSpan(range: range, role: span.role) } })
     }
 
-    @concurrent static func render(_ source: String, configuration: MarkdownEditingConfiguration) async -> Self {
+    @concurrent static func render(_ source: String, configuration: MarkdownEditingConfiguration, reusing known: [MarkdownBlock: Self] = [:]) async -> (whole: Self, blocks: [MarkdownBlock: Self]) {
+        let blocks = MarkdownBlock.blocks(of: source)
+        let fresh = await blocks.uniqued().filter { block in known[block] == nil }.concurrentMap { block in (block, await render(block, configuration: configuration)) }
+        let current = Set(blocks)
+        let renderings = known.filter { entry in current.contains(entry.key) }.merging(fresh) { _, new in new }
+        let whole = blocks.reduce(into: (offset: 0, rendering: Self(runs: [], spans: []))) { whole, block in
+            let offset = whole.offset
+            let placed = renderings[block]?.moved { range in NSRange(location: range.location + offset, length: range.length) }
+            whole.rendering.runs += placed?.runs ?? []
+            whole.rendering.spans += placed?.spans ?? []
+            whole.offset += block.utf16Length
+        }
+        return (whole.rendering, renderings)
+    }
+
+    @concurrent private static func render(_ block: MarkdownBlock, configuration: MarkdownEditingConfiguration) async -> Self {
+        let source = block.source
         let parsed = configuration.parse(source)
-        let sourceRuns = parsed.runs.compactMap { run in run.markdownSourcePosition.flatMap { Range($0, in: source) }.map { (run, NSRange($0, in: source)) } }
-        let runs = sourceRuns.map { run, range in
-            let header = run.presentationIntent?.components.compactMap { component in
-                switch component.kind {
-                case .header(let level): level
-                default: nil
-                }
-            }.first
-            let isCode =
-                run.presentationIntent?.components.contains { component in
-                    switch component.kind {
-                    case .codeBlock: true
-                    default: false
-                    }
-                } ?? false
+        let placed = parsed.sourceRuns(in: source).filter { entry in entry.range.upperBound <= block.utf16Length }
+        let runs = placed.map { run, range in
+            let kinds = run.presentationIntent?.components.map(\.kind) ?? []
             return Run(
-                range: range, intent: isCode ? .code : run.inlinePresentationIntent ?? [], level: header,
+                range: range, intent: kinds.contains { kind in kind.isCodeBlock } ? .code : run.inlinePresentationIntent ?? [], level: kinds.lazy.compactMap(\.headingLevel).first,
                 target: run.imageURL.map(MarkdownEditingConfiguration.Link.media) ?? run.link.map(MarkdownEditingConfiguration.Link.document), role: configuration.directiveRole(run.attributes))
         }
-        let spans = await withTaskGroup(of: (Int, [CodeSyntaxSpan]).self) { group in
-            switch configuration.highlight {
-            case let highlighter?:
-                sourceRuns.forEach { run, range in
-                    let block: (language: String?, code: String)? = run.presentationIntent?.components.first.flatMap { component in
-                        switch component.kind {
-                        case .codeBlock(let language): (language, String(parsed[run.range].characters))
-                        default: nil
-                        }
-                    }
-                    switch block {
-                    case let block?:
-                        group.addTask {
-                            let running = !Task.isCancelled
-                            let snapshot = running ? await highlighter.highlight(block.language, block.code) : nil
-                            let spans = snapshot.flatMap { snapshot in snapshot.matches(block.code) ? snapshot.renderingSpans : nil } ?? []
-                            let original = source as NSString
-                            let parsedCode = block.code as NSString
-                            let lines = CodeLineIndex(text: block.code)
-                            let matches = (0..<lines.lineCount).reversed().lazy.reductions((end: range.upperBound, location: NSNotFound, rendered: NSRange())) { previous, line in
-                                let lineRange = lines.lineRange(forLine: line)
-                                let lineText = parsedCode.substring(with: lineRange).trimmingCharacters(in: .newlines)
-                                let available = NSRange(range.location..<previous.end)
-                                let match = lineText.isEmpty ? NSRange(location: NSNotFound, length: 0) : original.range(of: lineText, options: [.literal, .backwards], range: available)
-                                let end = match.location == NSNotFound ? previous.end : match.location
-                                return (end, match.location, NSRange(location: lineRange.location, length: match.length))
-                            }
-                            let mapped: [CodeSyntaxSpan] = matches.filter { $0.location != NSNotFound }.flatMap { match in
-                                let start = spans.partitioningIndex { span in span.range.upperBound > match.rendered.location }
-                                return spans[start...].prefix { span in span.range.location < match.rendered.upperBound }.map { span in
-                                    let intersection = NSIntersectionRange(span.range, match.rendered)
-                                    return CodeSyntaxSpan(range: NSRange(location: match.location + intersection.location - match.rendered.location, length: intersection.length), role: span.role)
-                                }
-                            }
-                            return (range.location, mapped)
-                        }
-                    case nil: break
-                    }
-                }
-            case nil: break
+        let code = placed.compactMap { run, range -> (language: String?, text: String, range: NSRange)? in
+            switch run.presentationIntent?.components.first?.kind {
+            case .codeBlock(let language)?: (language, String(parsed[run.range].characters), range)
+            default: nil
             }
-            let blocks = await group.reduce(into: [(Int, [CodeSyntaxSpan])]()) { blocks, block in blocks.append(block) }
-            return blocks.sorted { first, next in first.0 < next.0 }.flatMap(\.1)
         }
+        let spans = await code.concurrentMap { block in await configuration.highlight?.spans(of: block.text, language: block.language, at: block.range, in: source) ?? [] }.flatMap(\.self)
         return Self(runs: runs, spans: spans.isEmpty ? [] : CodeSyntaxSnapshot(source: source, spans: spans).renderingSpans)
     }
 }
@@ -172,5 +131,72 @@ public struct MarkdownEditor: View {
             title: title, session: session, presentation: session.presentation, mode: .markdown(configuration),
             configuration: .init(showsLineNumbers: false, wrapsLines: true, highlightsCurrentLine: false), scrollToken: scrollToken
         ).windowFocusScope()
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CodeHighlighter {
+    fileprivate func spans(of code: String, language: String?, at range: NSRange, in source: String) async -> [CodeSyntaxSpan] {
+        let snapshot = Task.isCancelled ? nil : await highlight(language, code)
+        let spans = snapshot.flatMap { snapshot in snapshot.matches(code) ? snapshot.renderingSpans : nil } ?? []
+        let (original, parsed, lines) = (source as NSString, code as NSString, CodeLineIndex(text: code))
+        let matches = (0..<lines.lineCount).reversed().lazy.reductions((end: range.upperBound, location: NSNotFound, rendered: NSRange())) { previous, line in
+            let lineRange = lines.lineRange(forLine: line)
+            let lineText = parsed.substring(with: lineRange).trimmingCharacters(in: .newlines)
+            let available = NSRange(range.location..<previous.end)
+            let match = lineText.isEmpty ? NSRange(location: NSNotFound, length: 0) : original.range(of: lineText, options: [.literal, .backwards], range: available)
+            let end = match.location == NSNotFound ? previous.end : match.location
+            return (end, match.location, NSRange(location: lineRange.location, length: match.length))
+        }
+        return matches.filter { $0.location != NSNotFound }.flatMap { match in
+            let start = spans.partitioningIndex { span in span.range.upperBound > match.rendered.location }
+            return spans[start...].prefix { span in span.range.location < match.rendered.upperBound }.map { span in
+                let intersection = NSIntersectionRange(span.range, match.rendered)
+                return CodeSyntaxSpan(range: NSRange(location: match.location + intersection.location - match.rendered.location, length: intersection.length), role: span.role)
+            }
+        }
+    }
+}
+
+extension PresentationIntent.Kind {
+    fileprivate var isCodeBlock: Bool {
+        switch self {
+        case .codeBlock: true
+        default: false
+        }
+    }
+
+    fileprivate var headingLevel: Int? {
+        switch self {
+        case .header(let level): level
+        default: nil
+        }
+    }
+}
+
+extension AttributedString {
+    func sourceRuns(in source: String) -> [(run: Runs.Run, range: NSRange)] {
+        let lines = source.utf8.split(separator: 10, omittingEmptySubsequences: false)
+        let positioned = runs.compactMap { run in run.markdownSourcePosition.map { position in (run: run, position: position) } }
+        return positioned.chunked { left, right in left.position.startLine == right.position.startLine }.flatMap { group -> [(run: Runs.Run, range: NSRange)] in
+            let inline = group.filter { entry in entry.position.startLine == entry.position.endLine }
+            let number = (group.first?.position.startLine ?? 0) - 1
+            let words = inline.map { entry in (column: entry.position.startColumn, text: Array(String(self[entry.run.range].characters).utf8)) }
+            let shift = lines.indices.contains(number) ? Self.columnShift(of: words, in: Array(lines[number])) : 0
+            return group.compactMap { run, position in
+                let moved = position.startLine == position.endLine ? shift : 0
+                let corrected = MarkdownSourcePosition(startLine: position.startLine, startColumn: position.startColumn + moved, endLine: position.endLine, endColumn: position.endColumn + moved)
+                return Range(corrected, in: source).map { range in (run, NSRange(range, in: source)) }
+            }
+        }
+    }
+
+    static func columnShift(of words: [(column: Int, text: [UInt8])], in line: [UInt8], limit: Int = 256) -> Int {
+        let fitting = { (shift: Int) in words.count { word in line.dropFirst(max(0, word.column - 1 + shift)).starts(with: word.text) } }
+        let room = line.count - (words.last.map { word in word.column - 1 + word.text.count } ?? 0)
+        let first = 1 - (words.first?.column ?? 1)
+        let shifts = (max(-limit, min(first, room, 0))...min(limit, max(0, room))).sorted { left, right in abs(left) < abs(right) }
+        return fitting(0) == words.count ? 0 : shifts.first { shift in fitting(shift) == words.count } ?? shifts.max { left, right in fitting(left) < fitting(right) } ?? 0
     }
 }
