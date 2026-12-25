@@ -87,6 +87,14 @@
       }
     },
     {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "PrivacyTests",
+        "name": "PrivacyTests"
+      }
+    },
+    {
       "target": {
         "containerPath": "container:../..",
         "identifier": "VisionRecognitionTests",

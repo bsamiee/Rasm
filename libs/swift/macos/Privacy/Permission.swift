@@ -1,5 +1,6 @@
 internal import AVFoundation
 internal import AppKit
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import CoreGraphics
@@ -9,6 +10,7 @@ public import Foundation
 internal import Host
 internal import IOKit.hidsystem
 internal import MacOSSPI
+internal import MemberwiseInit
 internal import Processes
 internal import System
 
@@ -32,7 +34,7 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    public struct Denial: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Denial: Hashable, Sendable {
         public enum Access: Hashable, Sendable {
             case denied(responsible: String?)
             case notDetermined(responsible: String?)
@@ -41,8 +43,6 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
 
         public let permission: Permission
         public let access: Access
-
-        public init(permission: Permission, access: Access) { (self.permission, self.access) = (permission, access) }
 
         public var recoverySuggestion: String {
             switch access {
@@ -133,8 +133,12 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         return restricting(access)
     }
 
-    public static func accessibilityStatus(for bundleIdentifier: String? = nil, prompt: Bool = false) -> Status {
-        ax_is_process_trusted(bundleIdentifier as CFString?, prompt) ? .granted : accessibility.restricting(accessibility.preflight)
+    public static func accessibilityStatus(for bundleIdentifiers: String?..., prompt: Bool = false) -> Status {
+        let applications = bundleIdentifiers.compactMap(\.self)
+        let prompting = unsafe kAXTrustedCheckOptionPrompt.takeUnretainedValue()
+        var options: [CFString: Any] = [prompting: prompt]
+        if #available(macOS 27.3, *) { options[kAXTrustedCheckOptionTargetBundleIdentifier] = applications.isEmpty ? [kAXTrustedCheckTargetAllApplications as String] : applications }
+        return AXIsProcessTrustedWithOptions(options as CFDictionary) ? .granted : accessibility.restricting(accessibility.preflight)
     }
 
     private var preflight: Status {
@@ -147,34 +151,26 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
 
     package func restricting(_ status: Status) -> Status { status != .granted && isRestricted ? .restricted : status }
 
-    public static func changes(of permissions: [Self]) throws(PrivacyError) -> some AsyncSequence<[Self: Status], Never> & Sendable {
-        let requested = Set(permissions)
-        let tracked = allCases.filter(requested.contains)
-        let names = try tracked.map { permission throws(PrivacyError) -> String in
-            let name: String? = permission.traits.service.name.flatMap { key in
-                switch unsafe (tcc_service_singleton_for_CF_name, tcc_authorization_changed_for_service_notification_name) {
-                case (let lookup?, let notification?):
-                    unsafe lookup(key).flatMap { service in
-                        switch Int(unsafe notification(service, nil, 0)) {
-                        case let length where length > 0:
-                            withUnsafeTemporaryAllocation(of: CChar.self, capacity: length + 1) { bytes in
-                                unsafe bytes.initialize(repeating: 0)
-                                let written = unsafe notification(service, bytes.baseAddress, bytes.count)
-                                return written == length ? unsafe bytes.baseAddress.flatMap { base in unsafe String(validatingCString: base) } : nil
-                            }
-                        default: nil
-                        }
-                    }
-                case (nil, _), (_, nil): nil
-                }
+    private var changeNotification: String? {
+        switch unsafe (tcc_service_singleton_for_CF_name, tcc_authorization_changed_for_service_notification_name, traits.service.name) {
+        case (let lookup?, let read?, let key?):
+            unsafe lookup(key).flatMap { service -> String? in
+                var name = [CChar](repeating: 0, count: max(0, Int(unsafe read(service, nil, 0))) + 1)
+                return unsafe Int(read(service, &name, name.count)) == name.count - 1 && name.count > 1 ? String(validating: name.dropLast(), as: UTF8.self) : nil
             }
-            return switch name {
-            case let name? where !name.isEmpty: name
-            case .some, nil: throw .init(.notificationUnavailable(permission))
+        case (_, _, _): nil
+        }
+    }
+
+    public static func changes(of permissions: Set<Self>) throws(PrivacyError) -> some AsyncSequence<[Self: Status], Never> & Sendable {
+        let names = try permissions.map { permission throws(PrivacyError) in
+            switch permission.changeNotification {
+            case let name?: name
+            case nil: throw .init(.notificationUnavailable(permission))
             }
         }
         let wakes = try PrivacyError.catching(as: PrivacyError.Reason.host) { () throws(HostError) in try DarwinNotification.deliveries(of: Set(names)) }
-        return chain([()].async, wakes).map { _ in Dictionary(uniqueKeysWithValues: tracked.map { permission in (permission, permission.status()) }) }.removeDuplicates()
+        return chain([()].async, wakes).map { _ in Dictionary(uniqueKeysWithValues: permissions.map { permission in (permission, permission.status()) }) }.removeDuplicates()
     }
 
     // --- [REQUESTS]
