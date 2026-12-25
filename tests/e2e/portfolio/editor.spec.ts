@@ -437,6 +437,28 @@ it('deletes a library file no work places, and refuses to delete a file the publ
     expect({ placed: await deleted(placed.id), spare: await deleted(spare.id), kept: await read(placed.id), gone: await read(spare.id) }).toStrictEqual({ placed: 409, spare: 204, kept: 200, gone: 404 });
 });
 
+it('refuses to publish a draft whose file is gone, moves focus to the list of its places with the reason of each, and opens the entry of the line pressed', async ({ app: { content, headers }, owner, problems, request }) => {
+    const { spare } = content.library;
+    problems.expect(/^PUT .*\/api\/published 409$/v);
+    problems.expect(new RegExp(`^GET .*/api/assets/${spare.id} 404$`, 'v'));
+    await edit(owner);
+    await editing(owner).getByRole('tab', { name: 'Files' }).click();
+    await editing(owner).getByRole('option', { name: spare.name }).click();
+    await editing(owner).getByRole('button', { name: 'Add to entry' }).click();
+    await owner.getByRole('menuitem', { name: 'Timber Joints' }).click();
+    await editing(owner).getByRole('button', { name: 'Add 1 composition' }).click();
+    await editing(owner).getByRole('button', { name: 'Back to entries' }).click();
+    expect(await request.delete(`/api/assets/${spare.id}`, { headers: { ...headers.owner, ...headers.sameOrigin } }).then((response) => response.status())).toBe(204);
+
+    await editing(owner).getByRole('button', { name: 'Publish', exact: true }).click();
+
+    const refusal = editing(owner).getByRole('alert');
+    await expect(refusal).toBeFocused();
+    await expect(refusal.getByRole('button')).toHaveText([/File missing from library or of another type/v]);
+    await Promise.all([owner.waitForResponse((response) => response.url().endsWith(spare.id) && response.status() === 404), refusal.getByRole('button').click()]);
+    await expect(editing(owner).getByRole('heading', { name: 'Timber Joints' })).toBeVisible();
+});
+
 it('lists an upload that never finished for recovery, and removes it once discarded', async ({ request, app: { content, headers } }) => {
     const abandoned = { id: 'd4e5f6a7-b8c9-4d0e-9f1a-3b4c5d6e7f80', name: 'abandoned.png' } as const;
     const owned = { ...headers.owner, ...headers.sameOrigin };
