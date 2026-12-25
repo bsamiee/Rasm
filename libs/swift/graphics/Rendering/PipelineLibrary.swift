@@ -182,6 +182,8 @@ public actor PipelineLibrary {
 
     // --- [ARCHIVES]
 
+    nonisolated var hasPipelines: Bool { computeCache.keys.contains { $0.function != TimestampPrimer.functionName } || !renderCache.keys.isEmpty }
+
     public func loadArchive(at url: URL) throws(RenderingError) {
         let mapError: (NSError) -> RenderingError = { error in .archiveSerializationFailed(url, error) }
         let archive = try RenderingError.bridging(as: mapError) { try device.makeArchive(url: url) }
@@ -494,14 +496,17 @@ public actor PipelineLibrary {
         let base = MTL4LibraryFunctionDescriptor()
         base.library = library
         base.name = name
-        switch constants.isEmpty && library.makeFunction(name: name)?.functionConstantsDictionary.isEmpty != false {
-        case true: return base
-        case false:
-            let specialized = MTL4SpecializedFunctionDescriptor()
-            specialized.functionDescriptor = base
-            specialized.constantValues = constants.makeMTLFunctionConstantValues()
-            return specialized
+        return switch constants.isEmpty && library.makeFunction(name: name)?.functionConstantsDictionary.isEmpty != false {
+        case true: base
+        case false: specialize(base, constants: constants)
         }
+    }
+
+    private static func specialize(_ function: MTL4LibraryFunctionDescriptor, constants: FunctionConstants) -> MTL4FunctionDescriptor {
+        let specialized = MTL4SpecializedFunctionDescriptor()
+        specialized.functionDescriptor = function
+        specialized.constantValues = constants.makeMTLFunctionConstantValues()
+        return specialized
     }
 
     private static func makeTaskOptions(archives: [any MTL4Archive]) -> MTL4CompilerTaskOptions? {

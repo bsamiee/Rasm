@@ -427,10 +427,24 @@ private struct GrownColor: BitwiseCopyable {
     }
 
     @Test(.temporaryFolder) func drawsWhenItsPipelineArchiveCannotBeRead() async throws {
-        let url = try TemporaryFolder.current.url.appending(path: "stale.metallib")
-        try Data("no archive".utf8).write(to: url)
-        let library = try Renderer(device: GPU.current.device, pipelineArchive: url).pipelineLibrary()
+        let folder = try TemporaryFolder.current.url
+        let stale = try PipelineArchives(of: .rendering, in: folder).next()
+        try Data("no archive".utf8).write(to: stale)
+        let library = try Renderer(device: GPU.current.device, pipelineArchive: folder).pipelineLibrary()
         _ = try await library.pipeline(for: ComputeRequest("signal_color"))
+        #expect(!FileManager.default.fileExists(atPath: stale.path(percentEncoded: false)))
+    }
+
+    @Test(.temporaryFolder) func eachRunAddsItsPipelinesToTheArchivesOfTheRunsBefore() async throws {
+        let device = try GPU.current.device
+        let folder = try TemporaryFolder.current.url
+        let first = try Renderer(device: device, pipelineArchive: folder)
+        _ = try await first.pipelineLibrary().pipeline(for: ComputeRequest("signal_color"))
+        try await first.flushPipelineArchive()
+        let second = try Renderer(device: device, pipelineArchive: folder)
+        _ = try await second.pipelineLibrary().pipeline(for: .vector(into: [.init(.bgra8Unorm)]))
+        try await second.flushPipelineArchive()
+        expectNoDifference(PipelineArchives(of: .rendering, in: folder).load { url in try? device.makeArchive(url: url) }.count, 2)
     }
 
     @Test func refusesTheSubmissionOfAnotherRing() async throws {

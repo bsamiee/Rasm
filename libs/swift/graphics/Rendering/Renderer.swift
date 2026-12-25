@@ -300,9 +300,10 @@ public final class Renderer: Sendable {
             switch libraries[key] {
             case let library?: return library
             case nil:
-                let archiveURL = key == .rendering ? pipelineArchive : nil
-                let archive = archiveURL.flatMap { url in try? device.makeArchive(url: url) }
-                let library = try PipelineLibrary(device: device, bundle: key, capture: archiveURL == nil ? [] : [.captureBinaries, .captureDescriptors], lookupArchives: [archive].compactMap(\.self))
+                let archives = pipelineArchive.map { folder in PipelineArchives(of: key, in: folder) }
+                let library = try PipelineLibrary(
+                    device: device, bundle: key, capture: archives == nil ? [] : [.captureBinaries, .captureDescriptors],
+                    lookupArchives: archives?.load { url in try? device.makeArchive(url: url) } ?? [])
                 libraries[key] = library
                 return library
             }
@@ -322,10 +323,9 @@ public final class Renderer: Sendable {
     }
 
     public func flushPipelineArchive() async throws(RenderingError) {
-        switch pipelineArchive {
-        case let url?: try await pipelineLibrary().serializeArchive(to: url)
-        case nil: ()
-        }
+        let compiled = libraries.withLock { libraries in libraries.filter { _, library in library.hasPipelines } }
+        let flushes = pipelineArchive.map { folder in compiled.map { bundle, library in (library, PipelineArchives(of: bundle, in: folder)) } } ?? []
+        _ = try await flushes.concurrentMap(maxConcurrent: 1) { library, archives async throws(RenderingError) in try await library.serializeArchive(to: archives.next()) }
     }
 
     // --- [SUBMISSION]
