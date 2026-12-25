@@ -1,6 +1,6 @@
 import { layer } from '@effect/platform-cloudflare/CloudflareTracer';
 import { env, exports } from 'cloudflare:workers';
-import { Config, Effect, Function, Layer, Option, Predicate, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
+import { Config, Duration, Effect, Function, Layer, Option, Predicate, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse, HttpMiddleware, HttpRouter } from 'effect/http';
 import { App } from '#/app';
 import { Reserved } from '#/app/reserved';
@@ -66,14 +66,14 @@ const serveApp = Function.flow(
                     Queue: () => Effect.flatMap(cluster, ({ Queue }) => Queue()),
                     Workflow: () => Effect.flatMap(cluster, ({ Workflow }) => Workflow()),
                     DurableObject: (binding: Parameters<typeof App.Binding.DurableObject>[0]) => Effect.flatMap(cluster, ({ DurableObject }) => DurableObject(binding)),
-                    RateLimit: () =>
+                    RateLimit: ({ period }: Parameters<typeof App.Binding.RateLimit>[0]) =>
                         Effect.map(
                             decode(Limiter, variable),
                             (limiter) => (key: string) =>
                                 Effect.tryPromise({ try: () => limiter.limit({ key }), catch: HostingError.from({ _tag: 'Unavailable' }, variable) }).pipe(
                                     Effect.filterOrFail(
                                         ({ success }) => success,
-                                        () => HostingError.of({ _tag: 'RateLimited' }, variable),
+                                        () => HostingError.of({ _tag: 'RateLimited', retryAfter: Duration.seconds(period) }, variable),
                                     ),
                                     Effect.asVoid,
                                 ),

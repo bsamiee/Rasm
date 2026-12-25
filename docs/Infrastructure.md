@@ -26,7 +26,8 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - `nx deploy <project>` selects production on the default branch, unpushed commits included, and preview elsewhere
 - Workflow runs of that branch detached at their own commit select production too
 - Nx passes the hosted configs and tracks their imports and package manifests
-- One `App.Binding.Webhook` supplies the production URL and binding name. The Worker reads the signing value from the infrastructure stack
+- Each `App.Binding.Webhook` supplies a production URL under its variable
+- Workers read their signing values from the infrastructure stack under the same names
 - `main` in `infra/package.json` names the module exporting `program`, which returns the name, variables and resources of a run's stack
 - `--operation=destroy` removes a stack in place of applying it, `--exclude=<urn>` leaves a resource alone, and `--dryRun` previews either
 - Cloud operations refresh provider state first. Pulumi Cloud keeps the history of every update
@@ -41,7 +42,7 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - Containers use the engine's default log driver
 - Apps state CPU and memory as `limits` and shutdown time as `gracefulShutdownTimeout` in their hosting config
 - Containers keep each SQLite, key-value, queue, workflow and Durable Object binding in one SQLite file on a volume of its own
-- `Images` bindings and `infrequentAccess` rules need Cloudflare, so an app declaring either fails before its image builds
+- `Images` bindings and `notify` rules of a bucket need Cloudflare, so an app declaring either fails before its image builds
 - Packages declaring a Docker client and .NET projects resolving `Testcontainers` hold `containers` in `metadata.channels`
 - `containers` opens its channel to each suite and benchmark such a project runs
 - Suites with the channel run on their engine's machine, where its socket, mapped ports and bind paths resolve

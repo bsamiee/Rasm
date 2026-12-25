@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { App } from '@rasm/web-hosting/app';
 import { HostingError } from '@rasm/web-hosting/errors';
-import { Cron, Result } from 'effect';
+import { Cron, Option, Record, Result, Struct } from 'effect';
 import { vi } from 'vitest';
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -13,6 +13,13 @@ it('derives resource names for both environments at the preview length limit', (
     assert.strictEqual(app.resourceName('production', 'DATA_DB'), `${name}-data-db`);
     assert.strictEqual(app.resourceName('preview', 'DATA_DB'), `${name}-data-db-preview`);
     assert.strictEqual(app.resourceName('preview', 'DATA_DB').length, 63);
+});
+
+it('addresses each webhook at the first domain of its app, and none without a domain', () => {
+    const env = { ISSUES: App.Binding.Webhook({ path: '/issues' }), REVIEWS: App.Binding.Webhook({ path: '/reviews' }), NOTES: App.Binding.Kv() };
+    const addresses = (domains: readonly string[]) => Record.map(App.make({ name: 'drawing', env, domains }).webhookUrls, Option.map(Struct.get('href')));
+    assert.deepStrictEqual(addresses(['hooks.example', 'other.example']), { ISSUES: Option.some('https://hooks.example/issues'), REVIEWS: Option.some('https://hooks.example/reviews') });
+    assert.deepStrictEqual(addresses([]), { ISSUES: Option.none(), REVIEWS: Option.none() });
 });
 
 it.each([

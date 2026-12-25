@@ -110,6 +110,16 @@ it.layer(Layer.provideMerge(Bundle.layer, [layerNodeHttp, layer]), { excludeTest
         }),
     );
 
+    methods.effect.each(['Node', 'workerd'] as const)(
+        'tells a caller past its limit when to come back on %s',
+        Effect.fnUntraced(function* (host) {
+            const client = yield* Effect.flatMap(folder, (state) => start(host, state));
+            const [first, second] = yield* Effect.all([client.get('/downloads'), client.get('/downloads')]);
+            const wait = Number(second.headers['retry-after']);
+            assert.deepStrictEqual({ statuses: [first.status, second.status], isWithinWindow: wait > 0 && wait <= 60 }, { statuses: [200, 429], isWithinWindow: true });
+        }),
+    );
+
     methods.effect(
         'runs a schedule Cloudflare fires on Mondays under its own number for that day',
         Effect.fnUntraced(function* () {

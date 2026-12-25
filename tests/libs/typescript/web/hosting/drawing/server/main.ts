@@ -31,7 +31,7 @@ const Export = Workflow.make('Export', { payload: { sheet: Schema.String }, succ
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-export default serveApp(hosting, ({ NOTES, EXPORTS }, { archive }) =>
+export default serveApp(hosting, ({ NOTES, EXPORTS, DOWNLOADS }, { archive }) =>
     Layer.mergeAll(
         Export.toLayer(({ sheet }) =>
             SecureRandom.SecureRandom.use((random) => random.uuidV4()).pipe(
@@ -40,6 +40,7 @@ export default serveApp(hosting, ({ NOTES, EXPORTS }, { archive }) =>
             ),
         ),
         HttpRouter.add('GET', '/', HtmlRenderer.render(DrawingsPage, {}, { responses })),
+        HttpRouter.add('GET', '/downloads', Effect.as(DOWNLOADS('A-101'), HttpServerResponse.text('A-101'))),
         HttpRouter.add('GET', '/session', Effect.map(Identity.session, HttpServerResponse.text)),
         HttpRouter.add('GET', '/token', Config.NonEmptyString('TOKEN').pipe(Effect.match({ onSuccess: () => 'set', onFailure: ({ message }) => message }), Effect.map(HttpServerResponse.text))),
         htmlRoutes(SheetPage, { routes: SheetRoute, responses }),

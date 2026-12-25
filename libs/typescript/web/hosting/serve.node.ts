@@ -54,7 +54,13 @@ const serveApp = Function.flow(
                         RateLimit: ({ limit, period }: Parameters<typeof App.Binding.RateLimit>[0]) =>
                             RateLimiter.make.pipe(
                                 Effect.provide(RateLimiter.layerStoreMemory),
-                                Effect.map((limiter) => (key: string) => limiter.consume({ key, limit, window: Duration.seconds(period), onExceeded: 'fail' }).pipe(Effect.mapError(HostingError.from({ _tag: 'RateLimited' }, variable)), Effect.asVoid)),
+                                Effect.map(
+                                    (limiter) => (key: string) =>
+                                        limiter.consume({ key, limit, window: Duration.seconds(period), onExceeded: 'fail' }).pipe(
+                                            Effect.mapError((error) => HostingError.of(error.reason._tag === 'RateLimitExceeded' ? { _tag: 'RateLimited', retryAfter: error.reason.retryAfter } : { _tag: 'Unavailable' }, variable, error)),
+                                            Effect.asVoid,
+                                        ),
+                                ),
                             ),
                     };
                 },

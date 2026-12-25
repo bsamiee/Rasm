@@ -72,11 +72,12 @@ it.effect(
 it.effect(
     'answers a hosting failure with the Problem Details of its HTTP status',
     Effect.fnUntraced(function* () {
-        const host = makeHost(App.make({ name: 'drawing' }), () => HttpRouter.add('GET', '/drawing', HostingError.of({ _tag: 'RateLimited' }, 'drawing')));
+        const host = makeHost(App.make({ name: 'drawing' }), () => HttpRouter.add('GET', '/drawing', HostingError.of({ _tag: 'RateLimited', retryAfter: Duration.millis(1500) }, 'drawing')));
         const { handler } = yield* serve(host);
         const response = yield* Effect.promise(() => handler(new Request('https://drawing.example/drawing')));
         assert.strictEqual(response.status, 429);
         assert.strictEqual(response.headers.get('content-type'), 'application/problem+json');
+        assert.strictEqual(response.headers.get('retry-after'), '2');
         assert.deepStrictEqual(yield* Effect.promise(() => response.json()), { type: 'about:blank', status: 429, title: 'Too Many Requests' });
     }),
 );

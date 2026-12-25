@@ -6434,6 +6434,9 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(vitest@5.2.0-beta.3)
+      '@pulumi/pulumi':
+        specifier: 3.284.0-alpha.x86a5f47
+        version: 3.284.0-alpha.x86a5f47(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@rasm/color':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/graphics/color
