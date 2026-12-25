@@ -51,6 +51,8 @@ const listFolders = ({ FolderItem }: premierepro, project: Project) =>
 
 - Imported and created items read from their parent folder, and handles reflect live state after edits
 - `TrackItemType` belongs to `Constants`, and `Marker` getters are synchronous
+- `Transcript.transcribeClipProjectItem(clip, {})` answers `true` once `exportToJSON(clip)` holds text, and runs without a language
+- `exportToJSON` states `{ language, segments, speakers }` with times in seconds, `segments[].words[]` holding `text`, `start`, `duration`, `confidence`, `eos`, and `type`
 
 ## [03]-[TRANSACTIONS]
 
