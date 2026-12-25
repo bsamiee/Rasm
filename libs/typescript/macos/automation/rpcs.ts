@@ -15,6 +15,7 @@ import { omitDefault } from '#/omit-default';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const { instance } = Instance.fields;
+const Milliseconds = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
 const released = Schema.optionalKey(AutomationError.Json);
 const Launch = Schema.TaggedUnion({ launched: { instance, identifier: Schema.String, created: Schema.Boolean, replacedOnDisk: Schema.Boolean }, state: { state: Instance.State }, opened: { reply: Schema.Json }, failed: { failure: AutomationError.Json } });
 const Session = Schema.Struct({ onConsole: omitDefault(Schema.Boolean, true), ...Struct.Record(['locked', 'asleep', 'secureInput'], omitDefault(Schema.Boolean, false)) });
@@ -28,7 +29,7 @@ const Diagnostics = request(
     {
         application: Schema.optionalKey(Schema.Struct({ url: Schema.URL, instance: Schema.optionalKey(instance) })),
         folders: Schema.Array(Schema.Struct({ url: Schema.URL, glob: Schema.optionalKey(Schema.String) })).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
-        since: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis))),
+        since: Schema.optionalKey(Milliseconds),
         limit: Schema.Int.check(Schema.isGreaterThan(0)),
         find: Schema.optionalKey(Schema.String),
     },
@@ -47,7 +48,7 @@ class AutomationRpcs extends RpcGroup.make(
     request('watch', { instance, mode: Instance.ObservationMode }, Instance.Watched),
     request('release', { instance }, Schema.Void),
     request('activate', { instance }, Instance.ActivationState),
-    request('quit', { instance, mode: Instance.QuitMode.pipe(Schema.withConstructorDefault(Effect.succeed('asking'))) }, Schema.Struct({ state: Instance.State, released })),
+    request('quit', { instance, mode: Instance.QuitMode.pipe(Schema.withConstructorDefault(Effect.succeed('asking'))), within: Schema.optionalKey(Milliseconds) }, Schema.Struct({ state: Instance.State, released })),
     request('interface', { instance, scope: InterfaceTree.Scope, known: Schema.optionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), containers: Schema.Array(InterfaceElement.Locator), labels: Schema.Array(Schema.String) })) }, InterfaceTree),
     request('query', { instance, query: InterfaceQuery }, InterfaceQuery.Results),
     request('actions', { instance, ref: InterfaceQuery.Reference }, Schema.Array(InterfaceQuery.Action)),

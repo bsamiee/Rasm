@@ -189,7 +189,7 @@ const applications = Tool.make('applications', {
         activate: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Brings the application in front, which steps and views work without' })),
         opening: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Finite, Schema.String])).annotate({ description: 'Open command parameters a described application lists' })),
         mode: Schema.optionalKey(Instance.QuitMode.annotate({ description: 'Unsaved documents at close, asking when absent, forcing kills the process' })),
-        wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds close waits' }))),
+        wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds close waits before it answers with the application still running, 30000 when absent' }))),
     }),
     success: Schema.Struct({
         target: Schema.optionalKey(Instance.fields.instance),

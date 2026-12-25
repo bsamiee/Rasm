@@ -11,7 +11,6 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { ServerHandle, ServerHandleStore } from '@rasm/mcp/server';
 import { Array, Deferred, Duration, Effect, Fiber, Option, Predicate, Ref, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { McpSchema } from 'effect/ai';
-import { TestClock } from 'effect/testing';
 import { SyntheticApplication } from '#/synthetic-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -194,20 +193,19 @@ it.effect('refuses to close a copy of the application run from another place, na
     }),
 );
 
-it.effect('reports a quit unanswered within the wait given as failed, the application still running', () =>
+it.effect.each([
+    { given: { wait: Duration.minutes(2) }, handed: { within: Duration.minutes(2) } },
+    { given: {}, handed: {} },
+])('hands the server the wait of a close and reports an application left running, given $given', ({ given, handed }) =>
     Effect.gen(function* () {
-        const asked = yield* Deferred.make<void>();
-        const { run } = yield* open({ client: { quit: () => asked.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Effect.never)) } });
+        const asked = yield* Deferred.make<object>();
+        const { run } = yield* open({ client: { quit: (request) => asked.pipe(Deferred.succeed<object>(request), Effect.as({ state: instance.state })) } });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
-        const closing = yield* Effect.forkChild(run(applications({ action: 'close', wait: Duration.seconds(5) })));
-        yield* Deferred.await(asked);
-        yield* TestClock.adjust('4999 millis');
-        assertUndefined(closing.pollUnsafe());
-        yield* TestClock.adjust('1 millis');
-        const { value } = yield* Fiber.join(closing);
+        const { value } = yield* run(applications({ action: 'close', ...given }));
+        assert.deepStrictEqual(yield* Deferred.await(asked), { instance: instance.instance, mode: 'asking', ...handed });
         assert('quit' in value);
         assert.deepStrictEqual(
-            value.quit.map(({ outcome, instance: { state: left } }) => [Result.isFailure(outcome), left._tag]),
+            value.quit.map(({ outcome, instance: { state: left } }) => [Result.isSuccess(outcome), left._tag]),
             [[true, 'running']],
         );
     }),

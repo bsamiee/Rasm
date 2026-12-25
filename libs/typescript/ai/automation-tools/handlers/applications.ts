@@ -9,7 +9,7 @@ import type { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server, ServerHandle } from '@rasm/mcp/server';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Cause, Context, Duration, Effect, Equivalence, HashSet, Number, Option, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Context, Effect, Equivalence, HashSet, Number, Option, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
 import { ApplicationInterface } from '#/handle/application-interface';
@@ -89,7 +89,7 @@ const open = Effect.fnUntraced(function* ({ application, documents = [], activat
 
 // --- [CLOSING]
 
-const close = Effect.fnUntraced(function* ({ application, wait = Duration.infinity, ...given }: Given) {
+const close = Effect.fnUntraced(function* ({ application, wait, ...given }: Given) {
     const [server, handle] = yield* Effect.all([AutomationClient, ServerHandle]);
     const row = yield* Option.fromUndefinedOr(application).pipe(Option.map(Target.resolve), Effect.transposeOption);
     const [instances, target] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target)]);
@@ -101,7 +101,7 @@ const close = Effect.fnUntraced(function* ({ application, wait = Duration.infini
         }),
     );
     yield* Target.hold(closing.map(({ instance }) => Target.Hold.cases.quitting.make({ instance })));
-    const outcomes = yield* Effect.forEach(closing, ({ instance }) => server.quit({ instance, ...Struct.pick(given, ['mode']) }).pipe(Effect.timeoutOrElse({ duration: wait, orElse: () => Effect.fail(new Cause.TimeoutError(`quit unanswered in ${Duration.format(wait)}`)) }), AutomationError.toResult), {
+    const outcomes = yield* Effect.forEach(closing, ({ instance }) => server.quit({ instance, ...Struct.pick(given, ['mode']), ...(wait !== undefined && { within: wait }) }).pipe(AutomationError.toResult), {
         concurrency: 'unbounded',
     });
     const exited = Array.zipWith(closing, outcomes, ({ instance }, outcome) => (Option.exists(Result.getSuccess(outcome), Predicate.not(Instance.isAlive)) ? [instance] : [])).flat();
