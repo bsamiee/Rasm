@@ -17,7 +17,7 @@ interface Localized<Msg> extends Html.H<Msg> {
 
 function localize<H extends object>(h: H, locale: Intl.Locale): H & { readonly reads: { readonly locale: Intl.Locale } };
 function localize(h: object, locale: Intl.Locale): object {
-    const reads = { ...(Predicate.hasProperty(h, 'reads') && Predicate.isObject(h.reads) ? h.reads : {}), locale };
+    const reads = { ...(Predicate.hasProperty(h, 'reads') && Predicate.isObject(h.reads) && h.reads), locale };
     return new Proxy(h, { get: (target, key): unknown => (key === 'reads' ? reads : Reflect.get(target, key)) });
 }
 
