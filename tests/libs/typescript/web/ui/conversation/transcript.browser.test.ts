@@ -177,3 +177,70 @@ it.live(
         assert.isAbove(allow.getBoundingClientRect().left, deny.getBoundingClientRect().left);
     }, Effect.scoped),
 );
+
+it.live(
+    'keeps the keyboard in place as a message is sent again and as the last version comes up',
+    Effect.fnUntraced(function* () {
+        const { keys } = yield* openCase(TranscriptCases.mixed);
+        const focus = (name: string) =>
+            Effect.promise(async () => {
+                await expect.element(page.getByRole('button', { name })).toBeVisible();
+
+                page.getByRole('button', { name }).element().focus();
+            });
+
+        yield* focus('Try again');
+        yield* keys('{Enter}');
+        yield* Effect.promise(() => expect.element(page.getByText('Sending', { exact: true })).toBeVisible());
+        yield* Effect.promise(() => expect.element(page.getByRole('article', { name: 'You' })).toHaveFocus());
+
+        yield* focus('Next version');
+        yield* keys('{Enter}{Enter}');
+        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Next version' })).toHaveAttribute('aria-disabled', 'true'));
+        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Next version' })).toHaveFocus());
+    }, Effect.scoped),
+);
+
+it.live(
+    'asks for older messages again once the reader comes back from a load that brought none',
+    Effect.fnUntraced(function* () {
+        yield* openCase(TranscriptCases.unloaded);
+        yield* holds(atEnd);
+        viewport().scrollTop = 0;
+        yield* settles(() => heard('Requests'), '1');
+        viewport().scrollTop = 2000;
+        yield* holds(() => page.getByText('Question 10', { exact: true }).query() === null);
+        viewport().scrollTop = 0;
+
+        yield* settles(() => heard('Requests'), '2');
+    }, Effect.scoped),
+);
+
+it.live(
+    'draws each message in the direction of its own text, its code in color, and a tool nobody declared by its name',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* openCase(TranscriptCases.mixed);
+        yield* settles(() => container.querySelector('[data-syntax=keyword]')?.textContent.trim(), 'const');
+
+        assert.deepStrictEqual(
+            ['[part~=Transcript-bubble]', '[part~=Transcript-text] p', '[part~=Transcript-text] pre'].map((selector) => getComputedStyle(container.querySelector(selector) ?? container).direction),
+            ['ltr', 'rtl', 'ltr'],
+        );
+        assert.strictEqual(container.querySelector('figcaption')?.textContent, 'sum.ts');
+        assert.strictEqual(container.querySelector('[part~=Transcript-toolCall]')?.textContent, 'constructor stopped');
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
+    }, Effect.scoped),
+);
+
+it.live(
+    'says what an agent waits for, one question after the other',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* openCase(TranscriptCases.asks);
+        const status = () => container.querySelector('[part~=Transcript-status]')?.textContent;
+        yield* settles(status, 'Allow RunTests?');
+        yield* Effect.promise(() => userEvent.click(page.getByRole('group', { name: 'Allow RunTests?' }).getByRole('button', { name: 'Allow', exact: true })));
+
+        yield* settles(status, 'Allow Remove files?');
+    }, Effect.scoped),
+);

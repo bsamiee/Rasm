@@ -1,14 +1,16 @@
 import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { Presence } from '@rasm/web-motion/presence';
-import { Array, Context, type DateTime, Function, Match, Option, Predicate, type Record, Schema } from 'effect';
+import { Array, Context, type DateTime, Function, Match, Option, Predicate, Record, Schema } from 'effect';
 import { Prompt, Response, Tool, type Toolkit } from 'effect/ai';
 import { Base64 } from 'effect/encoding';
 import { Component, Renderer, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand, Markdown, MarkdownParser } from 'effect/ui/html';
 import { VirtualList, VirtualListScrollTarget } from 'effect/ui/kit';
+import { ChevronLeft, ChevronRight } from 'lucide';
 import { decorate } from '#/decorate';
 import { DisplayAvatar } from '#/display/avatar';
+import { Icon } from '#/display/icon';
 import { Prose } from '#/display/prose';
 import { LocaleProvider, type Localized } from '#/localization';
 
@@ -29,9 +31,10 @@ const Message = UiSchema.TaggedEnum({
     RememberChanged: { approvalId: Schema.String, remember: Schema.Boolean },
     ReasonChanged: { approvalId: Schema.String, reason: Schema.String },
     ApprovalSubmitted: { approvalId: Schema.String, approved: Schema.Boolean },
+    RetryPressed: { messageIndex: Schema.Int },
 });
 
-const Events = UiSchema.TaggedEnum({ ApprovalSubmitted: ApprovalResponse.fields, PositionChanged: ScrollPosition.fields, StartReached: {} });
+const Events = UiSchema.TaggedEnum({ ApprovalSubmitted: ApprovalResponse.fields, PositionChanged: ScrollPosition.fields, StartReached: {}, RetryPressed: { messageIndex: Schema.Int } });
 
 type ConversationMessage = Prompt.UserMessage | Prompt.AssistantMessage;
 
@@ -60,6 +63,7 @@ interface TranscriptOptions<Msg, R, T extends Record.ReadonlyRecord<string, Tool
     readonly describeMessage?: (message: ConversationMessage, index: number) => MessageDetails<Msg>;
     readonly actions?: (message: ConversationMessage, index: number) => View.Input<Msg, R>;
     readonly renderSeparator?: (previous: Prompt.Message | undefined, next: Prompt.Message) => View.Input<Msg, R>;
+    readonly renderCodeBlock?: (codeBlock: { readonly code: string; readonly language?: string; readonly meta?: string; readonly streaming: boolean }) => View.Content<Msg, R>;
     readonly empty?: View.Input<Msg, R>;
     readonly initialPosition?: typeof InitialPosition.Type;
     readonly autoScroll?: boolean;
@@ -213,12 +217,14 @@ const translations = translate(
 
 const ViewportRef = Renderer.ref<HTMLDivElement>('TranscriptViewport');
 
+const MessageRef = Renderer.ref<HTMLElement>('TranscriptMessage');
+
 const ApprovalRef = Renderer.ref<HTMLDivElement>('TranscriptApproval');
 
 const Thread = decorate(
     Html.component({
         name: 'Transcript',
-        props: Schema.Struct({ turns: Schema.Array(Schema.Struct({ key: Schema.String, index: Schema.Int })), messageIndexes: Schema.Array(Schema.Int), firstMessageIndex: Schema.Int, isStreaming: Schema.Boolean, initialPosition: InitialPosition, autoScroll: Schema.Boolean }),
+        props: Schema.Struct({ turns: Schema.Array(Schema.Struct({ key: Schema.String, index: Schema.Int })), messageIndexes: Schema.Array(Schema.Int), firstMessageIndex: Schema.Int, canLoadPrevious: Schema.Boolean, isStreaming: Schema.Boolean, initialPosition: InitialPosition, autoScroll: Schema.Boolean }),
         model: Schema.Struct({
             initialTurnKey: Schema.UndefinedOr(Schema.String),
             scrollRequest: Schema.Struct({ id: Schema.Int, position: InitialPosition, behavior: Schema.Literals(['instant', 'smooth']) }),
@@ -261,8 +267,9 @@ const Thread = decorate(
                 const { [first]: firstTurn, [last]: lastTurn } = $.props.turns;
                 const visibleIndex = atEnd ? $.props.messageIndexes.at(-1) : lastTurn?.index;
                 const lastReadIndex = Math.max($.model.lastReadIndex, visibleIndex ?? -1);
-                const needsPrevious = first === 0 && $.props.firstMessageIndex > 0 && $.model.requestedFirstIndex !== $.props.firstMessageIndex;
-                const next = $.evolve({ lastReadIndex, isAtEnd: atEnd, isAutoScrollPaused: $.model.isAutoScrollPaused && !(atEnd && $.model.isAtEnd === false), requestedFirstIndex: needsPrevious ? $.props.firstMessageIndex : $.model.requestedFirstIndex }).emit(
+                const requestedFirstIndex = first > 0 ? null : $.model.requestedFirstIndex;
+                const needsPrevious = first === 0 && $.props.canLoadPrevious && $.props.firstMessageIndex > 0 && requestedFirstIndex !== $.props.firstMessageIndex;
+                const next = $.evolve({ lastReadIndex, isAtEnd: atEnd, isAutoScrollPaused: $.model.isAutoScrollPaused && !(atEnd && $.model.isAtEnd === false), requestedFirstIndex: needsPrevious ? $.props.firstMessageIndex : requestedFirstIndex }).emit(
                     ...(scrolling || firstTurn === undefined ? [] : [Events.PositionChanged({ messageIndex: firstTurn.index, offset: firstOffset, unreadCount: countAfter($.props.messageIndexes, lastReadIndex) })]),
                 );
                 return needsPrevious ? next.run(HtmlCommand.waitForPaint(() => Message.StartRendered())) : next;
@@ -272,6 +279,7 @@ const Thread = decorate(
             EndRequested: ($) => $.evolve({ isAutoScrollPaused: false, scrollRequest: { id: $.model.scrollRequest.id + 1, position: 'end', behavior: 'smooth' } }).run(HtmlCommand.focus(ViewportRef, () => Component.noop, { preventScroll: true })),
             RememberChanged: ($, { approvalId, remember }) => $.evolve({ approvalInputs: { ...$.model.approvalInputs, [approvalId]: { reason: '', ...$.model.approvalInputs[approvalId], remember } } }),
             ReasonChanged: ($, { approvalId, reason }) => $.evolve({ approvalInputs: { ...$.model.approvalInputs, [approvalId]: { remember: false, ...$.model.approvalInputs[approvalId], reason } } }),
+            RetryPressed: ($, { messageIndex }) => $.run(HtmlCommand.focus(MessageRef.at(`${messageIndex}`), () => Component.noop, { preventScroll: true })).emit(Events.RetryPressed({ messageIndex })),
             ApprovalSubmitted: ($, { approvalId, approved }) => {
                 const { remember, reason } = $.model.approvalInputs[approvalId] ?? { remember: false, reason: '' };
                 return $.evolve({ decisions: { ...$.model.decisions, [approvalId]: approved } })
@@ -303,6 +311,8 @@ const Thread = decorate(
                     item: list.item,
                     turn: p.part((b, key: string) => b.attrs({ 'data-fill': key === lastTurnKey && key !== initialTurnKey ? '' : undefined })),
                     scrollButton: p.part('button', (b) => b.attrs({ type: 'button', 'data-ending-style': hiddenAtEnd, inert: hiddenAtEnd }).on('click', Message.EndRequested())),
+                    message: p.part('article', (b, messageIndex: number) => b.ref(MessageRef.at(`${messageIndex}`)).attr('tabindex', '-1')),
+                    retryButton: p.part('button', (b, messageIndex: number) => b.attr('type', 'button').on('click', Message.RetryPressed({ messageIndex }))),
                     approval: p.part('div', (b, approvalId: string) => b.ref(ApprovalRef.at(approvalId)).attrs({ role: 'group', tabindex: '-1' })),
                     rememberCheckbox: p.part('input', (b, approvalId: string) =>
                         b
@@ -334,7 +344,7 @@ function Transcript<Msg, R>(
         readonly tools?: Record.ReadonlyRecord<string, { describe(params: unknown, result: unknown): ToolLabels & { readonly children?: () => View.Input<Msg, R> } }['describe'] | undefined>;
     },
 ): View.Child<Msg, R> {
-    const { key, label, messages, firstMessageIndex = 0, streamParts = null, toolkit, tools = {}, describeMessage = Function.constant({}), actions, renderSeparator, empty, initialPosition = 'end', autoScroll = true, onPositionChange, onLoadPrevious, onApprovalResponse } = options;
+    const { key, label, messages, firstMessageIndex = 0, streamParts = null, toolkit, tools = {}, describeMessage = Function.constant({}), actions, renderSeparator, renderCodeBlock, empty, initialPosition = 'end', autoScroll = true, onPositionChange, onLoadPrevious, onApprovalResponse } = options;
     const text = translations(h.reads.locale);
     const isStreaming = streamParts !== null;
     const allMessages = [...messages, ...toMessages(streamParts ?? [])];
@@ -345,10 +355,16 @@ function Transcript<Msg, R>(
     const approvalResponses = new Map(responseParts.flatMap((part) => (part.type === 'tool-approval-response' ? [[part.approvalId, part] as const] : [])));
     const lastPart = responseParts.at(-1);
     const createButton = (size: 'xs' | 's', variant: 'solid' | 'outline' | 'ghost') => decorate(h.button.attr('type', 'button'), 'button', { size, variant });
-    const renderDocument = (part: Prompt.TextPart | Prompt.ReasoningPart, id: string) => Prose(h, { document: parseDocument(part), level: 3, idPrefix: `${key ?? 'message'}-${id}`, busy: isStreaming && part === lastPart });
+    const renderDocument = (part: Prompt.TextPart | Prompt.ReasoningPart, id: string) => {
+        const document = parseDocument(part);
+        const busy = isStreaming && part === lastPart;
+        const views = renderCodeBlock === undefined ? {} : { CodeBlock: (_: Html.H<Msg>, block: Markdown.CodeBlock) => renderCodeBlock({ code: block.value, ...Record.getSomes({ language: block.language, meta: block.meta }), streaming: busy && block === document.blocks.at(-1) }) };
+        return Prose(h, { document, level: 3, idPrefix: `${key ?? 'message'}-${id}`, busy, views });
+    };
+    const getTool = (name: string) => Option.flatMap(Option.fromUndefinedOr(toolkit), (kit) => Record.get(kit.tools, name));
     const getToolTitle = (name: string): string =>
         Option.getOrElse(
-            Option.flatMap(Option.fromUndefinedOr(toolkit?.tools[name]), ({ annotations }) => Context.getOption(annotations, Tool.Title)),
+            Option.flatMap(getTool(name), ({ annotations }) => Context.getOption(annotations, Tool.Title)),
             () => name,
         );
 
@@ -361,7 +377,7 @@ function Transcript<Msg, R>(
 
     const renderToolCall = (call: Prompt.ToolCallPart): View.Children<Msg, R>[number] => {
         const result = toolResults.get(call.id);
-        const describeTool = call.params === undefined ? undefined : tools[call.name];
+        const describeTool = call.params === undefined ? undefined : Option.getOrUndefined(Record.get(tools, call.name));
         const output = result?.isFailure === false ? result.result : undefined;
         const toolTitle = getToolTitle(call.name);
         const labels = describeTool?.(call.params, output) ?? { running: text.running(toolTitle), done: toolTitle };
@@ -383,55 +399,62 @@ function Transcript<Msg, R>(
                     .style(Presence.style({ enter: { opacity: 0, filter: 'blur(2px)' } }))
                     .children(isActive ? text.reasoningActive : text.reasoning),
             ),
-            h.div.children(renderDocument(part, id)),
+            h.div.attr('dir', 'auto').children(renderDocument(part, id)),
         );
     };
 
     const renderVersions = ({ index, count, onSelect }: NonNullable<MessageDetails<Msg>['versions']>): View.Children<Msg, R> => [
         createButton('xs', 'ghost')
-            .attrs({ 'aria-label': text.previousVersion, disabled: index === 0 ? '' : undefined })
-            .on('click', onSelect(index - 1))
-            .children('‹'),
+            .attrs({ 'aria-label': text.previousVersion, 'aria-disabled': index === 0 ? 'true' : undefined })
+            .on('click', () => (index === 0 ? undefined : onSelect(index - 1)))
+            .children(Icon(h, ChevronLeft, { directional: true })),
         h.span.children(LocaleProvider.text(h.reads.locale).position({ position: index + 1, count })),
         createButton('xs', 'ghost')
-            .attrs({ 'aria-label': text.nextVersion, disabled: index + 1 === count ? '' : undefined })
-            .on('click', onSelect(index + 1))
-            .children('›'),
-    ];
-
-    const renderFooter = (message: ConversationMessage, index: number, { delivery, sources = [], versions }: MessageDetails<Msg>): View.Children<Msg, R> => [
-        sources.length === 0
-            ? undefined
-            : decorate(h.details.attr('part', 'Transcript-sources'), 'disclosure').children(
-                  h.summary.children(h.span.attrs({ part: 'Transcript-sourceInitials', 'aria-hidden': 'true' }).children(sources.slice(0, 3).map(({ id, title }) => h.span.key(id).children(title.slice(0, 1)))), text.sources(sources.length)),
-                  h.ul.children(sources.map((source) => h.li.key(source.id).children(source.sourceType === 'url' && Markdown.isAllowedUrl(source.url.href) ? h.a.attrs({ href: source.url.href, rel: 'noreferrer' }).children(source.title) : source.title))),
-              ),
-        h.div
-            .attr('part', 'Transcript-footer')
-            .children(
-                versions === undefined ? undefined : renderVersions(versions),
-                Predicate.isObject(delivery) ? [decorate(h.span.attr('role', 'alert'), 'error').children(delivery.error), createButton('xs', 'outline').on('click', delivery.onRetry).children(text.retry)] : undefined,
-                Predicate.isString(delivery) ? h.span.children(text[delivery]) : undefined,
-                isStreaming && index === firstMessageIndex + allMessages.length - 1 ? undefined : actions?.(message, index),
-            ),
+            .attrs({ 'aria-label': text.nextVersion, 'aria-disabled': index + 1 === count ? 'true' : undefined })
+            .on('click', () => (index + 1 === count ? undefined : onSelect(index + 1)))
+            .children(Icon(h, ChevronRight, { directional: true })),
     ];
 
     const renderText = (part: Prompt.TextPart): View.Children<Msg, R>[number] => (Predicate.hasProperty(part.options, 'mention') ? decorate(h.span.attr('part', 'Transcript-mention'), 'badge', { tone: 'accent' }).children(part.text) : part.text);
 
     const renderUserPart = (part: Prompt.UserMessagePart): View.Children<Msg, R>[number] => (part.type === 'file' ? renderFile(part) : renderText(part));
 
+    const getRetryMessage = (index: number): Msg | undefined => {
+        const message = allMessages[index - firstMessageIndex];
+        const { delivery }: MessageDetails<Msg> = message?.role === 'user' || message?.role === 'assistant' ? describeMessage(message, index) : {};
+        return Predicate.isObject(delivery) ? delivery.onRetry : undefined;
+    };
+
+    const getApprovalQuestion = ({ toolCallId }: Prompt.ToolApprovalRequestPart): string => text.approvalQuestion(getToolTitle(toolCalls.get(toolCallId)?.name ?? toolCallId));
+
     return Thread(h, {
         ...(key !== undefined && { key }),
-        props: { turns: turns.map((turn) => ({ key: turn.key, index: turn.index })), messageIndexes: turns.flatMap((turn) => turn.messages.flatMap(({ message, index }) => (message.role === 'tool' ? [] : [index]))), firstMessageIndex, isStreaming, initialPosition, autoScroll },
-        onEmit: { ApprovalSubmitted: (response) => onApprovalResponse?.(ApprovalResponse.make(response)), PositionChanged: ({ messageIndex, offset, unreadCount }) => onPositionChange?.({ messageIndex, offset, unreadCount }), StartReached: () => onLoadPrevious },
+        props: {
+            turns: turns.map((turn) => ({ key: turn.key, index: turn.index })),
+            messageIndexes: turns.flatMap((turn) => turn.messages.flatMap(({ message, index }) => (message.role === 'tool' ? [] : [index]))),
+            firstMessageIndex,
+            canLoadPrevious: onLoadPrevious !== undefined,
+            isStreaming,
+            initialPosition,
+            autoScroll,
+        },
+        onEmit: {
+            ApprovalSubmitted: (response) => onApprovalResponse?.(ApprovalResponse.make(response)),
+            PositionChanged: ({ messageIndex, offset, unreadCount }) => onPositionChange?.({ messageIndex, offset, unreadCount }),
+            StartReached: () => onLoadPrevious,
+            RetryPressed: ({ messageIndex }) => getRetryMessage(messageIndex),
+        },
         view: (thread) => {
-            const renderApproval = ({ approvalId, toolCallId }: Prompt.ToolApprovalRequestPart): View.Children<Msg, R>[number] => {
+            const getApproval = (approvalId: string): boolean | undefined => approvalResponses.get(approvalId)?.approved ?? thread.getDecision(approvalId);
+            const pendingApproval = responseParts.find((part): part is Prompt.ToolApprovalRequestPart => part.type === 'tool-approval-request' && getApproval(part.approvalId) === undefined);
+
+            const renderApproval = (request: Prompt.ToolApprovalRequestPart): View.Children<Msg, R>[number] => {
+                const { approvalId, toolCallId } = request;
                 const toolName = toolCalls.get(toolCallId)?.name ?? toolCallId;
-                const tool = toolkit?.tools[toolName];
                 const response = approvalResponses.get(approvalId);
-                const approved = response?.approved ?? thread.getDecision(approvalId);
-                const canRemember = tool !== undefined && !Context.get(tool.annotations, Tool.Destructive);
-                const question = text.approvalQuestion(getToolTitle(toolName));
+                const approved = getApproval(approvalId);
+                const canRemember = Option.exists(getTool(toolName), ({ annotations }) => !Context.get(annotations, Tool.Destructive));
+                const question = getApprovalQuestion(request);
                 const outcome = [approved === true ? text.approved : text.denied, ...Array.fromNullishOr(response?.reason)].join(': ');
                 return thread
                     .approval(decorate(h.div.key(approvalId).attr('aria-label', question), 'card', { size: 's' }), approvalId)
@@ -449,9 +472,32 @@ function Transcript<Msg, R>(
 
             const renderAssistantPart = (part: Prompt.AssistantMessagePart, id: string): View.Children<Msg, R>[number] =>
                 Match.value(part).pipe(
-                    Match.discriminators('type')({ file: renderFile, reasoning: (reasoning) => renderReasoning(reasoning, id), 'tool-call': renderToolCall, 'tool-approval-request': renderApproval, text: (textPart) => h.div.key(id).attr('part', 'Transcript-text').children(renderDocument(textPart, id)) }),
+                    Match.discriminators('type')({
+                        file: renderFile,
+                        reasoning: (reasoning) => renderReasoning(reasoning, id),
+                        'tool-call': renderToolCall,
+                        'tool-approval-request': renderApproval,
+                        text: (textPart) => h.div.key(id).attrs({ part: 'Transcript-text', dir: 'auto' }).children(renderDocument(textPart, id)),
+                    }),
                     Match.orElse(() => undefined),
                 );
+
+            const renderFooter = (message: ConversationMessage, index: number, { delivery, sources = [], versions }: MessageDetails<Msg>): View.Children<Msg, R> => [
+                sources.length === 0
+                    ? undefined
+                    : decorate(h.details.attr('part', 'Transcript-sources'), 'disclosure').children(
+                          h.summary.children(h.span.attrs({ part: 'Transcript-sourceInitials', 'aria-hidden': 'true' }).children(sources.slice(0, 3).map(({ id, title }) => h.span.key(id).children(title.slice(0, 1)))), text.sources(sources.length)),
+                          h.ul.children(sources.map((source) => h.li.key(source.id).children(source.sourceType === 'url' && Markdown.isAllowedUrl(source.url.href) ? h.a.attrs({ href: source.url.href, rel: 'noreferrer' }).children(source.title) : source.title))),
+                      ),
+                h.div
+                    .attr('part', 'Transcript-footer')
+                    .children(
+                        versions === undefined ? undefined : renderVersions(versions),
+                        Predicate.isObject(delivery) ? [decorate(h.span.attr('role', 'alert'), 'error').children(delivery.error), thread.retryButton(createButton('xs', 'outline'), index).children(text.retry)] : undefined,
+                        Predicate.isString(delivery) ? h.span.children(text[delivery]) : undefined,
+                        isStreaming && index === firstMessageIndex + allMessages.length - 1 ? undefined : actions?.(message, index),
+                    ),
+            ];
 
             const renderMessage = (message: ConversationMessage, index: number): View.Children<Msg, R>[number] => {
                 const details: MessageDetails<Msg> = describeMessage(message, index);
@@ -459,10 +505,11 @@ function Transcript<Msg, R>(
                 const authorName = details.author?.name ?? (message.role === 'user' ? text.user : text.assistant);
                 const avatar = details.author === undefined ? undefined : DisplayAvatar(h, { ...details.author, size: 's' });
                 const header = details.author === undefined && time === undefined ? undefined : h.div.attrs({ part: 'Transcript-header', 'aria-hidden': 'true' }).children(avatar, h.span.children(authorName), time === undefined ? undefined : h.span.children(time));
-                return h.article
+                return thread
+                    .message(h.article, index)
                     .key(`${index}`)
-                    .attrs({ part: 'Transcript-message', 'data-role': message.role, 'aria-label': [authorName, ...Array.fromNullishOr(time)].join(', ') })
-                    .children(header, message.role === 'user' ? h.div.attr('part', 'Transcript-bubble').children(message.content.map(renderUserPart)) : message.content.map((part, partIndex) => renderAssistantPart(part, `${index}-${partIndex}`)), renderFooter(message, index, details));
+                    .attrs({ 'data-role': message.role, 'aria-label': [authorName, ...Array.fromNullishOr(time)].join(', ') })
+                    .children(header, message.role === 'user' ? h.div.attrs({ part: 'Transcript-bubble', dir: 'auto' }).children(message.content.map(renderUserPart)) : message.content.map((part, partIndex) => renderAssistantPart(part, `${index}-${partIndex}`)), renderFooter(message, index, details));
             };
 
             const renderTurn = (turnIndex: number) =>
@@ -478,7 +525,7 @@ function Transcript<Msg, R>(
                 .children(
                     thread.viewport(h.div.attrs({ role: 'region', 'aria-label': label })).children(turns.length === 0 ? empty : undefined, thread.list(h.ol).children(thread.items.flatMap(renderTurn))),
                     thread.scrollButton(decorate(h.button.attr('data-presence', 'initial'), 'button', { size: 's', variant: 'elevated' })).children(thread.unreadCount > 0 ? text.unread(thread.unreadCount) : text.scrollToEnd),
-                    h.output.attrs({ part: 'Transcript-status', 'data-visually-hidden': '' }).children({ streaming: text.responding, complete: text.responseComplete, idle: '' }[thread.status]),
+                    h.output.attrs({ part: 'Transcript-status', 'data-visually-hidden': '' }).children(pendingApproval === undefined ? { streaming: text.responding, complete: text.responseComplete, idle: '' }[thread.status] : getApprovalQuestion(pendingApproval)),
                 );
         },
     });

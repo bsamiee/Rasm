@@ -1,3 +1,4 @@
+import { CodeBlock } from '@rasm/web-ui/code/block';
 import { Transcript } from '@rasm/web-ui/conversation/transcript';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Array, type Record, Schema } from 'effect';
@@ -5,6 +6,7 @@ import { Prompt, Response, Tool, Toolkit } from 'effect/ai';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
+import { codeLayer } from '#/code/grammars';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -80,6 +82,32 @@ const Persian = Html.component({ name: 'PersianConversation', props: Props, mode
     view: (h) => LocaleProvider(h, { props: { locale: new Intl.Locale('fa') }, view: ({ lang, dir }) => h.div.attrs({ lang, dir }).children(Page(h, { props: h.props })) }),
 });
 
+const ReviewMessage = UiSchema.TaggedEnum({ Retried: {}, VersionSelected: { version: Schema.Int }, PreviousRequested: {} });
+
+const Review = Html.component({
+    name: 'ReviewedConversation',
+    props: Schema.Struct({ messages: Schema.Array(Prompt.Message), firstMessageIndex: Schema.Int }),
+    model: Schema.Struct({ version: Schema.Int, isSending: Schema.Boolean, requestCount: Schema.Int }),
+    message: ReviewMessage,
+    reads: { locale: { provider: LocaleProvider, optional: true } },
+}).make({
+    init: () => ({ version: 1, isSending: false, requestCount: 0 }),
+    update: { Retried: ($) => $.evolve({ isSending: true }), VersionSelected: ($, { version }) => $.evolve({ version }), PreviousRequested: ($) => $.evolve({ requestCount: $.model.requestCount + 1 }) },
+    view: (h, { version, isSending, requestCount }) =>
+        h.div
+            .style({ display: 'grid', gridTemplateRows: '400px auto', inlineSize: '600px' })
+            .children(
+                Transcript(h, {
+                    ...h.props,
+                    label: 'Conversation',
+                    describeMessage: ({ role }) => (role === 'user' ? { delivery: isSending ? 'sending' : { error: 'Not sent', onRetry: ReviewMessage.Retried() } } : { versions: { index: version, count: 3, onSelect: (index) => ReviewMessage.VersionSelected({ version: index }) } }),
+                    renderCodeBlock: (codeBlock) => CodeBlock(h, codeBlock),
+                    onLoadPrevious: ReviewMessage.PreviousRequested(),
+                }),
+                h.output.attr('aria-label', 'Requests').children(`${requestCount}`),
+            ),
+});
+
 const call = (id: string, name: string, params: unknown) => Prompt.toolCallPart({ id, name, params, providerExecuted: false });
 
 const asks = [
@@ -109,6 +137,13 @@ const TranscriptCases = {
         asks: { props: Props.make({ messages: asks, from: 0, blockSize: 640 }) },
         arriving: { props: Props.make({ messages: [Prompt.userMessage({ content: [Prompt.textPart({ text: 'Does it work?' })] })], from: 0, arriving: ['thought'] }) },
         writing: { props: Props.make({ messages: [Prompt.userMessage({ content: [Prompt.textPart({ text: 'Does it work?' })] })], from: 0, arriving: ['thought', 'step', 'text'] }) },
+    }),
+    ...Case.make(Review, {
+        unloaded: { props: { messages: thread, firstMessageIndex: 20 }, layer: codeLayer },
+        mixed: {
+            props: { messages: [Prompt.userMessage({ content: [Prompt.textPart({ text: 'How do I add it up?' })] }), Prompt.assistantMessage({ content: [call('a', 'constructor', {}), Prompt.textPart({ text: 'این‌طور جمع می‌شود:\n\n```typescript title="sum.ts"\nconst total = 1;\n```' })] })], firstMessageIndex: 0 },
+            layer: codeLayer,
+        },
     }),
     ...Case.make(Persian, { persian: { props: Props.make({ messages: asks, from: 0 }) } }),
 };
