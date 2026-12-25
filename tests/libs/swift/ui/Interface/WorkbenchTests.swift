@@ -34,7 +34,8 @@ struct WorkbenchTests {
             controller.applyTree(edit)
             return controller.hostController(for: "alpha")
         }
-        #expect(views.filter { shown in shown !== view } == [])
+        let replaced = views.filter { shown in shown !== view }
+        #expect(replaced.isEmpty)
     }
 
     @MainActor @Test func aRemovedPaneGivesUpItsViewAndItsPlace() {

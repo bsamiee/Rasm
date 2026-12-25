@@ -44,7 +44,8 @@ struct SplitTreeTests {
                 #expect(abs(frames.values.reduce(0) { area, frame in area + frame.width * frame.height } - 800_000) < 1e-3)
                 #expect(frames.values.filter { frame in !window.insetBy(dx: -1e-6, dy: -1e-6).contains(frame) } == [])
                 let shared = frames.values.combinations(ofCount: 2).map { pair in pair[0].intersection(pair[1]) }
-                #expect(shared.filter { overlap in overlap.width * overlap.height > 1e-3 } == [])
+                let covered = shared.filter { overlap in overlap.width * overlap.height > 1e-3 }
+                #expect(covered.isEmpty)
             }, sourceLocation: #Testing::sourceLocation)
     }
 
