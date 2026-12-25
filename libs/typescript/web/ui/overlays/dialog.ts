@@ -63,7 +63,7 @@ const KeyboardScroll = Mount.makeStream('OverlayKeyboardScroll', { args: { label
     ),
 );
 
-const drawContent = <Msg, R, ContentParts extends Pick<Parts, 'title' | 'description' | 'close' | 'status'>>(
+const drawContent = <Msg, R, ContentParts extends Pick<Parts, 'title' | 'description' | 'close' | 'dismissalStatus'>>(
     h: Localized<Msg>,
     parts: ContentParts,
     heading: Component.Headless.Parts<typeof HeadingLevel>['heading'],
@@ -75,7 +75,7 @@ const drawContent = <Msg, R, ContentParts extends Pick<Parts, 'title' | 'descrip
         .attr('part', 'overlay-body')
         .onMount(KeyboardScroll({ label: title }))
         .children(children(parts)),
-    parts.status(h.output),
+    parts.dismissalStatus(h.output),
     footer === undefined ? undefined : h.footer.attr('part', 'overlay-footer').children(footer(parts)),
     hasClose
         ? decorate(parts.close(h.button), 'button', { variant: 'ghost', size: 's' })

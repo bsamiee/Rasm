@@ -8,14 +8,7 @@ import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const texts = translate(
-    'en',
-    { escape: 'Press Escape again to close', again: 'Do that again to close' },
-    {
-        ar: { escape: 'اضغط Escape مرة أخرى للإغلاق', again: 'كرّر ذلك للإغلاق' },
-        fa: { escape: 'برای بستن دوباره Escape را بزنید', again: 'برای بستن همان کار را تکرار کنید' },
-    },
-);
+const texts = translate('en', { escape: 'Press Escape again to close', again: 'Do that again to close' }, { ar: { escape: 'اضغط Escape مرة أخرى للإغلاق', again: 'كرّر ذلك للإغلاق' }, fa: { escape: 'برای بستن دوباره Escape را بزنید', again: 'برای بستن همان کار را تکرار کنید' } });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,15 +32,7 @@ const component = <Props extends Schema.Struct.Type<typeof fields>, Event extend
     kit: Component.Headless<Omit<NoInfer<Props>, keyof typeof fields> & { readonly open: boolean }, Event, Parts, R, Rcv, Sh>,
     props: Schema.Codec<Props, unknown>,
 ) =>
-    Html.component({
-        name: kit.definition.name,
-        props,
-        model: Model,
-        message: Schema.Union([Dismissed, kit.events]),
-        events: kit.events,
-        reads: { locale: { provider: LocaleProvider, optional: true } },
-        restore: false,
-    }).make({
+    Html.component({ name: kit.definition.name, props, model: Model, message: Schema.Union([Dismissed, kit.events]), events: kit.events, reads: { locale: { provider: LocaleProvider, optional: true } }, restore: false }).make({
         init: () => ({ open: false, pendingReason: null, refusals: 0 }),
         update: ($, message) => {
             const { open, pendingReason, refusals } = $.model;
@@ -82,7 +67,12 @@ const component = <Props extends Schema.Struct.Type<typeof fields>, Event extend
                             .on('focusout', ({ within }) => (pendingReason === null || within ? undefined : Dismissed.DismissedConfirmation()))
                             .forward((node) => (node.elementAttrs['aria-modal'] === 'true' || 'data-menu-popup' in node.elementAttrs ? node.onMount(KeyScope({ scope: p.id('keys'), active: isOpen, exclusive: true })) : node)),
                     ),
-                    status: p.part('output', (b) => b.ref(StatusRef).attr('tabindex', '-1').children(text === undefined ? undefined : new Html.Element<never>('span').key(`${refusals}`).attr('data-presence', 'added').children(text))),
+                    dismissalStatus: p.part('output', (b) =>
+                        b
+                            .ref(StatusRef)
+                            .attr('tabindex', '-1')
+                            .children(text === undefined ? undefined : new Html.Element<never>('span').key(`${refusals}`).attr('data-presence', 'added').children(text)),
+                    ),
                 }),
             });
         },

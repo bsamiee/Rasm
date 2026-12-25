@@ -3,7 +3,7 @@ import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { DateTime, Effect } from 'effect';
-import { page, userEvent } from 'vitest/browser';
+import { type Locator, page, userEvent } from 'vitest/browser';
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { DateCases } from '#/input/date.cases';
@@ -16,7 +16,7 @@ const button = (name: string) => page.getByRole('button', { name });
 
 const dayButton = (day: string, locale: string) => button(DateTime.formatUtc(DateTime.makeUnsafe(day), { locale, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }));
 
-const press = (target: { readonly element: () => Element }) => Effect.promise(() => userEvent.click(target.element()));
+const press = (target: Locator) => Effect.promise(() => userEvent.click(target));
 
 const type = (name: string, text: string) => Effect.promise(() => userEvent.fill(box(name), text));
 
