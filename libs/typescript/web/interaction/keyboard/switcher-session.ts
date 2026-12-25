@@ -1,7 +1,6 @@
 import { detectPlatform, getKeyboardLayoutStore, loadKeyboardLayout, matchesKeyboardEvent, parseKeyboardEvent } from '@tanstack/hotkeys';
-import { Array, Effect, MutableRef, Option, Schema, Stream, Struct } from 'effect';
-import { UiSchema } from 'effect/ui';
-import { listenSynchronously } from '#/synchronous-stream';
+import { Array, MutableRef, Option, Schema, Struct } from 'effect';
+import { Subscription, UiSchema } from 'effect/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -46,32 +45,44 @@ const SwitcherSession = {
             Released: () => State.matchOrElse(state, { Arming: () => Committed.make({}), Holding: () => Committed.make({}), Latched: ({ query }) => Latched.make({ query, isModifierHeld: false }) }, () => state),
             Typed: ({ text }) => State.matchOrElse(state, { Arming: () => Latched.make({ query: text, isModifierHeld: true }), Holding: () => Latched.make({ query: text, isModifierHeld: true }), Latched: ({ query, isModifierHeld }) => Latched.make({ query: query + text, isModifierHeld }) }, () => state),
         }),
-    modifierRelease: (document: Document): Stream.Stream<KeyboardEvent | PointerEvent> => Stream.merge(Stream.fromEventListener<KeyboardEvent>(document, 'keyup', { capture: true }), Stream.fromEventListener<PointerEvent>(document, 'pointermove', { capture: true })).pipe(Stream.filter(isRelease), Stream.take(1)),
-    letters: (document: Document): Stream.Stream<string> =>
-        Stream.unwrap(
-            listenSynchronously<string>((emit) =>
-                Effect.gen(function* () {
-                    yield* Effect.acquireRelease(Effect.sync(loadKeyboardLayout), (release) => Effect.sync(release));
-                    const signal = yield* Effect.abortSignal;
-                    const isReleased = MutableRef.make(false);
-                    const stopAtRelease = (event: KeyboardEvent | PointerEvent) => {
+    modifierRelease: <Message>(toMessage: () => Message, getDocument = () => document): Subscription.Subscription<Message> =>
+        Subscription.direct<() => Message, Message>('SwitcherSession.modifierRelease', [], toMessage, (_context, { emit, enter }) => {
+            const controller = new AbortController();
+            (['keyup', 'pointermove'] as const).forEach((type) => {
+                getDocument().addEventListener(type, (event) => (isRelease(event) ? enter((toLatestMessage) => emit(toLatestMessage())) : undefined), { capture: true, signal: controller.signal });
+            });
+            return () => controller.abort();
+        }),
+    letters: <Message>(toMessage: (text: string) => Message, getDocument = () => document): Subscription.Subscription<Message> =>
+        Subscription.direct<(text: string) => Message, Message>('SwitcherSession.letters', [], toMessage, (_context, { emit, enter }) => {
+            const controller = new AbortController();
+            const options = { capture: true, signal: controller.signal };
+            const isReleased = MutableRef.make(false);
+            const releaseLayout = loadKeyboardLayout();
+            (['keyup', 'pointermove'] as const).forEach((type) => {
+                getDocument().addEventListener(
+                    type,
+                    (event) => {
                         MutableRef.update(isReleased, (wasReleased) => wasReleased || isRelease(event));
-                    };
-                    document.addEventListener('keyup', stopAtRelease, { capture: true, signal });
-                    document.addEventListener('pointermove', stopAtRelease, { capture: true, signal });
-                    document.addEventListener(
-                        'keydown',
-                        (event) => {
-                            Option.map(MutableRef.get(isReleased) ? Option.none() : letter(event), (text) => {
-                                event.preventDefault();
-                                emit(text);
-                            });
-                        },
-                        { capture: true, signal },
-                    );
-                }),
-            ),
-        ),
+                    },
+                    options,
+                );
+            });
+            getDocument().addEventListener(
+                'keydown',
+                (event) => {
+                    Option.map(MutableRef.get(isReleased) ? Option.none() : letter(event), (text) => {
+                        event.preventDefault();
+                        enter((toLatestMessage) => emit(toLatestMessage(text)));
+                    });
+                },
+                options,
+            );
+            return () => {
+                controller.abort();
+                releaseLayout();
+            };
+        }),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
