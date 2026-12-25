@@ -25,7 +25,9 @@
         "./temporary-folder": "./temporary-folder.ts",
         "./vitest": "./vitest.ts",
         "./web/accessibility": "./web/accessibility.ts",
+        "./web/animations-of": "./web/animations-of.ts",
         "./web/attach-element": "./web/attach-element.ts",
+        "./web/emulate-media": "./web/emulate-media.ts",
         "./web/start-app": "./web/start-app.ts",
         "./web/validate-html": "./web/validate-html.ts",
         "./package.json": "./package.json"

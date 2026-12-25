@@ -1,12 +1,12 @@
 import { assert, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { FontFallback } from '@rasm/typography/font/fallback';
 import { TypeScale } from '@rasm/typography/scale';
 import { Theme } from '@rasm/web-ui/theme';
-import type { CDPSession } from '@vitest/browser-playwright';
 import { Array, Duration, Effect, Number, Schema } from 'effect';
-import { cdp, page } from 'vitest/browser';
+import { page } from 'vitest/browser';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -157,11 +157,7 @@ it.effect(
         element.style.transitionDuration = ['spatial', 'effects'].flatMap((family) => [1, 2, 3].map((step) => `var(--duration-${family}-${step})`)).join(', ');
         const durations = () => getComputedStyle(element).transitionDuration.split(', ');
         const moving = durations();
-        const session: CDPSession = cdp();
-        yield* Effect.acquireRelease(
-            Effect.promise(() => session.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })),
-            () => Effect.promise(() => session.send('Emulation.setEmulatedMedia', { features: [] })),
-        );
+        yield* emulateMedia({ reducedMotion: 'reduce' });
 
         assert.notInclude(moving, '0s');
         assert.deepStrictEqual(durations(), [...Array.replicate('0s', 3), ...moving.slice(3)]);

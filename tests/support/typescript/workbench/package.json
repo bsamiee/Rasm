@@ -1,0 +1,17 @@
+{
+    "name": "@rasm/workbench",
+    "private": true,
+    "description": "Vite page showing every named state (`*.cases.ts`) of the interface packages one at a time, with the message log inspector",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/ui-devtools": "catalog:",
+        "@rasm/vite": "workspace:*",
+        "@rasm/web-ui": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vite": "catalog:"
+    }
+}

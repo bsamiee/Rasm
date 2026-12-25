@@ -139,6 +139,12 @@ Each check compiles the files one project owns under each runtime listing them:
 - Shared Node projects load existing `global-setup.ts` and `setup.ts`, and each test file runs in a fork of its own
 - `isolate: false` stays unset, as a module mock (`vi.mock`) binds only modules loaded after it and stays bound in the files that follow
 - Browser and Worker projects select `*.browser.test.ts` and `*.workers.test.ts`. Nx loads Vitest beside each config
+- Browser suites run in Chromium and Firefox. `browser: { engines: ['chromium'] }` of `vitestConfig` names others, and every other key there is a Vite option
+- `emulateMedia` of `@rasm/testing/web/emulate-media` sets color scheme, reduced motion, contrast or forced colors in every engine until its scope ends
+- `animationsOf(root)` of `@rasm/testing/web/animations-of` pauses transitions and animations under an element at a time (`seek`) or ends them (`finish`)
+- Named states of a component sit in `<module>.cases.ts` beside its suites, as `Case.make` of `effect/ui/testing`
+- `tests/support/typescript/workbench` serves each state under `tests/libs/typescript/web` at `/__workbench/<Component>/<state>`
+- Workbench query parameters become attributes of the page's root element (`?dir=rtl&lang=fa&style=color-scheme:dark`)
 - Shared settings restrict snapshot writes and restore mocks, stubs, and randomness. Integration suites own exceptions to the default timeout
 - Direct Vitest runs write attachments under `.artifacts/vitest/<config owner>/`. Nx assigns attachments per project
 - Hybrid Vitest and Playwright projects run both under `test`, each in its own task
