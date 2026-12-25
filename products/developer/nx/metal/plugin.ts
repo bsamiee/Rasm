@@ -119,7 +119,7 @@ const plugin = Plugin({
                                         ...[...members.flatMap((group) => group.manifests.flatMap(SwiftPackage.manifestSources)), ...members.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath)].map((pattern) => posix.join('{workspaceRoot}', pattern)),
                                     ],
                                     options: { config: configFile, groups: members.map(Struct.pick(['units', 'includes', 'pkgConfig'])) },
-                                    metadata: { description: 'Runs Metal static analysis and LLVM AIR recursion checks over shader translation units' },
+                                    metadata: { description: 'Runs Metal static analysis and LLVM AIR recursion and instruction limit checks over shader translation units' },
                                 },
                             },
                         ],

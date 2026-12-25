@@ -20,11 +20,12 @@ struct Range {
     id<MTLBuffer> buffer;
     std::size_t offset{};
     std::size_t stride{};
+    const Layout* _Nullable layout{};
 };
 
 struct Argument {
     std::size_t slot;
-    std::variant<Range, std::vector<std::byte>, id<MTLAccelerationStructure>> value;
+    std::variant<Range, Inlined, id<MTLAccelerationStructure>> value;
 };
 
 struct Pass {
@@ -137,8 +138,8 @@ private:
     auto alone(const auto& work, std::invocable auto encode) -> Outcome<>;
     auto moved(std::size_t bytes, const Command& command) -> Outcome<>;
 
-    auto encode(const Pass& pass, const Pipeline& pipeline, MTLSize group, const Region& region) -> Outcome<>;
-    auto bind(const Pass& pass, const Pipeline& pipeline) -> Outcome<>;
+    auto encode(const Pass& pass, Pipeline& pipeline, MTLSize group, const Region& region) -> Outcome<>;
+    auto bind(const Pass& pass, Pipeline& pipeline) -> Outcome<>;
     auto order(std::span<const Access> touched) -> void;
     auto store(std::span<const std::byte> held) -> Outcome<MTLGPUAddress>;
 
@@ -165,13 +166,6 @@ private:
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename Value>
-    requires std::is_trivially_copyable_v<Value>
-auto bytes(const Value& value) -> std::vector<std::byte> {
-    const auto stored = std::as_bytes(std::span{&value, 1UZ});
-    return {stored.begin(), stored.end()};
-}
 
 auto encode(const Pass& pass, Pipelines& pipelines, id<MTLComputeCommandEncoder> encoder) -> Outcome<>;
 

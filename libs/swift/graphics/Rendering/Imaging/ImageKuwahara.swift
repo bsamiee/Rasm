@@ -32,11 +32,11 @@ public enum ImageKuwahara: Sendable {
         let tensor = try ImageGPU.surface(target)
         let scharr = try ImageConvolution(size: SIMD2(3, 3), weights: [3, 0, -3, 10, 0, -10, 3, 0, -3].map { Float($0) / 32 })
         let derivatives = try target.device.buffer(copying: (scharr.weights + scharr.transposed.weights).span)
-        let gradients = try scharr.sweep(weights: derivatives, into: tensor, reading: source, function: "convolution_tensor_tiled")
+        let gradients = try scharr.sweep(weights: derivatives, into: tensor, reading: source, function: "convolution_tensor")
         let smoothing = try ImageConvolution.smooth(Double(uniformity), in: tensor, maximumReach: (limit - 1) / 2)
         let settings = ImageGPU.attach(
             KuwaharaSectorParameters(radius: .init(coverage: .init(), value: radius, least: least), sharpness: sharpness, eccentricity: eccentricity, finish: finish), [(\.radius.coverage, coverage)])
-        let resolve = ImageGPU.kernel("kuwahara_sectors", into: target, reading: [source, tensor], buffers: [.value(settings), ImageGPU.origin], indirectReads: reads)
+        let resolve = ImageGPU.kernel("kuwahara_sectors", into: target, reading: [source, tensor], buffers: [.value(settings)], indirectReads: reads)
         return [gradients] + smoothing + [resolve]
     }
 
@@ -52,10 +52,10 @@ public enum ImageKuwahara: Sendable {
         let reach = Int32(radius)
         let row = ImageGPU.kernel(
             "box_moments", into: rowMeans, alsoWriting: [wideSquares], reading: [source, source],
-            buffers: [.value(BoxMomentsParameters(reach: reach, across: 1, down: 0, squareValues: 1)), ImageGPU.origin])
+            buffers: [.value(BoxMomentsParameters(reach: reach, across: 1, down: 0, squareValues: 1))])
         let col = ImageGPU.kernel(
             "box_moments", into: means, alsoWriting: [squares], reading: [rowMeans, wideSquares],
-            buffers: [.value(BoxMomentsParameters(reach: reach, across: 0, down: 1, squareValues: 0)), ImageGPU.origin])
+            buffers: [.value(BoxMomentsParameters(reach: reach, across: 0, down: 1, squareValues: 0))])
         let choose = ImageGPU.kernel("kuwahara_quadrants", into: target, reading: [means, squares, source], buffers: [.value(KuwaharaQuadrantParameters(reach: reach, finish: finish))])
         return [row, col, choose]
     }

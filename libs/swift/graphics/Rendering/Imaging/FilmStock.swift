@@ -20,9 +20,11 @@ public struct FilmStock: Equatable, Sendable {
         self.texels = texels
     }
 
-    public static func developed(_ process: FilmProcess, into table: any MTLTexture) throws(RenderingError) -> Pass {
+    public static func developed(_ process: FilmProcess, measured stocks: [MeasuredFilm] = [], into table: any MTLTexture) throws(RenderingError) -> Pass {
         try requireTable(table)
-        return ImageGPU.kernel("film_tables", into: table, reading: [], buffers: [.value(process), ImageGPU.origin])
+        try RenderingError.require([process.camera, process.print].count { $0 == .measured } == stocks.count, .parameters)
+        let records = withUnsafeBytes(of: process) { unsafe Array($0) } + stocks.flatMap { stock in withUnsafeBytes(of: stock) { unsafe Array($0) } }
+        return ImageGPU.kernel("film_tables", into: table, reading: [], buffers: [.bytes(records)])
     }
 
     private static func requireTable(_ table: any MTLTexture) throws(RenderingError) {

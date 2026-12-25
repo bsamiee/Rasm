@@ -5,11 +5,10 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint paths_per_thread = 64U;
-constexpr constant float3 upright(0.0F, 0.0F, 1.0F);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto seen(const metal_surface_properties surface, const float3 view) { return shading::viewed(shading::layered(surface, metal::float3x3(1.0F)), view, upright); }
+static inline auto seen(const metal_surface_properties surface, const float3 view) { return shading::viewed(shading::layered(surface, metal::float3x3(1.0F)), view); }
 
 static inline auto draws(const uint lane, const uint path) -> float3 { return unit_draws(pcg(uint3(lane, path, 1U))); }
 
@@ -22,7 +21,7 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     const uint index [[thread_position_in_grid]]) {
     const uint item = index / repeats;
     const auto response = seen(surfaces[item], float4(views[item]).xyz);
-    const float4 sum = fold(0U, paths_per_thread, 1U, float4(0.0F), [&](const uint path, const float4 held) {
+    const float4 sum = fold(Steps<paths_per_thread>(), float4(0.0F), [&](const uint path, const float4 held) {
         const shading::Sampled sampled = response.sample(draws(index, path));
         return held + float4(sampled.throughput, float(sampled.density > 0.0F));
     });
@@ -36,7 +35,7 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     const uint index [[thread_position_in_grid]]) {
     const uint item = index / repeats;
     const auto response = seen(surfaces[item], float4(views[item]).xyz);
-    const float4 sum = fold(0U, paths_per_thread, 1U, float4(0.0F), [&](const uint path, const float4 held) {
+    const float4 sum = fold(Steps<paths_per_thread>(), float4(0.0F), [&](const uint path, const float4 held) {
         const float2 random = draws(index, path).xy;
         const shading::Scattered scattered = response.evaluate(shading::cone_offset(metal::float3x3(1.0F), 2.0F * random.y, random.x));
         return held + float4(scattered.value, scattered.density);
@@ -61,7 +60,8 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     const device float* cosines [[buffer(2)]],
     const uint index [[thread_position_in_grid]]) {
     const float4 optics(indices[index]);
-    const Conductor conductor = Conductor::measured({float3(optics.x), float3(optics.y)});
-    const Refractive_index recovered = conductor.refractive_index();
-    output[index] = packed_float4(conductor(cosines[index]).x, recovered.real.x, recovered.extinction.x, conductor.mean().x);
+    const auto constant_in = [&](const uint part) { return [=](const Wavelengths) { return float4(optics[part]); }; };
+    const Conductor conductor = Conductor::measured(constant_in(0U), constant_in(1U));
+    const Phasor recovered = conductor.refractive_index({float4(photopic_wavelength), 0.0F});
+    output[index] = packed_float4(conductor(cosines[index]).x, recovered.real.x, recovered.imaginary.x, conductor.mean().x);
 }

@@ -32,7 +32,9 @@ from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.trees.editing import tree_of
 from rasm.testing.outcomes import settled
-from rasm.textures.materials.maps import Channel, MaterialMaps, MaterialPlane, slope_moment, SurfaceProperties
+from rasm.testing.shaders import material_listing
+from rasm.textures.materials.listing import Listing
+from rasm.textures.materials.maps import MaterialMaps
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -54,7 +56,19 @@ def receiver_uv(scene: bpy.types.Scene) -> Receiver:
     return receiver, material, uv
 
 
+@pytest.fixture(scope="module")
+def listing(tmp_path_factory: pytest.TempPathFactory) -> Listing:
+    """Read the properties the shader library declares."""
+    return settled(Listing.read([material_listing(tmp_path_factory.mktemp("listing") / "materials.json")]))
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def stored(listing: Listing, /, **values: object) -> MaterialMaps:
+    """States properties as planes, or as one value everywhere."""
+    planes = {name: numpy.asarray(value, numpy.float32) for name, value in values.items()}
+    return MaterialMaps(listing, {name: plane if plane.ndim == 3 else plane.reshape(1, 1, -1) for name, plane in planes.items()})
 
 
 def default(socket: bpy.types.NodeSocket) -> NDArray[numpy.float64]:
@@ -67,25 +81,29 @@ def default(socket: bpy.types.NodeSocket) -> NDArray[numpy.float64]:
 # --- [BINDINGS]
 
 
-def test_rebuilding_one_openpbr_material_preserves_the_others_texture_bindings(identity: Identity, scene: bpy.types.Scene) -> None:
+def test_rebuilding_one_openpbr_material_preserves_the_others_texture_bindings(identity: Identity, scene: bpy.types.Scene, listing: Listing) -> None:
     """Keep per-material images and native relief controls after a rebuild."""
-    base, properties, direction, film, replacement = (bpy.data.images.new(label, 2, 2, float_buffer=True) for label in ("Color", "Surface", "Axis", "Film", "Alternate"))
+    draw = numpy.random.default_rng(8)
+    shared = {"height": draw.random((2, 2, 1)), "specular_roughness": draw.random((2, 2, 1)), "thin_film_weight": draw.random((2, 2, 1))}
 
-    def authored(material: bpy.types.Material, color: bpy.types.Image) -> bpy.types.ShaderNodeTree:
-        planes = {MaterialPlane.BASE: color, MaterialPlane.PROPERTIES: properties, MaterialPlane.DIRECTION: direction, MaterialPlane.FILM: film}
-        fields = SurfaceFields.sampled(planes, uv_map="Weave")
+    def authored(material: bpy.types.Material, color: NDArray[numpy.float64]) -> bpy.types.ShaderNodeTree:
+        fields = SurfaceFields.from_maps(stored(listing, base_color=color, **shared), uv_map="Weave", name="Panel")
         normal, _ = relief(scene.unit_settings.scale_length, bump_m=fields.height_m)
         return settled(tree_of(settled(install_surface(material, fields.shader(normal=normal, inputs={"Specular IOR": 1.58}), identity.manifest.id))))
 
-    first = bpy.data.materials.new("First")
-    second = bpy.data.materials.new("Second")
+    def images(tree: bpy.types.ShaderNodeTree) -> set[bpy.types.Image | None]:
+        return {node.image for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeTexImage)}
+
+    base, replacement = draw.random((2, 2, 2, 4))
+    first, second = map(bpy.data.materials.new, ("First", "Second"))
     original = authored(first, base)
     untouched = authored(second, base)
     edited = authored(first, replacement)
     assert edited == original
     assert edited != untouched
-    for tree, color in ((untouched, base), (edited, replacement)):
-        assert {node.image for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeTexImage)} == {color, properties, direction, film}
+    assert len(images(untouched) & images(edited)) == 1
+    assert len(images(untouched) ^ images(edited)) == 2
+    for tree in (untouched, edited):
         assert {node.uv_map for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeUVMap | bpy.types.ShaderNodeNormalMap)} == {"Weave"}
         output = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeOutputMaterial) and node.is_active_output)
         shader = next(link.from_node for link in tree.links if link.to_node == output)
@@ -95,36 +113,39 @@ def test_rebuilding_one_openpbr_material_preserves_the_others_texture_bindings(i
         assert any(isinstance(link.from_node, bpy.types.ShaderNodeBump) and link.to_node == shader for link in tree.links)
 
 
-def test_baked_surface_reaches_every_openpbr_input_in_scene_units(identity: Identity) -> None:
-    """Convert uniform meters, luminance and Abbe number, link varying planes, and keep element identities whole."""
-    meters_per_unit, white = 0.01, 250.0
+def test_baked_surface_reaches_every_openpbr_input_in_scene_units(identity: Identity, listing: Listing) -> None:
+    """Convert uniform meters, luminance and Abbe number, link varying properties, and keep element identities whole."""
+    meters_per_unit, white, radius, dispersion, thickness = 0.01, 250.0, (0.004, 0.002, 0.001), 0.02, 0.03
     draw = numpy.random.default_rng(3)
-    varying = {MaterialPlane.BASE, MaterialPlane.PROPERTIES, MaterialPlane.DIRECTION, MaterialPlane.COATING, MaterialPlane.SUBSURFACE}
-    planes = {plane: draw.uniform(0.1, 0.9, (4, 4, plane.width)).astype(numpy.float32) for plane in varying}
-    elements = draw.integers(0, 2**32, 4, numpy.uint32)
-    planes[MaterialPlane.ELEMENT] = elements[numpy.indices((4, 4))[0] // 2 * 2 + numpy.indices((4, 4))[1] // 2][..., None]
-    surface = SurfaceProperties(
-        specular=(0.9, 0.8, 0.7, 0.6),
-        edge=(0.9, 0.8, 0.7),
-        transmission=(0.5, 0.6, 0.7, 0.8),
+    varying = {
+        name: draw.uniform(0.1, 0.9, (4, 4, listing.channels[name].lanes))
+        for name in ("base_color", "height", "specular_roughness", "anisotropy", "coat_roughness", "coat_ior", "coat_height", "subsurface_color", "oxide")
+    }
+    maps = stored(
+        listing,
+        **varying,
+        coat_color=numpy.dstack((numpy.broadcast_to((0.3, 0.4, 0.5), (4, 4, 3)), draw.uniform(0.1, 0.9, (4, 4)))),
+        element=draw.integers(0, 2**16, (4, 4, 2)),
+        specular_color=(0.9, 0.8, 0.7, 0.6),
+        edge_tint=(0.9, 0.8, 0.7),
+        transmission_color=(0.5, 0.6, 0.7, 0.8),
         scattering=(0.1, 0.2, 0.3, -0.4),
-        subsurface_radius=(0.004, 0.002, 0.001, 0.25),
-        coat=(0.3, 0.4, 0.5, 1.0),
-        fuzz=(0.7, 0.6, 0.5, 0.4),
-        emission=(1.0, 0.5, 0.25, 500.0),
-        ior=1.31,
-        dispersion=0.02,
+        subsurface_radius_scale=(*radius, 0.25),
+        fuzz_color=(0.7, 0.6, 0.5, 0.4),
+        emission_color=(1.0, 0.5, 0.25, 500.0),
+        specular_ior=1.31,
+        dispersion=dispersion,
         transmission_depth=0.05,
-        thickness=0.03,
+        thickness=thickness,
         coat_darkening=0.75,
         fuzz_roughness=0.35,
-        film_weight=0.65,
-        film_thickness=0.42,
-        film_ior=1.7,
+        thin_film_weight=0.65,
+        thin_film_thickness=0.42,
+        thin_film_ior=1.7,
         conductor_weight=0.6,
-        thin_wall=1.0,
+        geometry_thin_walled=1.0,
     )
-    fields = SurfaceFields.from_maps(MaterialMaps(planes, surface), uv_map="Chart", name="Body", white_luminance=white)
+    fields = SurfaceFields.from_maps(maps, uv_map="Chart", name="Body", white_luminance=white)
     placed = fields.outputs(meters_per_unit)
     material = settled(install_surface(bpy.data.materials.new("Body"), placed["surface"], identity.manifest.id, displacement=placed["displacement"], thickness=placed["thickness"]))
     tree = settled(tree_of(material))
@@ -140,7 +161,6 @@ def test_baked_surface_reaches_every_openpbr_input_in_scene_units(identity: Iden
         "Transmission Scatter": (-0.1 * math.log(0.5), -0.2 * math.log(0.6), -0.3 * math.log(0.7), 1.0),
         "Transmission Scatter Anisotropy": -0.4,
         "Subsurface Scatter Anisotropy": 0.25,
-        "Coat Color": (0.3, 0.4, 0.5, 1.0),
         "Coat Darkening": 0.75,
         "Fuzz Weight": 0.4,
         "Fuzz Color": (0.7, 0.6, 0.5, 1.0),
@@ -157,32 +177,35 @@ def test_baked_surface_reaches_every_openpbr_input_in_scene_units(identity: Iden
     assert not linked & literal.keys()
     for name, value in literal.items():
         numpy.testing.assert_allclose(stated[name], numpy.ravel(value), atol=1e-6, err_msg=name)
-    numpy.testing.assert_allclose(stated["Subsurface Radius Scale"][:3] * stated["Subsurface Radius"] * meters_per_unit, surface.subsurface_radius[:3], rtol=1e-5)
-    numpy.testing.assert_allclose(stated["Transmission Dispersion Scale"] / stated["Transmission Dispersion Abbe Number"], surface.dispersion, rtol=1e-5)
+    numpy.testing.assert_allclose(stated["Subsurface Radius Scale"][:3] * stated["Subsurface Radius"] * meters_per_unit, radius, rtol=1e-5)
+    numpy.testing.assert_allclose(stated["Transmission Dispersion Scale"] / stated["Transmission Dispersion Abbe Number"], dispersion, rtol=1e-5)
     assert linked >= {"Base Color", "Specular Roughness", "Coat Weight", "Coat Roughness", "Coat IOR", "Geometry Coat Normal", "Subsurface Color", "Subsurface Weight"}
     output = tree.get_output_node("ALL")
     assert output is not None
-    numpy.testing.assert_allclose(default(output.inputs["Thickness"]), surface.thickness / meters_per_unit, rtol=1e-5)
+    numpy.testing.assert_allclose(default(output.inputs["Thickness"]), thickness / meters_per_unit, rtol=1e-5)
     assert fields.element is placed["element"]
+    assert "oxide" in placed
 
 
 @pytest.mark.parametrize("varying", [False, True])
-def test_lobe_widths_and_medium_survive_the_node_conversion(receiver_uv: Receiver, *, varying: bool) -> None:
-    """Return the authored roughness, anisotropy, extinction and scattering from uniform and varying planes alike."""
+def test_lobe_widths_and_medium_survive_the_node_conversion(receiver_uv: Receiver, listing: Listing, *, varying: bool) -> None:
+    """Return the authored roughness, anisotropy, extinction and scattering from uniform and varying properties alike."""
     receiver, _, uv = receiver_uv
     roughness, anisotropy, depth = 0.55, 0.6, 0.04
     color, albedo = numpy.array((0.02, 0.3, 0.9)), numpy.array((0.9, 0.5, 0.2))
-    surface = SurfaceProperties(roughness=roughness, anisotropy=slope_moment(anisotropy), transmission=(*color.tolist(), 1.0), scattering=(*albedo.tolist(), 0.0), transmission_depth=depth, ior=1.33)
-    stored = MaterialMaps({MaterialPlane.BASE: numpy.ones((4, 4, 4), numpy.float32)}, surface)
-    planes = {
-        plane: numpy.concatenate(tuple(stored.channel(channel) for channel in plane.components), axis=-1)
-        for plane in MaterialPlane
-        if not plane.presence or (varying and plane in {MaterialPlane.TRANSMISSION, MaterialPlane.SCATTERING, MaterialPlane.REFRACTION})
+    narrowing = (1.0 - anisotropy) ** 2
+    uniform = {
+        "specular_roughness": roughness,
+        "anisotropy": ((1.0 - narrowing) / (1.0 + narrowing), 0.0),
+        "transmission_color": (*color, 1.0),
+        "scattering": (*albedo, 0.0),
+        "transmission_depth": depth,
     }
+    planes = {name: numpy.tile(numpy.ravel(value), (4, 4, 1)) for name, value in uniform.items()} if varying else uniform
     for values in planes.values() if varying else ():
-        values[0] = 0.5
-    placed = SurfaceFields.from_maps(MaterialMaps(planes, surface), uv_map=uv.name, name="Lobe").outputs(1.0)
-    names = ("roughness", "anisotropy", "transmission_color", "transmission_scattering", "transmission_depth_m")
+        numpy.asarray(values)[0] *= 0.5
+    placed = SurfaceFields.from_maps(stored(listing, **planes), uv_map=uv.name, name="Lobe").outputs(1.0)
+    names = ("roughness", "anisotropy", "transmission_color", "transmission_scatter", "transmission_depth_m")
     bakes = tuple(Bake(image=(4, 4), source=ShaderField(value=placed[name])) for name in names)
     width, stretch, body, scattered, reach = (settled(pixels(image))[::-1][2, 2, :3] for image in settled(bake_maps(bpy.context, receiver, bakes, uv_map=uv.name)))
     assert (width[0], stretch[0]) == pytest.approx((roughness, anisotropy), abs=2e-3)
@@ -192,15 +215,14 @@ def test_lobe_widths_and_medium_survive_the_node_conversion(receiver_uv: Receive
     assert scattered.max() <= 1.0
 
 
-def test_element_identity_bakes_to_one_exact_value_per_element(receiver_uv: Receiver) -> None:
+def test_element_identity_bakes_to_one_exact_value_per_element(receiver_uv: Receiver, listing: Listing) -> None:
     """Sample identities through the material without blending neighbors."""
     receiver, _, uv = receiver_uv
     elements = numpy.array(((7, 2**31), (2**32 - 1, 2**24 + 1)), numpy.uint32)
-    planes = {plane: numpy.ones((2, 2, plane.width), numpy.float32) for plane in MaterialPlane if not plane.presence} | {MaterialPlane.ELEMENT: elements[..., None]}
-    maps = MaterialMaps(planes)
-    element = SurfaceFields.from_maps(maps, uv_map=uv.name, name="Units").element
+    halves = elements.astype("<u4").view("<u2").reshape(2, 2, 2)
+    element = SurfaceFields.from_maps(stored(listing, element=halves), uv_map=uv.name, name="Units").element
     (image,) = settled(bake_maps(bpy.context, receiver, (Bake(image=(8, 8), source=ShaderField(value=element)),), uv_map=uv.name))
-    expected = numpy.kron(maps.channel(Channel.ELEMENT)[..., 0] / 2.0**32, numpy.ones((4, 4)))
+    expected = numpy.kron(elements / 2.0**32, numpy.ones((4, 4)))
     numpy.testing.assert_allclose(settled(pixels(image))[::-1, :, 0], expected, atol=2.0**-10)
 
 

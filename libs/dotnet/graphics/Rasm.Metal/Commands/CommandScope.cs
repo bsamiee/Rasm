@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using BitFaster.Caching;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
@@ -55,10 +54,11 @@ internal sealed class CommandScope {
         => IO.lift(() => _graph.Digest(pass).Bind(digest => _encoded.TryGetValue(digest, out MPSImage? image) ? Fin.Succ(image) : Fault.Of(MetalReason.Missing,
             KernelPrograms.Named(pass))));
 
-    internal IO<MPSTemporaryImage> Temporary(PixelExtent extent, int readers, int channels, TargetKind kind = TargetKind.Written)
+    internal IO<MPSTemporaryImage> Temporary(PixelExtent extent, int readers, int channels, TargetKind kind = TargetKind.Written,
+        MPSImageFeatureChannelFormat format = MPSImageFeatureChannelFormat.Float32)
         => IO.lift(TexturePool.Bounded(extent)).Map(bounded => {
             using NSAutoreleasePool pool = new();
-            return Owned(TexturePool.Temporary(Stream, bounded, readers, channels, kind));
+            return Owned(TexturePool.Temporary(Stream, bounded, readers, channels, kind, format));
         });
 
     internal IO<MPSImage> Wrap(IMTLTexture texture)
@@ -73,10 +73,11 @@ internal sealed class CommandScope {
         return image;
     }
 
-    internal IO<MPSTemporaryImage> Scratch(PixelExtent extent, int channels = 4) => Temporary(extent, int.MaxValue, channels).Bind(static image => use(() => image, static held => IO.lift(held.Free)));
+    internal IO<MPSTemporaryImage> Scratch(PixelExtent extent, int channels = 4, MPSImageFeatureChannelFormat format = MPSImageFeatureChannelFormat.Float32)
+        => Temporary(extent, int.MaxValue, channels, format: format).Bind(static image => use(() => image, static held => IO.lift(held.Free)));
 
     internal IO<MPSTemporaryImage> Chain(PixelExtent extent, MPSTemporaryImage prior, Func<MPSTemporaryImage, MPSTemporaryImage, IO<Unit>> step)
-        => from next in Scratch(extent)
+        => from next in Scratch(extent, format: prior.FeatureChannelFormat)
            from encoded in step(prior, next)
            from freed in IO.lift(prior.Free)
            select next;
@@ -127,7 +128,7 @@ internal sealed class CommandScope {
 
     internal Fin<Unit> Finished(IMTLTexture root) {
         CommandStream stream = Stream.Settled();
-        return stream.Output(_publishing.Map(work => work.Map(_ => ReleaseImages())), root, _frame, Encoder.Pipelines, (timing, outcome) => {
+        return stream.Output(_publishing.Map(work => work.Map(_ => ReleaseImages())), root, _frame, (timing, outcome) => {
             _ = Interlocked.Or(ref _abandoned, outcome.IsSucc ? 0 : 1);
             using IMTLSharedEvent? signal = Interlocked.Exchange(ref _signal, value: null);
             using Activity? active = Interlocked.Exchange(ref _span, value: null);
@@ -259,13 +260,14 @@ internal sealed class CommandScope {
     internal IO<Unit> Dispatch(
         KernelDispatch dispatch, MPSImage destination, Seq<MPSImage> inputs, Option<IMTLBuffer> inputBuffer = default, Option<PixelExtent> codedExtent = default,
         ReadOnlyMemory<float> inlineWeights = default, Seq<MPSImage> additionalDestinations = default)
-        => Dispatched(IO.lift(() => Encoder.Pipelines.Kernel(dispatch.Library, dispatch.Function)),
-            dispatch, destination, inputs, codedExtent, inputBuffer, inlineWeights, additionalDestinations);
+        => Reading([dispatch], inputs, handles => dispatch.Encode(
+            Stream, destination.Texture,
+            (additionalDestinations + inputs).Map(static image => Some(image.Texture)), handles[0], codedExtent, inputBuffer, inlineWeights));
 
     internal IO<Unit> DispatchSlots(KernelDispatch dispatch, MPSImage destination, Seq<Option<MPSImage>> slots, ReadOnlyMemory<float> inlineWeights = default)
-        => Reading(dispatch, slots.Choose(identity).Strict(), handles => dispatch.Encode(
-            Stream, IO.lift(() => Encoder.Pipelines.Kernel(dispatch.Library, dispatch.Function)), destination.Texture,
-            slots.Map(static slot => slot.Map(static image => image.Texture)), handles, inlineWeights: inlineWeights));
+        => Reading([dispatch], slots.Choose(identity).Strict(), handles => dispatch.Encode(
+            Stream, destination.Texture,
+            slots.Map(static slot => slot.Map(static image => image.Texture)), handles[0], inlineWeights: inlineWeights));
 
     internal IO<Unit> Encode<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create, MPSImage source, MPSImage destination) where T : MPSUnaryImageKernel
         => Encode(edge, unit, (device, _) => create(device), source, destination);
@@ -290,23 +292,19 @@ internal sealed class CommandScope {
     private IO<Seq<MTLRegion>> Tiled(string operation, MPSImage destination, long taps) => IO.lift(Stream.Regions(operation, destination.Width, destination.Height, taps, new MTLSize(1, 1, 1)));
 
     private IO<Unit> Stitched(Seq<KernelDispatch> steps, MPSImage source, MPSImage destination, Func<IO<Unit>, IO<Unit>> issue) {
-        Seq<string> functions = steps.Map(static step => step.Function).Strict();
-        KernelDispatch dispatch = Parameters.NoArguments.Record(steps.Map(static step => step.Parameters)).Called(string.Join(' ', functions)) with {
-            WorkUnits = steps.Sum(static step => step.WorkUnits),
-        };
-        return destination.Texture.Drawn
-            ? Compiled(Encoder.Pipelines.Run(functions, destination.PixelFormat), (pipeline, handles) =>
-                KernelDispatch.Draw(Stream, pipeline, destination.Texture, [(dispatch, source.Texture, handles)]))
-            : Compiled(Encoder.Pipelines.Run(functions), (pipeline, handles) =>
-                dispatch.Encode(Stream, pipeline, destination.Texture, [Some(source.Texture)], handles));
-
-        IO<Unit> Compiled<T>(IO<Lifetime<T>> pipeline, Func<IO<Lifetime<T>>, Seq<(int Offset, IMTLTexture Texture)>, IO<Unit>> encode) where T : IDisposable
-            => use(pipeline).Bracket().Bind(_ => Reading([dispatch], [source], handles => issue(encode(pipeline, handles[0]))));
+        KernelDispatch dispatch = KernelPrograms.Stitched(steps);
+        bool drawn = destination.Texture.Drawn;
+        IO<Unit> compiled = drawn
+            ? use(Stream.Pipelines.Drawing(dispatch, destination.PixelFormat)).Map(static _ => unit).Bracket()
+            : use(Stream.Pipelines.Kernel(dispatch)).Map(static _ => unit).Bracket();
+        return compiled.Bind(_ => Reading([dispatch], [source], handles => issue(drawn
+            ? KernelDispatch.Draw(Stream, destination.Texture, [(dispatch, source.Texture, handles[0])])
+            : dispatch.Encode(Stream, destination.Texture, [Some(source.Texture)], handles[0]))));
     }
 
     internal IO<Unit> Layered(Seq<(KernelDispatch Blend, MPSImage Layer)> layers, MPSImage backdrop, MPSImage destination)
         => Reading(layers.Map(static layer => layer.Blend), backdrop.Cons(layers.Map(static layer => layer.Layer)), handles =>
-            KernelDispatch.Draw(Stream, Encoder.Pipelines.Drawing(layers[0].Blend.Function, destination.PixelFormat), destination.Texture, layers.Map((layer, index) =>
+            KernelDispatch.Draw(Stream, destination.Texture, layers.Map((layer, index) =>
                 (layer.Blend, layer.Layer.Texture, index is 0 ? handles[index].Add((PixelKernels.GroundOffset, backdrop.Texture)) : handles[index]))));
 
     private IO<Unit> EncodeKernel(Work.Kernel kernel, PixelExtent extent, MPSImage destination, Seq<MPSImage> inputs)
@@ -326,13 +324,6 @@ internal sealed class CommandScope {
                 },
                 None: () => Dispatch(kernel.Dispatch, destination, inputs, codedExtent: Some(coded.Extent))),
             None: () => Dispatch(kernel.Dispatch, destination, inputs));
-
-    private IO<Unit> Dispatched(
-        IO<Lifetime<ComputeProgram>> pipeline, KernelDispatch dispatch, MPSImage destination, Seq<MPSImage> inputs, Option<PixelExtent> codedExtent = default,
-        Option<IMTLBuffer> inputBuffer = default, ReadOnlyMemory<float> inlineWeights = default, Seq<MPSImage> additionalDestinations = default)
-        => Reading([dispatch], inputs, handles => dispatch.Encode(
-            Stream, pipeline, destination.Texture, (additionalDestinations + inputs).Map(static image => Some(image.Texture)),
-            handles[0], codedExtent, inputBuffer, inlineWeights));
 
     private IO<Seq<(int Offset, MPSImage Image)>> Handles(KernelDispatch dispatch)
         => dispatch.Parameters.Bindings.MapM(binding => Handle(binding.Source).Map(image => (binding.Offset, Image: image)));

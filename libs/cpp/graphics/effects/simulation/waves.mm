@@ -1,13 +1,31 @@
-#include <cmath>
-
 #include "graphics/effects/simulation/simulation.hpp"
+
+using graphics::scheduling::bytes;
+using graphics::scheduling::each;
+using graphics::scheduling::Outcome;
+using graphics::scheduling::Pass;
+using graphics::simulation::along;
+using graphics::simulation::borrowed;
+using graphics::simulation::bounded;
+using graphics::simulation::cleared;
+using graphics::simulation::dimensions;
+using graphics::simulation::extent;
+using graphics::simulation::reported;
+using graphics::simulation::resolved;
+using graphics::simulation::Shapes;
+using graphics::simulation::shapes;
+using graphics::simulation::valid;
+using graphics::simulation::Volume;
+using graphics::simulation::volumes;
+using graphics::simulation::walled;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct simulation_waves {
-    simulation_library& library;
+    simulation_library library;
     simulation_domain domain;
-    graphics::simulation::Swapped state;
+    id<MTLTexture> state;
+    std::array<id<MTLTexture>, 2> drafts;
     id<MTLTexture> surface;
     id<MTLTexture> faces;
     id<MTLTexture> walls;
@@ -17,70 +35,69 @@ struct simulation_waves {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto simulation_waves_create(simulation_library* library, const simulation_domain* domain, float cell, simulation_waves** waves, const simulation_error** error) noexcept -> simulation_status {
-    using namespace graphics;
-    return simulation::reported(error, [&] {
-        const auto cells = simulation::resolved(*domain, cell);
-        const std::pair state{MTLPixelFormatRG32Float, cells};
-        const std::pair carried{MTLPixelFormatRGBA16Float, cells};
-        return simulation::volumes(library->machine->device(), std::array{state, state, carried, carried, carried}).transform([&](const auto& made) {
-            *waves = new simulation_waves{*library, *domain, {made[0], made[1]}, made[2], made[3], made[4]};
+    return reported(error, [&] {
+        return valid({bounded(*domain), {cell > 0.0F, "a cell is above zero"}}).and_then([&] {
+            const auto cells = resolved(*domain, cell);
+            const Volume state{.format = MTLPixelFormatRG32Float, .cells = cells};
+            const Volume carried{.format = MTLPixelFormatRGBA16Float, .cells = cells};
+            return volumes(library->device(), std::array{state, state, state, carried, carried, carried}).transform([&](const auto& made) {
+                *waves = new simulation_waves{.library = *library, .domain = *domain, .state = made[0], .drafts = {made[1], made[2]}, .surface = made[3], .faces = made[4], .walls = made[5]};
+            });
         });
     });
 }
 
 auto simulation_waves_advance(simulation_waves* waves,
-    void* metal4_queue,
     const wave_step* step,
     void* _Nullable forcing,
     void* _Nullable depth,
     const fluid_obstacle* _Nullable obstacles,
     size_t obstacle_count,
     const simulation_error** error) noexcept -> simulation_status {
-    using namespace graphics;
-    return simulation::reported(error, [&] {
+    return reported(error, [&] {
         constexpr auto stable = 0.8;
-        auto& [library, domain, state, surface, faces, walls, blank] = *waves;
-        scheduling::Schedule schedule{*library.machine, simulation::borrowed<id<MTL4CommandQueue>>(metal4_queue), library.pace};
-        const auto cells = simulation::extent(surface);
+        constexpr auto most_steps = 4096U;
+        auto& [library, domain, state, drafts, surface, faces, walls, blank] = *waves;
+        const auto cells = extent(surface);
         const auto steepness = std::ranges::fold_left(std::views::indices(3UZ), 0.0, [&](double held, std::size_t axis) {
-            const auto count = static_cast<double>(simulation::along(cells, axis));
-            return held + (count > 1.0 ? std::pow(count / static_cast<double>(simulation::dimensions(domain)[axis]), 2.0) : 0.0);
+            const auto count = static_cast<double>(along(cells, axis));
+            return held + (count > 1.0 ? std::pow(count / static_cast<double>(dimensions(domain)[axis]), 2.0) : 0.0);
         });
-        const auto steps = static_cast<std::uint32_t>(std::max(std::ceil(static_cast<double>(step->interval) * step->speed * std::sqrt(steepness) / stable), 1.0));
-        wave_step divided = *step;
-        divided.domain = domain;
-        divided.interval /= static_cast<float>(steps);
-        const auto bodies = simulation::shapes(library.machine->device(), std::span{obstacles, obstacle_count});
-        const id<MTLTexture> _Nullable open = bodies.count > 0U ? faces : nil;
-        const auto run = [&](const char* kernel, std::vector<id<MTLTexture> _Nullable> textures) {
-            return schedule.run(scheduling::Pass{.kernel = {kernel}, .grid = cells, .textures = std::move(textures), .arguments = {{0U, scheduling::bytes(divided)}}});
-        };
-        fluid_step placed{};
-        placed.domain = domain;
-        placed.obstacles = bodies.count;
-        return (std::exchange(blank, false) ? run("simulation_clear", {state.now}) : scheduling::Outcome<>{})
-            .and_then([&] {
-                return bodies.count > 0U ? schedule.run(scheduling::Pass{
-                                               .kernel = {"fluid_boundaries"},
-                                               .grid = cells,
-                                               .textures = {faces, walls},
-                                               .arguments = {{0U, scheduling::bytes(placed)}, {1U, scheduling::Range{bodies.records}}},
-                                               .reached = bodies.fields,
-                                           })
-                                         : scheduling::Outcome<>{};
-            })
-            .and_then([&] {
-                return scheduling::each(std::views::indices(steps), [&](std::uint32_t) {
-                    return run("wave_equation", {state.next, state.now, open, simulation::borrowed<id<MTLTexture>>(forcing), simulation::borrowed<id<MTLTexture>>(depth)}).transform([&] { std::swap(state.now, state.next); });
+        const auto crossed = std::ceil(static_cast<double>(step->interval) * static_cast<double>(step->speed) * std::sqrt(steepness) / stable);
+        const auto advanced = [&](const Shapes& standing) {
+            auto schedule = library.schedule();
+            const auto steps = static_cast<std::size_t>(std::max(crossed, 1.0));
+            auto divided = *step;
+            divided.domain = domain;
+            divided.interval /= static_cast<float>(steps);
+            const id<MTLTexture> _Nullable open = standing.count > 0U ? faces : nil;
+            const auto run = [&](const char* kernel, std::vector<id<MTLTexture> _Nullable> textures) {
+                return schedule.run(Pass{.kernel = {kernel}, .grid = cells, .textures = std::move(textures), .arguments = {{0U, bytes(divided)}}});
+            };
+            const auto after = [&](std::size_t taken) { return taken == 0U ? state : drafts[(taken - 1U) % drafts.size()]; };
+            return (blank ? schedule.run(cleared(state)) : Outcome<>{})
+                .and_then([&] { return standing.count > 0U ? schedule.run(walled(domain, standing, faces, walls)) : Outcome<>{}; })
+                .and_then([&] {
+                    return each(std::views::indices(steps), [&](std::size_t taken) {
+                        return run("wave_equation", {after(taken + 1U), after(taken), open, borrowed<id<MTLTexture>>(forcing), borrowed<id<MTLTexture>>(depth)});
+                    });
+                })
+                .and_then([&] { return run("wave_slopes", {surface, after(steps), open}); })
+                .and_then([&] { return schedule.finish(); })
+                .transform([&] {
+                    std::swap(state, drafts[(steps - 1U) % drafts.size()]);
+                    blank = false;
                 });
-            })
-            .and_then([&] { return run("wave_slopes", {surface, state.now, open}); })
-            .and_then([&] { return schedule.finish(); });
+        };
+        const bool divisible = step->interval >= 0.0F && crossed >= 0.0 && crossed <= static_cast<double>(most_steps);
+        return valid({{divisible, std::format("waves run forward in time, in at most {} steps of {} cells an interval", most_steps, stable)}})
+            .and_then([&] { return shapes(obstacles, obstacle_count); })
+            .and_then(advanced);
     });
 }
 
 auto simulation_waves_surface_read(const simulation_waves* waves) noexcept -> void* { return (__bridge void*)waves->surface; }
 
-auto simulation_waves_state_read(const simulation_waves* waves) noexcept -> void* { return (__bridge void*)waves->state.now; }
+auto simulation_waves_state_read(const simulation_waves* waves) noexcept -> void* { return (__bridge void*)waves->state; }
 
 auto simulation_waves_destroy(simulation_waves* _Nullable waves) noexcept -> void { delete waves; }

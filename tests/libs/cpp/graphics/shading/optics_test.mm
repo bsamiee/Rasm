@@ -77,10 +77,10 @@ TEST_CASE_METHOD(shading::Probes, "Visible wavelengths disperse in refractive in
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Monochromatic transmission displaces the coverage ramp by the angle from Snell's law", "[gpu][shading][optics]") {
+TEST_CASE_METHOD(shading::Probes, "Monochromatic transmission displaces the coverage ramp by where the ray of Snell's law meets the flat back of the lens", "[gpu][shading][optics]") {
     const double theta = std::asin(0.6);
     const double refracted = std::asin(std::sin(theta) / 1.5);
-    const double alpha = 0.75 - (0.05 * 12.0 * std::sin(theta - refracted));
+    const double alpha = 0.75 - (0.05 * 12.0 * std::tan(theta - refracted));
     const auto result = probe<std::array<float, 4>, std::array{shading_spectral_case_colored}>("spectral_probe", 1, std::array{metal_lens_glass{.curve = dielectric_n_bk7.index, .index = 1.5F, .spread = 0.0F}});
     CHECK_THAT(result.front(), Catch::Matchers::RangeEquals(std::array{0.25 * alpha, 0.5 * alpha, 0.75 * alpha, alpha}, test::Tolerance{2e-6}));
 }

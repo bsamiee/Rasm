@@ -31,7 +31,6 @@
 #include "metal/runner.hpp"
 
 extern "C" {
-#include "graphics/imaging/analysis/sorting.h"
 #include "graphics/imaging/color/grading.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/distortion.h"
@@ -198,8 +197,6 @@ constexpr auto default_style() noexcept -> Grading_style_parameters {
     };
 }
 
-auto sort_network_of(std::uint32_t width) -> std::vector<Row_sort_stage>;
-
 // --- [WORKLOADS]
 
 template <typename Input, std::size_t Frames>
@@ -244,8 +241,6 @@ auto generator_of(const test::metal::Compute_harness& harness,
 auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Filter_spec spec = {}) -> std::expected<Gpu_workload, test::metal::Compute_error>;
 
 auto stitched_of(const test::metal::Compute_harness& harness, Extent extent, std::span<const Program_step> steps, Filter_spec spec = {}) -> std::expected<Gpu_workload, test::metal::Compute_error>;
-
-auto row_sort_passes(Extent sorted, id<MTLBuffer> _Nonnull network, std::size_t stages, id<MTLTexture> _Nonnull keys, std::array<id<MTLTexture>, 2> pair) -> std::vector<test::metal::Dispatch>;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

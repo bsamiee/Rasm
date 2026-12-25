@@ -16,7 +16,7 @@
     const uint row = selected / side;
     const uint column = selected % side;
     const int2 cell = int2(uint2(count < capacity && (row & 1U) != 0U ? side - column - 1U : column, row));
-    const Scatter_lattice lattice{float2(-0.5F), int2(0), spacing, 0.0F, 0.0F, 1.0F, 0};
+    const Scatter_lattice lattice{float2(-0.5F), int2(0), spacing, 0.0F, 1.0F, 0};
     const auto read = scatter_reader(placement, {float4(0.0F, 0.0F, 1.0F, 1.0F), float2(0.0F), 0.0F, encoding, image}, [&](const float2 point) {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         return image.sample(linear, point);

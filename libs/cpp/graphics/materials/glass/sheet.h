@@ -108,7 +108,7 @@ inline auto material_glass_coating::operator()(const Surface_state held) const -
         const Dual<2> down = plane_axis(held.site, float2(0.0F, 1.0F));
         const Dual<2> graded = saturate((down - grade.x) * safe_div(1.0F, grade.y - grade.x));
         const Dual<2> center = fold(Steps<2U>(), Dual<2>(INFINITY), [&](const uint index, const Dual<2> nearest) {
-            const float row = metal::floor(down.value / pitch.y) + metal::rint(metal::fract(down.value / pitch.y)) + float(index) - 1.0F;
+            const float row = metal::floor(down.value / pitch.y - 0.5F) + float(index);
             const Dual<2> beside = across - pitch.x * (0.5F + stagger * (row - 2.0F * metal::floor(0.5F * row)));
             return min(nearest, length(beside - pitch.x * metal::rint(beside.value / pitch.x), down - pitch.y * (row + 0.5F)));
         });
@@ -119,7 +119,7 @@ inline auto material_glass_coating::operator()(const Surface_state held) const -
         const Dual<2> depth = age > 0.0F ? losses(held, age).depth : Dual<2>(-INFINITY);
         const float covered = metal::mix(metal::saturate(M_PI_4_F * print.breadth * print.breadth * safe_div(1.0F, pitch.x * pitch.y)), coverage(print.edge).value, print.seen);
         const float gone = coverage(-depth).value;
-        const float bitten = age > 0.0F ? 1.0F - metal::smoothstep(0.0F, halo, -depth.value) : 0.0F;
+        const float bitten = age > 0.0F ? 1.0F - smootherstep(0.0F, halo, -depth.value) : 0.0F;
         const float3 seen = metal::mix(color.rgb, spoiled.rgb, bitten);
         const float worn = metal::mix(roughness, spoiled.a, bitten);
         const float3 passed = absorbed(medium_in(held.surface), 2.0F * behind * held.surface.thickness).rgb;

@@ -4,7 +4,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { grid_origin_slot = 30 };
+enum { grid_origin_slot = 30, grid_longest_side = 16384 };
 
 #ifdef __METAL_VERSION__
 
@@ -17,10 +17,10 @@ static inline auto grid_index() -> uint3 { return grid_thread + uint3(*grid_orig
 
 static inline auto grid_position() -> uint2 { return grid_index().xy; }
 
-template <typename State, typename Step>
+template <uint Most = grid_longest_side, typename State, typename Step>
 [[gnu::always_inline]] static inline auto fold_grid(const uint2 extent, const State initial, const Step step) -> State {
-    return fold(0U, extent.y, 1U, initial, [&](const uint row, const State prior) {
-        return fold(0U, extent.x, 1U, prior, [&](const uint column, const State held) { return step(uint2(column, row), held); });
+    return fold(Steps<Most>(extent.y), initial, [&](const uint row, const State prior) {
+        return fold(Steps<Most>(extent.x), prior, [&](const uint column, const State held) { return step(uint2(column, row), held); });
     });
 }
 

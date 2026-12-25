@@ -15,7 +15,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_ray_most_samples = 64, shader_sun_most_positions = 8784 };
+enum { shader_ray_most_samples = 8, shader_sun_most_positions = shader_ray_most_samples };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

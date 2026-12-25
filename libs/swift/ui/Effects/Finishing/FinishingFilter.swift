@@ -248,7 +248,7 @@ public struct FinishingDepthHaze: ComputeEffect {
             )
         }
         func imaging(_ kernel: String, _ textures: [any MTLTexture], _ record: Pass.Argument) -> Pass {
-            Pass(kernel, bindings: Pass.bindings(textures, buffers: [record, .value(GridOrigin())]), library: .rendering)
+            Pass(kernel, bindings: Pass.bindings(textures, buffers: [record]), library: .rendering)
         }
         let refined = try refinement.passes(veils.measured, guide: guide, channels: 1, output: veils.refined)
         try EffectLibrary.encode(

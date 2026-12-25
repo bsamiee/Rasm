@@ -60,8 +60,8 @@ typedef struct shader_glyph_mosaic {
 } shader_glyph_mosaic;
 
 static_assert(sizeof(shader_film_damage) == 124U && alignof(shader_film_damage) == 4U);
-static_assert(sizeof(shader_tube_display) == 840U && alignof(shader_tube_display) == 4U);
-static_assert(sizeof(shader_tape_static) == 384U && alignof(shader_tape_static) == 16U);
+static_assert(sizeof(shader_tube_display) == 844U && alignof(shader_tube_display) == 4U);
+static_assert(sizeof(shader_tape_static) == 368U && alignof(shader_tape_static) == 16U);
 static_assert(sizeof(shader_block_glitch) == 528U && alignof(shader_block_glitch) == 16U);
 static_assert(sizeof(shader_dither) == 20U && alignof(shader_dither) == 4U);
 static_assert(sizeof(shader_mosaic) == 20U && alignof(shader_mosaic) == 4U);

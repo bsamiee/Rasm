@@ -178,7 +178,7 @@ inline auto shader_prism_transition::operator()(const Transition_location at, co
         const float2 first = metal::min(cell(low, -reach), cell(high, -reach));
         const uint2 span = metal::min(uint2(metal::max(cell(low, reach), cell(high, reach)) - first) + 1U, widest);
         return [&, first, span](const auto initial, const auto step) {
-            return fold(0U, span.x * span.y, 1U, initial, [&](const uint index, const auto held) { return step(placed(first + float2(uint2(index % span.x, index / span.x))), held); });
+            return fold(Steps<widest * widest>(span.x * span.y), initial, [&](const uint index, const auto held) { return step(placed(first + float2(uint2(index % span.x, index / span.x))), held); });
         };
     };
     const auto occluded = [&](const float3 point, const float3 normal) {
@@ -255,7 +255,7 @@ inline auto shader_panel_transition::operator()(const Transition_location at, co
         return {float3(heading.xy * start, -0.5F * (1.0F + rise) * size.x * bend.y), float3(heading.xy * bend.x, rise * bend.y), float3(-rise * heading.xy * bend.y, bend.x), size, heading.xy, float(index) * size.x - whole.x, 1.0F};
     };
     const auto every = [&](const auto initial, const auto step) {
-        return fold(0U, uint(leaves), 1U, initial, [&](const uint index, const auto held) { return step(swinging ? hinged(index) : folded(index), held); });
+        return fold(Steps<shader_transition_limit_folds>(leaves), initial, [&](const uint index, const auto held) { return step(swinging ? hinged(index) : folded(index), held); });
     };
     const auto occluded = [&](const float3 point, const float3 normal) { return shaded(every, lamp, point + normal * at.step().y, at.step().y); };
     const Eye_ray sight = Eye_ray::through(at, perspective, at.jitter);

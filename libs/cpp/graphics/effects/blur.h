@@ -7,7 +7,7 @@
 #include <stdint.h>
 #endif
 
-#include "../shading/aperture.h"
+#include "../imaging/lens/lens.h"
 #include "../shading/color.h"
 #include "../shading/random/sequences.h"
 #include "coverage.h"
@@ -18,7 +18,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_diffraction_tile_size = 256, shader_diffraction_samples_per_lane = 16, shader_diffraction_lines_per_group = 512 / shader_diffraction_tile_size };
+enum { shader_blur_most_taps = 256, shader_blur_most_stages = 16, shader_diffraction_most_rays = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -75,12 +75,9 @@ typedef struct shader_spectral_blur {
 
 typedef struct shader_bokeh_blur {
     shader_varying radius;
-    metal_iris_parameters iris;
-    float fringe;
+    Lens_pupil pupil;
     float highlights;
     float taps;
-    float cat_eye;
-    float swirl;
 } shader_bokeh_blur;
 
 typedef struct shader_motion_blur {
@@ -122,13 +119,6 @@ typedef struct shader_diffraction {
     uint32_t taps;
     float threshold;
 } shader_diffraction;
-
-typedef struct shader_diffraction_tile {
-    uint32_t first;
-    uint32_t support;
-    float threshold;
-    float intensity;
-} shader_diffraction_tile;
 
 typedef struct shader_chromatic_fringe {
     simd_float2 axis;
@@ -185,6 +175,7 @@ static_assert(sizeof(shader_surface_blur) == 128U && alignof(shader_surface_blur
 
 #ifdef __METAL_VERSION__
 #include "../shading/filter.h"
+#include "../shading/flow.h"
 #include "../shading/hash.h"
 #include "../shading/primitives.h"
 #include "../shading/spectra.h"
@@ -243,7 +234,7 @@ template <typename Tap>
         const float squared = -2.0F * variance * metal::log(metal::fma(-inside, held, 1.0F));
         return sum + tap(footprint.position + footprint.radius * metal::sqrt(safe_div(squared, inside, 1.0F)) * across, 1.0F);
     };
-    return blur_average(footprint.radius > 0.0F ? fold(0U, count, 1U, metal::float2x4(0.0F), gathered) : tap(footprint.position, 1.0F));
+    return blur_average(footprint.radius > 0.0F ? fold(Steps<shader_blur_most_taps>(count), metal::float2x4(0.0F), gathered) : tap(footprint.position, 1.0F));
 }
 
 template <typename Tap>
@@ -253,52 +244,130 @@ template <typename Tap>
     const float spacing = footprint.radius / count;
     const float sigma = footprint.sigma / spacing;
     const auto center = tap(footprint.position, 1.0F);
-    const auto gathered = [&](const uint tap_index, const metal::float2x4 sum) {
-        const float index = float(tap_index);
+    const auto gathered = [&](const uint group, const metal::float2x4 sum) {
+        const float index = 1.0F + stride * float(group);
         const float2 steps(index, metal::min(index + stride - 1.0F, count));
         const float2 weights = gaussian_weight(steps * steps, sigma) * float2(1.0F, steps.y - steps.x);
         const float weight = weights.x + weights.y;
         const float2 offset = axis.direction * (spacing * (index + weights.y / metal::max(weight, FLT_MIN)));
         return sum + tap(footprint.position + offset, weight) + tap(footprint.position - offset, weight);
     };
-    return blur_average(footprint.radius > 0.0F ? fold(1U, uint(count) + 1U, uint(stride), center, gathered) : center);
+    return blur_average(footprint.radius > 0.0F ? fold(Steps<shader_blur_most_taps>(metal::ceil(count / stride)), center, gathered) : center);
 }
 
 template <typename Tap>
-[[gnu::always_inline]] static inline auto blur_streak(const Tap tap, const float2 position, const float2 axis, const float pixel, const float taper, const float taps) -> float4 {
-    const float count = footprint_taps(2.0F * metal::fast::length(axis) / metal::max(pixel, FLT_MIN), taps);
-    const auto exposure = [&](const uint index, const metal::float2x4 sum) {
-        const float time = (2.0F * float(index) + 1.0F) / count - 1.0F;
-        return sum + tap(position + time * axis, 1.0F - metal::saturate(taper) * metal::abs(time));
-    };
-    return blur_average(count > 1.0F ? fold(0U, uint(count), 1U, metal::float2x4(0.0F), exposure) : tap(position, 1.0F));
+[[gnu::always_inline]] static inline auto blur_streak(const Tap tap, const float2 position, const float2 travel, const metal_shutter shutter, const float pixel, const float taps) -> float4 {
+    const float count = footprint_taps(shutter.exposure * metal::length(travel) / metal::max(pixel, FLT_MIN), taps);
+    const auto exposed = [&](const uint index, const metal::float2x4 sum) { return sum + tap(position + shutter((float(index) + 0.5F) / count, 0.5F) * travel, 1.0F); };
+    return blur_average(count > 1.0F ? fold(Steps<shader_blur_most_taps>(count), metal::float2x4(0.0F), exposed) : tap(position, 1.0F));
+}
+
+static inline auto blur_shutter(const float exposure, const float taper) -> metal_shutter {
+    return {.exposure = exposure, .interval = 1.0F, .opening = 0.5F * metal::saturate(taper), .closing = 0.5F * metal::saturate(taper), .phase = 0.0F, .readout = packed_float2(0.0F)};
 }
 
 static inline auto blur_direction(const shader_directional_blur blur, const float2 position, const float4 bounds) -> float2 {
     const float2 local = position - bounds.xy - blur.center * bounds.zw;
-    const float2 zoom = local / metal::max3(metal::fast::length(local), metal::fast::length(bounds.zw) * 0.5F, 1.0F);
-    const auto course = [&]() -> float2 {
-        switch (blur.smear) {
-        case shader_smear_straight:
-            return bearing(blur.angle);
-        case shader_smear_zoom:
-            return zoom;
-        case shader_smear_spin:
-            return float2(-zoom.y, zoom.x);
-        }
-    };
-    return blur.radius * course();
-}
-
-template <typename Tap>
-[[gnu::always_inline]] static inline auto blur_spectral(const Tap tap, const float2 position, const float2 axis, const float pixel, const float taps) -> float4 {
-    const float count = footprint_taps(2.0F * metal::length(axis) / metal::max(pixel, FLT_MIN), taps);
-    const auto placed = [&](const float length) { return tap(position + axis * (2.0F * (length - visible_light.shortest) / (visible_light.longest - visible_light.shortest) - 1.0F), 1.0F); };
-    return metal::any(axis != 0.0F) ? dispersed(uint(count), placed) : blur_average(tap(position, 1.0F));
+    const float2 zoom = local / metal::max(metal::length(local), 0.5F * metal::length(bounds.zw));
+    return blur.radius * (blur.smear == shader_smear_straight ? bearing(blur.angle) : blur.smear == shader_smear_zoom ? zoom : float2(-zoom.y, zoom.x));
 }
 
 static inline auto blur_tint(const float4 color, const shader_backdrop_blur backdrop, const float4 tint) -> float4 {
     const float3 saturated = backdrop.brightness * metal::mix(float3(rec709_luma(color.rgb)), color.rgb, backdrop.saturation);
     return float4(metal::mix(saturated, tint.rgb * color.a, tint.a), color.a);
+}
+
+// --- [PICTURES]
+
+constexpr constant float least_blur = 0.25F;
+
+template <typename Picture>
+static inline auto blurred(const shader_gaussian_blur record, const Picture picture) {
+    return picture.resolved(record.radius >= least_blur, [&] {
+        const Blur_footprint footprint{picture.position(), record.radius, record.taps, record.sigma};
+        return metal::all(record.direction == 0.0F) ? picture.soft(record.radius, record.sigma / record.radius, record.taps, record.edge)
+                                                    : blur_gaussian(picture.taps(record.edge), footprint, Blur_axis{record.direction, picture.step(record.direction), picture.stride()});
+    });
+}
+
+template <typename Picture>
+static inline auto blurred(const shader_field_blur record, const Picture picture) {
+    const float radius = metal::abs(picture.measured(record.radius));
+    return picture.resolved(radius >= least_blur, [&] { return picture.soft(radius, 0.5F, record.taps, record.edge); });
+}
+
+template <typename Picture>
+static inline auto blurred(const shader_backdrop_blur record, const Picture picture) {
+    return picture.resolved(record.radius >= 0.0F, [&] {
+        return picture.tinted(record.radius >= least_blur ? picture.soft(record.radius, record.falloff, record.taps, shader_blur_edge_normalize) : picture.original(), record);
+    });
+}
+
+template <typename Picture>
+static inline auto blurred(const shader_directional_blur record, const Picture picture) {
+    return picture.resolved(record.radius >= least_blur, [&] {
+        return blur_streak(picture.taps(record.edge), picture.position(), blur_direction(record, picture.position(), picture.bounds()), blur_shutter(2.0F, record.taper), picture.pixel(), record.taps);
+    });
+}
+
+template <typename Picture>
+static inline auto blurred(const shader_motion_blur record, const Picture picture) {
+    return picture.resolved(record.shutter * metal::length(record.velocity) >= 2.0F * least_blur, [&] {
+        return blur_streak(picture.taps(shader_blur_edge_clamp), picture.position(), record.velocity, blur_shutter(record.shutter, record.taper), picture.pixel(), record.taps);
+    });
+}
+
+template <typename Picture>
+[[gnu::always_inline]] static inline auto blur_dispersed(const Picture picture, const float2 axis, const float taps, const shader_blur_edge edge) {
+    const auto tap = picture.taps(edge);
+    return picture.resolved(present(axis) && metal::length(axis) >= 0.1F * picture.pixel(), [&] {
+        return dispersed_along([&](const float2 at) { return tap(at, 1.0F); }, picture.position(), axis, picture.pixel(), taps, picture.gamut());
+    });
+}
+
+template <typename Picture>
+static inline auto blurred(const shader_spectral_blur record, const Picture picture) {
+    return blur_dispersed(picture, record.axis, record.taps, record.edge);
+}
+
+template <typename Picture>
+static inline auto blurred(const shader_chromatic_fringe record, const Picture picture) {
+    const float2 field = 2.0F * (picture.position() - picture.bounds().xy) / picture.bounds().zw - 1.0F;
+    const float corner = metal::length(field) * M_SQRT1_2_F;
+    const float2 radial = corner > 0.0F ? field * (metal::powr(corner, record.order - 1.0F) * M_SQRT1_2_F) : float2(0.0F);
+    return blur_dispersed(picture, record.separation * (metal::any(record.axis != 0.0F) ? record.axis : radial), record.taps, shader_blur_edge_clamp);
+}
+
+template <typename Picture>
+static inline auto blurred(const shader_kawase_blur record, const Picture picture) {
+    return picture.resolved(record.radius >= least_blur, [&] {
+        const auto tap = picture.taps(record.edge);
+        const auto shared = [&](const float2 offset, const float share) {
+            const auto sample = tap(picture.position() + offset, share);
+            return sample * (record.karis == 0U ? 1.0F : karis_weight(blur_average(sample)));
+        };
+        return blur_average(fold(Steps<shader_blur_most_stages>(record.stages), shared(float2(0.0F), 4.0F), [&](const uint stage, const metal::float2x4 sum) {
+            return sum + kawase_ring<true>(shared, float2(0.45F * record.radius * metal::exp2(-float(stage))));
+        }));
+    });
+}
+
+template <typename Picture>
+static inline auto blurred(const shader_bokeh_blur record, const Picture picture) {
+    const float radius = metal::abs(picture.measured(record.radius));
+    return picture.resolved(radius >= least_blur, [&] {
+        const float2 stretch = float2(1.0F / record.pupil.iris.squeeze, 1.0F) * record.pupil.iris.circumradius;
+        const float count = footprint_taps(disc_texels(radius * metal::max(stretch.x, stretch.y), picture.pixel()), record.taps);
+        const float2 centered = picture.position() - picture.bounds().xy - 0.5F * picture.bounds().zw;
+        const auto opening = lens_opening(record.pupil, field_offset(centered, picture.bounds().zw));
+        const auto tap = picture.taps(shader_blur_edge_clamp);
+        const metal::float2x4 sum = radial_sum(metal::float2x4(0.0F), float2(1.0F, 0.0F), math_golden_angle, count, [&](const float2 heading, const float index) {
+            const float2 offset = stretch * heading * (radius * metal::sqrt((index + 0.5F) / count));
+            const float4 color = tap(picture.position() + offset, 1.0F)[0];
+            const float4 weight = opening(-offset / picture.pixel(), float4(radius / picture.pixel())) * highlight_weight(color, record.highlights);
+            return metal::float2x4(color * weight, weight);
+        });
+        return safe_div(sum[0], sum[1], picture.original());
+    });
 }
 #endif

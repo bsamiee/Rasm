@@ -73,6 +73,7 @@ struct Shared_buffers {
 };
 
 struct Scene_buffers {
+    id<MTLBuffer> counted;
     id<MTLBuffer> view;
     id<MTLBuffer> shapes;
     id<MTLBuffer> placements;
@@ -96,7 +97,7 @@ auto make_drawing(vector_view view, std::uint32_t count, std::uint32_t frame) ->
     Deterministic_lcg lcg{vector_seed ^ (frame * 0x9E37'79B9U) ^ count ^ view.width};
     const auto unit = [&lcg](double low, double span) { return static_cast<float>(low + (span * lcg.next_unit())); };
     Drawing drawing;
-    const auto shape = [&](simd_float4 box, std::uint32_t paint) {
+    const auto shape = [](simd_float4 box, std::uint32_t paint) static {
         return vector_shape{.transform = {.rows = {{box.z, 0}, {0, box.w}, {box.x, box.y}}},
             .bounds = {0, 0, 1, 1},
             .first_curve = 0U,
@@ -110,18 +111,22 @@ auto make_drawing(vector_view view, std::uint32_t count, std::uint32_t frame) ->
             .drawn = 1U};
     };
     const auto solid = [&](simd_float4 color) {
-        drawing.paints.push_back({.tint = color, .kind = vector_paint_kind_solid});
+        drawing.paints.emplace_back().tint = color;
         return static_cast<std::uint32_t>(drawing.paints.size() - 1U);
     };
-    drawing.strokes.push_back({.width = 2.5F, .start_cap = vector_cap_round, .end_cap = vector_cap_round, .join = vector_join_round, .space = vector_width_space_pixels});
-    const auto outline = solid({0.1F, 0.12F, 0.14F, 0.9F});
-    drawing.shapes.push_back(shape({width * 0.1F, height * 0.1F, width * 0.8F, height * 0.8F}, vector_none));
+    auto& pen = drawing.strokes.emplace_back();
+    pen.width = 2.5F;
+    pen.start_cap = pen.end_cap = vector_cap_round;
+    pen.join = vector_join_round;
+    pen.space = vector_width_space_pixels;
+    const auto outline = solid(simd_float4{0.1F, 0.12F, 0.14F, 0.9F});
+    drawing.shapes.push_back(shape(simd_float4{width * 0.1F, height * 0.1F, width * 0.8F, height * 0.8F}, vector_none));
     drawing.shapes.front().drawn = 0U;
     std::ranges::for_each(std::views::indices(count), [&](std::uint32_t at) {
         const float side_w = width * unit(0.04, 0.16);
         const float side_h = height * unit(0.04, 0.16);
         const simd_float4 box{unit(0.0, 1.0) * std::max(1.0F, width - side_w), unit(0.0, 1.0) * std::max(1.0F, height - side_h), side_w, side_h};
-        auto body = shape(box, solid({unit(0.15, 0.8), unit(0.15, 0.8), unit(0.15, 0.8), unit(0.45, 0.5)}));
+        auto body = shape(box, solid(simd_float4{unit(0.15, 0.8), unit(0.15, 0.8), unit(0.15, 0.8), unit(0.45, 0.5)}));
         body.fill_rule = at % 2U == 0U ? vector_fill_rule_non_zero : vector_fill_rule_even_odd;
         body.blend_mode = static_cast<std::uint16_t>(at % 7U == 0U ? blending_mode_code_multiply : blending_mode_code_normal);
         body.mask = at % mask_every == 0U ? 0U : vector_none;
@@ -133,8 +138,7 @@ auto make_drawing(vector_view view, std::uint32_t count, std::uint32_t frame) ->
     });
     view.shape_count = static_cast<std::uint32_t>(drawing.shapes.size());
     drawing.placements.resize(drawing.shapes.size());
-    const vector_scene records{.strokes = drawing.strokes.data(), .widths = nullptr, .shapes = drawing.shapes.data()};
-    drawing.storage = vector_arrange(&view, &records, drawing.placements.data());
+    drawing.storage = vector_arrange(view, drawing.shapes.data(), drawing.strokes.data(), drawing.placements.data());
     return drawing;
 }
 
@@ -147,22 +151,27 @@ auto numbered(std::initializer_list<id<MTLBuffer>> buffers) -> std::vector<test:
     }) | std::ranges::to<std::vector>();
 }
 
-auto trace(const Shared_buffers& shared, const Scene_buffers& scene, std::uint32_t curves) -> Dispatch {
-    return {.entry = "vector_outline",
+auto trace(const Shared_buffers& shared, const Scene_buffers& scene, id<MTLBuffer> view, std::uint32_t curves, std::string label) -> Dispatch {
+    return {.entry = "vector_segments",
         .grid = MTLSizeMake(curves, 1U, 1U),
-        .buffers = numbered({scene.view, scene.shapes, scene.placements, scene.tiles, scene.segments, shared.curves, shared.contours, shared.stations, scene.strokes, shared.unused, shared.unused}),
-        .pass_label = "outline"};
+        .buffers = numbered({view, scene.shapes, scene.placements, scene.tiles, scene.segments, shared.curves, shared.contours, shared.stations, scene.strokes, shared.unused, shared.unused}),
+        .pass_label = std::move(label)};
+}
+
+auto counting(const Shared_buffers& shared, const Scene_buffers& scene, std::uint32_t curves, std::uint32_t shapes) -> std::vector<Step> {
+    return {Fill{.buffer = scene.tiles, .value = 0U},
+        trace(shared, scene, scene.counted, curves, "segment_counts"),
+        Dispatch{.entry = "vector_tiles",
+            .buffers = {{.index = 2U, .buffer = scene.placements}, {.index = 3U, .buffer = scene.tiles}},
+            .threadgroups = MTLSizeMake(shapes, 1U, 1U),
+            .pass_label = "tiles"}};
 }
 
 auto draw(const Shared_buffers& shared, const Scene_buffers& scene, const vector_view& view, std::uint32_t curves, Vector_path path) -> std::vector<Step> {
     const auto grid = vector_tile_grid(view);
-    const auto resolve = numbered({scene.view, scene.shapes, scene.placements, scene.tiles, scene.segments, scene.bins, scene.references, scene.paints, shared.unused, shared.unused});
-    std::vector<Step> steps{Fill{.buffer = scene.tiles, .value = 0U},
-        trace(shared, scene, curves),
-        Dispatch{.entry = "vector_backdrop",
-            .buffers = {{.index = 2U, .buffer = scene.placements}, {.index = 3U, .buffer = scene.tiles}},
-            .threadgroups = MTLSizeMake(view.shape_count, 1U, 1U),
-            .pass_label = "backdrop"}};
+    const auto resolve = numbered({scene.view, scene.shapes, scene.placements, scene.tiles, scene.segments, scene.bins, scene.references, scene.paints, shared.unused, shared.unused, shared.unused});
+    auto steps = counting(shared, scene, curves, view.shape_count);
+    steps.emplace_back(trace(shared, scene, scene.view, curves, "segments"));
     const auto compute = [&] {
         steps.emplace_back(Dispatch{.entry = "vector_tile_bins",
             .grid = MTLSizeMake(grid.x, grid.y, 1U),
@@ -180,8 +189,8 @@ auto draw(const Shared_buffers& shared, const Scene_buffers& scene, const vector
             .colors = {{.texture = shared.output, .clear = MTLClearColorMake(double(background.x), double(background.y), double(background.z), double(background.w))}},
             .draws = {{.vertex_entry = "vector_quad_vertex",
                 .fragment_entry = "vector_resolve_fragment",
-                .vertex_buffers = {resolve[0], resolve[2]},
-                .fragment_buffers = {resolve[0], resolve[1], resolve[2], resolve[3], resolve[4], resolve[7], resolve[8], resolve[9]},
+                .vertex_buffers = {resolve[0], resolve[1], resolve[2]},
+                .fragment_buffers = {resolve[0], resolve[1], resolve[2], resolve[3], resolve[4], resolve[7], resolve[8], resolve[9], resolve[10]},
                 .primitive = MTLPrimitiveTypeTriangleStrip,
                 .vertex_count = 4U,
                 .instance_count = view.shape_count}}});
@@ -194,7 +203,8 @@ auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vect
     const auto grid = vector_tile_grid(view);
     view.shape_count = static_cast<std::uint32_t>(drawing.shapes.size());
     const auto bound = [&](id<MTLBuffer> counted, id<MTLBuffer> shapes, id<MTLBuffer> placements, id<MTLBuffer> tiles, id<MTLBuffer> bins, id<MTLBuffer> references, id<MTLBuffer> paints, id<MTLBuffer> strokes) {
-        return Scene_buffers{.view = counted,
+        return Scene_buffers{.counted = counted,
+            .view = counted,
             .shapes = shapes,
             .placements = placements,
             .tiles = tiles,
@@ -214,14 +224,13 @@ auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vect
         harness.upload(drawing.paints),
         harness.upload(drawing.strokes))
         .and_then([&](Scene_buffers scene) {
-            const std::array counting{Step{Dispatch{.entry = "vector_measure",
-                                          .buffers = numbered({shared.contours, shared.curves, shared.stations}),
-                                          .threadgroups = MTLSizeMake(1U, 1U, 1U)}},
-                Step{trace(shared, scene, drawing.storage.curves)}};
-            return harness.run(counting)
+            auto sizing = counting(shared, scene, drawing.storage.curves, view.shape_count);
+            sizing.insert(sizing.begin(),
+                Dispatch{.entry = "vector_measure", .buffers = numbered({shared.contours, shared.curves, shared.stations}), .threadgroups = MTLSizeMake(1U, 1U, 1U)});
+            return harness.run(sizing)
                 .and_then([&](const auto&) { return harness.read<vector_tile>(scene.tiles); })
                 .and_then([&](const std::vector<vector_tile>& tiles) {
-                    view.segment_capacity = tiles.front().segment + 1U;
+                    view.segment_capacity = tiles.front().first + 1U;
                     return lift(
                         [&](id<MTLBuffer> settled, id<MTLBuffer> segments) {
                             scene.view = settled;
@@ -245,7 +254,10 @@ auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vect
             .width = extent.width,
             .height = extent.height,
             .tile_size = static_cast<std::uint32_t>(state.range(3)),
+            .shape_count = 0U,
+            .segment_capacity = 0U,
             .tolerance = 0x1p-9F,
+            .dither = 0,
             .encoding = metal_display_encoding_linear_srgb};
         run_workload(state, context, [&](const Compute_harness& harness) {
             const auto curves = diamond_curves();
@@ -255,7 +267,7 @@ auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vect
                 return Shared_buffers{.curves = held, .contours = contours, .stations = stations, .unused = unused, .output = output};
             },
                 harness.upload(curves),
-                harness.upload(std::array{vector_contour{.first_curve = 0U, .curve_count = static_cast<std::uint32_t>(curves.size()), .closed = 1U}}),
+                harness.upload(std::array{vector_contour{.first_curve = 0U, .curve_count = static_cast<std::uint32_t>(curves.size()), .closed = 1U, .length = 0}}),
                 harness.buffer(curves.size() * sizeof(vector_station)),
                 harness.upload(std::array<std::uint32_t, 64>{}),
                 harness.texture(extent.size(), MTLPixelFormatRGBA16Float, usage));

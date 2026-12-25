@@ -31,9 +31,10 @@
                 "additionalProperties": true
             }
         },
+        "instructions": { "type": "number", "description": "Most instructions one thread may run, by default what it issues in one 60 Hz refresh at the 1.278 GHz of an M1 GPU", "default": 21300000 },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["config", "groups"],
     "additionalProperties": true,
-    "description": "Runs Metal static analysis and LLVM AIR recursion checks over shader groups"
+    "description": "Runs Metal static analysis and LLVM AIR recursion and instruction limit checks over shader groups"
 }

@@ -5,6 +5,7 @@
 #include "graphics/effects/image_pair.h"
 #include "graphics/effects/transitions/planes.h"
 #include "graphics/shading/hash.h"
+#include "graphics/shading/numerics/bessel.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,16 +17,6 @@ struct Drape_point {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto bessel(const uint order, const float argument) -> float {
-    constexpr uint terms = 7U;
-    const float half_argument = 0.5F * argument;
-    const float first = fold(0U, order, 1U, 1.0F, [&](const uint index, const float held) { return held * half_argument / float(index + 1U); });
-    return fold(1U, terms, 1U, float2(first), [&](const uint index, const float2 held) {
-        const float term = -held.y * half_argument * half_argument / float(index * (index + order));
-        return float2(held.x + term, term);
-    }).x;
-}
-
 // --- [FOLDS]
 
 struct Meander {
@@ -33,7 +24,7 @@ struct Meander {
 
     static auto gathered(const float share) -> Meander {
         const float start = 2.0F * metal::sqrt(2.0F * metal::max(1.0F - metal::sqrt(metal::min(share, 1.0F)), 0.0F));
-        return {fold(0U, 2U, 1U, start, [&](const uint, const float held) { return held + safe_div(bessel(0U, held) - share, bessel(1U, held)); })};
+        return {fold(Steps<2U>(), start, [&](const uint, const float held) { return held + safe_div(bessel(0U, held) - share, bessel(1U, held)); })};
     }
 
     auto operator()(const float along) const -> Drape_point {
@@ -100,11 +91,11 @@ inline auto shader_cloth_transition::operator()(const Transition_location at, co
     const float high = metal::min(metal::max(ends.x, ends.y) + slack, 1.0F);
     const uint steps = high > low ? metal::min(uint(metal::ceil((high - low) * drape.folds * samples_per_fold)), most_samples) : 0U;
     const float stride = (high - low) / float(metal::max(steps, 1U));
-    const float3 found = fold(0U, steps, 1U, float3(gap(drape(low)), -1.0F, -1.0F), [&](const uint index, const float3 held) {
+    const float3 found = fold(Steps<most_samples>(steps), float3(gap(drape(low)), -1.0F, -1.0F), [&](const uint index, const float3 held) {
         const float first = low + float(index) * stride;
         const float after = gap(drape(first + stride));
         const auto crossed = [&] {
-            const float root = fold(0U, 3U, 1U, first + stride * held.x / (held.x - after), [&](const uint, const float along) {
+            const float root = fold(Steps<3U>(), first + stride * held.x / (held.x - after), [&](const uint, const float along) {
                 const Drape_point point = drape(along);
                 return metal::clamp(along - safe_div(gap(point), rate(point)), first, first + stride);
             });

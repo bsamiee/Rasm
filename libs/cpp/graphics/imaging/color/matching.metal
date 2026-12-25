@@ -1,6 +1,6 @@
 #include "graphics/imaging/color/matching.h"
-#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/grid.h"
+#include "graphics/shading/numerics/reduction.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -24,26 +24,21 @@ constexpr constant uint match_bins = 256U;
     const Color_match_round settings = parameters;
     const float3 along = color_matching::direction(settings);
     const color_matching::Displacement_lattice displacement(lattice);
-    const auto usable = [&](const float4 color) { return color.a > 0.0F && metal::max3(color.r, color.g, color.b) < settings.clipping; };
-    const auto counted = [&](threadgroup uint(&cumulative)[match_bins], const auto sampled) {
+    const auto counted = [&](threadgroup uint(&cumulative)[match_bins], const metal::texture2d<float, metal::access::sample> picture, const bool displaced) {
         cumulative_histogram(counts, cumulative, index, stride, wave, [&](const auto vote) {
-            return each(index, side * side, stride, [&](const uint tap) {
+            return each_share<side * side>(side * side, index, stride, [&](const uint tap) {
                 const uint2 cell(tap % side, tap / side);
-                const float4 color = sampled((float2(cell) + sample_sequence(cell, 0U, settings.seed)(0U).square) / float(side));
-                const float place = metal::saturate(0.5F + 0.5F * metal::dot(color.rgb, along) / settings.span);
-                return vote(metal::min(uint(place * float(match_bins)), match_bins - 1U), uint(color.a > 0.0F));
+                const float4 color = unpremultiply(picture.sample(picture_uv, (float2(cell) + sample_sequence(cell, 0U, settings.seed)(0U).square) / float(side)));
+                const float3 lab = rgb_to_oklab(color.rgb) + (displaced ? displacement(color.rgb) : float3(0.0F));
+                const float place = metal::saturate(0.5F + 0.5F * metal::dot(lab, along) / settings.span);
+                const bool usable = color.a > 0.0F && metal::max3(color.r, color.g, color.b) < settings.clipping;
+                return vote(metal::min(uint(place * float(match_bins)), match_bins - 1U), uint(usable));
             });
         });
     };
-    counted(before, [&](const float2 uv) {
-        const float4 color = unpremultiply(source.sample(picture_uv, uv));
-        return float4(rgb_to_oklab(color.rgb) + (settings.round > 0U ? displacement(color.rgb) : float3(0.0F)), float(usable(color)));
-    });
-    counted(after, [&](const float2 uv) {
-        const float4 color = unpremultiply(reference.sample(picture_uv, uv));
-        return float4(rgb_to_oklab(color.rgb), float(usable(color)));
-    });
-    each(index, match_bins, stride, [&](const uint bin) {
+    counted(before, source, settings.round > 0U);
+    counted(after, reference, false);
+    each_share<match_bins>(match_bins, index, stride, [&](const uint bin) {
         const float change = color_matching::correction(bin, match_bins, [&](const uint at) { return float2(before[at], after[at]); });
         curve.write(float4(2.0F * settings.span * settings.adaptation * change), uint2(bin, 0U));
     });
@@ -80,7 +75,7 @@ constexpr constant uint match_bins = 256U;
     const uint2 position = grid_position();
     const float4 color = source.read(position);
     const auto applied = [&] {
-        const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(source));
+        const float2 uv = shading::sample_position(position) / float2(texture_extent(source));
         const float kept = metal::is_null_texture(protection) ? 0.0F : metal::saturate(protection.sample(picture_uv, uv).r);
         return map_unpremultiplied(color, [&](const float3 rgb) {
             const float3 change = (1.0F - kept) * color_matching::Displacement_lattice(lattice)(rgb);

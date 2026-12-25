@@ -4,9 +4,9 @@ project(rasm-imaging-shader-tests LANGUAGES CXX OBJCXX)
 
 add_executable(
     rasm-imaging-shader-tests
-    analysis/keys_test.mm
     analysis/optical_flow_test.mm
     analysis/pyramids_test.mm
+    analysis/qualifiers_test.mm
     analysis/sorting_test.mm
     analysis/statistics_test.mm
     atmosphere/volumes_test.mm
@@ -19,6 +19,7 @@ add_executable(
     color/tone_test.mm
     color/transfers_test.mm
     filters/morphology_test.mm
+    filters/neural_network_test.mm
     finish/drafting_test.mm
     finish/enhancement_test.mm
     finish/glitch_test.mm

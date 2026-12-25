@@ -45,8 +45,7 @@ public struct SpatialCellIndex: Sendable {
         let cells = NeighborGrid(
             lower: .init(x: 0, y: 0, z: 0), reach: cellSize, cells: (size.x, size.y, 1), stride: UInt32(SIMD2<Float>.scalarCount))
         func pass(_ kernel: String, buffers: [Pass.Argument], grid: Pass.Grid) -> Pass {
-            let origin = [Pass.Binding.buffer(Int(grid_origin_slot)): Pass.Argument.value(SIMD3<UInt32>.zero)]
-            return Pass(kernel, bindings: Pass.bindings(buffers: buffers).merging(origin) { bound, _ in bound }, library: .bundle(EffectLibrary.bundle), grid: grid)
+            Pass(kernel, bindings: Pass.bindings(buffers: buffers), library: .bundle(EffectLibrary.bundle), grid: grid)
         }
         let tally = pass(kernels.count, buffers: [.buffer(points), .buffer(offsets), .buffer(slots), .value(cells)], grid: pointGrid)
         let reductions = levels.adjacentPairs().map { lower, upper in pass(kernels.reduce, buffers: [.buffer(lower.sums), .buffer(upper.sums)], grid: lower.grid) }

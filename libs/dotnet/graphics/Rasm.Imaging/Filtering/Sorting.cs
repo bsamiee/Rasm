@@ -11,11 +11,9 @@ namespace Rasm.Imaging.Filtering;
 
 [SmartEnum<string>]
 public sealed partial class SortMetric {
-    public static readonly SortMetric Hue = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Hue)), Vector3.UnitX);
-    public static readonly SortMetric Saturation = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Saturation)), Vector3.UnitY);
-    public static readonly SortMetric Luma = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Luma)), Vector3.UnitZ);
-
-    public Vector3 Axis { get; }
+    public static readonly SortMetric Hue = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Hue)));
+    public static readonly SortMetric Saturation = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Saturation)));
+    public static readonly SortMetric Luma = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Luma)));
 }
 
 [SmartEnum<string>]

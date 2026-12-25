@@ -278,19 +278,21 @@ auto measured(std::span<const Window> windows) -> Appearance {
 
 auto trusted(const Appearance& look, const Appearance* shine) -> Appearance {
     constexpr float own = 0.5F;
-    const bool glossy = shine != nullptr && !(shine->roughness_from_color > own);
-    const bool raised = !(look.height_from_color > own);
+    Appearance unknown{};
+    unknown.levels_of[3].fill(unmeasured);
+    const Appearance& gloss = shine != nullptr && !(shine->roughness_from_color > own) ? *shine : unknown;
+    const Appearance& relief = look.height_from_color > own ? unknown : look;
     Appearance found = look;
-    found.levels_of[3] = glossy ? shine->levels_of[3] : std::array<float, levels>{unmeasured, unmeasured, unmeasured, unmeasured, unmeasured, unmeasured, unmeasured, unmeasured, unmeasured};
-    found.roughness_from_color = glossy ? shine->roughness_from_color : unmeasured;
-    std::ranges::for_each(std::views::indices(octaves), [&](std::size_t at) {
-        Octave& octave = found.octave[at];
-        octave.roughness = glossy ? shine->octave[at].roughness : unmeasured;
-        octave.gloss_agreement = glossy ? shine->octave[at].gloss_agreement : unmeasured;
-        octave.slope = raised ? octave.slope : unmeasured;
-        octave.relief_sparsity = raised ? octave.relief_sparsity : unmeasured;
-        octave.relief_asymmetry = raised ? octave.relief_asymmetry : unmeasured;
-        octave.relief_agreement = raised ? octave.relief_agreement : unmeasured;
+    found.levels_of[3] = gloss.levels_of[3];
+    found.roughness_from_color = gloss.roughness_from_color;
+    std::ranges::for_each(std::views::zip(found.octave, gloss.octave, relief.octave), [](const auto& rows) static {
+        const auto& [octave, shining, raised] = rows;
+        octave.roughness = shining.roughness;
+        octave.gloss_agreement = shining.gloss_agreement;
+        octave.slope = raised.slope;
+        octave.relief_sparsity = raised.relief_sparsity;
+        octave.relief_asymmetry = raised.relief_asymmetry;
+        octave.relief_agreement = raised.relief_agreement;
     });
     return found;
 }

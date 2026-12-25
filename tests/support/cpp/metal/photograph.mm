@@ -75,7 +75,8 @@ auto sampled(CGImageRef image, bool encoded, float size, Extent extent) -> std::
 
 auto range_of(CGImageRef image) -> float {
     constexpr Extent whole{.texel = -9, .side = 512U};
-    const auto levels = sampled(image, false, 1.0F, whole) | std::views::transform([](const auto& pixel) static { return pixel[0]; }) | std::ranges::to<std::vector>();
+    const float longer = std::max(1.0F, static_cast<float>(CGImageGetWidth(image)) / static_cast<float>(CGImageGetHeight(image)));
+    const auto levels = sampled(image, false, longer, whole) | std::views::transform([](const auto& pixel) static { return pixel[0]; }) | std::ranges::to<std::vector>();
     return std::ranges::max(levels) - std::ranges::min(levels);
 }
 

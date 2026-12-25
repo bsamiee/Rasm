@@ -84,7 +84,10 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
            from stream in places.Alignment > 0f ? places.Stream.Traverse(Required).As() : Option<PixelPass>.None
            from sites in places.Relaxation.Traverse(rounds => PixelExtent.Validated(rounds.Tile, rounds.Tile)
                .Map(PixelPass (tile) => new PixelPass.Generated(tile, new ProceduralField.ScatterSites((uint)places.Seed, rounds)))).As()
-           let placed = new PointScatter(places, density, size, gain, time.TotalSeconds, HashSeed.Of<TEffect>(places.Seed, period)) { Attractor = attractor, Stream = stream, Sites = sites }
+           let placed = new PointScatter(places, density, size, gain, time.TotalSeconds, HashSeed.Of<TEffect>(places.Seed, period)) {
+               Attractor = attractor, Stream = stream, Sites = sites,
+               Travel = places.Anchor.Map(at => DistanceField.Point(Extent, at) - new Vector2(places.Spacing / 2f)).IfNone(Vector2.Zero),
+           }
            from fit in Fault.Unless(placed.Fits(radius => radius * reach), ImagingReason.Range, (scatter.Size.Value, scatter.Spacing, scatter.Levels, reach))
            select placed;
 

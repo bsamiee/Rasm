@@ -55,7 +55,7 @@ template <typename Read, typename Tint>
     constexpr float2 stretch_range(0.32F, 0.68F);
     constexpr float inset_scale = 0.7F;
     const auto reach = [=](const float size, const float, const Scatter_lattice) { return bloom_edge * size / metal::min(stretch_range.x, inset_scale); };
-    const uint strata = scatter_strata(leaks).count;
+    const uint strata = scatter_strata(leaks);
     const auto widest = [&](const uint stratum) { return scatter_attribute_bound(leaks, scatter_lattice(leaks, scatter_start(leaks) + int(stratum))).x; };
     const float limit = strata > 0U ? bloom_edge * metal::max3(pixel, widest(0U), widest(strata - 1U)) : 0.0F;
     const auto edge = [&](const float2 axis) __attribute__((always_inline)) {

@@ -194,7 +194,7 @@ static inline auto marks_edge(const Print_raster raster, const float2 point, con
         };
         return metal::all(at >= 0 && uint2(at) < extent) ? marked() : held;
     };
-    return fold(0U, uint(side.x * side.y), 1U, float4(metal::max(pitch.x, pitch.y)), nearer);
+    return fold(Steps<(2U * print_limit_reach + 1U) * (2U * print_limit_reach + 1U)>(uint(side.x * side.y)), float4(metal::max(pitch.x, pitch.y)), nearer);
 }
 
 #endif

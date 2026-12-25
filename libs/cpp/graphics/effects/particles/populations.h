@@ -119,12 +119,11 @@ struct Sprite {
         const auto outlined = [&] {
             const float size = metal::max(element.size, pixel);
             const float scale = size / drawn.radius;
-            const auto distance = [&](const float2 place) { return field_sample(outline, drawn.program, facing.local(place) / scale); };
-            const Field_sample field = distance(offset);
-            const auto steep = [&] { return metal::length(central_difference([&](const float2 place) { return distance(place).distance; }, offset, 0.5F * pixel)) * scale / pixel; };
-            const float slope = facing.upright() ? 1.0F : metal::max(steep(), 1.0F);
+            const auto sampled = [&](const float2 place) { return field_sample(outline, drawn.program, facing.local(place) / scale); };
+            const Field_sample field = sampled(offset);
+            const float band = pixel * facing.steepness([&](const float2 place) { return scale * sampled(place).distance; }, offset, pixel);
             const float kept = element.size / size;
-            return field_coverage({field.distance * scale, field.width * scale}, 0.0F, pixel * slope) * (kept * kept);
+            return field_coverage({field.distance * scale, field.width * scale}, 0.0F, band) * (kept * kept);
         };
         return drawn.program.count == 0U ? rounded() : outlined();
     }

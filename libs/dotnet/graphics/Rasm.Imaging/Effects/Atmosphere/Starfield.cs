@@ -291,29 +291,27 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
     private Option<Coverage> EmissionMask => Glowing ? NebulaCoverage : default;
     private Option<Coverage> AbsorptionMask => Dust > 0f && (Glowing || !Stars.IsEmpty) ? DustCoverage : default;
 
-    private bool Moves
-        => (!Stars.IsEmpty && (Twinkle * TwinkleRate is not 0f || Speed is not 0f || Flight is not 0f))
-            || (Glowing && Nebula.Animated) || (Dust > 0f && DustNoise.IfNone(Nebula).Animated);
-
-    private bool IsValid
-        => this is {
-                Halo: >= 0f, HaloFalloff: > 1f and < float.PositiveInfinity, Spikes: >= 0f, Points: >= 0 and <= 64, SpikeWidth: > 0f and < float.PositiveInfinity,
-                Twinkle: >= 0f and < float.PositiveInfinity, TwinkleRate: >= 0f and < float.PositiveInfinity, TwinkleColor: >= 0f and <= 1f,
-                Floor: > 0f and < float.PositiveInfinity, Crowding: >= 0f, NebulaPower: >= 0f and < float.PositiveInfinity, NebulaAlignment: >= 0f and <= 1f, DustAlignment: >= 0f and <= 1f,
-            }
-            && Halo + Spikes <= 1f && View.Radians > 0d && double.IsFinite(SpikeRotation.Radians) && Shutter >= NodaTime.Duration.Zero
-            && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(DustBand) & Vector2.IsFinite(Velocity))
-            && Seq(AirOpacity, Extinction).ForAll(static depth => Vector3.GreaterThanOrEqualAll(depth, Vector3.Zero) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(depth)));
-
     public EffectNeeds Needs
         => Dark ? EffectNeeds.None
             : (EmissionMask.ToSeq() + AbsorptionMask.ToSeq()).Fold(
-                Stars.Timed(Clock) + Clusters.Map(held => held.Places.Timed(Clock)).IfNone(EffectNeeds.None) + (Moves ? Clock.Needs : EffectNeeds.None),
+                Stars.Timed(Clock) + Clusters.Map(held => held.Places.Timed(Clock)).IfNone(EffectNeeds.None)
+                    + ((!Stars.IsEmpty && (Twinkle * TwinkleRate is not 0f || Speed is not 0f || Flight is not 0f))
+                        || (Glowing && Nebula.Animated) || (Dust > 0f && DustNoise.IfNone(Nebula).Animated) ? Clock.Needs : EffectNeeds.None),
                 static (needs, mask) => needs + mask.Needs);
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Dark ? Option<EffectResult>.None
-            : from valid in Fault.Unless(IsValid, ImagingReason.Range, this)
+            : from valid in Fault.Unless(
+                  this is {
+                      Halo: >= 0f, HaloFalloff: > 1f and < float.PositiveInfinity, Spikes: >= 0f, Points: >= 0 and <= 64, SpikeWidth: > 0f and < float.PositiveInfinity,
+                      Twinkle: >= 0f and < float.PositiveInfinity, TwinkleRate: >= 0f and < float.PositiveInfinity, TwinkleColor: >= 0f and <= 1f,
+                      Floor: > 0f and < float.PositiveInfinity, Crowding: >= 0f, NebulaPower: >= 0f and < float.PositiveInfinity,
+                      NebulaAlignment: >= 0f and <= 1f, DustAlignment: >= 0f and <= 1f,
+                  }
+                  && Halo + Spikes <= 1f && View.Radians > 0d && double.IsFinite(SpikeRotation.Radians) && Shutter >= NodaTime.Duration.Zero
+                  && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(DustBand) & Vector2.IsFinite(Velocity))
+                  && Seq(AirOpacity, Extinction).ForAll(static depth => Vector3.GreaterThanOrEqualAll(depth, Vector3.Zero) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(depth))),
+                  ImagingReason.Range, this)
               from colors in StarColors.Match(Some: context.Ramp, None: () => Spectrum.Glow(context.Working, Warm))
               from noise in UsesNebulaNoise ? Nebula.Validated() : Nebula
               from dust in (Dust > 0f ? DustNoise : default).Traverse(static source => source.Validated()).As()
@@ -325,7 +323,7 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
               let elapsed = (float)time.TotalSeconds
               from placed in context.Populated<Starfield>(input, Stars with { Brightness = Stars.Brightness.Map(stops => stops + StarExposure) }, Clusters, time, reach: 0f)
               let stars = placed with {
-                  Elements = placed.Elements with { Travel = Velocity * elapsed, Parallax = Parallax, Zoom = Flight is 0f ? Option<float>.None : Flight * elapsed },
+                  Elements = placed.Elements with { Travel = placed.Elements.Travel + Velocity * elapsed, Parallax = Parallax, Zoom = Flight is 0f ? Option<float>.None : Flight * elapsed },
               }
               let field = new ProceduralField.Starfield(
                   this, stars, colors, spread, clouds, nebulaMask.Flatten(), dustMask.Flatten(), context.Encoding, Placement.Frame(context.Extent), Placement.Shares(context.Extent))

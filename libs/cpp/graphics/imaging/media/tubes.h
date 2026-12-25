@@ -24,7 +24,7 @@ typedef struct Display_tube {
 } Display_tube;
 
 static_assert(sizeof(Display_phosphor) == 44U && alignof(Display_phosphor) == 4U);
-static_assert(sizeof(Display_tube) == 764U && alignof(Display_tube) == 4U);
+static_assert(sizeof(Display_tube) == 768U && alignof(Display_tube) == 4U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -32,13 +32,11 @@ static_assert(sizeof(Display_tube) == 764U && alignof(Display_tube) == 4U);
 
 PRESET Display_layout display_layout_aperture_grille = {.aspect = 1.0F, .triad = {1.0F / 3.0F, 0.0F}, .count = 1U, .apertures = {{.center = {1.0F / 6.0F, 0.5F}, .half_extent = {0.125F, 0.5F}}}};
 
-PRESET Display_layout display_layout_slot_mask = {.aspect = 0.5F, .triad = {1.0F / 6.0F, 0.0F}, .count = 2U, .apertures = {
-    {.center = {1.0F / 12.0F, 0.25F}, .half_extent = {0.0645F, 0.215F}, .corner = 0.03F},
-    {.center = {7.0F / 12.0F, 0.5F}, .half_extent = {0.0645F, 0.215F}, .corner = 0.03F}}};
+PRESET Display_layout display_layout_slot_mask = {
+    .aspect = 0.5F, .triad = {1.0F / 6.0F, 0.0F}, .staggered = 1U, .count = 1U, .apertures = {{.center = {1.0F / 12.0F, 0.25F}, .half_extent = {0.0645F, 0.215F}, .corner = 0.03F}}};
 
-PRESET Display_layout display_layout_dot_mask = {.aspect = 1.7320508F, .triad = {-0.5F, -1.7320508F / 6.0F}, .count = 2U, .apertures = {
-    {.center = {0.5F, 1.7320508F / 6.0F}, .half_extent = {0.24F, 0.24F}, .corner = 0.24F},
-    {.center = {0.0F, 1.7320508F / 1.5F}, .half_extent = {0.24F, 0.24F}, .corner = 0.24F}}};
+PRESET Display_layout display_layout_dot_mask = {
+    .aspect = 1.7320508F, .triad = {-0.5F, -1.7320508F / 6.0F}, .staggered = 1U, .count = 1U, .apertures = {{.center = {0.5F, 1.7320508F / 6.0F}, .half_extent = {0.24F, 0.24F}, .corner = 0.24F}}};
 
 // --- [PHOSPHORS]
 
@@ -105,77 +103,83 @@ struct Beam {
     float3 radius;
 };
 
-// --- [BEAM]
+// --- [SPOTS]
 
-static inline auto spot_share(const float3 reach) -> float3 {
-    const float3 at = metal::clamp(reach, -1.0F, 1.0F);
-    return at * (1.0F + at * at * (0.5F * metal::abs(at) - 1.0F));
-}
-
-template <typename Tube>
-static inline auto spot_radius(const Tube tube, const float3 light) -> float3 {
-    constexpr float edge = 0.865F;
-    return 0.5F / edge * metal::mix(float3(tube->spot[0]), float3(tube->spot[1]), metal::sqrt(metal::max(light, 0.0F)));
-}
-
-template <typename Tube>
-static inline auto landing(const Tube tube, const float2 point, const uint axis) -> float3 {
-    const float2 across = 2.0F * point / float2(tube->screen.face.size);
-    return float3(tube->red[axis], 0.0F, tube->blue[axis]) * metal::fma(tube->misconvergence, 0.5F * metal::length_squared(across), 1.0F);
-}
-
-template <typename Tube>
-static inline auto widest_landing(const Tube tube, const float3 error) -> float {
-    return metal::max(spot_radius(tube, float3(0.0F)).x, spot_radius(tube, float3(1.0F)).x) + metal::max3(metal::abs(error.x), metal::abs(error.y), metal::abs(error.z));
-}
-
-template <typename Tube>
-static inline auto swept(const Tube tube) -> float2 {
-    return metal::max(1.0F + float2(tube->overscan), 1.0F / float(tube->lines)) * float2(tube->screen.face.size);
-}
-
-// --- [FACE]
-
-template <typename Tube, typename Read, typename Older, typename Halo>
-static inline auto tube_light(const Tube tube, const Display_view view, const Sight sight, const float down, const Read beam, const Older older, const Halo halo) -> float3 {
-    constexpr uint most_lines = 64U;
-    const Display_face face = tube->screen.face;
-    const float2 size = face.size;
-    const Footprint seen = sight.footprint(face, view);
-    const float2 sweep = swept(tube);
-    const float gathered = size.x * size.y / (sweep.x * sweep.y);
-    const float lines = float(tube->lines);
-    const uint fields = metal::max(tube->fields, 1U);
-    const float pitch = sweep.y / lines;
-    const float height = metal::max(seen.extent.y, FLT_EPSILON * size.y);
-    const float limit = brightest(view);
-    const float2 window = shutter(view, tube->screen.rate, down);
-    const float3 decay = tube->screen.rate * float3(tube->phosphor.decay);
-    const float place = seen.center.y - 0.5F * (size.y - sweep.y);
-    const float3 error = landing(tube, sight.point, 1U);
-    const float widest = metal::max(widest_landing(tube, error), pitch / limit) + 0.5F * height;
-    const float first = metal::clamp(metal::floor((place - widest) / pitch), 0.0F, lines);
-    const float last = metal::clamp(metal::ceil((place + widest) / pitch), 0.0F, lines);
-    const float3 drawn = fold(Steps<most_lines>(last - first), float3(0.0F), [&](const uint index, const float3 held) {
-        const float line = first + float(index);
-        const float2 at(seen.center.x / size.x, (line + 0.5F) / lines);
-        const float phase = (float(uint(line) % fields) + at.y) / float(fields);
-        const Beam landed = beam(at);
-        const float3 light = emitted(gathered * landed.energy, gathered * older(at, landed), decay, 0.0F, phase, window, limit);
-        const float3 reach = metal::max(landed.radius, light * pitch / limit);
-        const float3 from = place - error - (line + 0.5F) * pitch;
-        return held + light * (pitch / height) * (spot_share((from + 0.5F * height) / reach) - spot_share((from - 0.5F * height) / reach));
-    });
-    const float3 around = gathered * halo(sight.point);
-    const float3 struck = metal::mix(drawn, around, tube->backscatter);
-    const auto masked = [&] {
-        const auto layout = &tube->screen.layout;
-        const float3 open = openness(layout).rgb;
-        const float3 holes = arranged(layout, tube->screen.pitch, seen, [](const float4 passed, const float2, const float2) { return passed.rgb; }) / open;
-        return kept(struck, struck * metal::mix(holes, 1.0F, tube->screen.leak), open, view);
+static inline auto spot_share(const float3 offset, const float width, const float3 radius) -> float3 {
+    const auto below = [&](const float edge) {
+        const float3 at = metal::clamp((offset + edge) / radius, -1.0F, 1.0F);
+        return at * (1.0F + at * at * (0.5F * metal::abs(at) - 1.0F));
     };
-    return metal::max(basis(tube->phosphor.primaries) * metal::mix(tube->screen.layout.count > 0U ? masked() : struck, around, tube->haze), 0.0F);
+    return below(0.5F * width) - below(-0.5F * width);
 }
+
+template <uint Most, typename State, typename Step>
+static inline auto fold_reached(const float2 reached, const float count, const State start, const Step step) -> State {
+    const float2 ends = metal::clamp(float2(metal::floor(reached.x), metal::ceil(reached.y)), 0.0F, count);
+    const float stride = metal::max(metal::ceil((ends.y - ends.x) / float(Most)), 1.0F);
+    const auto stepped = [&](const uint index, const State held) { return step(held, ends.x + (float(index) + 0.5F) * stride, stride); };
+    return fold(Steps<Most>(metal::ceil((ends.y - ends.x) / stride)), start, stepped);
+}
+
+// --- [RASTER]
+
+template <typename Tube>
+struct Raster {
+    Tube tube;
+
+    auto swept() const -> float2 { return metal::max(1.0F + float2(tube->overscan), 1.0F / float(tube->lines)) * float2(tube->screen.face.size); }
+
+    auto gathered() const -> float {
+        const float2 gain = float2(tube->screen.face.size) / swept();
+        return gain.x * gain.y;
+    }
+
+    auto spot(const float3 light) const -> float3 {
+        constexpr float edge = 0.865F;
+        return 0.5F / edge * metal::mix(float3(tube->spot[0]), float3(tube->spot[1]), metal::sqrt(metal::max(light, 0.0F)));
+    }
+
+    auto landing(const float2 point, const uint axis) const -> float3 {
+        const float2 across = 2.0F * point / float2(tube->screen.face.size);
+        return float3(tube->red[axis], 0.0F, tube->blue[axis]) * metal::fma(tube->misconvergence, 0.5F * metal::length_squared(across), 1.0F);
+    }
+
+    auto reach(const float3 error) const -> float {
+        const float3 stray = metal::abs(error) + metal::max(spot(float3(0.0F)), spot(float3(1.0F)));
+        return metal::max3(stray.x, stray.y, stray.z);
+    }
+
+    template <typename Read, typename Older, typename Halo>
+    auto shown(const Display_view view, const Sight sight, const Read beam, const Older older, const Halo halo) const -> float3 {
+        const auto screen = &tube->screen;
+        const float2 size = screen->face.size;
+        const Footprint seen = sight.footprint(screen->face, view);
+        const float height = metal::max(seen.extent.y, FLT_EPSILON * size.y);
+        const float lines = float(tube->lines);
+        const float fields = float(metal::max(tube->fields, 1U));
+        const float pitch = swept().y / lines;
+        const float limit = brightest(view);
+        const float place = seen.center.y - 0.5F * (size.y - swept().y);
+        const float3 error = landing(sight.point, 1U);
+        const float around = metal::max(reach(error), pitch / limit) + 0.5F * height;
+        const float3 drawn = fold_reached<64U>((place + float2(-around, around)) / pitch, lines, float3(0.0F), [&](const float3 held, const float line, const float count) {
+            const float2 at(seen.center.x / size.x, line / lines);
+            const float phase = (metal::fmod(metal::floor(line), fields) + at.y) / fields;
+            const Beam landed = beam(at);
+            const float3 decay = screen->rate * float3(tube->phosphor.decay);
+            const float3 light = emitted(gathered() * landed.energy, gathered() * older(at, landed), decay, 0.0F, phase, shutter(view, screen->rate, sight.down), limit);
+            return held + light * (count * pitch / height) * spot_share(place - error - line * pitch, height, metal::max(landed.radius, light * pitch / limit));
+        });
+        const float3 glow = halo(sight.point);
+        const float3 struck = metal::mix(drawn, glow, tube->backscatter);
+        const float3 open = openness(&screen->layout).rgb;
+        const float3 holes = arranged(screen, seen, float2(0.0F), [](const float4 passed, const Footprint) { return passed.rgb; }) / open;
+        return colored(tube->phosphor.primaries, metal::mix(kept(struck, struck * metal::mix(holes, 1.0F, screen->leak), open, view), glow, tube->haze));
+    }
+};
+
+template <typename Tube>
+Raster(Tube) -> Raster<Tube>;
 
 }
 

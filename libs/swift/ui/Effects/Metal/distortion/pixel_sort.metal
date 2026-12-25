@@ -6,6 +6,9 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint sort_register_limit = 64U;
+constexpr constant uint sort_view_run = 1024U;
+constexpr constant uint sort_digit_bits = 4U;
+constexpr constant uint sort_key_bits = CHAR_BIT * sizeof(ulong);
 constexpr constant ulong no_sort_key = ~0UL;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -33,70 +36,37 @@ static inline auto radix_bucket(const uint4 counts, const uint rank) -> uint2 {
 }
 
 template <typename Key>
-[[gnu::always_inline]] static inline auto select_index(const Key key, const int first, const int last, const int rank, const ulong own) -> int {
-    const ulong2 range = fold(uint(first), uint(last + 1), 1U, ulong2(own), [&](const uint index, const ulong2 held) {
-        const ulong value = key(int(index));
-        return ulong2(metal::min(held.x, value), metal::max(held.y, value));
-    });
+[[gnu::always_inline]] static inline auto select_index(const Key key, const int first, const uint count, const uint rank, const ulong own) -> int {
+    const auto each_key = [&](const auto start, const auto step, const auto... continuing) {
+        return fold(Steps<sort_view_run>(count), start, [&](const uint at, const auto held) { return step(at, key(first + int(at)), held); }, continuing...);
+    };
+    const ulong2 range = each_key(ulong2(own), [](const uint, const ulong value, const ulong2 held) { return ulong2(metal::min(held.x, value), metal::max(held.y, value)); });
     const ulong difference = range.x ^ range.y;
-    const uint top = difference == 0UL ? 0U : (63U - uint(metal::clz(difference))) & ~3U;
-    constexpr uint unselected = uint(sizeof(ulong) * 8U);
+    const uint top = difference == 0UL ? 0U : (sort_key_bits - 1U - uint(metal::clz(difference))) & ~(sort_digit_bits - 1U);
     const auto refine = [&](const uint step, const ulong3 held) {
-        const uint shift = top - 4U * step;
+        const uint shift = top - sort_digit_bits * step;
         constexpr metal::make_integer_sequence<uint, 4U> quadrants{};
-        const auto tally = [&](const uint index, const metal::array<uint4, 4> counts) {
-            const ulong value = key(int(index)) >> shift;
-            const uint digit = uint(value & 15UL);
-            return collected([&](const uint group) { return counts[group] + uint4((value >> 4U) == held.x && (uint4(0U, 1U, 2U, 3U) + 4U * group == digit)); }, quadrants);
-        };
-        const auto counts = fold(uint(first), uint(last + 1), 1U, metal::array<uint4, 4>{}, tally);
-        const auto total = [&](const uint group) {
-            const uint4 c = counts[group];
-            return (c.x + c.y) + (c.z + c.w);
-        };
+        const auto counts = each_key(metal::array<uint4, 4>{}, [&](const uint, const ulong value, const metal::array<uint4, 4> tally) {
+            const uint digit = uint((value >> shift) & 15UL);
+            const bool alike = (value >> shift) >> sort_digit_bits == held.x;
+            return collected([&](const uint group) { return tally[group] + uint4(alike && (uint4(0U, 1U, 2U, 3U) + 4U * group == digit)); }, quadrants);
+        });
+        const auto total = [&](const uint group) { return counts[group].x + counts[group].y + counts[group].z + counts[group].w; };
         const uint2 group = radix_bucket(uint4(total(0U), total(1U), total(2U), total(3U)), uint(held.y));
         const uint2 local = radix_bucket(counts[group.x], group.y);
-        const ulong chosen = (held.x << 4U) | (4U * group.x + local.x);
-        return ulong3(chosen, local.y, counts[group.x][local.x] == 1U ? shift : shift == 0U ? 0U : unselected);
+        return ulong3((held.x << sort_digit_bits) | (4U * group.x + local.x), local.y, counts[group.x][local.x] == 1U ? shift : shift == 0U ? 0U : sort_key_bits);
     };
     const auto selected = [&] {
-        const ulong3 match = fold(0U, top / 4U + 1U, 1U, ulong3(range.x >> (top + 4U), uint(rank), unselected), refine, [](const ulong3 held) { return held.z == unselected; });
-        const auto locate = [&](const uint index, const uint2 held) {
-            const bool equal = (key(int(index)) >> uint(match.z)) == match.x;
-            return uint2(held.x + uint(equal), equal && held.x == uint(match.y) ? index : held.y);
+        const ulong3 match = fold(Steps<sort_key_bits / sort_digit_bits>(top / sort_digit_bits + 1U), ulong3((range.x >> top) >> sort_digit_bits, rank, sort_key_bits), refine, [](const ulong3 held) {
+            return held.z == sort_key_bits;
+        });
+        const auto locate = [&](const uint at, const ulong value, const uint2 held) {
+            const bool equal = value >> match.z == match.x;
+            return uint2(held.x + uint(equal), equal && held.x == uint(match.y) ? at : held.y);
         };
-        return int(fold(uint(first), uint(last + 1), 1U, uint2(0U, uint(last)), locate, [&](const uint2 held) { return held.x <= uint(match.y); }).y);
+        return first + int(each_key(uint2(0U), locate, [&](const uint2 held) { return held.x <= uint(match.y); }).y);
     };
-    return difference == 0UL ? first + rank : selected();
-}
-
-template <typename Key>
-[[gnu::always_inline]] static inline auto select_short(const Key key, const int first, const int last, const int rank) -> int {
-    metal::array<ulong, sort_register_limit> order;
-    static_cast<void>(each(0U, uint(last - first + 1), 1U, [&](const uint index) { order[index] = key(first + int(index)) * sort_register_limit + index; }));
-    const auto select = [&](const uint, const int2 limits) {
-        const ulong pivot = order[uint(limits.x + (limits.y - limits.x) / 2)];
-        const auto walk = [&](const int first_ix, const uint length, const int step) {
-            const auto before = [&](const int index) { return step > 0 ? order[uint(index)] < pivot : order[uint(index)] > pivot; };
-            return fold(0U, length, 1U, first_ix, [=](const uint, const int index) { return index + step; }, before);
-        };
-        const auto split = [&](const uint, const int2 span) {
-            const uint length = uint(span.y - span.x + 1);
-            const int i = walk(span.x, length, 1);
-            const int j = walk(span.y, length, -1);
-            const auto exchange = [&] {
-                const ulong held = order[uint(i)];
-                order[uint(i)] = order[uint(j)];
-                order[uint(j)] = held;
-                return int2(i + 1, j - 1);
-            };
-            return i < j ? exchange() : i == j ? int2(i + 1, j - 1) : int2(i, j);
-        };
-        const int2 sides = fold(0U, uint(limits.y - limits.x + 1), 1U, limits, split, [](const int2 span) { return span.x <= span.y; });
-        return limits.x < sides.y && rank <= sides.y ? int2(limits.x, sides.y) : sides.x < limits.y && rank >= sides.x ? int2(sides.x, limits.y) : int2(rank);
-    };
-    static_cast<void>(fold(0U, uint(last - first), 1U, int2(0, last - first), select, [](const int2 limits) { return limits.x < limits.y; }));
-    return first + int(order[uint(rank)] % sort_register_limit);
+    return difference == 0UL ? first + int(rank) : selected();
 }
 
 struct Pixel_sort {
@@ -146,18 +116,23 @@ struct Pixel_sort {
         const ulong own = key(float4(center), at.site.encoding, line_shift);
         const auto sorted = [&] {
             const int bucket = record.span != 0U ? segment(pixel.x, pixel.y, seed) : 0;
-            const int first = record.span != 0U ? metal::max(0, edge(bucket, pixel.y, seed)) : 0;
-            const int last = record.span != 0U ? metal::min(extent, edge(bucket + 1, pixel.y, seed)) : extent;
-            const auto sample = [&](const int index) { return at.tap(float(index - pixel.x) * axis); };
-            const auto keyed = [&](const int index) { return index == pixel.x ? own : key(float4(sample(index)), at.site.encoding, line_shift); };
+            const int cell = pixel.x - pixel.x % int(sort_view_run);
+            const int first = metal::max(cell, record.span != 0U ? edge(bucket, pixel.y, seed) : 0);
+            const int last = metal::min(cell + int(sort_view_run), record.span != 0U ? metal::min(extent, edge(bucket + 1, pixel.y, seed)) : extent);
+            const auto keyed = [&](const int index) { return index == pixel.x ? own : key(float4(at.tap(float(index - pixel.x) * axis)), at.site.encoding, line_shift); };
             const auto walk = [&](const int index, const int stop, const int step) {
                 const auto member = [&](const int at_index) { return keyed(at_index) != no_sort_key; };
-                return fold(0U, uint(metal::abs(stop - index)), 1U, index, [=](const uint, const int at_index) { return at_index + step; }, member) - step;
+                return fold(Steps<sort_view_run>(uint(metal::abs(stop - index))), index, [=](const uint, const int at_index) { return at_index + step; }, member) - step;
             };
             const int low = walk(pixel.x - 1, first - 1, -1);
-            const int high = walk(pixel.x + 1, last, 1);
-            const int rank = pixel.x - low;
-            const int chosen = high <= low ? pixel.x : uint(high - low) < sort_register_limit ? select_short(keyed, low, high, rank) : select_index(keyed, low, high, rank, own);
+            const uint count = uint(walk(pixel.x + 1, last, 1) - low + 1);
+            const auto selected = [&](const auto read) { return select_index(read, low, count, uint(pixel.x - low), own); };
+            const auto cached = [&] {
+                metal::array<ulong, sort_register_limit> keys;
+                each(Steps<sort_register_limit>(count), [&](const uint index) { keys[index] = keyed(low + int(index)); });
+                return selected([&](const int index) { return keys[uint(index - low)]; });
+            };
+            const int chosen = count <= 1U ? pixel.x : count <= sort_register_limit ? cached() : selected(keyed);
             return chosen == pixel.x ? center : at.tap((float(chosen - pixel.x) * share) * axis);
         };
         return own != no_sort_key && record.span != 1U ? sorted() : center;
@@ -185,8 +160,8 @@ struct Pixel_sort {
     const uint seed = seeded(record.seed);
     const float line_shift = sort.shift(int(line), seed);
     const ulong row_base = ulong(line) * padded_length;
-    const auto pack = [&](const uint base, const uint2 carry) {
-        const uint index = base + lane;
+    const auto pack = [&](const uint turn, const uint2 carry) {
+        const uint index = turn * lanes + lane;
         const bool active = index < length;
         const ulong key = active && record.span != 1U ? sort.key(source.read(sort.oriented(uint2(index, line))), encoding, line_shift) : no_sort_key;
         const uint member = uint(key != no_sort_key);
@@ -200,7 +175,7 @@ struct Pixel_sort {
         keys[row_base + index] = active ? encoded : uint2(0U, ~0U);
         return uint2(metal::simd_broadcast(span, ushort(lanes - 1U)), metal::simd_broadcast(member, ushort(lanes - 1U)));
     };
-    static_cast<void>(fold(0U, padded_length, lanes, uint2(0U), pack));
+    static_cast<void>(fold(Steps<shader_sort_line_limit>(padded_length / lanes), uint2(0U), pack));
 }
 
 [[kernel]] void pixel_sort_gather(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

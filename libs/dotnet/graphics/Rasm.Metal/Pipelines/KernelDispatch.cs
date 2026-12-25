@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using BitFaster.Caching;
 using CommunityToolkit.HighPerformance.Buffers;
 using Foundation;
 using Metal;
@@ -25,6 +24,8 @@ internal sealed record ArgumentSlots(Action<nint, nuint, nuint> Bytes, Action<IM
 }
 
 internal sealed record KernelDispatch(Assembly Library, string Function, Parameters Parameters) {
+    internal Seq<string> Steps { get; init; }
+    internal string Name => Steps.IsEmpty ? Function : string.Join(' ', Steps);
     internal long WorkUnits { get; init => field = long.Max(1, value); } = 1L;
     internal bool SupportsRegions { get; init; } = Library == typeof(KernelDispatch).Assembly;
     internal Option<MTLSize> GroupLimit { get; init; }
@@ -33,11 +34,11 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
     internal bool Vertical { get; init; }
 
     internal IO<Unit> Encode(
-        CommandStream stream, IO<Lifetime<ComputeProgram>> acquire, IMTLTexture destination, Seq<Option<IMTLTexture>> textures,
+        CommandStream stream, IMTLTexture destination, Seq<Option<IMTLTexture>> textures,
         Seq<(int Offset, IMTLTexture Texture)> handles = default,
         Option<PixelExtent> codedExtent = default, Option<IMTLBuffer> inputBuffer = default, ReadOnlyMemory<float> inlineWeights = default,
         Option<MTLRegion> coverage = default)
-        => (from owner in use(acquire)
+        => (from owner in use(stream.Pipelines.Kernel(this))
             let pipeline = owner.Value.State
             from pieces in IO.lift(Pieces(stream, pipeline, coverage.IfNone(new MTLRegion(default, destination.DispatchSize)), codedExtent))
             from arguments in Arguments(pipeline.Device, handles)
@@ -53,12 +54,12 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
             select issued).Bracket();
 
     internal static IO<Unit> Draw(
-        CommandStream stream, IO<Lifetime<IMTLRenderPipelineState>> acquire, IMTLTexture destination,
+        CommandStream stream, IMTLTexture destination,
         Seq<(KernelDispatch Step, IMTLTexture Source, Seq<(int Offset, IMTLTexture Texture)> Handles)> draws, Option<MTLRegion> coverage = default) {
         MTLRegion covered = coverage.IfNone(new MTLRegion(default, destination.DispatchSize));
-        string name = draws[0].Step.Function;
+        string name = draws[0].Step.Name;
         long taps = draws.Sum(static draw => draw.Step.WorkUnits);
-        return (from pipeline in use(acquire)
+        return (from pipeline in use(stream.Pipelines.Drawing(draws[0].Step, destination.PixelFormat))
                 from pieces in IO.lift(stream.Regions(name, (nuint)covered.Size.Width, (nuint)covered.Size.Height, taps, new MTLSize(1, 1, 1)))
                 from bound in draws.MapM(draw => draw.Step.Arguments(destination.Device, draw.Handles).Map(arguments => (draw.Source, draw.Handles, Arguments: arguments)))
                 from drawn in pieces.IterM(piece => Drawn(piece, pipeline.Value, bound))
@@ -99,7 +100,7 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
                       Work: CodecWork(extent, width, height, work, threads), Width: PaddedLength(width, threads.Width), Height: PaddedLength(height, threads.Height))),
                   None: () => (Work: work, Width: width, Height: height))
               let alignment = SupportsRegions ? threads : new MTLSize((nint)covered.Width, (nint)covered.Height, 1)
-              from regions in stream.Regions(Function, covered.Width, covered.Height, covered.Work, alignment)
+              from regions in stream.Regions(Name, covered.Width, covered.Height, covered.Work, alignment)
               select regions.Map(region => (
                   Origin: new metal_grid_origin { x = (uint)(coverage.Origin.X + region.Origin.X), y = (uint)(coverage.Origin.Y + region.Origin.Y) },
                   Grid: new MTLSize(nint.Min(region.Size.Width, (nint)width - region.Origin.X), nint.Min(region.Size.Height, (nint)height - region.Origin.Y), depth),
@@ -170,8 +171,8 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
         Seq<(nuint Index, IMTLTexture Texture)> slots, Seq<IMTLTexture> handles, (IMTLResource Resource, bool Written)[] touched,
         Action<ArgumentSlots> bindBuffers) {
         using NSAutoreleasePool pool = new();
-        return pieces.FoldM(unit, (_, piece) => stream.Dispatching(Function, piece.WorkUnits, touched).Map(pass => {
-            pass.InsertDebugSignpost(Function);
+        return pieces.FoldM(unit, (_, piece) => stream.Dispatching(Name, piece.WorkUnits, touched).Map(pass => {
+            pass.InsertDebugSignpost(Name);
             pass.SetComputePipelineState(pipeline);
             ArgumentSlots arguments = ArgumentSlots.Of(pass);
             bindBuffers(arguments);

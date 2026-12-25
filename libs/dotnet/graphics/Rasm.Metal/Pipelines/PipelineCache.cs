@@ -4,13 +4,17 @@ using BitFaster.Caching.Lru;
 using CoreFoundation;
 using Foundation;
 using Metal;
-using Rasm.Traversals;
 
 namespace Rasm.Metal.Pipelines;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ComputeProgram(IMTLComputePipelineState State, LanguageExt.HashSet<(MTLBindingType Type, nuint Slot)> Writes) : IDisposable {
+    internal static ComputeProgram? Of(IMTLComputePipelineState? state)
+        => state is { Reflection: { } reflection }
+            ? new(state, toHashSet(reflection.Bindings.Where(static binding => binding.Access is not MTLBindingAccess.ReadOnly).Select(static binding => (binding.Type, binding.Index))))
+            : null;
+
     public void Dispose() => State.Dispose();
 }
 
@@ -19,47 +23,35 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     private const string StepFunction = "next_step";
     private const int PipelineCapacity = 256;
 
-    private static readonly Lock s_stitchGraphGate = new();
-
+    private readonly HeldResource<PipelineArchive> _archive = new(() => PipelineArchive.Open(device));
     private readonly IScopedCache<Assembly, IMTLLibrary> _libraries = Scoped<Assembly, IMTLLibrary>(32);
-    private readonly IScopedCache<Seq<string>, ComputeProgram> _runs = Scoped<Seq<string>, ComputeProgram>(PipelineCapacity);
-    private readonly IScopedCache<(Seq<string> Functions, MTLPixelFormat Target), IMTLRenderPipelineState> _draws =
-        Scoped<(Seq<string>, MTLPixelFormat), IMTLRenderPipelineState>(PipelineCapacity);
-    private readonly IScopedCache<(Assembly Library, string Entry), ComputeProgram> _kernels =
-        Scoped<(Assembly, string), ComputeProgram>(PipelineCapacity);
+    private readonly IScopedCache<(Assembly Library, string Entry, Seq<string> Steps), ComputeProgram> _kernels =
+        Scoped<(Assembly, string, Seq<string>), ComputeProgram>(PipelineCapacity);
+    private readonly IScopedCache<(Assembly Library, string Entry, Seq<string> Steps, MTLPixelFormat Target), IMTLRenderPipelineState> _draws =
+        Scoped<(Assembly, string, Seq<string>, MTLPixelFormat), IMTLRenderPipelineState>(PipelineCapacity);
 
     // --- [PIPELINES]
 
-    internal IO<Lifetime<ComputeProgram>> Run(Seq<string> functions)
-        => IO.lift(() => Cached(_runs, functions, names => StitchedFrom(names, "color_program", (program, linked) => Dispatched(program, linked, names))));
+    internal IO<Lifetime<ComputeProgram>> Kernel(KernelDispatch dispatch)
+        => IO.lift(() => Cached(_kernels, (dispatch.Library, Entry: dispatch.Function, dispatch.Steps), key => Compiled(key.Library, key.Entry, key.Steps, (_, archive, function, linked) => {
+            using MTL4PipelineOptions reflected = new() { ShaderReflection = MTL4ShaderReflection.BindingInfo };
+            using MTL4ComputePipelineDescriptor descriptor = new() { Label = key.Entry, Options = reflected, ComputeFunctionDescriptor = function };
+            linked.Iter(steps => descriptor.StaticLinkingDescriptor = steps);
+            return archive.Built(
+                found => ComputeProgram.Of(found.CreateComputePipelineState(descriptor, out _)),
+                compiler => (ComputeProgram.Of(compiler.CreateComputePipelineState(descriptor, compilerTaskOptions: null, out NSError? error)), error), key);
+        })));
 
-    internal IO<Lifetime<IMTLRenderPipelineState>> Run(Seq<string> functions, MTLPixelFormat target)
-        => IO.lift(() => Cached(_draws, (Functions: functions, Target: target), key => StitchedFrom(key.Functions, "color_program_fragment",
-            (IMTLFunction program, MTLLinkedFunctions linked) => Drawn(program, linked, key))));
-
-    internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(string entry, MTLPixelFormat target)
-        => IO.lift(() => Cached(_draws, (Functions: Seq(entry), Target: target), key => WithFunction(typeof(PipelineCache).Assembly, entry, program => Drawn(program, linked: null, key))));
-
-    private Fin<ComputeProgram> Dispatched(IMTLFunction program, MTLLinkedFunctions? linked, object subject) {
-        using MTLComputePipelineDescriptor descriptor = new() { ComputeFunction = program, LinkedFunctions = linked };
-        IMTLComputePipelineState? made = device.CreateComputePipelineState(descriptor, MTLPipelineOption.ArgumentInfo, out MTLComputePipelineReflection reflection, out NSError error);
-        return Refused(made, error, subject).Map(state => {
-            using MTLComputePipelineReflection described = reflection;
-            return new ComputeProgram(state, toHashSet(described.Bindings.Where(static binding => binding.Access is not MTLBindingAccess.ReadOnly)
-                .Select(static binding => (binding.Type, binding.Index))));
-        });
-    }
-
-    private Fin<IMTLRenderPipelineState> Drawn(IMTLFunction program, MTLLinkedFunctions? linked, (Seq<string> Functions, MTLPixelFormat Target) key)
-        => WithFunction(typeof(PipelineCache).Assembly, "present_vertex", triangle => {
-            using MTLRenderPipelineDescriptor descriptor = new() { VertexFunction = triangle, FragmentFunction = program, FragmentLinkedFunctions = linked };
-            descriptor.ColorAttachments[0].PixelFormat = key.Target;
-            return Refused(device.CreateRenderPipelineState(descriptor, out NSError error), error, key);
-        });
-
-    internal Fin<Lifetime<ComputeProgram>> Kernel(Assembly library, string entry)
-        => Cached(_kernels, (Library: library, Entry: entry), key => WithFunction(key.Library, key.Entry,
-            function => Dispatched(function, linked: null, key.Entry)));
+    internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelDispatch dispatch, MTLPixelFormat target)
+        => IO.lift(() => Cached(_draws, (dispatch.Library, Entry: dispatch.Steps.IsEmpty ? dispatch.Function : $"{dispatch.Function}_fragment", dispatch.Steps, Target: target),
+            key => Compiled(key.Library, key.Entry, key.Steps, (library, archive, function, linked) => Described(library, "present_vertex").Bind(triangle => {
+                using MTL4RenderPipelineDescriptor descriptor = new() { Label = key.Entry, VertexFunctionDescriptor = triangle, FragmentFunctionDescriptor = function };
+                descriptor.ColorAttachments.GetObject(0).PixelFormat = key.Target;
+                linked.Iter(steps => descriptor.FragmentStaticLinkingDescriptor = steps);
+                return archive.Built(
+                    found => found.CreateRenderPipelineState(descriptor, out _),
+                    compiler => (compiler.CreateRenderPipelineState(descriptor, compilerTaskOptions: null, out NSError? error), error), key);
+            }))));
 
     internal static Fin<Lifetime<T>> Cached<TKey, T>(IScopedCache<TKey, T> cache, TKey key, Func<TKey, Fin<T>> create) where TKey : notnull where T : IDisposable
         => cache.ScopedTryGet(key, out Lifetime<T>? held)
@@ -69,45 +61,43 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     internal static IScopedCache<TKey, T> Scoped<TKey, T>(int capacity) where TKey : notnull where T : IDisposable
         => new ConcurrentLruBuilder<TKey, T>().WithCapacity(capacity).AsScopedCache().WithAtomicGetOrAdd().Build();
 
-    private Fin<T> StitchedFrom<T>(Seq<string> functions, string entry, Func<IMTLFunction, MTLLinkedFunctions, Fin<T>> compile)
-        => (from library in use(IO.lift(() => Library(typeof(PipelineCache).Assembly)))
-            let source = library.Value
-            from linked in functions.Distinct().Add(StepFunction).MapM(name => use(IO.lift(() => Function(source, name))))
-            from stitched in use(IO.lift(() => Stitched(functions, linked)))
-            from run in use(IO.lift(() => Function(stitched, RunFunction)))
-            from program in use(IO.lift(() => Function(source, entry)))
-            from libraryFunctions in use(() => Linked(run))
-            from compiled in IO.lift(() => compile(program, libraryFunctions))
-            select compiled).Bracket().RunSafe();
+    // --- [FUNCTIONS]
 
-    private static MTLLinkedFunctions Linked(IMTLFunction run) {
-        MTLLinkedFunctions linked = MTLLinkedFunctions.Create();
-        linked.PrivateFunctions = [run];
-        return linked;
-    }
+    private Fin<T> Compiled<T>(
+        Assembly source, string entry, Seq<string> steps, Func<IMTLLibrary, PipelineArchive, MTL4FunctionDescriptor, Option<MTL4StaticLinkingDescriptor>, Fin<T>> compile)
+        => WithLibrary(source, library =>
+            from archive in _archive.Value
+            from function in Described(library, entry)
+            from linked in steps.IsEmpty ? Seq<MTL4FunctionDescriptor>() : steps.Distinct().Add(StepFunction).Traverse(name => Described(library, name)).As()
+            from compiled in compile(library, archive, function, linked.IsEmpty ? None : Some(new MTL4StaticLinkingDescriptor {
+                PrivateFunctionDescriptors = [new MTL4StitchedFunctionDescriptor { FunctionGraph = Stitched(steps), FunctionDescriptors = [.. linked] }],
+            }))
+            select compiled);
 
-    private Fin<IMTLLibrary> Stitched(Seq<string> functions, Seq<IMTLFunction> linked) {
-        lock (s_stitchGraphGate)
-            return (from inputs in Range(0, 4).MapM(static index => use(() => new MTLFunctionStitchingInputNode((nuint)index)))
-                    from opened in use(() => new MTLFunctionStitchingFunctionNode(functions[0], [.. inputs], []))
-                    from nodes in functions.Tail.FoldM(Seq(opened), (held, name) =>
-                        from step in use(() => new MTLFunctionStitchingFunctionNode(StepFunction, [held.Count is 1 ? inputs[3] : held[^2]], []))
-                        from applied in use(() => new MTLFunctionStitchingFunctionNode(name, [held[^1], inputs[1], inputs[2], step], []))
-                        select held.Add(step).Add(applied))
-                    from graph in use(() => new MTLFunctionStitchingGraph(RunFunction, [.. nodes.Init], nodes[^1], []))
-                    from descriptor in use(() => new MTLStitchedLibraryDescriptor { FunctionGraphs = [graph], Functions = [.. linked] })
-                    from stitched in IO.lift(() => Refused(device.CreateLibrary(descriptor, out NSError? error), error, functions))
-                    select stitched).Bracket().RunSafe();
+    private static Fin<MTL4FunctionDescriptor> Described(IMTLLibrary library, string name)
+        => Fault.Unless(library.FunctionNames.Contains(name, StringComparer.Ordinal), MetalReason.Missing, name)
+            .Map<MTL4FunctionDescriptor>(_ => new MTL4LibraryFunctionDescriptor { Library = library, Name = name });
+
+    private static MTLFunctionStitchingGraph Stitched(Seq<string> steps) {
+        MTLFunctionStitchingInputNode[] inputs = [.. Enumerable.Range(0, 4).Select(static index => new MTLFunctionStitchingInputNode((nuint)index))];
+        Seq<MTLFunctionStitchingFunctionNode> nodes = steps.Tail.Fold(Seq(new MTLFunctionStitchingFunctionNode(steps[0], [.. inputs], [])), (held, name) => {
+            MTLFunctionStitchingFunctionNode step = new(StepFunction, [held.Count is 1 ? inputs[3] : held[^2]], []);
+            return held.Add(step).Add(new MTLFunctionStitchingFunctionNode(name, [held[^1], inputs[1], inputs[2], step], []));
+        });
+        return new(RunFunction, [.. nodes.Init], nodes[^1], []);
     }
 
     // --- [LIBRARIES]
 
-    private Fin<Lifetime<IMTLLibrary>> Library(Assembly assembly)
-        => Cached(_libraries, assembly, source =>
-            from name in Optional(source.GetName().Name).ToFin(Fault.Of(MetalReason.Missing, source))
-            from stream in Optional(source.GetManifestResourceStream($"{name}.metallib") as UnmanagedMemoryStream).ToFin(Fault.Of(MetalReason.Missing, name))
+    private Fin<T> WithLibrary<T>(Assembly source, Func<IMTLLibrary, Fin<T>> read)
+        => Cached(_libraries, source, assembly =>
+            from name in Optional(assembly.GetName().Name).ToFin(Fault.Of(MetalReason.Missing, assembly))
+            from stream in Optional(assembly.GetManifestResourceStream($"{name}.metallib") as UnmanagedMemoryStream).ToFin(Fault.Of(MetalReason.Missing, name))
             from library in Loaded(stream, name)
-            select library);
+            select library).Bind(loaded => {
+                using Lifetime<IMTLLibrary> held = loaded;
+                return read(held.Value);
+            });
 
     private unsafe Fin<IMTLLibrary> Loaded(UnmanagedMemoryStream stream, string name) {
         using UnmanagedMemoryStream owned = stream;
@@ -115,16 +105,11 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         return Refused(device.CreateLibrary(data, out NSError error), error, name);
     }
 
-    internal Fin<T> WithFunction<T>(Assembly library, string name, Func<IMTLFunction, Fin<T>> compile)
-        => Library(library).Bind(loaded => {
-            using Lifetime<IMTLLibrary> held = loaded;
-            return Function(held.Value, name).Bind(function => {
-                using (function)
-                    return compile(function);
-            });
-        });
-
-    private static Fin<IMTLFunction> Function(IMTLLibrary library, string name) => Optional(library.CreateFunction(name)).ToFin(Fault.Of(MetalReason.Missing, name));
+    internal Fin<T> WithFunction<T>(Assembly source, string name, Func<IMTLFunction, Fin<T>> compile)
+        => WithLibrary(source, library => Optional(library.CreateFunction(name)).ToFin(Fault.Of(MetalReason.Missing, name)).Bind(function => {
+            using (function)
+                return compile(function);
+        }));
 
     internal static Fin<T> Refused<T>(T? made, NSError? error, object subject) where T : class
         => Optional(made).ToFin(Fault.Of(MetalReason.Refused, subject, inner: Optional(error).Map(static failed => Error.New(new NSErrorException(failed)))));
@@ -132,9 +117,9 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     // --- [CLEANUP]
 
     public void Dispose() {
-        _runs.Clear();
         _draws.Clear();
         _kernels.Clear();
         _libraries.Clear();
+        _archive.Dispose();
     }
 }

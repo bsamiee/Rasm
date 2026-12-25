@@ -43,7 +43,7 @@
             const float2 weight(gaussian_weight(squared, core), gaussian_weight(squared, wide));
             return held + float4(weight * level, weight);
         };
-        const float4 sums = fold_grid(uint2(uint(2 * reach + 1)), float4(0.0F), gathered);
+        const float4 sums = fold_grid<screen_tile_side>(uint2(uint(2 * reach + 1)), float4(0.0F), gathered);
         return sums.x / sums.z - sums.y / sums.w;
     };
     const float order = metal::is_null_texture(thresholds) ? unit_draws(int4(int2(position), 0, 0), grain.seed).x : rippled();
@@ -67,7 +67,7 @@
         uint own;
         uint4 around;
     };
-    const Ranks ranks = fold(0U, row * extent.y, 1U, Ranks{0U, uint4(0U)}, [&](const uint index, const Ranks held) {
+    const Ranks ranks = fold(Steps<screen_tile_side * screen_tile_side>(row * extent.y), Ranks{0U, uint4(0U)}, [&](const uint index, const Ranks held) {
         const float other = order(index);
         return Ranks{held.own + uint(other < level || (other == level && index < own)), held.around + uint4(other < levels || (other == levels && index < around))};
     });
@@ -81,6 +81,7 @@
 [[kernel]] void plate_screens(metal::array<metal::texture2d<float, metal::access::write>, 2> output [[texture(0)]],
     metal::array<metal::texture2d<float, metal::access::sample>, 2> separations [[texture(2)]],
     metal::texture2d<float, metal::access::sample> thresholds [[texture(4)]],
+    metal::texture2d<float, metal::access::read> inks [[texture(5)]],
     constant Print_process& process [[buffer(0)]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
@@ -88,21 +89,19 @@
     const float texel = process.texel_size;
     const float2 extent = float2(texture_extent(output[0]));
     const float2 center = shading::sample_position(position);
-    const float2 point = (center - 0.5F * extent) * texel;
+    const float2 point = (center - 0.5F * extent) * texel + float2(process.center);
     const auto toned = [&](const float2 step) {
         const float2 uv = (center + step) / extent;
         return Plate_films{separations[0].sample(smooth, uv), metal::is_null_texture(separations[1]) ? float4(0.0F) : separations[1].sample(smooth, uv)};
     };
-    const auto darkness = [&](const Plate_films tones) {
-        return fold(0U, metal::min(process.count, uint(print_limit_plates)), 1U, 0.0F, [&](const uint plate, const float held) { return held + tones[plate] * neutral_darkness(process.plates[plate].ink); });
-    };
     const Plate_films own = toned(float2(0.0F));
     const auto trapped = [&] {
-        const float dark = darkness(own);
+        const Plate_films solids = solid_darkness(inks);
+        const float dark = dot(own, solids);
         constexpr uint taps = 8U;
-        return fold(0U, taps, 1U, own, [&](const uint tap, const Plate_films held) {
+        return fold(Steps<taps>(), own, [&](const uint tap, const Plate_films held) {
             const Plate_films other = toned(process.separation.trap / texel * bearing(math_tau * float(tap) / float(taps)));
-            const bool lighter = darkness(other) < dark;
+            const bool lighter = dot(other, solids) < dark;
             return lighter ? Plate_films{metal::max(held.first, other.first), metal::max(held.second, other.second)} : held;
         });
     };
@@ -114,7 +113,7 @@
         const float reach = screen.tool / texel;
         const auto rounded = [&] {
             constexpr uint taps = 32U;
-            const float4 sums = fold(0U, taps, 1U, float4(0.0F), [&](const uint tap, const float4 held) {
+            const float4 sums = fold(Steps<taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
                 const float radius = metal::sqrt((float(tap) + 0.5F) / float(taps));
                 const float2 step = radius * bearing(math_golden_angle * float(tap));
                 const float weight = 1.0F - radius * radius;
@@ -130,7 +129,7 @@
         return index < process.count ? made() : 0.5F;
     };
     output[0].write(float4(exposed(0U), exposed(1U), exposed(2U), exposed(3U)), position);
-    each(0U, uint(!metal::is_null_texture(output[1])), 1U, [&](const uint) { output[1].write(float4(exposed(4U), exposed(5U), exposed(6U), exposed(7U)), position); });
+    each(Steps<1U>(uint(!metal::is_null_texture(output[1]))), [&](const uint) { output[1].write(float4(exposed(4U), exposed(5U), exposed(6U), exposed(7U)), position); });
 }
 
 [[kernel]] void plate_diffusion(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -151,8 +150,8 @@
     const int2 origin = int2(tile * uint(diffusion_tile_side)) - int(diffusion_tile_apron);
     const int2 first = int2(tile * uint(diffusion_tile_side));
     const int2 last = metal::min(first + int(diffusion_tile_side), int2(extent));
-    each(0U, diffusion_tile_side + diffusion_tile_apron, 1U, [&](const uint y) {
-        fold(0U, diffusion_tile_span, 1U, Carry{}, [&](const uint x, const Carry carry) {
+    each(Steps<uint(diffusion_tile_side) + uint(diffusion_tile_apron)>(), [&](const uint y) {
+        fold(Steps<diffusion_tile_span>(), Carry{}, [&](const uint x, const Carry carry) {
             const int2 at = origin + int2(uint2(x, y));
             const Trace above = row[x + 1U];
             const float4 tone = area_average(separation, (float2(at) + 0.5F) * ratio, metal::max(ratio, 1.0F));
@@ -161,7 +160,7 @@
             const float4 drawn = settings.jitter > 0.0F ? settings.jitter * (unit_draws(int4(at, 0, 0), settings.seed) - 0.5F) : float4(0.0F);
             const float4 printed = metal::select(float4(0.0F), float4(1.0F), wanted + pull + drawn > 0.5F);
             const float4 share = (wanted - printed) / 16.0F;
-            each(0U, uint(metal::all(at >= first && at < last)), 1U, [&](const uint) { output.write(metal::select(printed, tone, tone <= 0.0F || tone >= 1.0F), uint2(at)); });
+            each(Steps<1U>(uint(metal::all(at >= first && at < last))), [&](const uint) { output.write(metal::select(printed, tone, tone <= 0.0F || tone >= 1.0F), uint2(at)); });
             row[x].error += 3.0F * share;
             row[x + 1U] = {carry.ahead + 5.0F * share, printed};
             return Carry{{7.0F * share, printed}, share};

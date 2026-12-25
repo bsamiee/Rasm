@@ -1,8 +1,14 @@
 #pragma once
 
 #include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 #include "domain.h"
+#ifdef __METAL_VERSION__
+#include "../../shading/gradient_noise.h"
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { fluid_most_sources = 1024, fluid_most_obstacles = 1024, fluid_most_refinement = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -48,8 +54,8 @@ typedef struct fluid_step {
     fluid_parameters fluid;
     float time;
     float interval;
-    uint32_t sources;
-    uint32_t obstacles;
+    uint32_t sources PARAMETER("1", 0, fluid_most_sources, "Sources bound beside the step");
+    uint32_t obstacles PARAMETER("1", 0, fluid_most_obstacles, "Obstacles bound beside the step");
 } fluid_step;
 
 static_assert(sizeof(fluid_obstacle) == 80U && alignof(fluid_obstacle) == 8U);
@@ -69,9 +75,8 @@ struct Flow {
 
     auto component(const float3 place, const uint axis) const -> float {
         const float3 offset = place + 0.5F * float3(axis_unit(axis));
-        const float beyond = metal::saturate(float(grid.cells[axis]) - place[axis]);
-        const float sampled = velocity.sample(grid_linear, grid.coordinate(offset))[axis] * (grid.joined[axis] || grid.open_above[axis] ? 1.0F : beyond);
-        return metal::mix(wind[axis], sampled, grid.enclosed(place));
+        const float before_wall = grid.joined[axis] || grid.open_above[axis] ? 1.0F : metal::saturate(float(grid.cells[axis]) - place[axis]);
+        return metal::mix(wind[axis], before_wall * velocity.sample(grid_linear, grid.coordinate(offset))[axis], grid.enclosed(place));
     }
 
     auto operator()(const float3 place) const -> float3 {
@@ -91,6 +96,7 @@ struct Flow {
 template <typename Read>
 [[gnu::always_inline]] static inline auto limited(const Grid grid, const float3 place, const Read read) {
     using Value = decltype(read(int3(0)));
+
     struct Range {
         Value low;
         Value high;
@@ -99,9 +105,8 @@ template <typename Read>
     };
 
     const int3 first = int3(metal::floor(place - 0.5F));
-    return fold(0U, grid.cells.z > 1 ? 8U : 4U, 1U, Range{Value(INFINITY), Value(-INFINITY)}, [&](const uint corner, const Range held) {
-        const int3 at = grid.wrapped(first + int3((uint3(corner) >> uint3(0U, 1U, 2U)) & 1U));
-        const Value value = read(metal::clamp(at, 0, grid.cells - 1));
+    return fold(Steps<8U>(grid.cells.z > 1 ? 8U : 4U), Range{Value(INFINITY), Value(-INFINITY)}, [&](const uint corner, const Range held) {
+        const Value value = read(metal::clamp(grid.wrapped(first + int3(cell_of(corner, uint3(2U)))), 0, grid.cells - 1));
         return Range{metal::min(held.low, value), metal::max(held.high, value)};
     });
 }

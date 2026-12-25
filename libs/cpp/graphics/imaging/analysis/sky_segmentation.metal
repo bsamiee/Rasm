@@ -44,14 +44,6 @@ inline auto coarse_bounds(const int2 cell, const int2 extent, const int halo = 0
     return {metal::max(start - halo, int2(0)), metal::min(start + coarse_stride + halo, extent)};
 }
 
-inline auto neighborhood(const metal::texture2d<float, metal::access::read> mask, const int2 at, const float4 center) -> metal::array<float4, 9> {
-    const auto [nw, n] = clamped_pair<2, 1>(mask, at, int2(-1, -1));
-    const auto [ne, e] = clamped_pair<1, 2>(mask, at, int2(1, -1));
-    const auto [s, se] = clamped_pair<2, 1>(mask, at, int2(0, 1));
-    const auto [w, sw] = clamped_pair<1, 2>(mask, at, int2(-1, 0));
-    return {{nw, n, ne, w, center, e, sw, s, se}};
-}
-
 inline auto borders(const metal::array<float4, 9>& samples) -> bool {
     const float4 corners(samples[0].r, samples[2].r, samples[6].r, samples[8].r);
     const float4 sides(samples[1].r, samples[3].r, samples[5].r, samples[7].r);
@@ -258,7 +250,7 @@ inline auto sky_distance_squared(const float3 lab, const float4 center_l, const 
     };
     const uint pairs = (span.x + 1U) / 2U;
     const auto [total, sky, count] = fold(Steps<uint((coarse_stride + 2) * (coarse_stride + 2))>(pairs * span.y), float3(0.0F), [&](const uint tap, const float3 held) {
-        const int2 at = region.first + int2(2U * (tap % pairs), tap / pairs);
+        const int2 at = region.first + int2(uint2(2U * (tap % pairs), tap / pairs));
         const auto paired = [&] {
             const auto [left, right] = clamped_pair<2, 1>(key, at);
             return contribution(left.r) + contribution(right.r);
@@ -411,7 +403,7 @@ inline auto sky_distance_squared(const float3 lab, const float4 center_l, const 
     };
 
     const bool solid = like_p == 0.0F || (like_p == 1.0F && connected_here >= 0.8F);
-    const auto matte = [&] { return float4(solid && !borders(neighborhood(key, center, key_val)) ? like_p : coverage(), rgb_to_oklab(color_p)); };
+    const auto matte = [&] { return float4(solid && !borders(clamped_window(key, center, key_val)) ? like_p : coverage(), rgb_to_oklab(color_p)); };
     output.write(present(color_p) ? matte() : float4(0.0F, float3(NAN)), position);
 }
 
@@ -426,7 +418,7 @@ inline auto sky_distance_squared(const float3 lab, const float4 center_l, const 
     const auto refined = [&] {
         const float2 site = aligned ? float2(position) + 0.5F : (float2(position) + 0.5F) * float2(extent) / float2(size);
         const int2 center = int2(metal::min(uint2(site), extent - 1U));
-        const auto samples = neighborhood(matte, center, matte.read(uint2(center)));
+        const auto samples = clamped_window(matte, center, matte.read(uint2(center)));
         const float alpha = samples[4].r;
         const auto bilateral = [&] {
             const float3 lab = aligned ? samples[4].gba : rgb_to_oklab(sky_color(pixel));

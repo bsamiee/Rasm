@@ -2,6 +2,7 @@ internal import EffectsLayout
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -163,9 +164,12 @@ public struct LiquidParticles: Equatable, Sendable {
         let scale = SIMD2(Float(cell), maximumSpeed * side)
         let dt = min(deltaTime / Float(substeps), scale.x / scale.y)
         let solver = SIMD4(dt, pressure * side * side, min(max(0, viscosity), 1), min(max(0, restitution), 1))
-        let optical = SIMD4(scale.x, restDensity, refraction * side, max(0, highlight))
-        let direction = simd_length_squared(lightDirection) > 0 ? simd_normalize(lightDirection) : SIMD3(0, 0, 1)
-        let light = SIMD4(direction, max(1, 2 / (roughness * roughness) - 2))
+        let lamp = MaterialLighting.Light(direction: simd_length_squared(lightDirection) > 0 ? lightDirection : SIMD3(0, 0, 1), intensity: max(0, highlight))
+        let absorbed = (SIMD3(tint.x, tint.y, tint.z) - 1).clamped(lowerBound: SIMD3(repeating: -.greatestFiniteMagnitude), upperBound: .zero) * (tint.w * restDensity)
+        let body = MaterialLighting(roughness: roughness, environment: 0, lights: [lamp]).glass(
+            in: .idle, lens: LensGlass(curve: dielectric_water.index, index: 0, spread: 0), transmission: .init(transmittance: SIMD3(exp(absorbed.x), exp(absorbed.y), exp(absorbed.z)), recessOpacity: 0),
+            thickness: refraction * side)
+        let surface = LiquidSurfaceRecord(glass: body.record, cell: scale.x, restDensity: restDensity, onset: 0.4)
         let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
         let seedPoints = EffectLibrary.seed("liquid_particles_seed", arguments: cache.seeds, buffers: [.buffer(cache.particles), .value(spawn * side), .value(seed)])
         let accumulate = [
@@ -174,7 +178,7 @@ public struct LiquidParticles: Equatable, Sendable {
             EffectLibrary.pass("liquid_grid_density", textures: [cache.grid], buffers: [.buffer(cache.masses), .value(scale), .value(restDensity)])
         ]
         let step = EffectLibrary.pass("liquid_particles", textures: [cache.grid, container], buffers: [.buffer(cache.particles), .value(scale), .value(solver), .value(gravity * side)], grid: points)
-        let draw = EffectLibrary.pass("liquid_particles_surface", textures: [destination, cache.grid, source], buffers: [.value(tint), .value(optical), .value(light)])
+        let draw = EffectLibrary.pass("liquid_particles_surface", textures: [destination, cache.grid, source], buffers: [.value(surface), .bytes(Array(body.lamps.isEmpty ? Data(count: MemoryLayout<FinishLightRecord>.stride) : body.lamps))])
         try EffectLibrary.encode([seedPoints] + Array(repeating: accumulate + [step], count: Int(substeps)).joined() + accumulate + [draw], into: &graph, retiring: cache.seeds)
     }
 }

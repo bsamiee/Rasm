@@ -5,6 +5,7 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
+#include "graphics/shading/numerics/reduction.h"
 
 namespace {
 
@@ -78,38 +79,39 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
     const auto build_chain = [&](const uint chain) {
         const uint2 span = chain_range(chain);
         const float4 first = nodes[span.x];
-        const auto scan = [&](const uint index, const Bolt_chain held) -> Bolt_chain {
-            const float4 node = nodes[index];
+        const auto scan = [&](const uint step, const Bolt_chain held) -> Bolt_chain {
+            const float4 node = nodes[span.x + 1U + step];
             return {float4(metal::min(held.bounds.xy, node.xy), metal::max(held.bounds.zw, node.xy)), metal::max(held.radius, node.z), held.active || node.w != 0.0F};
         };
-        chains[chain] = fold(span.x + 1U, span.y, 1U, Bolt_chain{first.xyxy, first.z, first.w != 0.0F}, scan);
+        chains[chain] = fold(Steps<bolt_chain_segments>(metal::subsat(span.y, span.x + 1U)), Bolt_chain{first.xyxy, first.z, first.w != 0.0F}, scan);
     };
-    each(lane, total, group_size, load_node);
+    each_share<bolt_max_nodes>(total, lane, group_size, load_node);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    each(lane, chain_count, group_size, build_chain);
+    each_share<bolt_max_chains>(chain_count, lane, group_size, build_chain);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const auto nearest = [&](const uint chain, const float2 held) {
         const float distance = box_distance_squared(point, chains[chain].bounds);
         return distance < held.x ? float2(distance, float(chain)) : held;
     };
-    const uint first_chain = uint(fold(1U, trunk_chains, 1U, float2(box_distance_squared(point, chains[0].bounds), 0.0F), nearest).y);
+    const uint first_chain = uint(fold(Steps<bolt_trunk_chains>(trunk_chains), float2(INFINITY, 0.0F), nearest).y);
     const auto trace = [&](const uint chain, const Field_sample held) {
         const uint2 span = chain_range(chain);
-        const auto segment = [&](const uint k, const Field_sample stroke) {
+        const auto segment = [&](const uint step, const Field_sample stroke) {
+            const uint k = span.x + step;
             const float4 a = nodes[k];
             const float4 b = nodes[k + 1U];
             return b.w != 0.0F ? bolt_nearer(stroke, field_capsule(point, a.xy, b.xy, a.z, b.z)) : stroke;
         };
         const float4 node = nodes[span.x];
         const auto cap = [&] { return bolt_nearer(held, field_capsule(point, node.xy, node.xy, node.z, node.z)); };
-        return span.y > span.x + 1U ? fold(span.x, span.y - 1U, 1U, held, segment) : node.w != 0.0F ? cap() : held;
+        return span.y > span.x + 1U ? fold(Steps<bolt_chain_segments>(span.y - span.x - 1U), held, segment) : node.w != 0.0F ? cap() : held;
     };
     const auto sweep_chains = [&](const uint chain, const Field_sample best) {
         const Bolt_chain bounds = chains[chain];
         const float reach = best.distance + bounds.radius;
         return chain != first_chain && bounds.active && reach >= 0.0F && box_distance_squared(point, bounds.bounds) <= reach * reach ? trace(chain, best) : best;
     };
-    const auto [distance, width] = fold(0U, chain_count, 1U, trace(first_chain, field_empty()), sweep_chains);
+    const auto [distance, width] = fold(Steps<bolt_max_chains>(chain_count), trace(first_chain, field_empty()), sweep_chains);
     const bool glowing = parameters.reach > 0.0F && width > 0.0F && parameters.gain > 0.0F;
     const float halo = glowing ? bolt_halo(distance, width, parameters.reach, parameters.gain) : 0.0F;
     const float sheath = glowing ? bolt_sheath(distance, width, parameters.reach, parameters.gain) : 0.0F;
@@ -153,9 +155,11 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
             const float scale = size / parameters.radius;
             const float angle = parameters.turn * (2.0F * item.draw.x - 1.0F);
             const Facing facing(scatter_attitude(parameters.elements, item, float2(0.0F)), parameters.thinness);
-            const float2 local = rotation(angle) * (facing.local(offset) * float2(1.0F, -1.0F));
-            const Field_sample field = field_sample(instructions, parameters.program, local / scale);
-            const float2 coverage = shape_coverages(style, {field.distance * scale, field.width * scale}, local, branch(seed, item.key), pixel);
+            const auto placed = [&](const float2 place) { return rotation(angle) * (facing.local(place) * float2(1.0F, -1.0F)); };
+            const auto sampled = [&](const float2 place) { return field_sample(instructions, parameters.program, placed(place) / scale); };
+            const Field_sample field = sampled(offset);
+            const float band = style.band * facing.steepness([&](const float2 place) { return scale * sampled(place).distance; }, offset, pixel);
+            const float2 coverage = shape_coverages(with<&Shape_layer::band>(style, band), {field.distance * scale, field.width * scale}, placed(offset), branch(seed, item.key), pixel);
             const float weight = metal::saturate(item.gain * item.share);
             return inverted ? metal::max(held, float4(1.0F - coverage.x, coverage.y, 0.0F, 0.0F) * weight) : blend_normal_premul(held, shape_paint(coverage, fill, outline) * weight);
         };

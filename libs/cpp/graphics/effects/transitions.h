@@ -81,17 +81,18 @@ typedef struct shader_order {
     float branches PARAMETER("1", 0.0F, 64.0F, "Channels that leave the center and fork. 0 for none");
     float roughness PARAMETER("1", 0.0F, 1.0F, "Share of the order noise decides, or the disorder of the branches");
     float grain PARAMETER("1", 0.1F, 4096.0F, "Features of that noise along the short side");
+    float smoothness PARAMETER("1", 0.0F, 1.0F, "How far finer features of that noise fade. 0 leaves a rough edge, 1 one smooth wave");
     float stretch PARAMETER("1", 0.0F, 64.0F, "Length of a feature along the heading over its width. Up to 1 it is round");
     float scatter PARAMETER("1", 0.0F, 1.0F, "Share of the order each piece draws for itself, or each pixel without pieces");
     float cell PARAMETER("1", 0.0F, 1.0F, "Width of the pieces that share one order, in short sides. 0 for none");
     float jitter PARAMETER("1", 0.0F, 1.0F, "Disorder of the pieces, from squares to splinters");
-    float growth PARAMETER("1", 0.0F, 1.0F, "Share of the order each piece or branch spends opening from its middle");
+    float growth PARAMETER("1", -1.0F, 1.0F, "Share of the order each piece or branch spends opening from its middle, below 0 closing onto it");
     float cell_corners PARAMETER("1", 0.0F, 64.0F, "Sides of the hole a piece opens by, 0 for a circle");
     float cell_angle PARAMETER("rad", -6.2831853F, 6.2831853F, "Heading of the first side of that hole");
     float influence PARAMETER("1", 0.0F, 1.0F, "Share of the coverage against the outline");
     uint32_t hexagonal MEANING("Six-sided pieces in place of squares");
     uint32_t inverted MEANING("Runs the order from its end");
-    uint32_t reserved[2];
+    uint32_t reserved;
 } shader_order;
 
 typedef struct shader_front {
@@ -103,7 +104,7 @@ typedef struct shader_front {
     float behind PARAMETER("1", 0.0F, 1.0F, "Share of the transition it takes to cool");
     float breakup PARAMETER("1", 0.0F, 1.0F, "How far noise breaks up its light");
     float grain PARAMETER("1", 0.1F, 4096.0F, "Features of that noise along the short side");
-    float refraction PARAMETER("px", -1024.0F, 1024.0F, "Shift of the picture across the front");
+    float refraction PARAMETER("px", -1024.0F, 1024.0F, "Shift of the picture this front changes, toward what it has yet to reach");
     float relief PARAMETER("1", 0.0F, 1.0F, "Height the first picture stands above the second at this front, in short sides") USUAL(0.0F, 0.03F);
 } shader_front;
 
@@ -118,7 +119,7 @@ typedef struct shader_flow {
     float gradient PARAMETER("px", 0.0F, 8192.0F, "Travel up the light of the pictures");
     float gradient_width PARAMETER("px", 0.0F, 1024.0F, "Distance over which that light is compared");
     float sampled PARAMETER("px", 0.0F, 8192.0F, "Travel along the vectors of the map");
-    float angle PARAMETER("rad", -6.2831853F, 6.2831853F, "Turn of the travel by light and by map");
+    float angle PARAMETER("rad", -6.2831853F, 6.2831853F, "Turn of the travel by eddies, by light and by map");
     float turn PARAMETER("rad", -64.0F, 64.0F, "Turn at the eye of the vortex");
     float radius PARAMETER("1", 0.0F, 4.0F, "Radius of the vortex, in short sides");
     float falloff PARAMETER("1", 0.1F, 16.0F, "Power by which the vortex slows toward its rim");
@@ -371,7 +372,7 @@ PRESET shader_order_transition shader_order_transition_clock = {.frame = {SECOND
 PRESET shader_order_transition shader_order_transition_spiral = {.frame = {SECONDS(0.9F)}, .order = {MIDDLE, .winding = 0.2F}, .trailing = {.duration = 0.04F}};
 PRESET shader_order_transition shader_order_transition_blinds = {.frame = {SECONDS(0.6F)}, .order = {EDGE(0.0F), .repeats = 9.0F}, .trailing = {.duration = 0.05F}};
 PRESET shader_order_transition shader_order_transition_honeycomb = {
-    .frame = {SECONDS(0.8F)}, .order = {EDGE(0.6F), .cell = 0.1F, .growth = 0.35F, .cell_corners = 6.0F, .cell_angle = 0.0F, .hexagonal = 1U}, .trailing = {.duration = 0.02F}};
+    .frame = {SECONDS(0.8F)}, .order = {EDGE(0.6F), .cell = 0.1F, .growth = 0.35F, .cell_corners = 6.0F, .hexagonal = 1U}, .trailing = {.duration = 0.02F}};
 PRESET shader_order_transition shader_order_transition_splinters = {.frame = {SECONDS(0.8F)}, .order = {EDGE(0.4F), .scatter = 0.5F, .cell = 0.12F, .jitter = 1.0F}, .trailing = {.duration = 0.06F}};
 PRESET shader_order_transition shader_order_transition_burn = {.frame = {SECONDS(2.2F)},
     .order = {EDGE(0.5F), .roughness = 0.55F, .grain = 4.0F},
@@ -399,8 +400,9 @@ PRESET shader_order_transition shader_order_transition_smoke = {.frame = {SECOND
 PRESET shader_order_transition shader_order_transition_wind = {
     .frame = {SECONDS(0.8F)}, .order = {EDGE(0.0F), .roughness = 0.35F, .grain = 60.0F, .stretch = 16.0F}, .trailing = {.duration = 0.1F}, .flow = {.drift = {160.0F, 0.0F}, .streaks = 160.0F, .unevenness = 1.0F}};
 PRESET shader_order_transition shader_order_transition_meniscus = {.frame = {SECONDS(0.9F)},
-    .order = {EDGE(0.0F), .roughness = 0.1F, .grain = 3.0F},
-    .trailing = {.emission = {0.5F, 0.55F, 0.6F, 0.0F}, .duration = 0.01F, .ahead = 0.04F, .behind = 0.04F, .refraction = 26.0F, .relief = 0.01F},
+    .order = {EDGE(0.0F), .roughness = 0.1F, .grain = 3.0F, .smoothness = 1.0F},
+    .leading = {.duration = 0.01F, .ahead = 0.04F, .refraction = 26.0F},
+    .trailing = {.emission = {0.5F, 0.55F, 0.6F, 0.0F}, .duration = 0.01F, .ahead = 0.04F, .behind = 0.04F, .refraction = -26.0F, .relief = 0.01F},
     .light = LAMP(0.4F, 0.08F, 0.4F)};
 PRESET shader_order_transition shader_order_transition_sound_figure = {.frame = {SECONDS(1.4F)}, .order = {MIDDLE, .modes = {3.0F, 5.0F}, .roughness = 0.08F, .grain = 200.0F}, .trailing = {.duration = 0.03F}};
 PRESET shader_order_transition shader_order_transition_swirl = {.frame = {SECONDS(0.9F)}, .trailing = {.duration = 1.0F}, .flow = {MIDDLE, .turn = 8.0F, .radius = 0.75F, .falloff = 2.0F}};

@@ -15,6 +15,7 @@
 #include "metal/image.hpp"
 
 extern "C" {
+#include "graphics/imaging/analysis/scopes.h"
 #include "graphics/imaging/analysis/statistics.h"
 }
 
@@ -26,7 +27,7 @@ TEST_CASE("Reach counts only paired samples and reports both maximum and total c
     const auto stored = GENERATE(0U, 1U);
     const auto error = GENERATE(0.0F, 0.03125F, 0.125F);
     CAPTURE(stored, error);
-    const Reach_samples settings{.region = {.left = 1, .top = 1, .right = 6, .bottom = 2}, .stored = stored};
+    const Color_samples settings{.region = {.left = 1, .top = 1, .right = 6, .bottom = 2}, .stored = stored, .chroma = 0};
     with_image(7, 3, [&](const Image& image) {
         const auto samples = [&](float shift, float alpha, NSUInteger hole) {
             const float scale = stored != 0U ? alpha : 1.0F;
@@ -34,7 +35,7 @@ TEST_CASE("Reach counts only paired samples and reports both maximum and total c
                 return std::array{scale * (0.25F + shift), scale * (0.75F - 3 * shift), scale * (0.5F + 2 * shift), y == 1 && x == hole ? 0.0F : alpha};
             });
         };
-        const auto actual = image.pass("reach_samples", {samples(error, 0.5F, 2), samples(0, 0.25F, 4)}, {image.uniform(settings)});
+        const auto actual = image.pass("difference_samples", {samples(error, 0.5F, 2), samples(0, 0.25F, 4)}, {image.uniform(settings)});
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& reach) {
             CAPTURE(x, y);
             CHECK(reach == (y == 1 && x % 2 == 1 ? std::array{3 * error, 6 * error, 0.0F, 1.0F} : std::array<float, 4>{}));
@@ -53,26 +54,26 @@ TEST_CASE("Chroma measures channel spread in straight light and excludes uncover
         std::array{0.0F, std::numeric_limits<float>::infinity(), 0.0F, 1.0F}
     };
     constexpr std::array<std::array<float, 4>, 5> expected{{{}, {0.75F, 0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, {}, {}}};
-    constexpr Chromatic_chroma_samples settings{.region = {.left = 1, .top = 0, .right = 5, .bottom = 1}};
+    constexpr Color_samples settings{.region = {.left = 1, .top = 0, .right = 5, .bottom = 1}, .stored = 0, .chroma = 1};
     with_image(input.size(), 1, [&](const Image& image) {
-        CHECK_THAT(image.pass("chromatic_chroma", {image.plane(input, input.size())}, {image.uniform(settings)}), Catch::Matchers::RangeEquals(expected));
+        CHECK_THAT(image.pass("color_samples", {image.plane(input, input.size())}, {image.uniform(settings)}), Catch::Matchers::RangeEquals(expected));
     });
 }
 
 TEST_CASE("Chromatic bands accumulate straight RGB and its weight in the same units", "[gpu][analysis]") {
-    const auto [kind, first, second, third, weight, neutral] = GENERATE(table<Chromatic_weight_code, float, float, float, float, float>(
-        {{chromatic_weight_code_uniform, 0, 0, 0, 1, 1},
-            {chromatic_weight_code_powered, 2, 1, 0.125F, 0.25F, 0.125F},
-            {chromatic_weight_code_powered, 1, 0, 0, 0.5F, 0.125F},
-            {chromatic_weight_code_linear_luma, -0.5F, 2, 0, 0.5F, 0}}));
+    const auto [gain, luminance, chroma, offset, weight, neutral] = GENERATE(
+        table<float, float, float, float, float, float>({{1, 0, 0, 0, 1, 1}, {1, 2, 1, 0.125F, 0.25F, 0.125F}, {1, 1, 0, 0, 0.5F, 0.125F}, {2, 1, 0, -0.5F, 0.5F, 0}}));
     const auto alpha = GENERATE(0.25F, 1.0F);
-    CAPTURE(kind, first, second, third, alpha);
+    CAPTURE(gain, luminance, chroma, offset, alpha);
     const std::array color{0.75F, 0.5F, 0.25F, alpha};
     const std::array input{color, std::array{0.125F, 0.125F, 0.125F, alpha}, std::array{1.0F, 1.0F, 1.0F, 0.0F}, color};
     const std::array weights{weight, neutral, 0.0F, 0.0F};
-    const Chromatic_band_parameters settings{
-        .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F}, .region = {.left = 0, .top = 0, .right = 3, .bottom = 1}, .kind = kind, .a = first, .b = second, .c = third
-    };
+    const Chromatic_band settings{.luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F},
+        .region = {.left = 0, .top = 0, .right = 3, .bottom = 1},
+        .gain = gain,
+        .luminance_power = luminance,
+        .chroma_power = chroma,
+        .offset = offset};
     with_image(input.size(), 1, [&](const Image& image) {
         const auto actual = image.pass("chromatic_band", {image.plane(input, input.size())}, {image.uniform(settings)});
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger, const auto& band) {

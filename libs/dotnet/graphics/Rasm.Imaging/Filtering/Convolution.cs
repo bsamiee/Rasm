@@ -46,7 +46,13 @@ public closed record ImageFilter {
         float CatEye = 0f, float Swirl = 0f, float Highlights = 0f, Option<PixelPass> Depth = default) : ImageFilter {
         public WrapMode Border { get; init; } = WrapMode.Clamp;
     }
-    public sealed record Film(PixelPass Table, Tone.FilmFrame Frame, bool Printed) : ImageFilter;
+    public sealed record Film(PixelPass Table, Tone.FilmFrame Frame, PixelExtent Extent) : ImageFilter {
+        public bool Printed { get; init; }
+        public Point Origin { get; init; }
+    }
+    public sealed record FilmGate(Tone.FilmGate Gate, Tone.FilmFrame Frame, PixelExtent Extent) : ImageFilter {
+        public Point Origin { get; init; }
+    }
     public sealed record LocalTone(Seq<float> Gains, Gamut Working) : ImageFilter {
         public LevelRange Range { get; init; } = new(-9f, 6f);
         public Vector2 Contrast { get; init; } = Vector2.One;

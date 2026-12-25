@@ -5,6 +5,8 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+enum { metal_spectral_most_wavelengths = 256, metal_spectral_most_bundles = 256, metal_film_most_layers = 64 };
+
 #ifdef __METAL_VERSION__
 #define SPECTRUM \
     auto operator()(const Wavelengths at) const -> float4; \
@@ -109,7 +111,7 @@ typedef struct metal_working_gamut {
 typedef struct metal_spectral_quadrature {
     float shortest PARAMETER(parameter_unit_micrometer, 0.36F, 0.83F, "Least wavelength integrated");
     float longest PARAMETER(parameter_unit_micrometer, 0.36F, 0.83F, "Greatest wavelength integrated");
-    uint32_t count PARAMETER(parameter_unit_one, 4U, 256U, "Wavelengths evaluated, in fours");
+    uint32_t count PARAMETER(parameter_unit_one, 4, metal_spectral_most_wavelengths, "Wavelengths evaluated, in fours");
     float offset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Place of each wavelength in its band, 0.5 for a still image and a draw per pixel for an accumulated one");
     float averaging PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a band over which fringes finer than the band average out");
     SPECTRAL_SAMPLES
@@ -302,7 +304,7 @@ struct Tristimulus {
 
 template <typename Samples, typename Emitter, typename Response>
 static inline auto observed(const Samples samples, const Emitter emitter, const Response response, constant metal_spectral_observer& observer = cie_1931_observer) -> Tristimulus {
-    return fold(0U, samples.bundles(), 1U, Tristimulus{}, [&](const uint bundle, const Tristimulus sum) {
+    return fold(Steps<metal_spectral_most_bundles>(samples.bundles()), Tristimulus{}, [&](const uint bundle, const Tristimulus sum) {
         const Spectral_sample sample = samples(bundle);
         const metal::float4x3 matching = observer(sample.at);
         const float4 power = sample.width * emitter(sample.at);
@@ -393,7 +395,7 @@ static inline auto reflecting(const float3 color, const metal_working_gamut gamu
             const metal::float4x3 weight = matched[bundle];
             return sum + metal::float4x3(weight * rate, weight * (rate * place), weight * (rate * place * place), weight * (0.5F + 0.5F * level * inverse));
         };
-        const metal::float4x3 sums = weighing * fold(0U, bundles, 1U, metal::float4x3(0.0F), summed);
+        const metal::float4x3 sums = weighing * fold(Steps<bundles>(), metal::float4x3(0.0F), summed);
         const metal::float3x3 slope(sums[0], sums[1], sums[2]);
         const float error = metal::length_squared(sums[3] - target);
         const float3 aim = metal::mix(float3(gray), target, metal::saturate(float(step + 1U) / float(steps - settling)));
@@ -407,7 +409,7 @@ static inline auto reflecting(const float3 color, const metal_working_gamut gamu
         return Fitted_color{held.coefficients - change, closer ? held.coefficients : held.closest, closer ? error : held.error};
     };
     const float3 start(contrast * metal::rsqrt(1.0F - contrast * contrast), 0.0F, 0.0F);
-    return {packed_float3(fold(0U, steps, 1U, Fitted_color{start, start, INFINITY}, refined).closest)};
+    return {packed_float3(fold(Steps<steps>(), Fitted_color{start, start, INFINITY}, refined).closest)};
 }
 
 static inline auto weighed(const float4 light) -> metal::float2x4 { return {light, float4(1.0F)}; }
@@ -422,10 +424,9 @@ static inline auto dispersed(const uint count, const Tap tap, const metal_workin
         metal::float3x3 whole;
         float weight;
     };
-    constexpr uint most = 64U;
     const metal_spectral_quadrature samples{range.shortest, range.longest, count, range.offset, range.averaging};
     const metal::float3x3 entering = gamut_conversion(gamut, rec709_gamut);
-    const auto [seen, color, whole, weight] = fold(Steps<most>(samples.bundles()), Spread{}, [&](const uint bundle, const Spread held) {
+    const auto [seen, color, whole, weight] = fold(Steps<metal_spectral_most_wavelengths / 4>(samples.bundles()), Spread{}, [&](const uint bundle, const Spread held) {
         const Spectral_sample sample = samples(bundle);
         const metal::float4x3 matching = cie_1931_observer(sample.at);
         const metal::float4x3 primaries = spectral_rows(primary_spectra, daylight_grid, sample.at);
@@ -523,7 +524,7 @@ static inline auto film_light(const float cosine, const Wavelengths at, const La
     };
     const Admittance base = Admittance::of(substrate, lateral);
     const Admittance air = Admittance::of(Phasor(ambient), lateral);
-    const Reflecting_stack stack = fold(0U, count, 1U, Reflecting_stack{base, Phasor(), Phasor(), 1.0F, 1.0F}, deeper);
+    const Reflecting_stack stack = fold(Steps<metal_film_most_layers>(count), Reflecting_stack{base, Phasor(), Phasor(), 1.0F, 1.0F}, deeper);
     const metal_film_layer top = layer(0U);
     const float4 cycles = 2.0F * top.thickness * stack.medium.across.real * at.spacing / (at.length * at.length);
     const auto averaged = [&](const Phasor above, const Phasor below, const Phasor held, const float4 passed, const Phasor beneath) {

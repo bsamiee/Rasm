@@ -68,40 +68,20 @@ struct Plane {
     std::size_t row_bytes;
     Pixel_format format;
 
-    auto row_size(Extent extent) const noexcept -> std::size_t { return extent.width * format.pixel_bytes(); }
-
     auto operator==(const Plane&) const noexcept -> bool = default;
 
-    auto requires_snapshot(const Plane& output, Extent extent) const -> bool {
-        const auto test = [&](std::size_t source_base, std::size_t output_base) {
-            const auto first_row = [](NSRange row, std::size_t stride, std::size_t start) static {
-                const auto distance = std::max(start, row.location) - row.location;
-                return distance / stride + static_cast<std::size_t>(distance % stride >= row.length);
-            };
-            const auto source = NSMakeRange(source_base + offset, row_size(extent) - format.scalar_bytes);
-            const auto target = NSMakeRange(output_base + output.offset, output.row_size(extent) - output.format.scalar_bytes);
-            const auto height = std::size_t{extent.height};
-            const auto begin = std::min(height, first_row(target, output.row_bytes, source.location));
-            const auto source_end = NSMaxRange(source) + (height - 1U) * row_bytes;
-            const auto distance = std::max(source_end, target.location) - target.location;
-            const auto end = std::min(height, distance / output.row_bytes + static_cast<std::size_t>(distance % output.row_bytes != 0U));
-            const auto intersects = [&](std::size_t row) {
-                const auto written = NSMakeRange(target.location + row * output.row_bytes, target.length);
-                const auto first = first_row(source, row_bytes, written.location);
-                return first < height && NSIntersectionRange(written, NSMakeRange(source.location + first * row_bytes, source.length)).length != 0U;
-            };
-            return begin < end && (row_bytes == output.row_bytes ? intersects(begin) : std::ranges::any_of(std::views::iota(begin, end), intersects));
+    auto length(Extent extent) const noexcept -> std::size_t { return (extent.height - 1U) * row_bytes + extent.width * format.pixel_bytes() - format.scalar_bytes; }
+
+    auto shares_storage(const Plane& output, Extent extent) const -> bool {
+        const id<MTLHeap> heap = buffer.heap;
+        const auto meets = [&](std::uint64_t source, std::uint64_t target) {
+            return NSIntersectionRange(NSMakeRange(source + offset, length(extent)), NSMakeRange(target + output.offset, output.length(extent))).length != 0U;
         };
-        const auto shared_backing = [&] {
-            const auto heap = buffer.heap;
-            const bool shared = buffer.storageMode == MTLStorageModeShared && output.buffer.storageMode == MTLStorageModeShared;
-            const auto* const source = shared ? buffer.contents : nullptr;
-            const auto* const target = shared ? output.buffer.contents : nullptr;
-            return heap != nil && heap == output.buffer.heap && heap.type == MTLHeapTypePlacement ? test(buffer.heapOffset, output.buffer.heapOffset)
-                   : source != nullptr && target != nullptr                                       ? test(std::bit_cast<std::uintptr_t>(source), std::bit_cast<std::uintptr_t>(target))
-                                                                                                  : test(buffer.gpuAddress, output.buffer.gpuAddress);
-        };
-        return *this != output && (buffer == output.buffer ? test(0UZ, 0UZ) : buffer.device == output.buffer.device && shared_backing());
+        const auto address = [](const Plane& plane) static { return plane.buffer.storageMode == MTLStorageModeShared ? std::bit_cast<std::uint64_t>(plane.buffer.contents) : 0U; };
+        return *this != output
+               && (meets(buffer.gpuAddress, output.buffer.gpuAddress)
+                   || (heap != nil && heap == output.buffer.heap && heap.type == MTLHeapTypePlacement && meets(buffer.heapOffset, output.buffer.heapOffset))
+                   || (address(*this) != 0U && address(output) != 0U && meets(address(*this), address(output))));
     }
 };
 
@@ -244,23 +224,13 @@ auto blit_failure(NSError* _Nullable error) -> std::unexpected<metal_error> {
 
 auto snapshot(const Plane& source, Extent extent, id<MTLBuffer> _Nullable storage, id<MTLBlitCommandEncoder> encoder) -> std::expected<Plane, metal_error> {
     constexpr auto alignment = 4UZ;
-    const auto row = source.row_size(extent);
-    const auto offset = source.offset % alignment;
-    const auto stride = row + source.row_bytes % alignment;
-    const bool contiguous = stride == source.row_bytes;
-    const auto length = offset + (extent.height - 1U) * stride + row;
-    const id<MTLBuffer> buffer = storage.length >= length ? storage : [encoder.device newBufferWithLength:length options:MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeTracked];
+    const auto leading = source.offset % alignment;
+    const auto size = (leading + source.length(extent) + alignment - 1U) / alignment * alignment;
+    const id<MTLBuffer> buffer = storage.length >= size ? storage : [encoder.device newBufferWithLength:size options:MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeTracked];
     const auto allocated = buffer != nil ? std::expected<id<MTLBuffer>, metal_error>{buffer} : failure("Metal could not allocate a denoising snapshot", metal_status_out_of_memory);
     return allocated.transform([&](id<MTLBuffer> staged) {
-        std::ranges::for_each(std::views::indices(contiguous ? 1UZ : std::size_t{extent.height}), [&](std::size_t y) {
-            const auto start = source.offset + y * source.row_bytes;
-            const auto destination = offset + y * stride;
-            const auto leading = start % alignment;
-            const auto rgb_end = leading + (contiguous ? length - offset : row) - source.format.scalar_bytes;
-            const auto size = (rgb_end + alignment - 1U) / alignment * alignment;
-            [encoder copyFromBuffer:source.buffer sourceOffset:start - leading toBuffer:staged destinationOffset:destination - leading size:size];
-        });
-        return Plane{.buffer = staged, .offset = offset, .row_bytes = stride, .format = source.format};
+        [encoder copyFromBuffer:source.buffer sourceOffset:source.offset - leading toBuffer:staged destinationOffset:0U size:size];
+        return Plane{.buffer = staged, .offset = leading, .row_bytes = source.row_bytes, .format = source.format};
     });
 }
 
@@ -391,7 +361,7 @@ struct metal_denoiser {
     auto record_snapshot(Request& request) -> std::expected<std::optional<id<MTLCommandBuffer>>, metal_error> {
         const auto& target = *request.images[output_slot];
         std::ranges::transform(
-            std::span{request.images}.first<output_slot>(), request.snapshots.begin(), [&](const auto& source) { return source && source->requires_snapshot(target, request.extent); });
+            std::span{request.images}.first<output_slot>(), request.snapshots.begin(), [&](const auto& source) { return source && source->shares_storage(target, request.extent); });
         const auto record = [&] {
             const auto commands = [queue commandBuffer];
             const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
@@ -420,19 +390,19 @@ namespace {
 
 constexpr auto invalid = [](std::string_view message) static { return failure(message, metal_status_invalid); };
 
-constexpr auto pixel_format(metal_pixel_format format) noexcept -> std::optional<Pixel_format> {
-    switch (format) {
-    case metal_pixel_format_float4:
-        return Pixel_format{.rgb = oidn::Format::Float3, .scalar_bytes = sizeof(float)};
-    case metal_pixel_format_half4:
-        return Pixel_format{.rgb = oidn::Format::Half3, .scalar_bytes = sizeof(_Float16)};
-    }
-    return std::nullopt;
+constexpr std::array formats{Pixel_format{.rgb = oidn::Format::Float3, .scalar_bytes = sizeof(float)}, Pixel_format{.rgb = oidn::Format::Half3, .scalar_bytes = sizeof(_Float16)}};
+constexpr std::array qualities{oidn::Quality::Fast, oidn::Quality::Balanced, oidn::Quality::High};
+
+static_assert(metal_pixel_format_half4 + 1U == formats.size() && metal_denoise_quality_high + 1U == qualities.size());
+
+constexpr auto coded(const auto& values, auto code) noexcept -> std::optional<std::ranges::range_value_t<decltype(values)>> {
+    const auto index = std::size_t{std::to_underlying(code)};
+    return index < values.size() ? std::optional{values[index]} : std::nullopt;
 }
 
 auto plane_of(const metal_denoise_plane& plane, Extent extent) -> std::expected<std::optional<Plane>, metal_error> {
     const bool present = plane.buffer != nullptr;
-    const auto format = present ? pixel_format(plane.format) : std::nullopt;
+    const auto format = present ? coded(formats, plane.format) : std::nullopt;
     const auto read = [&](Pixel_format pixel) -> std::expected<std::optional<Plane>, metal_error> {
         const auto buffer = (__bridge id<MTLBuffer>)plane.buffer;
         const auto row = extent.width * pixel.pixel_bytes();
@@ -450,21 +420,9 @@ auto plane_of(const metal_denoise_plane& plane, Extent extent) -> std::expected<
                                                               : std::expected<std::optional<Plane>, metal_error>{};
 }
 
-constexpr auto filter_quality(metal_denoise_quality quality) noexcept -> std::optional<oidn::Quality> {
-    switch (quality) {
-    case metal_denoise_quality_fast:
-        return oidn::Quality::Fast;
-    case metal_denoise_quality_balanced:
-        return oidn::Quality::Balanced;
-    case metal_denoise_quality_high:
-        return oidn::Quality::High;
-    }
-    return std::nullopt;
-}
-
 auto request_of(const metal_denoise_request& raw) -> std::expected<Request, metal_error> {
     const auto layout = std::ranges::find(layouts, raw.kind, &Filter_layout::kind);
-    const auto quality = filter_quality(raw.quality);
+    const auto quality = coded(qualities, raw.quality);
     const auto flags = std::to_underlying(raw.flags);
     const bool default_budget = raw.memory_budget_mib == UINT32_MAX;
     const bool albedo = raw.albedo.buffer != nullptr;

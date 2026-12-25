@@ -1,14 +1,11 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/finishing.h"
+#include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr metal::sampler distribution_edge(metal::coord::pixel, metal::address::clamp_to_edge);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,18 +43,18 @@ static inline auto sample_weight(const float alpha) -> uint { return uint(metal:
     static_cast<void>(metal::atomic_fetch_min_explicit(grid + pixel_index(pixel, record.image.x), id, metal::memory_order_relaxed));
 }
 
-[[kernel]] void stipple_cells(metal::texture2d<short, metal::access::write> output [[texture(0)]], const device uint* const grid [[buffer(0)]], const uint2 id [[thread_position_in_grid]]) {
-    output.write(short4(grid[pixel_index(id, output.get_width())] == UINT_MAX ? short2(-1) : short2(id), -1, -1), id);
+[[kernel]] void stipple_cells(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uint* const grid [[buffer(0)]], const uint2 id [[thread_position_in_grid]]) {
+    output.write(flood_label(int4(grid[pixel_index(id, output.get_width())] == UINT_MAX ? int2(-1) : int2(id), -1, -1)), id);
 }
 
 [[kernel]] void stipple_measure(metal::texture2d<float, metal::access::read> source [[texture(0)]],
-    metal::texture2d<short, metal::access::read> cells [[texture(1)]],
+    metal::texture2d<float, metal::access::read> cells [[texture(1)]],
     const device uint* const grid [[buffer(0)]],
     device metal::atomic_uint* const sums [[buffer(1)]],
     constant shader_stipple& record [[buffer(2)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const short2 nearest = cells.read(id).xy;
-    const uint owner = grid[pixel_index(uint2(metal::max(nearest, short2(0))), cells.get_width())];
+    const int2 nearest = flood_sites(cells.read(id)).xy;
+    const uint owner = grid[pixel_index(uint2(metal::max(nearest, int2(0))), cells.get_width())];
     const uint weight = owner != UINT_MAX && nearest.x >= 0 ? sample_weight(darkness(source.read(id), record.density_power)) : 0U;
     const uint first_owner = metal::simd_broadcast_first(owner);
     const bool uniform = metal::simd_all(owner == first_owner);
@@ -88,11 +85,7 @@ static inline auto sample_weight(const float alpha) -> uint { return uint(metal:
     const uint here = pixel_index(pixel, record.image.x);
     const auto displaced = [&] {
         const uint phase = pcg(uint3(id, here, record.seed)).x & 7U;
-        return fold(
-            0U,
-            8U,
-            1U,
-            previous,
+        return fold(Steps<8U>(), previous,
             [&](const uint step, const float2 held) {
                 const uint ring = (phase + step) % 8U;
                 const int cell = int(ring + ring / 4U);
@@ -107,14 +100,15 @@ static inline auto sample_weight(const float alpha) -> uint { return uint(metal:
 
 [[kernel]] void stipple_dots(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<short, metal::access::read> cells [[texture(2)]],
+    metal::texture2d<float, metal::access::read> cells [[texture(2)]],
     const device uint* const grid [[buffer(0)]],
     const device float2* const seeds [[buffer(1)]],
     constant shader_stipple& record [[buffer(2)]],
     const uint2 id [[thread_position_in_grid]]) {
     const float2 point = float2(id) + 0.5F;
-    const auto coverage = [&](const short2 nearest) {
-        const uint2 pixel = uint2(metal::max(nearest, short2(0)));
+    const auto coverage = [&](const float4 label) {
+        const int2 nearest = flood_sites(label).xy;
+        const uint2 pixel = uint2(metal::max(nearest, int2(0)));
         const uint owner = grid[pixel_index(pixel, cells.get_width())];
         const auto dot = [&] {
             const float amount = metal::fast::sqrt(darkness(source.read(pixel), record.density_power));
@@ -126,8 +120,8 @@ static inline auto sample_weight(const float alpha) -> uint { return uint(metal:
         return owner != UINT_MAX && nearest.x >= 0 ? dot() : 0.0F;
     };
     const int reach = metal::max(1, int(metal::ceil(record.radius.y)));
-    const auto visit = [&](const int2 offset) { return coverage(cells.read(distribution_edge, int2(id) + offset).xy); };
-    const float center = coverage(cells.read(id).xy);
+    const auto visit = [&](const int2 offset) { return coverage(clamped(cells, int2(id) + offset)); };
+    const float center = coverage(cells.read(id));
     const float x = metal::max(visit(int2(-reach, 0)), visit(int2(reach, 0)));
     const float y = metal::max(visit(int2(0, -reach)), visit(int2(0, reach)));
     output.write(metal::mix(record.paper, record.ink, metal::max3(center, x, y)) * source.read(id).a, id);

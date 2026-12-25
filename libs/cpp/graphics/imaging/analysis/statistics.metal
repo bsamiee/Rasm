@@ -119,7 +119,7 @@ INSTANTIATE_KERNEL("reduced_value", measured_texels, Reduced_value);
     threadgroup float2 merged;
     const uint2 grid = uint2(parameters.columns, parameters.rows);
     const uint2 extent = texture_extent(source);
-    const auto boundary = [&](const uint2 at) { return uint2(ulong2(at) * ulong2(extent) / ulong2(grid)); };
+    const auto boundary = [&](const uint2 at) { return at * extent / grid; };
     const uint2 start = boundary(tile);
     const uint2 span = boundary(tile + 1U) - start;
     const uint stride = size.x * size.y;

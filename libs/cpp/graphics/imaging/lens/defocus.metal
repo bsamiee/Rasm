@@ -39,13 +39,13 @@ inline auto reduced(const metal::texture2d<float, metal::access::write> output,
     const float2 high = metal::min(low + scale, size);
     const uint2 first = uint2(low);
     const uint2 count = uint2(metal::ceil(high)) - first;
-    const Steps<uint(defocus_reduction_limit)> texels(count.x * count.y);
+    const Steps<uint(defocus_reduction_limit)> steps(count.x * count.y);
     const auto placed = [&](const uint index) { return first + uint2(index % count.x, index / count.x); };
-    const float sharpest = fold(texels, FLT_MAX, [&](const uint index, const float held) {
+    const float sharpest = fold(steps, FLT_MAX, [&](const uint index, const float held) {
         const float value = known_radius(radius.read(placed(index)).r);
         return metal::abs(value) < metal::abs(held) || (value == -held && value < held) ? value : held;
     });
-    const auto [light, guides] = fold(texels, Gathered{}, [&](const uint index, const Gathered held) {
+    const auto [light, guides] = fold(steps, Gathered{}, [&](const uint index, const Gathered held) {
         const uint2 at = placed(index);
         const float2 overlap = metal::min(float2(at + 1U), high) - metal::max(float2(at), low);
         const float value = known_radius(radius.read(at).r);
@@ -131,8 +131,7 @@ inline auto reduced(const metal::texture2d<float, metal::access::write> output,
         };
         const auto weighed = [&](const int2 at, const float4 share) {
             const float4 color = texel(source, int2(position) + at, record.border, record.border);
-            const float peak = metal::max3(color.r, color.g, color.b);
-            const float4 weight = share * float4(float3(metal::exp2(record.highlights * metal::saturate(safe_div(peak, color.a, peak)))), 1.0F);
+            const float4 weight = share * highlight_weight(color, record.highlights);
             return Gathered{weight * color, weight};
         };
         const uint2 span = uint2(2 * reach + 1);

@@ -87,9 +87,9 @@ inline auto shaded_color(const float4 color, const float coverage, const float o
                 const Projected hit = projected(camera.lens, camera.window, metal::fma(travel, float3(fraction), start));
                 return Projected{present(hit.point, camera.covers(hit.depth)), hit.depth};
             };
-            const float facing = metal::dot(direction, normal);
-            const float lit = metal::smoothstep(0.0F, metal::max(settings.grazing, FLT_EPSILON), facing);
-            return metal::dot(direction, settings.up.xyz) > 0.0F && facing > 0.0F ? held + lit * shading::contact_occlusion(size, p, contact, sequence(index, 1U).scalar(), project, blocker) : held;
+            const float cosine = metal::dot(direction, normal);
+            const float lit = metal::smoothstep(0.0F, metal::max(settings.grazing, FLT_EPSILON), cosine);
+            return metal::dot(direction, settings.up.xyz) > 0.0F && cosine > 0.0F ? held + lit * shading::contact_occlusion(size, p, contact, sequence(index, 1U).scalar(), project, blocker) : held;
         });
         return shaded_color(color, world.w, tracing.w * shadows / float(steps.count));
     };

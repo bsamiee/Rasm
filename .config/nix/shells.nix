@@ -127,29 +127,20 @@
 
         # --- [NATIVE]
 
-        native-build =
-          let
-            openpbr = pkgs.writeTextDir "lib/pkgconfig/openpbr-bsdf.pc" ''
-              Name: OpenPBR BSDF
-              Description: Adobe OpenPBR reference shading headers
-              Version: ${inputs.openpbr-bsdf.shortRev}
-              Cflags: -I${inputs.openpbr-bsdf}
-            '';
-          in
-          {
-            requires = [ "base" ];
-            cpp.vcpkg = false;
-            variables = {
-              PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
-                [ pkgs.proj ] ++ lib.optional isLinux pkgs.openblasCompat ++ lib.optional isDarwin openpbr
-              );
-              PROJ_NETWORK = "ON";
-              TOOLCHAIN_LTO_CACHE_DIR = "$XDG_CACHE_HOME/llvm/lto";
-            }
-            // lib.optionalAttrs isDarwin {
-              XCODE_XCCONFIG_FILE = "$PRJ_ROOT/.config/xcode/xcode.xcconfig";
-            };
+        native-build = {
+          requires = [ "base" ];
+          cpp.vcpkg = false;
+          variables = {
+            PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
+              [ pkgs.proj ] ++ lib.optional isLinux pkgs.openblasCompat
+            );
+            PROJ_NETWORK = "ON";
+            TOOLCHAIN_LTO_CACHE_DIR = "$XDG_CACHE_HOME/llvm/lto";
+          }
+          // lib.optionalAttrs isDarwin {
+            XCODE_XCCONFIG_FILE = "$PRJ_ROOT/.config/xcode/xcode.xcconfig";
           };
+        };
 
         cpp = {
           requires = [ "native-build" ] ++ lib.optional isDarwin "swift";

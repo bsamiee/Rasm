@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Text.Json;
 using UnitsNet;
 
 namespace Rasm.Imaging.Procedural;
@@ -8,26 +7,26 @@ namespace Rasm.Imaging.Procedural;
 
 [SmartEnum<string>]
 public sealed partial class SpotFunction {
-    public static readonly SpotFunction Round = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Round)));
-    public static readonly SpotFunction Ellipse = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Ellipse)));
-    public static readonly SpotFunction Diamond = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Diamond)));
-    public static readonly SpotFunction Square = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Square)));
-    public static readonly SpotFunction Line = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Line)));
-    public static readonly SpotFunction WavyLine = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(WavyLine)));
-    public static readonly SpotFunction Cross = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Cross)));
+    public static readonly SpotFunction Round = new("round");
+    public static readonly SpotFunction Ellipse = new("ellipse");
+    public static readonly SpotFunction Diamond = new("diamond");
+    public static readonly SpotFunction Square = new("square");
+    public static readonly SpotFunction Line = new("line");
+    public static readonly SpotFunction WavyLine = new("wavy-line");
+    public static readonly SpotFunction Cross = new("cross");
 }
 
 [SmartEnum<string>]
 public sealed partial class Separation {
-    public static readonly Separation Mono = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Mono)));
-    public static readonly Separation Process = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Process)));
+    public static readonly Separation Mono = new("mono");
+    public static readonly Separation Process = new("process");
 }
 
 [SmartEnum<string>]
 public sealed partial class GlyphColoring {
-    public static readonly GlyphColoring Input = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Input)));
-    public static readonly GlyphColoring Text = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Text)));
-    public static readonly GlyphColoring PerCell = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(PerCell)));
+    public static readonly GlyphColoring Input = new("input");
+    public static readonly GlyphColoring Text = new("text");
+    public static readonly GlyphColoring PerCell = new("per-cell");
 }
 
 public sealed record HalftoneScreen(Angle Angle, float U = 0f, float V = 0f) {

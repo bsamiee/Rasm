@@ -48,22 +48,18 @@ struct Flowed {
 
 inline auto material_flow::undone(const Surface_location at) const -> Flowed {
     const auto axes = fracture_axes(float3(orientation));
-    const auto axis = [&](const float3 direction) { return Dual<3>(metal::dot(direction, at.point), direction); };
-    const Strata_point present{axis(axes[1]), axis(axes[0]), axis(axes[2]), 0.0F, at.footprint()};
-    const Strata_point flat = fold(Steps<material_flow_folds>(), present, [&](const uint generation, const Strata_point held) { return unfolded(folds[generation], held, branch(seed, generation)); });
+    const Strata_point flat = fold(Steps<material_flow_folds>(), Strata_point::framed(metal::float3x3(axes[1], axes[0], axes[2]), at), [&](const uint generation, const Strata_point held) { return unfolded(folds[generation], held, branch(seed, generation)); });
     const auto sheared = [&] {
         const Dual<3> level = flat.depth / shear.spacing;
         const float band = metal::floor(level.value);
         const auto slipped = [&](const float index) { return index + shear.scatter * (drawn(int4(int(index), 0, 0, 0), seed).x - 0.5F); };
         const float4 draw = drawn(int4(int(band), 0, 0, 1), seed);
-        const float reach = metal::min(0.5F * shear.width / shear.spacing * metal::exp(shear.spread * normal_quantile(draw.x)), 0.5F);
-        const float center = metal::mix(reach, 1.0F - reach, draw.y);
-        const Dual<3> phase = saturate((level - (band + center - reach)) / (2.0F * reach));
+        const float breadth = metal::min(shear.width / shear.spacing * lognormal(shear.spread, normal_quantile(draw.x)), 1.0F);
+        const Dual<3> phase = saturate((level - band - (1.0F - breadth) * draw.y) / breadth);
         const float2 ends(slipped(band), slipped(band + 1.0F));
-        const Dual<3> travel = (phase * phase * (3.0F - 2.0F * phase) * (ends.y - ends.x) + ends.x) * (shear.strain * shear.width);
-        return travel;
+        return (phase * phase * (3.0F - 2.0F * phase) * (ends.y - ends.x) + ends.x) * (shear.strain * shear.width);
     };
-    const Dual<3> travel = shear.spacing > 0.0F && shear.strain > 0.0F ? sheared() : Dual<3>(0.0F);
+    const Dual<3> travel = shear.spacing > 0.0F && shear.strain * shear.width > 0.0F ? sheared() : Dual<3>(0.0F);
     const Dual<3> along = flat.along - travel;
     const float3 place(flat.depth.value, along.value, flat.strike.value);
     const auto carried = [&](const float3 step) { return axes * float3(metal::dot(flat.depth.slope, step), metal::dot(along.slope, step), metal::dot(flat.strike.slope, step)); };

@@ -3,6 +3,7 @@
 #include "displays.h"
 
 #ifdef __METAL_VERSION__
+#include "../../shading/cells.h"
 #include "../../shading/hash.h"
 #endif
 
@@ -12,6 +13,7 @@ typedef struct Display_panel {
     Display_screen screen;
     Display_primaries primaries;
     float emission PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Light of its own a lit cell shows, 0 for a panel lit by the room");
+    packed_float2 core MEANING("Share of its light a lit cell gives from a bright middle, a die behind its lens, and the size of that middle over the cell");
     float levels PARAMETER(parameter_unit_one, 0.0F, 65536.0F, "Steps each cell shows, 0 without limit");
     float gamma PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Exponent from an even step to light");
     float falloff PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Exponent of the cosine a cell dims by off axis");
@@ -26,7 +28,7 @@ typedef struct Display_panel {
     float speckle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of shade between capsules of a middle gray");
 } Display_panel;
 
-static_assert(sizeof(Display_panel) == 768U && alignof(Display_panel) == 4U);
+static_assert(sizeof(Display_panel) == 780U && alignof(Display_panel) == 4U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -40,15 +42,11 @@ PRESET Display_layout display_layout_dots = {.aspect = 1.017F, .count = 1U, .ape
 
 PRESET Display_layout display_layout_paper = {.aspect = 1.0F, .count = 1U, .apertures = {{.center = {0.5F, 0.5F}, .half_extent = {0.5F, 0.5F}}}};
 
-PRESET Display_layout display_layout_pentile_diamond = {.aspect = 1.0F, .count = 8U, .apertures = {
+PRESET Display_layout display_layout_pentile_diamond = {.aspect = 1.0F, .staggered = 1U, .count = 4U, .apertures = {
     {.center = {0.15F, 0.15F}, .half_extent = {0.098F, 0.098F}, .light = {1.0F, 0.0F, 0.0F}, .corner = 0.02F, .angle = 0.7853982F},
-    {.center = {0.65F, 0.65F}, .half_extent = {0.098F, 0.098F}, .light = {1.0F, 0.0F, 0.0F}, .corner = 0.02F, .angle = 0.7853982F},
     {.center = {0.65F, 0.15F}, .half_extent = {0.105F, 0.105F}, .light = {0.0F, 0.0F, 1.0F}, .corner = 0.02F, .angle = 0.7853982F},
-    {.center = {0.15F, 0.65F}, .half_extent = {0.105F, 0.105F}, .light = {0.0F, 0.0F, 1.0F}, .corner = 0.02F, .angle = 0.7853982F},
     {.center = {0.4F, 0.4F}, .half_extent = {0.062F, 0.078F}, .light = {0.0F, 1.0F, 0.0F}, .corner = 0.062F},
-    {.center = {0.4F, 0.9F}, .half_extent = {0.062F, 0.078F}, .light = {0.0F, 1.0F, 0.0F}, .corner = 0.062F},
-    {.center = {0.9F, 0.4F}, .half_extent = {0.062F, 0.078F}, .light = {0.0F, 1.0F, 0.0F}, .corner = 0.062F},
-    {.center = {0.9F, 0.9F}, .half_extent = {0.062F, 0.078F}, .light = {0.0F, 1.0F, 0.0F}, .corner = 0.062F}}};
+    {.center = {0.9F, 0.4F}, .half_extent = {0.062F, 0.078F}, .light = {0.0F, 1.0F, 0.0F}, .corner = 0.062F}}};
 
 PRESET Display_layout display_layout_seven_segments = {.aspect = 1.4F, .slant = 0.17F, .indexed = 1U, .count = 8U, .apertures = {
     {.center = {0.5F, 0.22F}, .half_extent = {0.19F, 0.042F}, .corner = 0.019F},
@@ -99,7 +97,7 @@ PRESET Display_panel display_panel_pixel_2 = {
 PRESET Display_panel display_panel_light_wall = {
     .screen = {.face = {.size = {1.28F, 0.72F}, .glass = {.index = 1.52F, .reflectance = 0.015F}}, .rate = 3840.0F, .pitch = 4e-3F, .layout = display_layout_light_emitting_diodes},
     .primaries = {.red = {0.7F, 0.299F}, .green = {0.172F, 0.746F}, .blue = {0.13F, 0.075F}, .white = {0.3127F, 0.329F}},
-    .emission = 1.0F, .levels = 16384.0F, .gamma = 2.8F, .falloff = 1.2F, .scan = 16U, .reflector = {0.012F, 0.012F, 0.012F}, .dye = {4.0F, 4.0F, 4.0F}};
+    .emission = 1.0F, .core = {0.5F, 0.5F}, .levels = 16384.0F, .gamma = 2.8F, .falloff = 1.2F, .scan = 16U, .reflector = {0.012F, 0.012F, 0.012F}, .dye = {4.0F, 4.0F, 4.0F}};
 
 PRESET Display_panel display_panel_digits_red = {
     .screen = {.face = {.size = {0.0762F, 0.01778F}, .bezel = 0.004F, .frame = {0.02F, 0.02F, 0.02F}, .gloss = 0.04F, .glass = display_glass_cover}, .rate = 60.0F, .pitch = 0.0127F, .layout = display_layout_seven_segments},
@@ -134,66 +132,54 @@ static inline auto quantized(const float3 light, const float levels, const float
     return levels > 1.0F ? metal::powr(metal::rint(metal::powr(metal::saturate(light), 1.0F / gamma) * steps) / steps, gamma) : light;
 }
 
-template <typename State>
-static inline auto encapsulated(const float2 point, const float diameter, const float speckle, const State state) -> float3 {
-    const float2 place = point / diameter;
-    const int2 cell = int2(metal::floor(place));
-    const float4 nearest = fold(Steps<9U>(), float4(0.0F, 0.0F, 0.0F, INFINITY), [&](const uint index, const float4 held) {
-        const int2 at = cell + int2(int(index % 3U), int(index / 3U)) - 1;
-        const float4 draws = unit_draws(int4(at, 0, 0), 0U);
-        const float2 center = float2(at) + draws.xy;
-        const float away = metal::distance_squared(place, center);
-        return away < held.w ? float4(center, draws.z, away) : held;
-    });
-    const float3 shade = state(nearest.xy * diameter);
-    return metal::saturate(shade + 4.0F * shade * (1.0F - shade) * speckle * normal_quantile(nearest.z));
-}
-
 template <typename Panel, typename Read>
-static inline auto panel_light(const Panel panel, const Display_view view, const Sight sight, const float down, const Read read) -> float3 {
-    const auto layout = &panel->screen.layout;
-    const float pitch = panel->screen.pitch;
-    const float leak = panel->screen.leak;
-    const Footprint seen = sight.footprint(panel->screen.face, view);
-    const float2 tile = float2(1.0F, layout->aspect) * pitch;
-    const float4 open = openness(layout);
+static inline auto panel_light(const Panel panel, const Display_view view, const Sight sight, const Read read) -> float3 {
+    const auto screen = &panel->screen;
+    const bool indexed = screen->layout.indexed != 0U;
+    const float2 tile = float2(1.0F, screen->layout.aspect) * screen->pitch;
+    const Footprint seen = sight.footprint(screen->face, view);
     const float upright = sight.upright();
     const float washed = panel->wash * (1.0F - upright * upright);
-    const bool single = monochrome(panel->primaries);
-    const auto state = [&](const float2 center, const float2 reach, const bool older) {
-        const float3 drive = read(center, reach, older);
-        return metal::mix(quantized(single ? float3(rec709_luma(drive)) : drive, panel->levels, panel->gamma), float3(0.5F), washed);
-    };
-    const auto spread = [&](const Footprint at, const auto light) {
-        return metal::any(at.extent > tile) ? light(open, at.center, metal::max(at.extent, tile)) : arranged(layout, pitch, at, light);
+    const auto state = [&](const Footprint cell, const bool older) {
+        const float3 drive = read(cell, older);
+        return metal::mix(quantized(monochrome(panel->primaries) ? float3(rec709_luma(drive)) : drive, panel->levels, panel->gamma), float3(0.5F), washed);
     };
     const auto glowing = [&] {
-        const float2 window = shutter(view, panel->screen.rate, down);
+        const float2 window = shutter(view, screen->rate, sight.down);
         const float rows = float(metal::max(panel->scan, 1U));
-        const auto lit = [&](const float4 passed, const float2 center, const float2 reach) {
-            const float3 now = state(center, reach, false);
-            const float3 before = window.y > 0.0F ? state(center, reach, true) : now;
-            return passed.rgb * emitted(now, before, float3(0.0F), 1.0F / rows, metal::fract(metal::floor(center.y / tile.y) / rows), window, INFINITY);
+        const auto lit = [&](const float4 passed, const Footprint cell) {
+            const float3 now = state(cell, false);
+            const float3 before = window.y > 0.0F ? state(cell, true) : now;
+            const float phase = metal::fract(metal::floor(safe_div(cell.center.y, tile.y)) / rows);
+            return passed.rgb * emitted(now, before, float3(0.0F), 1.0F / rows, phase, window, INFINITY);
         };
-        const float3 cells = spread(seen, lit);
-        const float3 light = layout->indexed != 0U ? cells : kept(lit(float4(1.0F), seen.center, metal::max(seen.extent, tile)), cells / open.rgb, open.rgb, view);
-        return panel->emission * metal::powr(upright, panel->falloff) * metal::max(basis(panel->primaries) * metal::mix(light, 1.0F, leak), 0.0F);
+        const float3 cells = arranged(screen, seen, panel->core, lit);
+        const auto spread = [&] {
+            const float3 open = openness(&screen->layout).rgb;
+            return kept(lit(float4(1.0F), Footprint{seen.center, metal::max(seen.extent, tile)}), cells / open, open, view);
+        };
+        return panel->emission * metal::powr(upright, panel->falloff) * colored(panel->primaries, metal::mix(indexed ? cells : spread(), 1.0F, screen->leak));
     };
-    const auto lit_by_room = [&] {
-        const auto shade = [&](const float4 passed, const float3 held) { return passed.w - (panel->reflective != 0U ? passed.rgb * metal::mix(held, 1.0F, leak) : float3(0.0F)); };
-        const auto dark = [&](const float4 passed, const float2 center, const float2 reach) { return shade(passed, state(center, reach, false)); };
-        const auto returned = [&](const float3 covered) { return 1.0F - covered * (1.0F - float3(panel->dye)); };
-        const auto inked = [&] { return shade(float4(1.0F), encapsulated(seen.center, panel->capsule, panel->speckle, [&](const float2 at) { return state((metal::floor(at / tile) + 0.5F) * tile, tile, false); })); };
-        const float grained = panel->capsule > 0.0F ? 1.0F - metal::smoothstep(0.5F, 1.5F, metal::max(seen.extent.x, seen.extent.y) / panel->capsule) : 0.0F;
-        const float3 covered = metal::mix(grained < 1.0F ? spread(seen, dark) : float3(0.0F), grained > 0.0F ? inked() : float3(0.0F), grained);
+    const auto returned = [&] {
+        const auto shade = [&](const float4 passed, const float3 held) { return passed.w - (panel->reflective != 0U ? passed.rgb * metal::mix(held, 1.0F, screen->leak) : float3(0.0F)); };
+        const auto dimmed = [&](const float3 covered) { return 1.0F - covered * (1.0F - float3(panel->dye)); };
+        const auto celled = [&](const Footprint at) { return arranged(screen, at, float2(0.0F), [&](const float4 passed, const Footprint cell) { return shade(passed, state(cell, false)); }); };
+        const auto inked = [&] {
+            const auto capsule = Cells<>{{}, 1.0F, 0.0F}(placed(seen.center / panel->capsule));
+            const float2 middle = seen.center + panel->capsule * capsule.first.from;
+            const float3 tone = shade(float4(1.0F), state(Footprint{(metal::floor(middle / tile) + 0.5F) * tile, tile}, false));
+            return metal::saturate(tone + 4.0F * tone * (1.0F - tone) * panel->speckle * normal_quantile(capsule.draws(0U).x));
+        };
         const auto shadowed = [&] {
-            const float3 lamp = float3(view.lamp) * float3(1.0F, -1.0F, 1.0F);
+            const float3 toward = lamp(view);
             const float blur = 2.0F * panel->gap * metal::tan(panel->penumbra);
-            return returned(spread({seen.center - panel->gap * lamp.xy / metal::max(lamp.z, FLT_EPSILON), metal::sqrt(seen.extent * seen.extent + blur * blur)}, dark));
+            return dimmed(celled({seen.center - panel->gap * toward.xy / metal::max(toward.z, FLT_EPSILON), metal::sqrt(seen.extent * seen.extent + blur * blur)}));
         };
-        return view.ambient * float3(panel->reflector) * returned(covered) * (panel->gap > 0.0F ? shadowed() : float3(1.0F));
+        const float grained = panel->capsule > 0.0F ? 1.0F - metal::smoothstep(0.5F, 1.5F, metal::max(seen.extent.x, seen.extent.y) / panel->capsule) : 0.0F;
+        const float3 covered = metal::mix(grained < 1.0F ? celled(seen) : float3(0.0F), grained > 0.0F ? inked() : float3(0.0F), grained);
+        return view.ambient * float3(panel->reflector) * dimmed(covered) * (panel->gap > 0.0F ? shadowed() : float3(1.0F));
     };
-    return (panel->emission > 0.0F ? glowing() : float3(0.0F)) + (metal::any(float3(panel->reflector) > 0.0F) ? lit_by_room() : float3(0.0F));
+    return (panel->emission > 0.0F ? glowing() : float3(0.0F)) + (metal::any(float3(panel->reflector) > 0.0F) ? returned() : float3(0.0F));
 }
 
 }

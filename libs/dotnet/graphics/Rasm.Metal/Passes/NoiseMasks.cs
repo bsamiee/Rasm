@@ -17,7 +17,7 @@ internal static class NoiseMasks {
         return (from _ in IO.lift(Fault.Unless(
                     mask.Frames >= 1 && extent.Height % mask.Frames is 0 && mask.Deviation > 0f && mask.Persistence > 0f && texels <= (int)Noise_mask_limit.texels, ImagingReason.Range, mask))
                 from begun in scope.Scratch(extent)
-                from first in scope.Dispatch(Filling(0), begun, [])
+                from first in scope.DispatchSlots(Filling(0), begun, [None])
                 from ranked in toSeq(Range(1, (texels - 1) / steps)).FoldM(begun, (prior, round) =>
                     scope.Chain(extent, prior, (read, write) => scope.Dispatch(Filling(round), write, [read])))
                 from placed in scope.Dispatch(From(0).Called("noise_mask_values"), destination, [ranked])

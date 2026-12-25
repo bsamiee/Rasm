@@ -21,6 +21,7 @@ module ShadingLayout {
     header "noise.h"
     header "optics.h"
     header "parameter.h"
+    header "pigment.h"
     header "primitives.h"
     header "projections.h"
     header "random/draws.h"

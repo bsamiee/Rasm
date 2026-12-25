@@ -102,6 +102,8 @@ Tags:
       SwiftName: DepthRangeParameters
       Fields:
           - { Name: clear_value, SwiftName: clearValue }
+    - { Name: metal_neural_network, SwiftName: NeuralNetworkRecord }
+    - { Name: metal_neural_texture, SwiftName: NeuralTextureRecord }
     - { Name: metal_shutter, SwiftName: ShutterParameters }
     - { Name: metal_motion_blur, SwiftName: MotionBlurParameters }
     - Name: metal_accumulation

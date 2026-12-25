@@ -34,7 +34,9 @@ struct Ramp_integral {
             return bin == table_size(bins) ? float4(0.0F) : metal::fma(table_entry(bins, bin), float4(coordinate - float(bin)), table_entry(within, bin));
         };
         const float4 endpoints = endpoint(last, high) - endpoint(first, low);
-        return left < right ? fold(left / width, metal::min((right - 1U) / width + 1U, groups.get_height()), 1U, endpoints, block) : endpoints;
+        const uint top = left / width;
+        const uint rows = left < right ? (right - 1U) / width + 1U - top : 0U;
+        return fold(Steps<grid_longest_side>(metal::min(rows, groups.get_height())), endpoints, [&](const uint index, const float4 sum) { return block(top + index, sum); });
     }
 
     auto average(const float phase, const float span, const metal_wrap_mode_code wrap) const -> float4 {

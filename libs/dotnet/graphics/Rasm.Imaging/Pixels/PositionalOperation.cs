@@ -88,7 +88,7 @@ public closed record PositionalOperation {
         public Option<HotPixelResponse> Response { get; init; }
         public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     }
-    public sealed record PictureGrain(FilmStock Stock, Length Pixel, float Amount, float Chroma, HashSeed Seed) : PositionalOperation {
+    public sealed record PictureGrain(FilmStock Stock, UnitsNet.Length Pixel, Vector3 Amount, float Chroma, HashSeed Seed) : PositionalOperation {
         public Option<PixelPass> Scan { get; init; }
         public Point Origin { get; init; }
     }

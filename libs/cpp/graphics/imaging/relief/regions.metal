@@ -113,18 +113,20 @@ inline auto added(device uint& word, const uint amount) -> uint {
     const auto ordered = [](const uint a, const uint b) { return uint2(metal::max(a, b), metal::min(a, b)); };
     const auto cut = [&](const bool meets, const int column) {
         const auto joined = [&] {
-            const uint2 left = fold(Steps<region_walk>(), ordered(parent(int2(0)), parent(int2(column, -1))), [&](const uint, const uint2 link) {
-                const uint prior = labels.atomic_fetch_min(place(link.x), uint4(link.y)).x;
-                return prior == link.x ? link.yy : ordered(prior, link.y);
-            }, [](const uint2 link) { return link.x != link.y; });
+            const uint2 left = fold(
+                Steps<region_walk>(),
+                ordered(parent(int2(0)), parent(int2(column, -1))),
+                [&](const uint, const uint2 link) {
+                    const uint prior = labels.atomic_fetch_min(place(link.x), uint4(link.y)).x;
+                    return prior == link.x ? link.yy : ordered(prior, link.y);
+                },
+                [](const uint2 link) { return link.x != link.y; });
             return uint(left.x != left.y);
         };
         return meets ? joined() : 0U;
     };
     const auto corner = [&](const Member member, const int column) { return cut(joining.joined(own[1], member) && !(straight && joining.joined(above[1], member)), column); };
-    const auto corners = [&] {
-        return (open.x ? corner(above[0], -1) : 0U) + (at.x + 1U < values.get_width() ? corner(joining.members(at, int2(0, -1))[1], 1) : 0U);
-    };
+    const auto corners = [&] { return (open.x ? corner(above[0], -1) : 0U) + (at.x + 1U < values.get_width() ? corner(joining.members(at, int2(0, -1))[1], 1) : 0U); };
     added(tally.unfinished, cut(straight && !repeated, 0) + (open.y && rule.diagonal != 0U ? corners() : 0U));
 }
 
@@ -134,8 +136,8 @@ inline auto added(device uint& word, const uint amount) -> uint {
     const auto parent = [&](const uint held) { return labels.atomic_load(place(held)).x; };
     const uint start = parent(own);
     const auto flattened = [&] {
-        const uint2 link = fold(
-            Steps<region_walk>(), uint2(own, start), [&](const uint, const uint2 held) { return uint2(held.y, parent(held.y)); }, [](const uint2 held) { return held.x != held.y; });
+        const uint2 link =
+            fold(Steps<region_walk>(), uint2(own, start), [&](const uint, const uint2 held) { return uint2(held.y, parent(held.y)); }, [](const uint2 held) { return held.x != held.y; });
         link.y != start ? labels.atomic_store(uint4(link.y), at) : void();
         added(tallies[at.y + 1U].regions, uint(link.y == own));
         added(tallies[at.y + 1U].unfinished, uint(link.x != link.y));
@@ -224,22 +226,29 @@ inline auto added(device uint& word, const uint amount) -> uint {
     };
     const bool meets = at.x < (horizontal ? extent.y : extent.x) && (at.y < 2U || rule.diagonal != 0U) && metal::any(wraps(rule.domain, metal_wrap_mode_code_periodic) && step != 0)
                        && metal::all(to >= 0) && joining.joined(joining.member(uint2(from)), joining.member(uint2(to)));
-    fold(Steps<4U * region_walk>(), meets ? found() : Meeting{}, [&](const uint, const Meeting held) {
-        const uint2 seams(seam(held.pieces.x), seam(held.pieces.y));
-        return metal::any(seams != 0U) ? walked(held, seams) : held.pieces.x == held.pieces.y ? closed(held) : linked(held);
-    }, [](const Meeting held) { return held.pieces.x != 0U; });
+    fold(
+        Steps<4U * region_walk>(),
+        meets ? found() : Meeting{},
+        [&](const uint, const Meeting held) {
+            const uint2 seams(seam(held.pieces.x), seam(held.pieces.y));
+            return metal::any(seams != 0U) ? walked(held, seams) : held.pieces.x == held.pieces.y ? closed(held) : linked(held);
+        },
+        [](const Meeting held) { return held.pieces.x != 0U; });
 }
 
 [[kernel]] void region_places(constant Region_tally* tallies [[buffer(2)]], device Region_piece* pieces [[buffer(3)]], const device Region_link* links [[buffer(4)]]) {
     const uint number = grid_position().x;
     const auto placed = [&] {
-        const Region_link region = fold(Steps<region_walk>(), Region_link{number, 0, 0},
-            [&](const uint, const Region_link held) { return crossed(links, pieces[held.piece].seam, held); }, [&](const Region_link held) { return pieces[held.piece].seam != 0U; });
+        const Region_link region = fold(
+            Steps<region_walk>(),
+            Region_link{number, 0, 0},
+            [&](const uint, const Region_link held) { return crossed(links, pieces[held.piece].seam, held); },
+            [&](const Region_link held) { return pieces[held.piece].seam != 0U; });
         const uint endless = region.piece != number ? pieces[number].endless : 0U;
         pieces[number].region = region;
         endless != 0U ? void(metal::atomic_fetch_or_explicit(reinterpret_cast<device metal::atomic_uint*>(&pieces[region.piece].endless), endless, metal::memory_order_relaxed)) : void();
     };
-    number > 0U && number < tallies->regions ? placed() : void();
+    number > 0U && tallies->regions > number ? placed() : void();
 }
 
 [[kernel]] void region_measures(metal::texture2d<uint, metal::access::read> labels [[texture(2)]], device Region_piece* pieces [[buffer(3)]]) {
@@ -280,10 +289,8 @@ inline auto added(device uint& word, const uint amount) -> uint {
     closed(last, extent.x);
 }
 
-[[kernel]] void region_shapes(constant Region_rule& rule [[buffer(0)]],
-    constant Region_tally* tallies [[buffer(2)]],
-    const device Region_piece* pieces [[buffer(3)]],
-    device Region* regions [[buffer(5)]]) {
+[[kernel]] void region_shapes(
+    constant Region_rule& rule [[buffer(0)]], constant Region_tally* tallies [[buffer(2)]], const device Region_piece* pieces [[buffer(3)]], device Region* regions [[buffer(5)]]) {
     const uint number = grid_position().x;
     const device Region_piece& piece = pieces[number];
     const auto shaped = [&] {
@@ -292,9 +299,8 @@ inline auto added(device uint& word, const uint amount) -> uint {
         const long2 sums(sum(1U), sum(2U));
         const long2 middle = sums / count;
         const float2 share = float2(sums - middle * count) / float(count);
-        const long3 centered(sum(3U) + middle.x * (count * middle.x - 2 * sums.x),
-            sum(4U) + middle.x * (count * middle.y - sums.y) - middle.y * sums.x,
-            sum(5U) + middle.y * (count * middle.y - 2 * sums.y));
+        const long3 centered(
+            sum(3U) + middle.x * (count * middle.x - 2 * sums.x), sum(4U) + middle.x * (count * middle.y - sums.y) - middle.y * sums.x, sum(5U) + middle.y * (count * middle.y - 2 * sums.y));
         constexpr float texel_variance = 1.0F / 12.0F;
         const float2 texel_size = rule.domain.texel_size;
         const float3 spread = float3(centered) / float(count) - float3(share.x * share, share.y * share.y) + float3(texel_variance, 0.0F, texel_variance);
@@ -303,14 +309,17 @@ inline auto added(device uint& word, const uint amount) -> uint {
         const float2 difference(0.5F * (covariance.x - covariance.z), covariance.y);
         const float reach = metal::length(difference);
         const float angle = reach > 0.0F ? 0.5F * metal::precise::atan2(difference.y, difference.x) : 0.0F;
-        regions[number] = Region{packed_float2((float2(middle) + share + 0.5F) * texel_size),
+        regions[number] = Region{
+            packed_float2((float2(middle) + share + 0.5F) * texel_size),
             packed_float2(bearing(angle)),
             packed_float2(metal::sqrt(3.0F * metal::max(mean + float2(reach, -reach), 0.0F))),
             float(count) * texel_size.x * texel_size.y,
             regions[number].key,
-            piece.endless};
+            piece.endless
+        };
     };
-    number > 0U && number < tallies->regions && piece.region.piece == number ? shaped() : void();
+    const bool whole = number > 0U && tallies->regions > number && piece.region.piece == number;
+    whole ? shaped() : void();
 }
 
 [[kernel]] void region_frames(metal::texture2d<uint, metal::access::write> charts [[texture(0)]],

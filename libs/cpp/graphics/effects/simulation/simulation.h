@@ -18,7 +18,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { simulation_most_side = 2048, simulation_most_refinement = 8, simulation_most_steps = 256, simulation_most_cycles = 32, simulation_most_light_cells = 128 };
+enum { simulation_most_side = 2048, simulation_most_steps = 256, simulation_most_cycles = 32, simulation_most_light_cells = 128 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,11 +40,18 @@ typedef enum simulation_field : uint32_t { simulation_field_velocity, simulation
 typedef struct simulation_usage {
     double longest MEANING("Seconds the longest command held the GPU");
     double seconds MEANING("Seconds all commands held it");
+    uint64_t peak MEANING("Most bytes one command kept in GPU memory");
 } simulation_usage;
 
 typedef struct simulation_error simulation_error;
 
 typedef struct simulation_library simulation_library;
+
+typedef struct simulation_shaders {
+    const char* _Nullable path MEANING("File of a compiled shader library, null to read bytes");
+    const void* _Nullable bytes MEANING("Compiled shader library in memory, read before the call returns");
+    size_t size;
+} simulation_shaders;
 
 typedef struct simulation_fluid simulation_fluid;
 
@@ -56,7 +63,7 @@ typedef struct simulation_particles simulation_particles;
 
 typedef struct simulation_resolution {
     float cell PARAMETER("m", 0.0F, __FLT_MAX__, "Side of a velocity cell. An axis shorter than one cell is flat");
-    uint32_t refinement PARAMETER("1", 1, simulation_most_refinement, "Cells of the carried quantities along one velocity cell");
+    uint32_t refinement PARAMETER("1", 1, fluid_most_refinement, "Cells of the carried quantities along one velocity cell");
     float frame PARAMETER("s", 0.0F, __FLT_MAX__, "Time between two states a caller can ask for");
     float courant PARAMETER("1", 0.1F, 10.0F, "Most cells matter crosses in one step") USUAL(1.0F, 3.0F);
     uint32_t steps PARAMETER("1", 1, simulation_most_steps, "Most steps one frame is divided into");
@@ -77,9 +84,9 @@ typedef struct simulation_scene {
     simulation_air air;
     uint32_t reserved;
     const fluid_source* _Nullable sources MEANING("What feeds the flow. The field of a stored shape holds the address of its texture object");
-    size_t source_count;
+    size_t source_count PARAMETER("1", 0, fluid_most_sources, "Sources given");
     const fluid_obstacle* _Nullable obstacles MEANING("What stands in the flow, with fields as in sources");
-    size_t obstacle_count;
+    size_t obstacle_count PARAMETER("1", 0, fluid_most_obstacles, "Obstacles given");
     const combustion_fuel* _Nullable fuel MEANING("What burns where the carried quantities hold fuel, null for a flow that only carries");
     void* _Nullable force MEANING("Volume texture of force in N/m3 over the domain");
 } simulation_scene;
@@ -101,7 +108,7 @@ typedef struct simulation_drawing {
 
 [[gnu::nothrow]] uint64_t simulation_library_interface_digest();
 
-[[gnu::nothrow]] simulation_status simulation_library_open(uint64_t interface_digest, void* device, const scheduling_pace* pace, const char* _Nonnull const* _Nonnull paths, size_t count, simulation_library* _Nullable* _Nonnull library, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Makes the one queue all work runs on. Work a caller gave other queues on a texture or buffer has ended before a call takes it, and has not begun before the call returns") simulation_status simulation_library_open(uint64_t interface_digest, void* device, const scheduling_pace* pace, const simulation_shaders* shaders, size_t count, simulation_library* _Nullable* _Nonnull library, const simulation_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] simulation_usage simulation_library_usage_read(const simulation_library* library);
 
@@ -113,13 +120,13 @@ typedef struct simulation_drawing {
 
 [[gnu::nothrow]] MEANING("Holds from the time the fluid stands at. Earlier times keep the scenes they ran with") simulation_status simulation_fluid_change(simulation_fluid* fluid, const simulation_scene* scene, const simulation_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Reaches the frame nearest to a time, earlier or later") simulation_status simulation_fluid_advance(simulation_fluid* fluid, void* metal4_queue, double time, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Reaches the frame nearest to a time, earlier or later") simulation_status simulation_fluid_advance(simulation_fluid* fluid, double time, const simulation_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] double simulation_fluid_time_read(const simulation_fluid* fluid);
 
 [[gnu::nothrow]] MEANING("Volume texture that holds until the next call on the fluid, null before the first state and for openness where nothing stands") void* _Nullable simulation_fluid_field_read(const simulation_fluid* fluid, simulation_field field);
 
-[[gnu::nothrow]] simulation_status simulation_fluid_draw(simulation_fluid* fluid, void* metal4_queue, const fire_layer* layer, const simulation_drawing* drawing, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] simulation_status simulation_fluid_draw(simulation_fluid* fluid, const fire_layer* layer, const simulation_drawing* drawing, const simulation_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void simulation_fluid_destroy(simulation_fluid* _Nullable fluid);
 
@@ -127,7 +134,7 @@ typedef struct simulation_drawing {
 
 [[gnu::nothrow]] simulation_status simulation_particles_create(simulation_library* library, uint32_t capacity, simulation_particles* _Nullable* _Nonnull particles, const simulation_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] simulation_status simulation_particles_advance(simulation_particles* particles, void* metal4_queue, const particle_step* step, const fluid_source* source, float births, const simulation_fluid* _Nullable air, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] simulation_status simulation_particles_advance(simulation_particles* particles, const particle_step* step, const fluid_source* source, float births, const simulation_fluid* _Nullable air, const simulation_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void* simulation_particles_buffer_read(const simulation_particles* particles);
 
@@ -141,7 +148,7 @@ typedef struct simulation_drawing {
 
 [[gnu::nothrow]] simulation_status simulation_waves_create(simulation_library* library, const simulation_domain* domain, float cell, simulation_waves* _Nullable* _Nonnull waves, const simulation_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] simulation_status simulation_waves_advance(simulation_waves* waves, void* metal4_queue, const wave_step* step, void* _Nullable forcing, void* _Nullable depth, const fluid_obstacle* _Nullable obstacles, size_t obstacle_count, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] simulation_status simulation_waves_advance(simulation_waves* waves, const wave_step* step, void* _Nullable forcing, void* _Nullable depth, const fluid_obstacle* _Nullable obstacles, size_t obstacle_count, const simulation_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void* simulation_waves_surface_read(const simulation_waves* waves);
 
@@ -153,7 +160,7 @@ typedef struct simulation_drawing {
 
 [[gnu::nothrow]] MEANING("Bytes the offsets take, 0 for a grid no index can hold") size_t simulation_neighbors_size_read(const neighbor_grid* grid);
 
-[[gnu::nothrow]] simulation_status simulation_neighbors_index(simulation_library* library, void* metal4_queue, void* points, uint32_t count, const neighbor_grid* grid, void* offsets, void* ordered, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] simulation_status simulation_neighbors_index(simulation_library* library, void* points, uint32_t count, const neighbor_grid* grid, void* offsets, void* ordered, const simulation_error* _Nullable* _Nullable error);
 
 #pragma clang assume_nonnull end
 

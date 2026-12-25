@@ -47,7 +47,7 @@ public struct ImageConvolution: Sendable {
         let group = tile
         let extent = MTLSize(width: target.width, height: target.height, depth: 1)
         return ImageGPU.kernel(
-            function ?? (group == nil ? "convolution" : "convolution_tiled"), into: target, reading: [source], buffers: [parameters ?? .value(window), ImageGPU.origin, .buffer(weights)],
+            function ?? "convolution", into: target, reading: [source], buffers: [parameters ?? .value(window), nil, .buffer(weights)],
             grid: .threads(extent, threadsPerThreadgroup: group))
     }
 

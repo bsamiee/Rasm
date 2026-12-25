@@ -81,3 +81,7 @@ public struct WorldTexture: Equatable, Sendable {
         return pyramid
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MTLPixelFormat { fileprivate var storesSignedNormal: Bool { [.rgba8Snorm, .rgba16Snorm, .rgba16Float, .rgba32Float].contains(self) } }

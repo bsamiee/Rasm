@@ -67,7 +67,7 @@ struct Placed_shard {
     auto cut(const shading::Ray_segment ray) const -> Solid_hit {
         const shading::Ray_segment inside{released(attitude, ray.origin - position), released(attitude, ray.direction)};
         const Solid_hit sheet = Solid_hit{}.cut(inside, float3(0.0F, 0.0F, 1.0F), 0.0F, 0U).cut(inside, float3(0.0F, 0.0F, -1.0F), thickness, 1U);
-        const Solid_hit hit = fold(0U, metal::min(shard->corners, uint(shader_transition_limit_corners)), 1U, sheet, [&](const uint corner, const Solid_hit held) {
+        const Solid_hit hit = fold(Steps<shader_transition_limit_corners>(shard->corners), sheet, [&](const uint corner, const Solid_hit held) {
             const Shard_edge edge = Shard_edge::of(*shard, corner);
             return held.cut(inside, float3(edge.outward, 0.0F), edge.distance, 2U);
         });
@@ -109,9 +109,9 @@ struct Shattered {
         const uint tile = Shard_tiles::start(uint2(at.uv * at.extent) / uint(shader_transition_limit_tile), at.extent);
         const auto listed = [&](const uint start) {
             return [&, start](const auto initial, const auto step) {
-                return fold(0U, uint(Shard_tiles::words), 1U, initial, [&](const uint word, const auto outer) {
+                return fold(Steps<Shard_tiles::words>(), initial, [&](const uint word, const auto outer) {
                     const uint mask = tiles[start + word];
-                    return fold(0U, metal::popcount(mask), 1U, Bit_walk{mask, outer}, [&](const uint, const auto walk) {
+                    return fold(Steps<32U>(metal::popcount(mask)), Bit_walk{mask, outer}, [&](const uint, const auto walk) {
                         const Placed_shard piece = Placed_shard::at(shards, poses, 32U * word + metal::ctz(walk.left), thickness, seconds, moment);
                         return Bit_walk{walk.left & (walk.left - 1U), step(piece, walk.held)};
                     }).held;
@@ -127,7 +127,7 @@ struct Shattered {
             const float running = settings.rupture * interval / metal::length(half_size + metal::abs(origin));
             const float2 pane = piece.source(found.point, found.hit.face);
             const float opening = piece.loose > 0.0F ? 1.0F : ramp(seconds + moment - running * metal::distance(pane, origin), running * at.step().y);
-            const float3 rim = fold(0U, metal::min(shard.corners, uint(shader_transition_limit_corners)), 1U, float3(0.0F, 0.0F, INFINITY), [&](const uint corner, const float3 held) {
+            const float3 rim = fold(Steps<shader_transition_limit_corners>(shard.corners), float3(0.0F, 0.0F, INFINITY), [&](const uint corner, const float3 held) {
                 const Shard_edge edge = Shard_edge::of(shard, corner);
                 const float2 border = half_size - metal::abs(float2(shard.home) + edge.middle);
                 const float inside = edge.distance - metal::dot(edge.outward, pane - float2(shard.home));
@@ -241,7 +241,7 @@ struct Sanded {
             constexpr uint reached = 4U;
             const float2 home = (metal::floor(pixel / settings.grain) + 0.5F) * settings.grain;
             const float2 toward = safe_normalize(settings.light.direction.xy) * settings.grain;
-            const auto cast = [&] { return fold(1U, reached + 1U, 1U, 0.0F, [&](const uint step, const float held) { return held + float(stored(toward * float(step)) != UINT_MAX) / float(reached); }); };
+            const auto cast = [&] { return fold(Steps<reached>(), 0.0F, [&](const uint step, const float held) { return held + float(stored(toward * float(step + 1U)) != UINT_MAX) / float(reached); }); };
             return field.loose(home) <= 0.0F ? pictures.first(at.uv) : dimmed(pictures.second(at.uv), settings.light.shadow * cast());
         };
         return key != UINT_MAX ? flying() : resting();

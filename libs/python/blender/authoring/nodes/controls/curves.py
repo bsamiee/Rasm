@@ -1,17 +1,21 @@
 """Native curve maps, their clipping, and coordinate transforms."""
 
+from collections.abc import Mapping
+from contextlib import ExitStack
 from functools import partial
-from typing import Literal, override, Self
+from typing import ClassVar, Literal, override, Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
-from mathutils import Color
+from expression import NOTHING, Option, Some
 import msgspec
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.rna.paths import struct_at
+from rasm.datablocks.rna.paths import RnaPath, Struct
+from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import Edited
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Outcome, typed
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -38,6 +42,7 @@ class CurveAxes(msgspec.Struct, frozen=True, kw_only=True):
 class CurvePoints(Edited, frozen=True, kw_only=True):
     """Curve maps, clipping, endpoint extension, and per-point interpolation."""
 
+    editor: ClassVar[type[Struct]] = bpy.types.CurveMapping
     maps: tuple[Points, *tuple[Points, ...]]
     clip: Option[tuple[float, float, float, float]] = NOTHING
     handle: Handle | tuple[tuple[Handle, ...], ...] = "VECTOR"
@@ -48,77 +53,54 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
     white_level: tuple[float, ...] | None = None
 
     @classmethod
-    @override
-    def read(cls, live: bpy.types.Node | bpy.types.CurveMapping | bpy.types.NodeSocketClosure | bpy.types.NodeTreeInterfaceSocketClosure, /) -> Outcome[Self]:
-        """Captures native interpolation and point coordinates for each channel."""
+    def read(cls, holder: Struct, /) -> Outcome[Self]:
+        """Captures the points, handles and clipping of every native curve."""
 
-        def captured(mapping: bpy.types.CurveMapping) -> Outcome[Self]:
-            match tuple(tuple((point.location.x, point.location.y) for point in curve.points) for curve in mapping.curves):
-                case (first, *rest) if first:
-                    return Ok(
-                        cls(
-                            maps=(first, *rest),
-                            clip=Some((mapping.clip_min_x, mapping.clip_min_y, mapping.clip_max_x, mapping.clip_max_y)),
-                            handle=tuple(tuple(point.handle_type for point in curve.points) for curve in mapping.curves),
-                            clipped=mapping.use_clip,
-                            extend=mapping.extend,
-                            tone=mapping.tone,
-                            black_level=mapping.black_level[:],
-                            white_level=mapping.white_level[:],
-                        )
-                    )
-                case _:
-                    return Error(Fault.of(Reason.ABSENT, mapping, member="curves"))
-
-        return _mapping(live).bind(captured)
-
-    @override
-    def applied_to(self, live: bpy.types.Node | bpy.types.CurveMapping | bpy.types.NodeSocketClosure | bpy.types.NodeTreeInterfaceSocketClosure, /) -> Outcome[None]:
-        return _mapping(live).bind(self._apply)
-
-    def _apply(self, mapping: bpy.types.CurveMapping, /) -> Outcome[None]:
-        handles = tuple((self.handle,) * len(points) for points in self.maps) if isinstance(self.handle, str) else self.handle
-        try:
-            for curve, points, modes in zip(mapping.curves, self.maps, handles, strict=True):
-                for x, y in points[len(curve.points) :]:
-                    curve.points.new(x, y)
-                for _ in range(len(curve.points) - len(points)):
-                    curve.points.remove(curve.points[-1])
-                for point, (x, y), mode in zip(curve.points, points, modes, strict=True):
-                    point.location.x, point.location.y = x, y
-                    point.handle_type = mode
-            for x_min, y_min, x_max, y_max in self.clip.to_list():
-                mapping.clip_max_x, mapping.clip_max_y = max(x_max, mapping.clip_min_x), max(y_max, mapping.clip_min_y)
-                mapping.clip_min_x, mapping.clip_min_y = x_min, y_min
-                mapping.clip_max_x, mapping.clip_max_y = x_max, y_max
-                mapping.reset_view()
-            mapping.extend = self.extend
-            if self.tone is not None:
-                mapping.tone = self.tone
-            if self.black_level is not None:
-                mapping.black_level = Color(self.black_level)
-            if self.white_level is not None:
-                mapping.white_level = Color(self.white_level)
-            mapping.use_clip = self.clipped
-            mapping.update()
-        except (RuntimeError, TypeError, ValueError) as error:
-            return Error(Fault.of(HostReason.REFUSED, mapping, error))
-        return Ok(None)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _mapping(live: bpy.types.Node | bpy.types.CurveMapping | bpy.types.NodeSocketClosure | bpy.types.NodeTreeInterfaceSocketClosure, /) -> Outcome[bpy.types.CurveMapping]:
-    match live:
-        case bpy.types.CurveMapping():
-            return Ok(live)
-        case bpy.types.NodeSocketClosure() | bpy.types.NodeTreeInterfaceSocketClosure():
-            return option.of_optional(live.curve_mapping if live.closure_type in {"FLOAT_CURVE", "VECTOR_CURVES", "RGB_CURVES"} else None).to_result_with(
-                partial(Fault.of, Reason.ABSENT, live, member="curve_mapping")
+        def captured(mapping: bpy.types.CurveMapping) -> Self:
+            first, *rest = (tuple((point.location.x, point.location.y) for point in curve.points) for curve in mapping.curves)
+            return cls(
+                maps=(first, *rest),
+                clip=Some((mapping.clip_min_x, mapping.clip_min_y, mapping.clip_max_x, mapping.clip_max_y)),
+                handle=tuple(tuple(point.handle_type for point in curve.points) for curve in mapping.curves),
+                clipped=mapping.use_clip,
+                extend=mapping.extend,
+                tone=mapping.tone,
+                black_level=mapping.black_level[:],
+                white_level=mapping.white_level[:],
             )
-        case _:
-            return struct_at(live, ("mapping",), bpy.types.CurveMapping).to_result_with(partial(Fault.of, Reason.ABSENT, live, member="mapping"))
+
+        return cls.held(holder).bind(partial(typed, bpy.types.CurveMapping, holder)).map(captured)
+
+    @property
+    @override
+    def closure_type(self) -> "rna_enums.SocketClosureTypeItems":
+        match self.maps:
+            case (_,):
+                return "FLOAT_CURVE"
+            case (_, _, _):
+                return "VECTOR_CURVES"
+            case _:
+                return "RGB_CURVES"
+
+    @property
+    @override
+    def members(self) -> Mapping[str, Value]:
+        levels = {"tone": self.tone, "black_level": self.black_level, "white_level": self.white_level}
+        limits = {name: value for clip in self.clip.to_list() for name, value in zip(("clip_min_x", "clip_min_y", "clip_max_x", "clip_max_y"), clip, strict=True)}
+        return {"extend": self.extend, "use_clip": self.clipped, **limits, **{name: level for name, level in levels.items() if level is not None}}
+
+    @property
+    @override
+    def points(self) -> Mapping[RnaPath, tuple[Mapping[str, Value], ...]]:
+        handles = tuple((self.handle,) * len(points) for points in self.maps) if isinstance(self.handle, str) else self.handle
+        return {
+            ("curves", index, "points"): tuple({"location": point, "handle_type": handle} for point, handle in zip(points, modes, strict=True))
+            for index, (points, modes) in enumerate(zip(self.maps, handles, strict=True))
+        }
+
+    @override
+    def drawn(self, holder: Struct, rollback: ExitStack, /) -> Outcome[None]:
+        return super().drawn(holder, rollback).bind(lambda _: self.held(holder)).bind(partial(typed, bpy.types.CurveMapping, holder)).map(bpy.types.CurveMapping.reset_view)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

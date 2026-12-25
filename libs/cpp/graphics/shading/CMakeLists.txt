@@ -30,6 +30,7 @@ target_sources(
                 noise.h
                 optics.h
                 parameter.h
+                pigment.h
                 primitives.h
                 projections.h
                 random/draws.h
@@ -42,6 +43,6 @@ target_sources(
                 transport.h
                 varying.h
                 visibility.h
-        FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES cells.h diffuse.h distance_transform.h dual.h filter.h instantiation.h microfacet.h microflake.h numerics/fourier.h numerics/iteration.h numerics/rational.h numerics/reduction.h numerics/reservation.h perceptual.h procedural.h random/sequences.h strewing.h surface_layers.h surface_location.h voronoi.h
+        FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES cells.h diffuse.h distance_transform.h dual.h filter.h instantiation.h microfacet.h microflake.h numerics/bessel.h numerics/fourier.h numerics/iteration.h numerics/rational.h numerics/reduction.h numerics/reservation.h perceptual.h procedural.h random/sequences.h strewing.h surface_layers.h surface_location.h voronoi.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap ShadingLayout.apinotes
 )

@@ -98,12 +98,13 @@ static inline auto strewn(const Surface_location at, const float cell, const Ste
 }
 
 static inline auto uneven(const float3 at, const float size, const float hurst, const float deviation, const float blur, const uint seed) -> float {
-    constexpr float octave_variance = 0.16F;
     const auto gathered = [&] {
-        const float persistence = metal::exp2(-2.0F * metal::max(hurst, 0x1p-6F));
-        const float octaves = metal::clamp(metal::log2(size / metal::max(blur, FLT_MIN)), 0.0F, float(wander_octaves));
-        const float standard = wander(at, size, hurst, 1.0F, blur, seed).shift.x * metal::sqrt((1.0F - persistence) / octave_variance);
-        return lognormal(deviation, standard, 1.0F - metal::powr(persistence, octaves));
+        const float kept = metal::exp2(-2.0F * metal::max(hurst, 0x1p-6F));
+        const float resolved = metal::clamp(metal::log2(size / metal::max(blur, FLT_MIN)), 0.0F, float(wander_octaves));
+        const float finest = metal::fract(resolved);
+        const float seen = 1.0F - metal::powr(kept, metal::floor(resolved)) * (1.0F - finest * finest * (1.0F - kept));
+        const float visible = metal::sqrt(seen / (1.0F - metal::powr(kept, float(wander_octaves))));
+        return lognormal(deviation * visible, safe_div(wander(at, size, hurst, 1.0F, blur, seed).standard().x, visible));
     };
     return deviation > 0.0F && size > 0.0F ? gathered() : 1.0F;
 }

@@ -33,6 +33,9 @@ public sealed record Scatter(
     [Description("Least distance between two elements of a level, and none ties it to evenness")]
     public Option<ShortSideLength> Separation { get; init; }
 
+    [Description("Place on the frame one element of a wholly even field stands at, the others a spacing apart from it")]
+    public Option<UnitPoint> Anchor { get; init; }
+
     [Description("Push elements apart until gaps are equal in every direction, with no trace of a grid")]
     public Option<Relaxation> Relaxation { get; init; }
 
@@ -174,18 +177,9 @@ public sealed record Clustering(
             LightByRank = 0.6f,
         }, members);
 
-    [Description("One cluster, its center within a quarter of its radius of a place on the frame")]
-    public static Clustering At(UnitPoint place, ShortSideLength radius, float members) {
-        ShortSideLength spacing = ShortSideLength.Create(radius / 2f);
-        ShortSideLength side = ShortSideLength.Create(spacing / 2f);
-        return new(new Scatter(spacing, radius) {
-            Density = new Varying<float>(1f) {
-                Follows = Some<Coverage>(new CoverageSource.Shape(
-                    ShapePrimitive.Default with { Kind = ShapeKind.Box, Placement = new FieldPlacement(place, Angle.Zero), Width = side, Height = side }, ShortSideLength.Create(0f))),
-            },
-            Evenness = 1f,
-        }, members);
-    }
+    [Description("One cluster around a place on the frame")]
+    public static Clustering At(UnitPoint place, ShortSideLength radius, float members)
+        => new(new Scatter(ShortSideLength.Create(16f * float.Max(1f, (float)radius)), radius) { Density = 1f, Evenness = 1f, Anchor = place }, members);
 }
 
 [Description("Thin pieces of one outline scattered over the picture, each turned and tilted by itself")]
@@ -232,15 +226,13 @@ public sealed record Flakes(
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Elements.IsEmpty ? Option<EffectResult>.None
             : from look in Fault.Unless(this is { Softness: >= 0f and <= 1f, Additivity: >= 0f and <= 1f, Crowding: >= 0f }, ImagingReason.Range, (Softness, Additivity, Crowding))
-              from outline in Outline.Traverse(shape => shape.Field(context.Extent).Map(field => Centered(shape, field, context.Extent))).As()
+              from outline in Outline.Traverse(shape => {
+                  Vector2 center = DistanceField.Point(context.Extent, shape.Placement.Center);
+                  return shape.Field(context.Extent).Map(field => (Field: (DistanceField)new DistanceField.Placed(field, -center, Angle.Zero), Radius: shape.Reach(context.Extent, center)));
+              }).As()
               from colors in context.Ramp(Colors)
               from placed in context.Populated<Flakes>(input, Elements, Clusters, Clock.At(context).Held)
               select Some(context.Layer(new ProceduralField.PopulationLayer(
                   placed, Placement.Frame(context.Extent), Placement.Shares(context.Extent), colors, context.Encoding, outline.Map(static held => held.Field),
                   outline.Map(static held => held.Radius).IfNone(1f), Softness, (float)Thinness, Additivity, Crowding)));
-
-    private static (DistanceField Field, float Radius) Centered(ShapePrimitive shape, DistanceField field, PixelExtent extent) {
-        Vector2 center = DistanceField.Point(extent, shape.Placement.Center);
-        return (new DistanceField.Placed(field, -center, Angle.Zero), shape.Reach(extent, center));
-    }
 }

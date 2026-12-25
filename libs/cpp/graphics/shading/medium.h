@@ -2,9 +2,6 @@
 
 #include "parameter.h"
 #include "primitives.h"
-#ifndef __METAL_VERSION__
-#include <math.h>
-#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 

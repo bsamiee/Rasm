@@ -1,67 +1,60 @@
 #pragma once
 
-#include "../stage.h"
+#include "../layouts/units.h"
 #include "../structure/fractures.h"
 #include "../structure/nap.h"
 #include "../structure/strands.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_crease_generations = 4, material_follicle_kinds = 2 };
+enum { material_follicle_kinds = 2, material_follicle_members = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef struct material_anatomy {
+    float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the spine");
+    float spine PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Distance of the spine from the origin");
+    float breadth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from the spine at which the skin is halfway to its flank, 0 for one skin all over") USUAL(0.05F, 0.6F);
+    float flank PARAMETER(parameter_unit_one, -0.9F, 8.0F, "Width a cell gains from spine to flank, over its width at the spine") USUAL(-0.7F, 2.0F);
+    float stretch PARAMETER(parameter_unit_one, -0.5F, 1.0F, "Elongation along the spine");
+    float drift PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance the lie of the skin strays from the spine over one region");
+    float region PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Size of a region of the animal") USUAL(0.05F, 0.6F);
+#ifdef __METAL_VERSION__
+    auto mapped(const struct Surface_location at, const uint seed) const -> struct Surface_location;
+#endif
+} material_anatomy;
+
 typedef struct material_creases {
-    packed_float2 pitch PARAMETER(parameter_unit_meter, 0.00001F, 10.0F, "Distance between creases along the grain and across it") USUAL(0.0003F, 0.05F);
-    packed_float2 irregularity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of cells from their rows, along and across") USUAL(0.1F, 1.0F);
-    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn against the lie of the skin");
-    float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of each row over the one before, in cells");
-    float squareness PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Outline of a cell, a lozenge at 1, a polygon at 2 and a tile above it");
-    float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of cell sizes") USUAL(0.0F, 0.4F);
-    float wander PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Distance creases stray from their straight line over the pitch") USUAL(0.0F, 0.4F);
-    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the creases that folded");
-    float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How gradually a crease ends, cut off at 0") USUAL(0.05F, 0.5F);
-    float depth PARAMETER(parameter_unit_meter, -0.02F, 0.02F, "Median depth of a crease, a ridge below 0") USUAL(0.00001F, 0.001F);
-    float depth_spread PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of depth between creases");
-    float width PARAMETER(parameter_unit_meter, 0.000001F, 0.05F, "Distance over which skin falls into a crease") USUAL(0.00005F, 0.002F);
-    float fullness PARAMETER(parameter_unit_one, 0.25F, 8.0F, "Section of a cell, a cushion with sharp creases below 1 and a plate with steep sides above it");
-    float gap PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width of the skin laid bare between two cells");
-    float rounding PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Radius at the bottom of a crease");
-    float lap PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Height the free end of a cell stands over the root of the next");
+    material_fractures lines MEANING("Order the creases formed in, each ending on an older one, their opening being the width of a crease");
+    float steepness PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Depth of a crease over half its width, none at 0 and a ridge below it") USUAL(0.1F, 1.5F);
+    float fullness PARAMETER(parameter_unit_one, 0.25F, 8.0F, "Section of a cell, a cushion with sharp creases below 1 and a plate with steep sides above it") USUAL(0.7F, 3.0F);
+    float ending PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Slope at which a crease runs out toward an older one that stayed shut") USUAL(0.02F, 0.5F);
     float strain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far bending opened the skin along these creases");
 } material_creases;
 
 typedef struct material_emboss {
-    material_creases plate MEANING("Creases engraved in the plate or mold, none at a depth of 0");
-    float flattening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief below the press irons out");
-    uint32_t seed MEANING("Draw of the plate");
+    material_units tiles MEANING("Grid engraved in the plate, none at a module of 0");
+    material_creases creases MEANING("Creases engraved in it");
+    float flattening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief below that the press irons out");
     STAGE
 } material_emboss;
 
 typedef struct material_follicles {
-    packed_float2 pitch PARAMETER(parameter_unit_meter, 0.00001F, 1.0F, "Distance between groups of hairs along the grain and across it") USUAL(0.0002F, 0.02F);
-    packed_float2 offset PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Place of a group in its cell, in pitches from the middle");
+    packed_float2 pitch PARAMETER(parameter_unit_meter, 0.00001F, 1.0F, "Distance between groups of hairs along the spine and across it") USUAL(0.0002F, 0.02F);
     float irregularity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of groups from their rows");
-    float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of each row over the one before, in pitches");
-    uint32_t members PARAMETER(parameter_unit_one, 0U, 8U, "Hairs in a group, 0 for bare skin");
+    uint32_t members PARAMETER(parameter_unit_one, 0, material_follicle_members, "Hairs in a group, 0 for bare skin");
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Distance between hairs of a group");
-    float gathering PARAMETER(parameter_unit_one, 0.0F, 1.0F, "A group stands in a row across the grain at 0 and in a ring at 1");
-    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hairs that left an open mouth");
-    float radius PARAMETER(parameter_unit_meter, 0.000001F, 0.02F, "Radius of a mouth") USUAL(0.00002F, 0.001F);
-    float radius_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of that radius over the mean");
-    float slant PARAMETER(parameter_unit_one, 1.0F, 6.0F, "Length of a mouth over its width, as hairs leave the skin at an angle");
-    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of a mouth") USUAL(0.00002F, 0.0005F);
-    float rise PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height of the nodule around a mouth");
-    float nodule PARAMETER(parameter_unit_meter, 0.000001F, 0.05F, "Radius of that nodule");
+    float gathering PARAMETER(parameter_unit_one, 0.0F, 1.0F, "A group stands in a row across the spine at 0 and in a ring at 1");
+    float closed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hairs that left no open mouth");
+    float radius PARAMETER(parameter_unit_meter, 0.000001F, 0.02F, "Median radius of a mouth") USUAL(0.00002F, 0.001F);
+    float radius_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of that radius");
+    float slant PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Length a mouth gains along the spine over its width, as hairs leave the skin at an angle");
+    float depth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Depth of a mouth over its radius");
+    float nodule PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Radius of the raised skin around a mouth, 0 for none");
+    float rise PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Height of that skin over its radius");
+    float lean PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Distance of the mouth from the middle of it, over its radius, along the spine");
+    float stain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the raised skin loses against the field");
 } material_follicles;
-
-typedef struct material_marking {
-    simd_float4 color MEANING("Color of the marked cells, linear Rec.709, and the strength of the marking");
-    simd_float4 rim MEANING("Color of the cells beside them, and its strength");
-    material_creases figure MEANING("Network the marking follows, its depth ignored");
-    float band PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the marking");
-    float rim_width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the rim");
-} material_marking;
 
 typedef struct material_sueding {
     material_nap nap MEANING("How the raised fibers lie");
@@ -72,483 +65,248 @@ typedef struct material_sueding {
 
 typedef struct material_hide {
     material_constituent body MEANING("Tanned fiber before any dye");
-    material_creases creases MEANING("Generations of creases from the broadest to the finest")[material_crease_generations];
+    material_anatomy anatomy;
+    material_creases folds MEANING("Creases bending left");
+    material_creases grain MEANING("Creases the skin grew with");
     material_follicles follicles MEANING("Coarse hairs, then fine ones")[material_follicle_kinds];
-    material_marking marking;
     material_strands scars MEANING("Healed cuts, where no grain grew back");
     material_sueding sueding;
-    float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the spine");
-    float drift PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance the lie of the skin strays from the spine over one region");
-    float region PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Size of a region of the animal") USUAL(0.05F, 0.6F);
-    float looseness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Hand of the skin, 1 as listed, tight below it and loose above it");
-    float looseness_spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of looseness between regions");
-    float stretch PARAMETER(parameter_unit_one, -0.5F, 1.0F, "Elongation along the spine");
-    float uptake PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Porosity of open creases and follicles against that of the domes");
-    float tone PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of the body color between regions");
+    float uptake PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Porosity of open creases and follicles above that of the domes");
+    float matting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Gloss creases and follicles lose against the domes");
     uint32_t seed MEANING("Draw of the hide");
     STAGE
 } material_hide;
 
+typedef struct material_marking {
+    simd_float4 color MEANING("Color of the marked scales, linear Rec.709, and the strength of the marking");
+    simd_float4 rim MEANING("Color of the scales beside them, and its strength");
+    material_fractures figure MEANING("Network the marking follows");
+    float band PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the marking, 0 for none");
+    float rim_width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the rim");
+    float scatter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of the border from scale to scale");
+} material_marking;
+
+typedef struct material_reptile {
+    material_constituent plate MEANING("Horn of a scale");
+    material_constituent hinge MEANING("Bare skin between scales");
+    material_anatomy anatomy;
+    material_units scales MEANING("Rows of scales, their joint being the bare skin");
+    material_creases wrinkles MEANING("Creases on the face of a scale");
+    material_marking marking;
+    float keel PARAMETER(parameter_unit_meter, -0.02F, 0.02F, "Height of a ridge along the middle of a scale, a slit below 0");
+    float keel_width PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Width of that ridge");
+    float organ PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Radius of the sense organ near the rear of a scale, 0 for none");
+    float organ_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the scales that carry one");
+    float shading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light a scale loses toward its rim");
+    float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between scales");
+    uint32_t seed MEANING("Draw of the animal");
+    STAGE
+} material_reptile;
+
 #ifdef __METAL_VERSION__
 
-#include "../../shading/gradient_noise.h"
-
-struct Skin_frame {
-    float2 place;
-    metal::float2x3 climb;
-    float regional;
-};
+#include "../../shading/procedural.h"
 
 struct Creased {
-    Dual<2> height;
-    Dual<2> wall;
-    float openness;
-    float2 center;
-    uint element;
+    Dual<2> depth;
+    Dual<2> edge = -INFINITY;
+    Dual<2> most = INFINITY;
+    float openness = 0.0F;
 };
 
-struct Crease_cell {
-    float order;
-    float2 rate;
-    float2 local;
-    uint key;
+struct Haired {
+    Dual<2> height;
+    float openness = 0.0F;
+    float raised = 0.0F;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [FRAME]
+// --- [ANATOMY]
 
-static inline auto wandered_climb(const Wander field, const int lane) -> float3 { return float3(field.rate[0][lane], field.rate[1][lane], field.rate[2][lane]); }
-
-static inline auto skin_frame(const material_hide hide, const Surface_location at) -> Skin_frame {
-    const Wander lie = wander(at.point, hide.region, 0.7F, 1.0F, metal::max(at.footprint(), 0.12F * hide.region), branch(hide.seed, 1U));
-    const float2 spine = bearing(hide.heading);
-    const float2 aside(-spine.y, spine.x);
-    const float2 scale = float2(1.0F / (1.0F + hide.stretch), metal::sqrt(1.0F + hide.stretch));
-    const float2 moved = at.point.xy + hide.drift * lie.shift.xy;
-    const auto climb = [&](const float2 axis) { return float3(axis, 0.0F) + hide.drift * (axis.x * wandered_climb(lie, 0) + axis.y * wandered_climb(lie, 1)); };
-    return {float2(metal::dot(moved, spine), metal::dot(moved, aside)) * scale, metal::float2x3(climb(spine) * scale.x, climb(aside) * scale.y), lie.shift.w};
+inline auto material_anatomy::mapped(const Surface_location at, const uint seed) const -> Surface_location {
+    const Wander lie = drift > 0.0F ? wander<3U>(at.point, region, 0.7F, 1.0F, at.footprint(), seed) : Wander{float4(0.0F), metal::matrix<float, 3, 4>(0.0F)};
+    const float2 forward = bearing(heading);
+    const auto lane = [&](const float2 axis) {
+        const float4 across(drift * axis, 0.0F, 0.0F);
+        const float3 bent(metal::dot(lie.rate[0], across), metal::dot(lie.rate[1], across), metal::dot(lie.rate[2], across));
+        return Dual<2>(metal::dot(at.point.xy, axis) + metal::dot(lie.shift, across), at.differential(float3(axis, 0.0F) + bent));
+    };
+    const auto widened = [&](const Dual<2> across) {
+        const float whole = 1.0F + flank;
+        const float root = metal::sqrt(whole);
+        const float t = across.value / breadth;
+        return across.mapped(breadth * (t + flank * metal::atan(t * root) / root) / whole, (1.0F + t * t) / (1.0F + whole * t * t));
+    };
+    const Dual<2> along = lane(forward) * (1.0F / (1.0F + stretch));
+    const Dual<2> beside = (lane(float2(-forward.y, forward.x)) - spine) * metal::sqrt(1.0F + stretch);
+    const Dual<2> across = breadth > 0.0F ? widened(beside) : beside;
+    return {float3(along.value, across.value, at.point.z), float3(along.slope.x, across.slope.x, at.dx.z), float3(along.slope.y, across.slope.y, at.dy.z)};
 }
 
 // --- [CREASES]
 
-static inline auto crease_cell(const material_creases set, const float2 at, const int2 cell, const float shift, const uint seed) -> Crease_cell {
-    const uint4 words = hashed(int4(cell, 0, 0), seed);
-    const float4 draw = unit_draws(words);
-    const float2 local = at - float2(cell) - float2(shift, 0.0F) - 0.5F - float2(set.irregularity) * (draw.xy - 0.5F);
-    const float2 size = metal::abs(local);
-    const float peak = metal::max(metal::max(size.x, size.y), FLT_EPSILON);
-    const float2 ratio = size / peak;
-    const float2 raised = metal::powr(ratio, set.squareness);
-    const float total = raised.x + raised.y;
-    const float level = metal::powr(total, 2.0F / set.squareness);
-    const float2 rate = 2.0F * peak * (level / total) * metal::copysign(safe_div(raised, ratio), local);
-    return {peak * peak * level - set.variety * draw.z, rate, local, words.w};
-}
-
-static inline auto creased(const material_creases set, const Skin_frame frame, const Surface_location at, const float hand, const uint seed) -> Creased {
-    constexpr uint kept = 4U;
-    constexpr float swap = 0.12F;
-    constexpr metal::array<uint2, 6> pairs{{uint2(0U, 1U), uint2(0U, 2U), uint2(0U, 3U), uint2(1U, 2U), uint2(1U, 3U), uint2(2U, 3U)}};
-    const float2 pitch(set.pitch);
-    const float mean = metal::sqrt(pitch.x * pitch.y);
+static inline auto creased(const material_creases set, const Surface_location at) -> Creased {
+    const Fracture_frame frame = framed(set.lines, at);
     const float pixel = at.footprint();
-    const Wander stray = wander(float3(frame.place / pitch, 0.0F), 2.0F, 0.7F, 1.0F, metal::max(pixel / mean, 0.2F), branch(seed, 1U));
-    const float2 heading = bearing(set.turn);
-    const metal::float2x3 turned = frame.climb * metal::float2x2(heading, float2(-heading.y, heading.x));
-    const float2 base = frame.place * metal::float2x2(heading, float2(-heading.y, heading.x)) / pitch;
-    const float2 place = base + set.wander * stray.shift.xy;
-    const auto bent = [&](const int lane) {
-        const float3 rate = wandered_climb(stray, lane);
-        return turned[lane] / pitch[lane] + set.wander * (rate.x / pitch.x * frame.climb[0] + rate.y / pitch.y * frame.climb[1]);
+    const auto met = [&](const Fracture found, const Creased held) {
+        const float open = openness(set.lines, frame, found.name);
+        const float standard = normal_quantile(unit_draws(uint2(found.name << 16U)).x);
+        const float reach = metal::max(metal::min(0.5F * found.opening * lognormal(set.lines.aperture_spread, standard), found.limit), FLT_MIN);
+        const Dual<2> distance = frame.measured(found.distance, found.gradient);
+        const Dual<2> peak = min(open * metal::abs(set.steepness) * reach, held.most);
+        const Dual<2> blurred = sqrt(distance * distance + 0.25F * pixel * pixel);
+        const Dual<2> section = exp(-powr(blurred * (1.0F / reach), set.fullness));
+        const Dual<2> fallen = peak * section;
+        return Creased{max(held.depth, fallen), open > 0.5F ? max(held.edge, -distance) : held.edge, min(held.most, peak + distance * set.ending), metal::max(held.openness, open * section.value)};
     };
-    const metal::float2x3 climb(bent(0), bent(1));
-
-    struct Nearest {
-        metal::array<Crease_cell, kept> cells;
-        float beyond;
-    };
-    const Crease_cell none{INFINITY, float2(0.0F), float2(0.0F), 0U};
-    const int first = int(metal::floor(place.y - 0.5F)) - 1;
-    const Nearest near = fold(0U, 16U, 1U, Nearest{{{none, none, none, none}}, INFINITY}, [&](const uint index, const Nearest held) {
-        const int row = first + int(index / 4U);
-        const float shift = metal::fract(set.stagger * float(row));
-        const int column = int(metal::floor(place.x - shift - 0.5F)) - 1 + int(index % 4U);
-        const Crease_cell found = crease_cell(set, place, int2(column, row), shift, seed);
-        const auto rank = fold(0U, kept, 1U, 0U, [&](const uint slot, const uint sum) { return sum + uint(found.order >= held.cells[slot].order); });
-        const auto placed = [&](const uint slot) { return slot < rank ? held.cells[slot] : slot == rank ? found : held.cells[metal::max(slot, 1U) - 1U]; };
-        return Nearest{{{placed(0U), placed(1U), placed(2U), placed(3U)}}, rank < kept ? held.cells[kept - 1U].order : metal::min(held.beyond, found.order)};
+    const Creased grown = set.lines.divisions > 0U ? network(set.lines, frame, Creased{}, met).state : Creased{};
+    const Creased whole = fold(Steps<material_fracture_sheets>(set.lines.sheets), grown, [&](const uint generation, const Creased held) {
+        return sheets(set.lines, frame, generation, Creased{held.depth, held.edge, INFINITY, held.openness}, met);
     });
-
-    const metal::float4x3 rises(climb * near.cells[0].rate, climb * near.cells[1].rate, climb * near.cells[2].rate, climb * near.cells[3].rate);
-    const float soft = metal::length(float2(set.rounding, 0.5F * pixel));
-    const float farthest = 8.0F * (set.width + set.gap);
-
-    struct Reach {
-        float distance;
-        float3 heading;
-    };
-    const auto border = [&](const uint inner, const uint outer) {
-        const float3 rise = rises[int(outer)] - rises[int(inner)];
-        const float inverse = metal::rsqrt(metal::length_squared(rise) + FLT_MIN);
-        return Reach{(near.cells[outer].order - near.cells[inner].order) * inverse, rise * inverse};
-    };
-    const auto ending = [&](const uint inner, const Reach side, const uint other) {
-        const float3 rise = rises[int(inner)] - rises[int(other)];
-        const float across = metal::dot(rise, side.heading);
-        const float3 lengthwise = rise - across * side.heading;
-        const float inverse = metal::rsqrt(metal::length_squared(lengthwise) + FLT_MIN);
-        const float past = (near.cells[inner].order - near.cells[other].order - across * side.distance) * inverse;
-        return Reach{metal::clamp(past, 0.0F, farthest), past < farthest ? lengthwise * inverse : float3(0.0F)};
-    };
-
-    struct Folded {
-        float power;
-        float2 slope;
-        float opened;
-    };
-    const Folded folds = fold(0U, uint(pairs.size()), 1U, Folded{FLT_MIN, float2(0.0F), 0.0F}, [&](const uint index, const Folded held) {
-        const uint2 pair = pairs[index];
-        const uint2 others = pairs[uint(pairs.size()) - 1U - index];
-        const uint key = near.cells[pair.x].key ^ near.cells[pair.y].key;
-        const Reach side = border(pair.x, pair.y);
-        const Reach one = ending(pair.x, side, others.x);
-        const Reach two = ending(pair.x, side, others.y);
-        const Reach end = one.distance > two.distance ? one : two;
-        const float radius = metal::sqrt(side.distance * side.distance + end.distance * end.distance + soft * soft);
-        const float2 climbing = at.differential((side.distance * side.heading + end.distance * end.heading) / radius);
-        const float4 draw = unit_draws(pcg(uint4(key, seed, 0U, 1U)));
-        const float relative = metal::exp(set.depth_spread * normal_quantile(draw.y));
-        const float opened = metal::smoothstep(-0.5F, 0.5F, (set.share * hand - draw.x) / metal::max(set.taper, FLT_EPSILON) + stray.shift.w) * (pair.y == 3U ? metal::saturate((near.beyond - near.cells[3].order) / swap) : 1.0F);
-        const float extent = set.width * metal::sqrt(relative);
-        const float travel = metal::max(radius - 0.5F * set.gap, 0.0F);
-        const float ratio = metal::powr(travel / extent, set.fullness);
-        const float level = opened * relative * metal::exp(-ratio);
-        const float cubed = level * level * level;
-        const float rate = -level * set.fullness * safe_div(ratio, travel);
-        return Folded{held.power + cubed * level, held.slope + cubed * rate * climbing, metal::max(held.opened, opened * metal::exp(-ratio))};
-    });
-    const float sunk = metal::sqrt(metal::sqrt(folds.power));
-    const Reach nearest = border(0U, 1U);
-    const Dual<2> wall(-nearest.distance, -at.differential(nearest.heading));
-    const float visible = noise_visibility(pixel / metal::min(pitch.x, pitch.y));
-    const float depth = set.depth * hand;
-    const float steepness = depth * depth / set.width * (1.0F / pitch.x + 1.0F / pitch.y) * set.share * metal::exp(set.depth_spread * set.depth_spread);
-    const auto lapped = [&] {
-        const float width = metal::max(2.0F * soft, FLT_MIN);
-        const float t = metal::saturate(0.5F + nearest.distance / width);
-        const float2 rate = at.differential(climb[0]);
-        const float2 offsets(near.cells[0].local.x, near.cells[1].local.x);
-        return Dual<2>(set.lap * metal::mix(offsets.y, offsets.x, t), set.lap * (rate + float(t < 1.0F) * (offsets.x - offsets.y) / width * -wall.slope));
-    };
-    const Dual<2> fallen(-depth * sunk, -depth * folds.slope / (sunk * sunk * sunk));
-    Dual<2> height = (set.lap != 0.0F ? fallen + lapped() : fallen) * visible;
-    height.slope_variance = steepness * (1.0F - visible * visible) * pixel * pixel;
-    const float2 aside = near.cells[0].local * pitch;
-    return {height, wall, folds.opened * visible, at.point.xy - aside.x * safe_normalize(climb[0]).xy - aside.y * safe_normalize(climb[1]).xy, near.cells[0].key};
+    const float finest = metal::sqrt(set.lines.spacing[0] * set.lines.spacing[1] * metal::exp2(-float(set.lines.divisions)));
+    const float unseen = 1.0F - noise_visibility(pixel / finest);
+    Dual<2> depth = whole.depth;
+    depth.slope_variance = set.steepness * set.steepness * set.lines.share * metal::min(set.lines.aperture / finest, 1.0F) * unseen * pixel * pixel;
+    return {set.steepness < 0.0F ? -depth : depth, whole.edge, whole.most, whole.openness};
 }
-
-static inline auto level_frame(const Surface_location at) -> Skin_frame { return {at.point.xy, metal::float2x3(float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)), 0.0F}; }
 
 inline auto material_emboss::operator()(const Surface_state held) const -> Surface_state {
-    const auto pressed = [&] {
-        const Creased found = creased(plate, level_frame(held.stock), held.stock, 1.0F, seed);
-        const float kept = 1.0F - flattening;
-        return held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::edge>(
-            held.height * kept + found.height, held.coat * kept + found.height, metal::max(held.pores * kept, found.openness), max(held.edge, found.wall));
+    const float kept = 1.0F - flattening;
+    const Surface_state ironed = held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::pores>(held.height * kept, held.coat * kept, held.pores * kept);
+    const auto tiled = [&] {
+        const Surface_state laid = tiles(held.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), Dual<2>()));
+        return ironed.raised(laid.height).with<&Surface_state::edge, &Surface_state::element>(laid.edge, laid.element);
     };
-    return plate.depth != 0.0F ? pressed() : held;
+    const auto engraved = [&](const Surface_state pressed) {
+        const Creased found = creased(creases, held.stock);
+        return pressed.raised(-found.depth).with<&Surface_state::pores, &Surface_state::edge>(metal::max(pressed.pores, found.openness), max(pressed.edge, found.edge));
+    };
+    const Surface_state pressed = metal::all(tiles.module > 0.0F) ? tiled() : flattening > 0.0F ? ironed : held;
+    return creases.steepness != 0.0F ? engraved(pressed) : pressed;
 }
 
 // --- [FOLLICLES]
 
-struct Follicle_sample {
-    Dual<2> height;
-    float openness;
-};
-
-static inline auto follicle(const material_follicles set, const Skin_frame frame, const Surface_location at, const uint seed) -> Follicle_sample {
+static inline auto haired(const material_follicles set, const Surface_location at, const uint seed) -> Haired {
     const float2 pitch(set.pitch);
-    const float2 place = frame.place / pitch;
+    const float2 place = at.point.xy / pitch;
     const float pixel = at.footprint();
-    const float visible = noise_visibility(0.5F * pixel / set.radius);
-    const float density = float(set.members) * set.share / (pitch.x * pitch.y);
-    const float wide = metal::max(set.nodule, set.radius);
-    const float lost = M_PI_F * density * (set.depth * set.depth + set.rise * set.rise) * (1.0F - visible * visible) * pixel * pixel;
-    const int first = int(metal::floor(place.y)) - 1;
-    const auto grouped = [&](const uint index, const Follicle_sample held) {
-        const int row = first + int(index / 3U);
-        const float shift = metal::fract(set.stagger * float(row));
-        const int2 cell(int(metal::floor(place.x - shift)) - 1 + int(index % 3U), row);
+    const float widest = metal::max(set.nodule, set.radius * (1.0F + set.slant));
+    const float seen = noise_visibility(0.5F * pixel / widest);
+    const int row = int(metal::floor(place.y)) - 1;
+    const auto grouped = [&](const uint index, const Haired before) {
+        const int2 line(0, row + int(index / 3U));
+        const float shift = 0.5F * float(line.y & 1);
+        const int2 cell(int(metal::floor(place.x - shift)) - 1 + int(index % 3U), line.y);
         const uint4 words = hashed(int4(cell, 0, 0), seed);
         const float4 draw = unit_draws(words);
-        const float2 middle = float2(cell) + float2(shift, 0.0F) + 0.5F + float2(set.offset) + set.irregularity * (draw.xy - 0.5F);
-        const float2 from = (place - middle) * pitch;
-        const float turn = math_tau * draw.z;
-        return fold(0U, set.members, 1U, held, [&](const uint member, const Follicle_sample sum) {
+        const float2 middle = float2(cell) + float2(shift, 0.0F) + 0.5F + set.irregularity * (draw.xy - 0.5F);
+        return fold(Steps<material_follicle_members>(set.members), before, [&](const uint member, const Haired held) {
             const float4 own = unit_draws(pcg(words + member));
-            const float rank = float(member) - 0.5F * float(set.members - 1U);
-            const float2 lined(-0.35F * metal::abs(rank) * set.spacing, rank * set.spacing);
-            const float2 ringed = 0.5F * set.spacing / metal::sin(M_PI_F / metal::max(float(set.members), 2.0F)) * bearing(turn + math_tau * float(member) / float(set.members));
-            const float2 local = from - metal::mix(lined, ringed, set.gathering) - 0.25F * set.irregularity * set.spacing * (own.xy - 0.5F);
-            const float size = metal::max(1.0F + set.radius_spread * (2.0F * own.z - 1.0F), 0.1F);
-            const auto bump = [&](const float2 radii) {
-                const float2 scaled = local / (radii * radii);
-                const float squared = metal::dot(local, scaled);
-                const float level = metal::exp(-squared * squared);
-                return Dual<2>(level, at.differential(frame.climb * scaled) * (-4.0F * squared * level));
+            const float count = float(set.members);
+            const float rank = float(member) - 0.5F * (count - 1.0F);
+            const float2 lined(-0.35F * metal::abs(rank), rank);
+            const float2 ringed = bearing(math_tau * (draw.z + float(member) / count)) * (0.5F / metal::sin(M_PI_F / metal::max(count, 2.0F)));
+            const float2 center = middle * pitch + set.spacing * (metal::mix(lined, ringed, set.gathering) + 0.25F * set.irregularity * (own.xy - 0.5F));
+            const float size = lognormal(set.radius_spread, normal_quantile(own.z));
+            const Dual<2> x = plane_axis(at, float2(1.0F, 0.0F)) - center.x;
+            const Dual<2> y = plane_axis(at, float2(0.0F, 1.0F)) - center.y;
+            const auto mound = [&](const Dual<2> along, const float2 radii) {
+                const Dual<2> squared = along * along * (1.0F / (radii.x * radii.x)) + y * y * (1.0F / (radii.y * radii.y));
+                return exp(-(squared * squared));
             };
-            const float reach = 2.0F * metal::max(wide, set.radius * set.slant) * size;
-            const auto opened = [&] {
-                const Dual<2> mouth = bump(set.radius * size * float2(set.slant, 1.0F)) * visible;
-                const Dual<2> raised = set.rise > 0.0F ? bump(float2(set.nodule * size)) * set.rise : Dual<2>();
-                return Follicle_sample{sum.height + raised - mouth * set.depth, metal::max(sum.openness, mouth.value)};
+            const auto grown = [&] {
+                const float radius = set.radius * size;
+                const float swelling = set.nodule * size;
+                const Dual<2> swollen = swelling > 0.0F ? mound(x, float2(1.0F + 0.25F * set.slant, 1.0F) * swelling) : Dual<2>();
+                const Dual<2> mouth = mound(x + set.lean * swelling, float2(1.0F + set.slant, 1.0F) * radius);
+                return Haired{held.height + swollen * (set.rise * swelling) - mouth * (set.depth * radius), metal::max(held.openness, mouth.value), metal::max(held.raised, swollen.value)};
             };
-            return own.w < set.share && metal::length_squared(local) < reach * reach ? opened() : sum;
+            return own.w >= set.closed && metal::length(float2(x.value, y.value)) < 2.0F * widest * size ? grown() : held;
         });
     };
-    Follicle_sample found = fold(0U, 9U, 1U, Follicle_sample{Dual<2>(), 0.0F}, grouped);
-    found.height.slope_variance = lost;
-    return found;
-}
-
-// --- [MARKING]
-
-static inline auto marked(const material_hide hide, const float3 color, const Creased cell, const Surface_location at) -> float3 {
-    const material_marking marking = hide.marking;
-    const Surface_location middle{float3(cell.center, at.point.z), at.dx, at.dy};
-    const Creased figure = creased(marking.figure, skin_frame(hide, middle), middle, 1.0F, branch(hide.seed, 30U));
-    const float distance = -figure.wall.value;
-    const float inside = float(distance < 0.5F * marking.band);
-    const float beside = float(distance < 0.5F * marking.band + marking.rim_width) - inside;
-    return color * metal::mix(float3(1.0F), marking.color.rgb / color, inside * marking.color.a) * metal::mix(float3(1.0F), marking.rim.rgb / color, beside * marking.rim.a);
-}
-
-// --- [SUEDING]
-
-inline auto material_sueding::operator()(const Surface_state held) const -> Surface_state {
-    const auto raised = [&](const Surface_state napped) {
-        const Strand_sample found = fibers(straight_guide(napped.stock, nap.direction));
-        return napped.raised(found.height).with<&Surface_state::surface>(roughened(napped.surface, found.spread, napped.stock));
-    };
-    const Surface_state napped = nap(held);
-    return fibers.density > 0.0F ? raised(napped) : napped;
+    const Haired found = seen > 0.0F ? fold(Steps<9U>(), Haired{}, grouped) : Haired{};
+    const float steep = float(set.members) * (1.0F - set.closed) * M_PI_F * widest * widest / (pitch.x * pitch.y) * (set.depth * set.depth + set.rise * set.rise);
+    Dual<2> height = found.height * seen;
+    height.slope_variance = steep * (1.0F - seen * seen) * pixel * pixel;
+    return {height, found.openness * seen, found.raised * seen};
 }
 
 // --- [HIDE]
 
-inline auto material_hide::operator()(const Surface_state held) const -> Surface_state {
-    const Surface_location at = held.stock;
-    const Skin_frame frame = skin_frame(*this, at);
-    const float hand = looseness * metal::exp(2.0F * looseness_spread * frame.regional) / (1.0F + metal::max(stretch, 0.0F));
-    const Strand_sample healed = scars.density > 0.0F ? scars(straight_guide(at, heading)) : empty_strands();
-    const float grown = 1.0F - metal::saturate(healed.coverage());
-
-    struct Grain {
-        Dual<2> height;
-        Dual<2> wall;
-        Creased cell;
-        float openness;
-        float strain;
+inline auto material_sueding::operator()(const Surface_state held) const -> Surface_state {
+    const Surface_state napped = nap(held);
+    const auto raised = [&] {
+        const Strand_sample found = fibers(straight_guide(held.stock, nap.direction));
+        return napped.raised(found.height).with<&Surface_state::surface>(roughened(napped.surface, found.spread, held.stock));
     };
-    const Grain bare{Dual<2>(), Dual<2>(-INFINITY), Creased{Dual<2>(), Dual<2>(-INFINITY), 0.0F, at.point.xy, held.element}, 0.0F, 0.0F};
-    const Grain folded = fold(0U, uint(material_crease_generations), 1U, bare, [&](const uint index, const Grain sum) {
-        const material_creases set = creases[index];
-        const auto next = [&] {
-            const Creased found = creased(set, frame, at, hand, branch(seed, 10U + index));
-            return Grain{sum.height + found.height, max(sum.wall, found.wall), set.lap != 0.0F || set.gap > 0.0F || index == 0U ? found : sum.cell, metal::max(sum.openness, found.openness), metal::max(sum.strain, set.strain * found.openness)};
-        };
-        return set.depth != 0.0F || set.lap != 0.0F ? next() : sum;
-    });
-    const Follicle_sample hairs = fold(0U, uint(material_follicle_kinds), 1U, Follicle_sample{Dual<2>(), 0.0F}, [&](const uint index, const Follicle_sample sum) {
-        const material_follicles set = follicles[index];
-        const auto next = [&] {
-            const Follicle_sample found = follicle(set, frame, at, branch(seed, 20U + index));
-            return Follicle_sample{sum.height + found.height, metal::max(sum.openness, found.openness)};
-        };
-        return set.members > 0U ? next() : sum;
-    });
+    return fibers.density > 0.0F ? raised() : napped;
+}
 
-    const float left = grown * (1.0F - sueding.sanding);
-    const float open = metal::max(folded.openness, hairs.openness) * left;
-    const float3 tinted = body.color.rgb * metal::exp(2.0F * tone * float3(0.8F, 1.0F, 1.2F) * frame.regional);
-    const float3 color = marking.band > 0.0F ? marked(*this, tinted, folded.cell, at) : tinted;
-    auto skin = surfaced(body, held.surface);
-    skin.base = float4(color, 1.0F);
-    skin.subsurface.rgb = color;
-    const Surface_state grained = held.raised((folded.height + hairs.height) * left + healed.height)
-                                      .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::wear, &Surface_state::edge, &Surface_state::element>(
-                                          skin, metal::mix(1.0F - uptake, 1.0F, metal::max(open, sueding.sanding)), folded.strain * left, folded.wall, folded.cell.element);
-    return sueding(grained);
+inline auto material_hide::operator()(const Surface_state held) const -> Surface_state {
+    const Surface_location skin = anatomy.mapped(held.stock, branch(seed, 0U));
+    const Creased bent = folds.steepness != 0.0F ? creased(folds, skin) : Creased{};
+    const Creased cells = grain.steepness != 0.0F ? creased(grain, skin) : Creased{};
+    const metal::array<material_follicles, material_follicle_kinds> kinds{{follicles[0], follicles[1]}};
+    const Haired hairs = fold(Steps<material_follicle_kinds>(), Haired{}, [&](const uint kind, const Haired before) {
+        const auto next = [&] {
+            const Haired found = haired(kinds[kind], skin, branch(seed, 1U + kind));
+            return Haired{before.height + found.height, metal::max(before.openness, found.openness), metal::max(before.raised, found.raised * kinds[kind].stain)};
+        };
+        return kinds[kind].members > 0U ? next() : before;
+    });
+    const Strand_sample healed = scars.density > 0.0F ? scars(straight_guide(skin, 0.0F)) : empty_strands();
+
+    const float left = healed.clear * (1.0F - sueding.sanding);
+    const float open = metal::max3(bent.openness, cells.openness, hairs.openness) * left;
+    auto surface = surfaced(body, held.surface);
+    surface.base.rgb *= 1.0F - hairs.raised * left;
+    surface.subsurface.rgb *= 1.0F - hairs.raised * left;
+    surface.roughness = 1.0F - (1.0F - body.roughness) * (1.0F - matting * open);
+    return held.raised((hairs.height - bent.depth - cells.depth) * left + healed.height)
+               .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::wear, &Surface_state::edge>(
+                   surface, metal::mix(1.0F - uptake, 1.0F, metal::max(open, sueding.sanding)), metal::max(folds.strain * bent.openness, grain.strain * cells.openness) * left, max(cells.edge, bent.edge))
+           >> sueding;
+}
+
+// --- [REPTILE]
+
+static inline auto marked(const material_marking marking, const float3 color, const Surface_location middle, const float4 draw) -> float3 {
+    const float strayed = marking.scatter * normal_quantile(draw.x);
+    const material_creases figure{.lines = marking.figure, .steepness = 1.0F, .fullness = 1.0F};
+    const float distance = strayed - creased(figure, middle).edge.value;
+    const float inside = float(distance < 0.5F * marking.band);
+    const float beside = float(distance < 0.5F * marking.band + marking.rim_width) - inside;
+    return metal::mix(metal::mix(color, marking.color.rgb, inside * marking.color.a), marking.rim.rgb, beside * marking.rim.a);
+}
+
+inline auto material_reptile::operator()(const Surface_state held) const -> Surface_state {
+    const Surface_location skin = anatomy.mapped(held.stock, branch(seed, 0U));
+    const Laid_unit unit = scales.laid(held.with<&Surface_state::site>(skin));
+    const Surface_location stock = unit.state.stock;
+    const float4 draw = unit_draws(pcg(uint4(unit.state.element, seed, 1U, 0U)));
+    const Dual<2> x(unit.local.x, float2(stock.dx.x, stock.dy.x));
+    const Dual<2> y(unit.local.y, float2(stock.dx.y, stock.dy.y));
+    const auto gauss = [](const Dual<2> across, const float width) { return exp(-(across * across) * (1.0F / (width * width))); };
+    const auto sensed = [&] {
+        constexpr float2 rearward(0.72F, 0.25F);
+        const float2 center = unit.half_extent * float2(rearward.x, rearward.y * (2.0F * draw.y - 1.0F));
+        return gauss(length(x - center.x, y - center.y), organ) * -organ;
+    };
+    const Dual<2> ridge = keel != 0.0F ? gauss(y, keel_width) * keel : Dual<2>();
+    const Dual<2> sense = organ > 0.0F && draw.z < organ_share ? sensed() * 0.5F : Dual<2>();
+    const Creased lined = wrinkles.steepness != 0.0F ? creased(wrinkles, stock) : Creased{};
+
+    const float shade = metal::exp(variety * normal_quantile(draw.w)) * (1.0F - shading * metal::exp(unit.state.edge.value / (0.25F * metal::min(unit.half_extent.x, unit.half_extent.y))));
+    const float3 horn = plate.color.rgb * shade;
+    const Surface_location middle{float3(stock.point.xy - unit.local, 0.0F), stock.dx, stock.dy};
+    auto scale = surfaced(plate, held.surface);
+    scale.base.rgb = marking.band > 0.0F ? marked(marking, horn, middle, draw) : horn;
+    scale.subsurface.rgb = scale.base.rgb;
+    const Surface_state formed = unit.state.raised(ridge + sense - lined.depth).with<&Surface_state::surface, &Surface_state::pores>(scale, lined.openness);
+    const Surface_state bare = unit.bed.with<&Surface_state::surface, &Surface_state::pores, &Surface_state::constituent>(surfaced(hinge, held.surface), 1.0F, held.constituent + 1U);
+    return unit.filled(formed, bare).with<&Surface_state::site, &Surface_state::stock, &Surface_state::period>(held.site, held.stock, held.period);
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_sueding material_sueding_suede = {.nap = {.direction = 0.4F, .lean = 0.7F, .disorder = 0.5F, .strokes = 0.7F, .stroke_length = 0.06F, .stroke_width = 0.025F, .length = 0.0004F, .clump = 0.0008F, .hollow = 0.5F, .cover = 0.6F, .seed = 1U},
-        .fibers = {.length = 0.0011F, .length_spread = 0.8F, .width = 0.00007F, .width_spread = 0.6F, .depth = 0.00003F, .depth_spread = 0.6F, .curvature_spread = 900.0F, .orientation_spread = 0.9F, .density = 2.2F, .density_spread = 0.6F, .taper = 0.8F, .seed = 4U},
-        .sanding = 1.0F};
-PRESET material_sueding material_sueding_nubuck = {.nap = {.direction = 0.4F, .lean = 0.8F, .disorder = 0.3F, .strokes = 0.5F, .stroke_length = 0.07F, .stroke_width = 0.03F, .length = 0.00008F, .clump = 0.0003F, .hollow = 0.35F, .cover = 0.35F, .seed = 2U},
-        .fibers = {.length = 0.00035F, .length_spread = 0.8F, .width = 0.00003F, .width_spread = 0.6F, .depth = 0.000008F, .depth_spread = 0.6F, .curvature_spread = 900.0F, .orientation_spread = 0.9F, .density = 1.6F, .density_spread = 0.6F, .taper = 0.8F, .seed = 4U},
-        .sanding = 0.35F};
-PRESET material_emboss material_emboss_saffiano = {.plate = {.pitch = {0.0011F, 0.0011F}, .irregularity = {0.05F, 0.05F}, .turn = 0.785F, .squareness = 8.0F, .variety = 0.03F, .wander = 0.02F, .share = 1.0F, .taper = 0.1F, .depth = 0.00012F, .depth_spread = 0.1F, .width = 0.0003F, .fullness = 1.6F, .rounding = 0.00004F}, .flattening = 0.9F, .seed = 3U};
-PRESET material_emboss material_emboss_haircell = {.plate = {.pitch = {0.0013F, 0.001F}, .irregularity = {0.9F, 0.9F}, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.15F, .wander = 0.2F, .share = 0.95F, .taper = 0.2F, .depth = 0.00006F, .depth_spread = 0.2F, .width = 0.00018F, .fullness = 1.4F, .rounding = 0.00004F}, .flattening = 0.6F, .seed = 4U};
-
-PRESET material_hide material_hide_calf = {
-    .body = {.color = {0.42F, 0.27F, 0.16F, 1.0F}, .radius = {0.0006F, 0.0003F, 0.00015F, 0.25F}, .roughness = 0.55F, .ior = 1.5F},
-    .creases = {{.pitch = {0.022F, 0.0045F}, .irregularity = {1.0F, 1.0F}, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.3F, .wander = 0.45F, .share = 0.28F, .taper = 0.5F, .depth = 0.00012F, .depth_spread = 0.6F, .width = 0.0004F, .fullness = 0.8F, .rounding = 0.00004F, .strain = 1.0F},
-        {.pitch = {0.00125F, 0.00095F}, .irregularity = {1.0F, 1.0F}, .turn = 0.3F, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.2F, .wander = 0.2F, .share = 0.75F, .taper = 0.35F, .depth = 0.000035F, .depth_spread = 0.45F, .width = 0.00016F, .fullness = 0.9F, .rounding = 0.00002F, .strain = 0.15F},
-        {.pitch = {0.00042F, 0.00034F}, .irregularity = {1.0F, 1.0F}, .turn = 1.1F, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.2F, .wander = 0.2F, .share = 0.85F, .taper = 0.4F, .depth = 0.000012F, .depth_spread = 0.4F, .width = 0.00007F, .fullness = 0.9F, .rounding = 0.00001F}},
-    .follicles = {{.pitch = {0.00024F, 0.00018F}, .irregularity = 0.5F, .stagger = 0.5F, .members = 1U, .share = 0.95F, .radius = 0.000032F, .radius_spread = 0.3F, .slant = 1.6F, .depth = 0.00003F}},
-    .scars = {.length = 0.05F, .length_spread = 1.0F, .width = 0.0011F, .width_spread = 0.8F, .depth = 0.00005F, .depth_spread = 0.7F, .curvature_spread = 14.0F, .orientation_spread = 3.0F, .density = 0.012F, .density_spread = 1.0F, .taper = 0.7F, .seed = 8U},
-    .heading = 0.2F,
-    .drift = 0.006F,
-    .region = 0.12F,
-    .looseness = 1.0F,
-    .looseness_spread = 0.45F,
-    .uptake = 0.6F,
-    .tone = 0.06F,
-    .seed = 5U
-};
-
-PRESET material_hide material_hide_cow = {
-    .body = {.color = {0.42F, 0.27F, 0.16F, 1.0F}, .radius = {0.0006F, 0.0003F, 0.00015F, 0.25F}, .roughness = 0.55F, .ior = 1.5F},
-    .creases = {{.pitch = {0.003F, 0.0025F}, .irregularity = {0.8F, 0.8F}, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.22F, .wander = 0.16F, .share = 0.97F, .taper = 0.18F, .depth = 0.00026F, .depth_spread = 0.3F, .width = 0.0003F, .fullness = 0.85F, .rounding = 0.00004F, .strain = 0.3F},
-        {.pitch = {0.0014F, 0.0011F}, .irregularity = {1.0F, 1.0F}, .turn = 0.5F, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.2F, .wander = 0.25F, .share = 0.45F, .taper = 0.35F, .depth = 0.00007F, .depth_spread = 0.45F, .width = 0.00013F, .fullness = 0.8F, .rounding = 0.00002F},
-        {.pitch = {0.0005F, 0.0004F}, .irregularity = {1.0F, 1.0F}, .turn = 1.1F, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.2F, .wander = 0.2F, .share = 0.8F, .taper = 0.4F, .depth = 0.000012F, .depth_spread = 0.4F, .width = 0.00008F, .fullness = 0.9F, .rounding = 0.00001F}},
-    .follicles = {{.pitch = {0.00024F, 0.00018F}, .irregularity = 0.5F, .stagger = 0.5F, .members = 1U, .share = 0.95F, .radius = 0.000032F, .radius_spread = 0.3F, .slant = 1.6F, .depth = 0.00003F}},
-    .heading = 0.2F,
-    .drift = 0.006F,
-    .region = 0.12F,
-    .looseness = 1.0F,
-    .looseness_spread = 0.2F,
-    .uptake = 0.6F,
-    .tone = 0.06F,
-    .seed = 3U
-};
-
-PRESET material_hide material_hide_goat = {
-    .body = {.color = {0.42F, 0.27F, 0.16F, 1.0F}, .radius = {0.0006F, 0.0003F, 0.00015F, 0.25F}, .roughness = 0.55F, .ior = 1.5F},
-    .creases = {{.pitch = {0.0034F, 0.0019F}, .irregularity = {0.9F, 0.9F}, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.2F, .wander = 0.28F, .share = 0.8F, .taper = 0.3F, .depth = 0.00013F, .depth_spread = 0.4F, .width = 0.00033F, .fullness = 1.1F, .rounding = 0.00005F, .strain = 0.4F},
-        {.pitch = {0.0011F, 0.0008F}, .irregularity = {1.0F, 1.0F}, .turn = 0.4F, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.2F, .wander = 0.2F, .share = 0.6F, .taper = 0.4F, .depth = 0.00004F, .depth_spread = 0.4F, .width = 0.00014F, .fullness = 0.85F, .rounding = 0.00002F}},
-    .follicles = {{.pitch = {0.0011F, 0.0009F}, .irregularity = 0.35F, .stagger = 0.5F, .members = 3U, .spacing = 0.00022F, .share = 0.95F, .radius = 0.00005F, .radius_spread = 0.3F, .slant = 1.8F, .depth = 0.00006F},
-        {.pitch = {0.0011F, 0.0009F}, .offset = {0.22F, 0.0F}, .irregularity = 0.35F, .stagger = 0.5F, .members = 7U, .spacing = 0.0001F, .share = 0.95F, .radius = 0.00002F, .radius_spread = 0.3F, .slant = 1.6F, .depth = 0.00002F}},
-    .heading = 0.2F,
-    .drift = 0.006F,
-    .region = 0.12F,
-    .looseness = 1.0F,
-    .looseness_spread = 0.2F,
-    .uptake = 0.6F,
-    .tone = 0.06F,
-    .seed = 11U
-};
-
-PRESET material_hide material_hide_pig = {
-    .body = {.color = {0.42F, 0.27F, 0.16F, 1.0F}, .radius = {0.0006F, 0.0003F, 0.00015F, 0.25F}, .roughness = 0.55F, .ior = 1.5F},
-    .creases = {{.pitch = {0.0026F, 0.002F}, .irregularity = {1.0F, 1.0F}, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.2F, .wander = 0.3F, .share = 0.7F, .taper = 0.4F, .depth = 0.00006F, .depth_spread = 0.5F, .width = 0.0003F, .fullness = 0.85F, .rounding = 0.00002F, .strain = 0.3F},
-        {.pitch = {0.0008F, 0.0006F}, .irregularity = {1.0F, 1.0F}, .turn = 0.7F, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.2F, .wander = 0.2F, .share = 0.8F, .taper = 0.4F, .depth = 0.000025F, .depth_spread = 0.4F, .width = 0.00013F, .fullness = 0.85F, .rounding = 0.00002F}},
-    .follicles = {{.pitch = {0.0042F, 0.0036F}, .irregularity = 0.4F, .stagger = 0.5F, .members = 3U, .spacing = 0.0011F, .gathering = 1.0F, .share = 0.93F, .radius = 0.00017F, .radius_spread = 0.35F, .slant = 1.5F, .depth = 0.00016F, .rise = 0.00002F, .nodule = 0.0004F}},
-    .heading = 0.2F,
-    .drift = 0.006F,
-    .region = 0.12F,
-    .looseness = 1.0F,
-    .looseness_spread = 0.2F,
-    .uptake = 0.6F,
-    .tone = 0.06F,
-    .seed = 13U
-};
-
-PRESET material_hide material_hide_lamb = {
-    .body = {.color = {0.42F, 0.27F, 0.16F, 1.0F}, .radius = {0.0006F, 0.0003F, 0.00015F, 0.25F}, .roughness = 0.55F, .ior = 1.5F},
-    .creases = {{.pitch = {0.03F, 0.006F}, .irregularity = {1.0F, 1.0F}, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.3F, .wander = 0.45F, .share = 0.16F, .taper = 0.5F, .depth = 0.00007F, .depth_spread = 0.6F, .width = 0.0004F, .fullness = 0.8F, .rounding = 0.00004F, .strain = 1.0F},
-        {.pitch = {0.0009F, 0.0007F}, .irregularity = {1.0F, 1.0F}, .turn = 0.2F, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.2F, .wander = 0.2F, .share = 0.75F, .taper = 0.4F, .depth = 0.000016F, .depth_spread = 0.4F, .width = 0.00014F, .fullness = 1.1F, .rounding = 0.00002F, .strain = 0.1F},
-        {.pitch = {0.0003F, 0.00025F}, .irregularity = {1.0F, 1.0F}, .turn = 1.0F, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.2F, .wander = 0.2F, .share = 0.85F, .taper = 0.4F, .depth = 0.000006F, .depth_spread = 0.4F, .width = 0.00006F, .fullness = 1.0F, .rounding = 0.00001F}},
-    .follicles = {{.pitch = {0.0005F, 0.0003F}, .irregularity = 0.5F, .stagger = 0.5F, .members = 5U, .spacing = 0.00006F, .share = 0.95F, .radius = 0.000014F, .radius_spread = 0.3F, .slant = 1.6F, .depth = 0.000012F}},
-    .heading = 0.2F,
-    .drift = 0.006F,
-    .region = 0.12F,
-    .looseness = 1.0F,
-    .looseness_spread = 0.5F,
-    .uptake = 0.6F,
-    .tone = 0.06F,
-    .seed = 17U
-};
-
-PRESET material_hide material_hide_ostrich = {
-    .body = {.color = {0.42F, 0.27F, 0.16F, 1.0F}, .radius = {0.0006F, 0.0003F, 0.00015F, 0.25F}, .roughness = 0.55F, .ior = 1.5F},
-    .creases = {{.pitch = {0.02F, 0.005F}, .irregularity = {1.0F, 1.0F}, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.3F, .wander = 0.45F, .share = 0.3F, .taper = 0.5F, .depth = 0.00008F, .depth_spread = 0.6F, .width = 0.0004F, .fullness = 0.8F, .rounding = 0.00004F, .strain = 0.6F},
-        {.pitch = {0.0021F, 0.0012F}, .irregularity = {1.0F, 1.0F}, .turn = 0.3F, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.2F, .wander = 0.3F, .share = 0.7F, .taper = 0.4F, .depth = 0.00006F, .depth_spread = 0.4F, .width = 0.00024F, .fullness = 1.0F, .rounding = 0.00002F, .strain = 0.2F},
-        {.pitch = {0.0007F, 0.0005F}, .irregularity = {1.0F, 1.0F}, .turn = 0.9F, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.2F, .wander = 0.2F, .share = 0.8F, .taper = 0.4F, .depth = 0.000015F, .depth_spread = 0.4F, .width = 0.0001F, .fullness = 0.85F, .rounding = 0.00002F}},
-    .follicles = {{.pitch = {0.0145F, 0.0128F}, .irregularity = 0.3F, .stagger = 0.5F, .members = 1U, .share = 0.97F, .radius = 0.00055F, .radius_spread = 0.25F, .slant = 1.6F, .depth = 0.0005F, .rise = 0.00075F, .nodule = 0.0021F}},
-    .heading = 0.2F,
-    .drift = 0.006F,
-    .region = 0.12F,
-    .looseness = 1.0F,
-    .looseness_spread = 0.2F,
-    .uptake = 0.6F,
-    .tone = 0.06F,
-    .seed = 19U
-};
-
-PRESET material_hide material_hide_crocodile = {
-    .body = {.color = {0.42F, 0.27F, 0.16F, 1.0F}, .radius = {0.0006F, 0.0003F, 0.00015F, 0.25F}, .roughness = 0.55F, .ior = 1.5F},
-    .creases = {{.pitch = {0.0195F, 0.0225F}, .irregularity = {0.3F, 0.07F}, .squareness = 6.0F, .variety = 0.05F, .wander = 0.05F, .share = 1.0F, .taper = 0.05F, .depth = 0.0011F, .depth_spread = 0.12F, .width = 0.0014F, .fullness = 1.7F, .gap = 0.0007F, .rounding = 0.0001F, .strain = 0.4F},
-        {.pitch = {0.009F, 0.0022F}, .irregularity = {1.0F, 1.0F}, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.3F, .wander = 0.35F, .share = 0.35F, .taper = 0.5F, .depth = 0.00005F, .depth_spread = 0.5F, .width = 0.0004F, .fullness = 1.0F, .rounding = 0.00002F, .strain = 0.3F},
-        {.pitch = {0.0012F, 0.0009F}, .irregularity = {1.0F, 1.0F}, .turn = 0.6F, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.2F, .wander = 0.2F, .share = 0.6F, .taper = 0.5F, .depth = 0.000012F, .depth_spread = 0.4F, .width = 0.00018F, .fullness = 0.85F, .rounding = 0.00002F}},
-    .follicles = {{.pitch = {0.0195F, 0.0225F}, .offset = {0.0F, 0.33F}, .irregularity = 0.12F, .members = 1U, .share = 0.9F, .radius = 0.0004F, .radius_spread = 0.2F, .slant = 1.0F, .depth = 0.00012F}},
-    .heading = 0.06F,
-    .drift = 0.008F,
-    .region = 0.25F,
-    .looseness = 1.0F,
-    .looseness_spread = 0.0F,
-    .uptake = 0.7F,
-    .tone = 0.06F,
-    .seed = 23U
-};
-
-PRESET material_hide material_hide_snake = {
-    .body = {.color = {0.5F, 0.42F, 0.3F, 1.0F}, .radius = {0.0006F, 0.0003F, 0.00015F, 0.1F}, .roughness = 0.38F, .ior = 1.5F},
-    .creases = {{.pitch = {0.0078F, 0.0036F}, .irregularity = {0.06F, 0.06F}, .stagger = 0.5F, .squareness = 1.7F, .variety = 0.03F, .wander = 0.02F, .share = 1.0F, .taper = 0.05F, .depth = 0.0002F, .depth_spread = 0.1F, .width = 0.00028F, .fullness = 1.5F, .gap = 0.00035F, .rounding = 0.00005F, .lap = 0.00022F, .strain = 0.3F},
-        {.pitch = {0.0035F, 0.00045F}, .irregularity = {1.0F, 1.0F}, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.2F, .wander = 0.2F, .share = 0.5F, .taper = 0.5F, .depth = 0.000008F, .depth_spread = 0.4F, .width = 0.0001F, .fullness = 1.0F, .rounding = 0.00002F}},
-    .marking = {.color = {0.035F, 0.025F, 0.018F, 0.92F}, .rim = {0.50F, 0.30F, 0.09F, 0.75F},
-        .figure = {.pitch = {0.085F, 0.06F}, .irregularity = {0.35F, 0.35F}, .stagger = 0.5F, .squareness = 1.4F, .variety = 0.1F, .wander = 0.12F, .share = 1.0F, .taper = 0.3F, .depth = 0.0001F, .depth_spread = 0.35F, .width = 0.001F, .fullness = 0.85F, .rounding = 0.00002F},
-        .band = 0.016F, .rim_width = 0.0045F},
-    .heading = 0.2F,
-    .drift = 0.01F,
-    .region = 0.3F,
-    .looseness = 1.0F,
-    .looseness_spread = 0.0F,
-    .uptake = 0.4F,
-    .tone = 0.1F,
-    .seed = 29U
-};
-
-PRESET material_hide material_hide_suede = {
-    .body = {.color = {0.42F, 0.27F, 0.16F, 1.0F}, .radius = {0.0006F, 0.0003F, 0.00015F, 0.15F}, .roughness = 0.85F, .ior = 1.5F},
-    .sueding = material_sueding_suede,
-    .heading = 0.2F,
-    .drift = 0.0F,
-    .region = 0.12F,
-    .looseness = 1.0F,
-    .looseness_spread = 0.0F,
-    .uptake = 0.6F,
-    .tone = 0.06F,
-    .seed = 31U
-};
-
-PRESET material_hide material_hide_nubuck = {
-    .body = {.color = {0.42F, 0.27F, 0.16F, 1.0F}, .radius = {0.0006F, 0.0003F, 0.00015F, 0.2F}, .roughness = 0.8F, .ior = 1.5F},
-    .creases = {{.pitch = {0.022F, 0.0045F}, .irregularity = {1.0F, 1.0F}, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.3F, .wander = 0.45F, .share = 0.18F, .taper = 0.5F, .depth = 0.00007F, .depth_spread = 0.6F, .width = 0.0004F, .fullness = 0.8F, .rounding = 0.00004F, .strain = 1.0F},
-        {.pitch = {0.00125F, 0.00095F}, .irregularity = {1.0F, 1.0F}, .turn = 0.3F, .stagger = 0.5F, .squareness = 2.0F, .variety = 0.2F, .wander = 0.2F, .share = 0.7F, .taper = 0.35F, .depth = 0.00003F, .depth_spread = 0.45F, .width = 0.00016F, .fullness = 0.9F, .rounding = 0.00002F}},
-    .follicles = {{.pitch = {0.00024F, 0.00018F}, .irregularity = 0.5F, .stagger = 0.5F, .members = 1U, .share = 0.95F, .radius = 0.000032F, .radius_spread = 0.3F, .slant = 1.6F, .depth = 0.00003F}},
-    .sueding = material_sueding_nubuck,
-    .heading = 0.2F,
-    .drift = 0.006F,
-    .region = 0.12F,
-    .looseness = 1.0F,
-    .looseness_spread = 0.2F,
-    .uptake = 0.6F,
-    .tone = 0.06F,
-    .seed = 37U
-};

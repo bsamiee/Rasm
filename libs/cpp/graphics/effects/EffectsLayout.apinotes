@@ -113,6 +113,10 @@ Tags:
     - { Name: shader_liquid_drops, SwiftName: LiquidDropsRecord }
     - { Name: shader_glass_drops, SwiftName: GlassDropsRecord }
     - { Name: shader_jelly, SwiftName: JellyRecord }
+    - Name: shader_liquid_surface
+      SwiftName: LiquidSurfaceRecord
+      Fields:
+          - { Name: rest_density, SwiftName: restDensity }
     - { Name: shader_caustics, SwiftName: CausticsRecord }
 
     # --- [BLUR]
@@ -125,15 +129,11 @@ Tags:
     - { Name: shader_backdrop_blur, SwiftName: BackdropBlurRecord }
     - { Name: shader_directional_blur, SwiftName: DirectionalBlurRecord }
     - { Name: shader_spectral_blur, SwiftName: SpectralBlurRecord }
-    - Name: shader_bokeh_blur
-      SwiftName: BokehBlurRecord
-      Fields:
-          - { Name: cat_eye, SwiftName: catEye }
+    - { Name: shader_bokeh_blur, SwiftName: BokehBlurRecord }
     - { Name: shader_motion_blur, SwiftName: MotionBlurRecord }
     - { Name: shader_kuwahara, SwiftName: KuwaharaRecord }
     - { Name: shader_bilateral, SwiftName: BilateralRecord }
     - { Name: shader_diffraction, SwiftName: DiffractionRecord }
-    - { Name: shader_diffraction_tile, SwiftName: DiffractionTileRecord }
     - { Name: shader_chromatic_fringe, SwiftName: ChromaticFringeRecord }
     - { Name: shader_blur_stage, SwiftName: BlurStageRecord }
     - { Name: shader_blur_import, SwiftName: BlurImportRecord }
@@ -219,165 +219,7 @@ Tags:
 
     # --- [MATERIALS]
 
-    - { Name: shader_material_channels, SwiftName: MaterialChannels, EnumKind: CFClosedEnum }
     - { Name: shader_finish_light, SwiftName: FinishLightRecord }
-    - Name: shader_finish_film
-      SwiftName: FinishFilmRecord
-      Fields:
-          - { Name: refractive_index, SwiftName: refractiveIndex }
-          - { Name: substrate_index, SwiftName: substrateIndex }
-    - Name: shader_finish_studio
-      SwiftName: FinishStudioRecord
-      Fields:
-          - { Name: exterior_ior, SwiftName: exteriorIOR }
-          - { Name: roughness_from_slope, SwiftName: roughnessFromSlope }
-          - { Name: sample_offset, SwiftName: sampleOffset }
-          - { Name: sample_seed, SwiftName: sampleSeed }
-          - { Name: white_luminance, SwiftName: whiteLuminance }
-    - Name: shader_surface_finish
-      SwiftName: SurfaceFinishRecord
-      Fields:
-          - { Name: projected_scale, SwiftName: projectedScale }
-          - { Name: relief_strength, SwiftName: reliefStrength }
-    - { Name: shader_paper_fold, SwiftName: PaperFoldRecord }
-    - { Name: shader_paper, SwiftName: PaperRecord }
-    - Name: shader_timber
-      SwiftName: TimberRecord
-      Fields:
-          - { Name: cut_angle, SwiftName: cutAngle }
-          - { Name: ring_spacing, SwiftName: ringSpacing }
-          - { Name: latewood_fraction, SwiftName: latewoodFraction }
-          - { Name: fiber_distortion, SwiftName: fiberDistortion }
-          - { Name: pore_depth, SwiftName: poreDepth }
-          - { Name: ray_visibility, SwiftName: rayVisibility }
-          - { Name: growth_variation, SwiftName: growthVariation }
-          - { Name: continuous_stock, SwiftName: continuousStock }
-          - { Name: ray_count, SwiftName: rayCount }
-          - { Name: ray_width, SwiftName: rayWidth }
-          - { Name: plate_share, SwiftName: plateShare }
-          - { Name: plate_rise, SwiftName: plateRise }
-          - { Name: bend_frequency, SwiftName: bendFrequency }
-          - { Name: tissue_relief, SwiftName: tissueRelief }
-    - Name: shader_stone
-      SwiftName: StoneRecord
-      Fields:
-          - { Name: vein_scale, SwiftName: veinScale }
-          - { Name: cut_angles, SwiftName: cutAngles }
-          - { Name: vein_angles, SwiftName: veinAngles }
-          - { Name: cut_spacing, SwiftName: cutSpacing }
-          - { Name: vein_width, SwiftName: veinWidth }
-          - { Name: vein_bend, SwiftName: veinBend }
-          - { Name: vein_relief, SwiftName: veinRelief }
-          - { Name: mineral_scale, SwiftName: mineralScale }
-          - { Name: mineral_contrast, SwiftName: mineralContrast }
-          - { Name: mineral_relief, SwiftName: mineralRelief }
-          - { Name: vein_roughness, SwiftName: veinRoughness }
-    - Name: shader_concrete
-      SwiftName: ConcreteRecord
-      Fields:
-          - { Name: tie_radius, SwiftName: tieRadius }
-          - { Name: board_width, SwiftName: boardWidth }
-          - { Name: board_relief, SwiftName: boardRelief }
-          - { Name: joint_width, SwiftName: jointWidth }
-          - { Name: pore_pitch, SwiftName: porePitch }
-          - { Name: pore_density, SwiftName: poreDensity }
-          - { Name: stain_angle, SwiftName: stainAngle }
-          - { Name: stain_strength, SwiftName: stainStrength }
-          - { Name: pore_sizes, SwiftName: poreSizes }
-          - { Name: aggregate_sizes, SwiftName: aggregateSizes }
-          - { Name: pore_depth, SwiftName: poreDepth }
-          - { Name: aggregate_pitch, SwiftName: aggregatePitch }
-          - { Name: aggregate_relief, SwiftName: aggregateRelief }
-          - { Name: aggregate_exposure, SwiftName: aggregateExposure }
-          - { Name: aggregate_roughness, SwiftName: aggregateRoughness }
-          - { Name: joint_depth, SwiftName: jointDepth }
-          - { Name: tie_depth, SwiftName: tieDepth }
-          - { Name: board_angle, SwiftName: boardAngle }
-          - { Name: stain_scale, SwiftName: stainScale }
-          - { Name: removal_depth, SwiftName: removalDepth }
-          - { Name: aggregate_cover, SwiftName: aggregateCover }
-          - { Name: paste_relief, SwiftName: pasteRelief }
-          - { Name: pore_aspect, SwiftName: poreAspect }
-          - { Name: pore_clustering, SwiftName: poreClustering }
-          - { Name: aggregate_light, SwiftName: aggregateLight }
-          - { Name: aggregate_dark, SwiftName: aggregateDark }
-          - { Name: paste_scale, SwiftName: pasteScale }
-          - { Name: matrix_scale, SwiftName: matrixScale }
-          - { Name: board_length, SwiftName: boardLength }
-          - { Name: board_joint_width, SwiftName: boardJointWidth }
-          - { Name: board_lift, SwiftName: boardLift }
-          - { Name: board_transfer_depth, SwiftName: boardTransferDepth }
-          - { Name: saw_spacing, SwiftName: sawSpacing }
-          - { Name: saw_depth, SwiftName: sawDepth }
-          - { Name: tie_seat_radius, SwiftName: tieSeatRadius }
-          - { Name: tie_fill, SwiftName: tieFill }
-          - { Name: paste_contrast, SwiftName: pasteContrast }
-          - { Name: board_contact, SwiftName: boardContact }
-    - Name: shader_masonry_course
-      SwiftName: MasonryCourseRecord
-      Fields:
-          - { Name: brick_width, SwiftName: brickWidth }
-    - Name: shader_masonry
-      SwiftName: MasonryRecord
-      Fields:
-          - { Name: mortar_width, SwiftName: mortarWidth }
-          - { Name: mortar_crown, SwiftName: mortarCrown }
-          - { Name: mortar_roughness, SwiftName: mortarRoughness }
-          - { Name: face_relief, SwiftName: faceRelief }
-          - { Name: face_pitch, SwiftName: facePitch }
-          - { Name: face_angle, SwiftName: faceAngle }
-          - { Name: face_stretch, SwiftName: faceStretch }
-    - Name: shader_fabric
-      SwiftName: FabricRecord
-      Fields:
-          - { Name: thread_height, SwiftName: threadHeight }
-          - { Name: warp_share, SwiftName: warpShare }
-          - { Name: warp_on_top, SwiftName: warpOnTop }
-          - { Name: yarn_widths, SwiftName: yarnWidths }
-    - Name: shader_liquid_metal
-      SwiftName: LiquidMetalRecord
-      Fields:
-          - { Name: half_extent, SwiftName: halfExtent }
-          - { Name: flow_scale, SwiftName: flowScale }
-    - Name: shader_metal_flake
-      SwiftName: MetalFlakeRecord
-      Fields:
-          - { Name: flake_radius, SwiftName: flakeRadius }
-          - { Name: flake_roughness, SwiftName: flakeRoughness }
-          - { Name: slope_range, SwiftName: slopeRange }
-          - { Name: tint_range, SwiftName: tintRange }
-          - { Name: embed_depth, SwiftName: embedDepth }
-          - { Name: center_jitter, SwiftName: centerJitter }
-          - { Name: radius_variation, SwiftName: radiusVariation }
-    - Name: shader_ceramic
-      SwiftName: CeramicRecord
-      Fields:
-          - { Name: crackle_scale, SwiftName: crackleScale }
-          - { Name: crackle_width, SwiftName: crackleWidth }
-          - { Name: glaze_thickness, SwiftName: glazeThickness }
-          - { Name: pool_reach, SwiftName: poolReach }
-          - { Name: crackle_depth, SwiftName: crackleDepth }
-          - { Name: mortar_roughness, SwiftName: mortarRoughness }
-          - { Name: body_roughness, SwiftName: bodyRoughness }
-          - { Name: glaze_roughness, SwiftName: glazeRoughness }
-    - Name: shader_terrazzo
-      SwiftName: TerrazzoRecord
-      Fields:
-          - { Name: smallest_chip, SwiftName: smallestChip }
-          - { Name: largest_chip, SwiftName: largestChip }
-          - { Name: chip_relief, SwiftName: chipRelief }
-          - { Name: chip_roughness, SwiftName: chipRoughness }
-    - Name: shader_machined
-      SwiftName: MachinedRecord
-      Fields:
-          - { Name: groove_spacing, SwiftName: grooveSpacing }
-          - { Name: groove_depth, SwiftName: grooveDepth }
-          - { Name: jitter_scale, SwiftName: jitterScale }
-          - { Name: cross_frequencies, SwiftName: crossFrequencies }
-    - { Name: shader_lit, SwiftName: LitRecord }
-    - { Name: shader_thin_film, SwiftName: ThinFilmRecord }
-    - { Name: shader_relief_map, SwiftName: ReliefMapRecord }
-    - { Name: shader_film_map, SwiftName: FilmMapRecord }
     - Name: shader_world_texture
       SwiftName: WorldTextureRecord
       Fields:
@@ -403,7 +245,6 @@ Tags:
     - Name: shader_voice_orb
       SwiftName: VoiceOrbRecord
       Fields:
-          - { Name: highlight_gain, SwiftName: highlightGain }
           - { Name: ribbon_gain, SwiftName: ribbonGain }
           - { Name: halo_gain, SwiftName: haloGain }
     - { Name: shader_pixel_loupe, SwiftName: PixelLoupeRecord }
@@ -797,7 +638,6 @@ Tags:
     - { Name: combustion_step, SwiftName: CombustionStep }
     - { Name: wave_step, SwiftName: WaveStep }
     - { Name: neighbor_grid, SwiftName: NeighborGrid }
-    - { Name: key_sort_pass, SwiftName: KeySortPass }
     - { Name: particle, SwiftName: ParticleGrain }
     - { Name: particle_material, SwiftName: ParticleMaterial }
     - { Name: particle_birth, SwiftName: ParticleBirth }
@@ -827,9 +667,6 @@ Enumerators:
 
     # --- [BLUR]
 
-    - { Name: shader_diffraction_tile_size, SwiftName: DiffractionTileRecord.size }
-    - { Name: shader_diffraction_samples_per_lane, SwiftName: DiffractionTileRecord.samplesPerLane }
-    - { Name: shader_diffraction_lines_per_group, SwiftName: DiffractionTileRecord.linesPerGroup }
 
     # --- [WARPING]
 
@@ -842,7 +679,6 @@ Enumerators:
 
     # --- [MATERIALS]
 
-    - { Name: shader_weave_words, SwiftName: FabricRecord.weaveWordCount }
 
     # --- [ATMOSPHERE]
 

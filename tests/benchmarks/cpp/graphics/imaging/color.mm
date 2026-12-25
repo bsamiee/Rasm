@@ -168,7 +168,7 @@ auto cube_of(const Compute_harness& harness, const benchmark::State& state, Lut_
     const auto size = static_cast<std::uint32_t>(state.range(2));
     return cube_texture_of(harness, size).and_then([&](id<MTLTexture> lattice) {
         const Cube_parameters cube{
-            .interpolation = interpolation, .size = size, .domain_minimum = {.x = 0.0F, .y = 0.0F, .z = 0.0F}, .domain_maximum = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .lattice = table_handle(lattice)
+            .interpolation = interpolation, .size = size, .domain_minimum = {.x = 0.0F, .y = 0.0F, .z = 0.0F}, .domain_maximum = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .lattice = table_handle(lattice), .kept_tone = 0.0F, .kept_color = 0.0F, .extended = 0U, .reserved = 0U
         };
         return stitched_of(harness, extent_of(state), std::array{step("cube", cube, {lattice})});
     });

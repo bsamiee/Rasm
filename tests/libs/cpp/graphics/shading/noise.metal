@@ -100,7 +100,7 @@ static inline auto with_pattern(const shading_pattern_case pattern, const Then t
         const auto level = pattern(point);
         const auto seen = pattern(point, frame);
         const auto across = [&](const float2 axis) { return (pattern(point + step * axis).value - pattern(point - step * axis).value) / (2.0F * step); };
-        const float2 sums = fold(0U, side * side, 1U, float2(0.0F), [&](const uint tap, const float2 held) {
+        const float2 sums = fold(Steps<side * side>(), float2(0.0F), [&](const uint tap, const float2 held) {
             const float2 corner = (float2(tap % side, tap / side) + 0.5F) / float(side) - 0.5F;
             const float drawn = pattern(point + frame * corner).value;
             return held + float2(drawn, drawn * drawn) / float(side * side);

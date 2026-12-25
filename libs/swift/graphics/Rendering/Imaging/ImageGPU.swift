@@ -4,7 +4,6 @@ internal import ShadingLayout
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 enum ImageGPU {
-    static let origin = Pass.Argument.value(GridOrigin())
 
     // --- [TEXTURES]
 

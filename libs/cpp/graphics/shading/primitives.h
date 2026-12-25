@@ -190,6 +190,11 @@ static inline auto rotation(const float2 turn) -> metal::float2x2 { return metal
 
 static inline auto rotation(const float angle) -> metal::float2x2 { return rotation(bearing(angle)); }
 
+static inline auto rotated(const float4 turn, const float3 vector) -> float3 {
+    const float3 twice = 2.0F * metal::cross(turn.xyz, vector);
+    return vector + turn.w * twice + metal::cross(turn.xyz, twice);
+}
+
 static inline auto transform(const metal_packed_float4x4 matrix) -> metal::float4x4 {
     return metal::float4x4(float4(matrix.rows[0]), float4(matrix.rows[1]), float4(matrix.rows[2]), float4(matrix.rows[3]));
 }

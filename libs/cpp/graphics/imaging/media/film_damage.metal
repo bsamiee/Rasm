@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/imaging/media/film_damage.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -22,20 +22,21 @@
 
 [[kernel]] void film_gate(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> picture [[texture(1)]], constant Film_gate& gate [[buffer(0)]]) {
     constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
-    constexpr uint taps = 16U;
+    constexpr Steps<16U> taps;
     const uint2 at = grid_position();
     const uint field = seeded(gate.seed);
     const auto wander = [&](const uint axis) { return 3.0F * gradient_noise(Noise_point(gate.phase), branch(field, axis)); };
     const float lifted = gate.breathing * wander(2U);
-    const float2 extent = float2(texture_extent(picture));
-    const float2 center = shading::sample_position(at) - 0.5F * extent;
+    const float pixel = gate.format.pixel;
+    const float2 middle = 0.5F * float2(gate.frame);
+    const float2 center = shading::sample_position(at + uint2(gate.origin.x, gate.origin.y)) * pixel - middle;
     const float2 shift = float2(gate.weave) * float2(wander(0U), wander(1U)) + float2(0.0F, gate.jump * normal_draws(int4(int(gate.index), 0, 0, 0), field).x);
-    const float2 place = center * (1.0F + lifted / gate.focal_length) - shift / gate.format.pixel + 0.5F * extent;
-    const float radius = 0.5F * metal::abs(lifted) * gate.defocus / gate.format.pixel;
-    const float4 seen = fold(0U, taps, 1U, float4(0.0F), [&](const uint tap, const float4 sum) {
-        return sum + picture.sample(linear, place + radius * metal::sqrt((float(tap) + 0.5F) / float(taps)) * bearing(math_golden_angle * float(tap)));
-    }) / float(taps);
-    const float2 beyond = metal::abs(center) * gate.format.pixel - 0.5F * float2(gate.frame) + gate.corner;
+    const float2 place = shading::sample_position(at) + (center * (lifted / gate.focal_length) - shift) / pixel;
+    const float radius = 0.5F * metal::abs(lifted) * gate.defocus / pixel;
+    const float4 seen = fold(taps, float4(0.0F), [&](const uint tap, const float4 sum) {
+        return sum + picture.sample(linear, place + radius * metal::sqrt((float(tap) + 0.5F) / float(taps.count)) * bearing(math_golden_angle * float(tap)));
+    }) / float(taps.count);
+    const float2 beyond = metal::abs(center) - middle * gate.opening + gate.corner;
     const float edge = metal::length(metal::max(beyond, 0.0F)) + metal::min(metal::max(beyond.x, beyond.y), 0.0F) - gate.corner;
-    output.write(float4(seen.rgb * field_coverage(edge, metal::max(gate.edge, gate.format.pixel)), seen.a), at);
+    output.write(float4(seen.rgb * field_coverage(edge, metal::max(gate.edge, pixel)), seen.a), at);
 }

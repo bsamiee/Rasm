@@ -2,14 +2,13 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using MetalPerformanceShaders;
-using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
-using UnitsNet;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
 
@@ -18,134 +17,132 @@ namespace Rasm.Metal.Passes;
 internal static class Films {
     // --- [RECORDS]
 
-    internal static Film_format Format(Length pixel, film_stage_code stage) => new() { pixel = (float)pixel.Micrometers, stage = stage };
+    internal static Work Table(ProceduralField.FilmTable table)
+        => KernelPrograms.Dispatch(table.Process.Parameters(table.Working.Parameters()), [], taps: 1L << 14);
 
-    internal static Film_grain Grain(Film_format format, Point origin, HashSeed seed, Vector3 amount)
-        => new() { format = format, origin = Placed(origin), seed = seed.Parameters(), amount = amount };
-
-    private static metal_grid_origin Placed(Point origin) => new() { x = uint.CreateSaturating(origin.X), y = uint.CreateSaturating(origin.Y) };
-
-    private static Film_development Bath(FilmDevelopment bath) => new() { push = bath.Push, retained_silver = bath.RetainedSilver, inhibition = bath.Inhibition };
-
-    internal static Work Table(FilmProcess process)
-        => KernelPrograms.Dispatch(new Film_tables {
-            camera = process.Camera.Code(), print = process.Print.Map(static stock => stock.Code()).IfNone(film_stock_code.none), exposure = process.Exposure,
-            illuminant = (float)process.Illuminant.Map(static light => light.Kelvins).IfNone(0), flash = process.Flash, backing = process.Backing,
-            negative = Bath(process.Negative), positive = Bath(process.Positive), printer_points = process.PrinterPoints, timing = process.Timing, tracking = process.Tracking,
-            lamp = (float)process.Lamp.Kelvins, adaptation = process.Adaptation, projection = process.Projection, flare = process.Flare, lens = (float)process.Lens.Micrometers,
-            working = new metal_working_gamut { to_xyz = process.Working.ToXyz.Packed(), from_xyz = process.Working.FromXyz.Packed() },
-        }, [], taps: 1L << 14);
-
-    private static Film_marks Marks(FilmMarks marks, float amount)
-        => new() {
-            shape = marks.Shape.Code(), place = marks.Single.IsSome ? film_place_code.frame : marks.InGate ? film_place_code.gate : film_place_code.strip,
-            density = marks.Density * amount, gathering = marks.Gathering, burst = (float)marks.Burst.Micrometers, size = (float)marks.Size.Micrometers, size_spread = marks.SizeSpread,
-            width = (float)marks.Thickness.Micrometers, taper = marks.Taper, roughness = marks.Roughness, angle = (float)marks.Direction.Radians,
-            angle_spread = (float)marks.DirectionSpread.Radians, curl = (float)marks.Curl.Radians, depth = (float)marks.Depth.Micrometers, depth_spread = marks.DepthSpread,
-            opacity = marks.Opacity, height = (float)marks.Height.Micrometers, shadow = marks.Shadow,
-            position = marks.Single.Map(static place => new Vector2((float)place.Across.Micrometers, (float)place.Along.Micrometers)).IfNone(Vector2.Zero),
-            frame = uint.CreateSaturating(marks.Single.Map(static place => place.Frame).IfNone(0)), seed = HashSeed.Of<FilmMarks>(marks.Seed).Parameters(),
-        };
-
-    private static Film_damage Damage(FilmWear wear, FilmFrame frame, Film_format format, PixelExtent extent, Point origin)
-        => new() {
-            format = format, origin = Placed(origin), frame = new Vector2(extent.Width, extent.Height) * format.pixel, pitch = (float)frame.Pitch.Micrometers,
-            index = uint.CreateSaturating(frame.Index), defocus = wear.Defocus, lamp = wear.Lamp, fading = wear.Fading, unevenness = wear.Unevenness,
-            unevenness_size = (float)wear.UnevennessSize.Micrometers, seed = HashSeed.Of<FilmWear>(frame.Seed).Parameters(), populations = (uint)wear.Marks.Count,
-        };
-
-    private static Parameters Worn<T>(T record, FilmWear wear) where T : unmanaged
-        => Parameters.Of(record, payload: MemoryMarshal.AsBytes<Film_marks>([.. wear.Marks.Map(marks => Marks(marks, wear.Amount))]));
+    internal static Parameters Grained(PositionalOperation.PictureGrain grain)
+        => Parameters.Of(bind => new Picture_grain {
+            scan = grain.Scan.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), stock = grain.Stock.Code(), chroma = grain.Chroma,
+            grain = new Film_grain {
+                format = new Film_format { pixel = (float)grain.Pixel.Micrometers, stage = film_stage_code.camera }, origin = grain.Origin.Parameters(), seed = grain.Seed.Parameters(), amount = grain.Amount,
+            },
+        });
 
     internal static Parameters Damaged(PositionalOperation.PictureDamage damage)
-        => Worn(new Picture_damage {
-            damage = Damage(damage.Wear, damage.Frame, Format(damage.Frame.Width / damage.Extent.Width, film_stage_code.print), damage.Extent, damage.Origin), stock = damage.Stock.Code(),
-        }, damage.Wear);
+        => Marked(new Picture_damage {
+            damage = Damage(damage.Wear, damage.Frame, damage.Extent, damage.Origin, film_stage_code.print), stock = damage.Stock.Code(),
+        }, damage.Wear, damage.Frame, film_stage_code.print);
+
+    private static Film_format Format(FilmFrame frame, PixelExtent extent, film_stage_code stage) => new() { pixel = (float)(frame.Width / extent.Width).Micrometers, stage = stage };
+
+    private static Vector2 Size(FilmFrame frame, PixelExtent extent) => new Vector2(1f, (float)extent.Height / extent.Width) * (float)frame.Width.Micrometers;
+
+    private static Film_damage Damage(FilmWear wear, FilmFrame frame, PixelExtent extent, Point origin, film_stage_code stage)
+        => wear.Parameters(Format(frame, extent, stage), origin.Parameters(), Size(frame, extent), (float)frame.Pitch.Micrometers, (uint)frame.Index, HashSeed.Of<FilmWear>(frame.Seed).Parameters(),
+            (uint)wear.Marks.Count);
+
+    private static Parameters Marked<T>(T record, FilmWear wear, FilmFrame frame, film_stage_code stage) where T : unmanaged
+        => Parameters.Of(record, payload: MemoryMarshal.AsBytes<Film_marks>([.. wear.Marks.Map((marks, at) => {
+            (film_place_code place, Vector2 position, uint single) = marks.Place switch {
+                FilmPlace.Strip => (film_place_code.strip, Vector2.Zero, 0u),
+                FilmPlace.Gate => (film_place_code.gate, Vector2.Zero, 0u),
+                FilmPlace.Single held => (film_place_code.frame, new Vector2((float)held.Across.Micrometers, (float)held.Along.Micrometers), (uint)held.Frame),
+            };
+            return (marks with { Density = marks.Density * wear.Amount }).Parameters(place, position, single,
+                HashSeed.Of<FilmMarks>(marks.Seed ^ frame.Seed, (uint)(wear.Marks.Count * (int)stage + at)).Parameters());
+        })]));
 
     // --- [PHOTOGRAPHS]
 
+    internal static IO<Unit> Gated(Target target, ImageFilter.FilmGate shown)
+        => target.Scope.Dispatch(shown.Gate.Parameters(Format(shown.Frame, shown.Extent, film_stage_code.print), shown.Origin.Parameters(), Size(shown.Frame, shown.Extent),
+            new Vector2((float)shown.Gate.Across.Micrometers, (float)shown.Gate.Along.Micrometers), shown.Frame.Index / shown.Frame.Rate * shown.Gate.Rate, (uint)shown.Frame.Index,
+            HashSeed.Of<FilmGate>(shown.Frame.Seed).Parameters()), target.Destination, [target.Source], workUnits: 16L);
+
     internal static IO<Unit> Photographed(Target target, ImageFilter.Film film)
-        => (from table in target.Scope.Image(film.Table)
-            let run = new Roll(target, film.Frame, table)
-            from light in target.Scratch
-            from exposed in target.Scope.Dispatch(new Film_exposure { flicker = film.Frame.Flicker }, light, [target.Source, table])
-            from camera in run.Developed(light, film_stage_code.camera, film.Frame.CameraGrain, film.Frame.CameraWear)
-            from shown in film.Printed ? run.Printed(camera) : IO.pure((Dyes: camera, Stage: film_stage_code.camera))
-            from projected in target.Scope.Dispatch(run.Called("film_projection", run.Format(shown.Stage)), light, [shown.Dyes, table])
-            from focused in run.Spread(light, film_spread_code.lens, shown.Stage)
-            from gated in film.Frame.Gate.Match(
-                Some: gate => target.Scope.Dispatch(run.Gate(gate), target.Destination, [focused], workUnits: 16L), None: () => target.Scope.Copy(focused, target.Destination, target.Extent))
-            select gated).Bracket();
+        => target.Scope.Image(film.Table).Bind(table => new Roll(target, film, table).Projected());
 
-    private sealed record Roll(Target Target, FilmFrame Frame, MPSImage Table) {
-        private Length Pixel => Frame.Width / Target.Extent.Width;
+    private sealed record Roll(Target Target, ImageFilter.Film Film, MPSImage Table) {
+        private const float LongestTexel = 60f;
 
-        internal Film_format Format(film_stage_code stage) => Films.Format(Pixel, stage);
+        private film_stage_code Shown => Film.Printed ? film_stage_code.print : film_stage_code.camera;
 
-        internal KernelDispatch Called<T>(string entry, T record, long taps = 1L) where T : unmanaged => Parameters.Of(record).Called(entry, taps);
+        internal IO<Unit> Projected()
+            => (from light in Target.Scratch
+                from exposed in Run(new Film_exposure { flicker = Film.Frame.Flicker * HashSeed.Of<FilmFrame>(Film.Frame.Seed, (uint)Film.Frame.Index).Swing }, light, Target.Source)
+                from projected in (Stage(film_stage_code.camera, Film.Frame.CameraGrain, Film.Frame.CameraWear)
+                        + (Film.Printed
+                            ? Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, paper) => Run(Parameters.NoArguments.Called("film_printing"), paper, dyes))
+                                + Stage(film_stage_code.print, Film.Frame.PrintGrain, Film.Frame.PrintWear)
+                            : [])
+                        + Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, screen) => Run(Formatted("film_projection", Shown), screen, dyes)))
+                    .FoldM(light, (held, step) => Target.Scope.Chain(Target.Extent, held, (from, into) => step(from, into)))
+                from focused in Spread(projected, Target.Destination, film_spread_code.lens, Shown)
+                select focused).Bracket();
 
-        internal Film_gate Gate(FilmGate gate)
-            => new() {
-                format = Format(film_stage_code.print), frame = new Vector2(Target.Extent.Width, Target.Extent.Height) * (float)Pixel.Micrometers * gate.Opening, corner = (float)gate.Corner.Micrometers,
-                edge = (float)gate.Edge.Micrometers, weave = new Vector2((float)gate.Across.Micrometers, (float)gate.Along.Micrometers), phase = gate.Time * gate.Rate,
-                jump = (float)gate.Jump.Micrometers, breathing = (float)gate.Breathing.Micrometers, defocus = gate.Defocus, focal_length = (float)gate.FocalLength.Micrometers,
-                index = uint.CreateSaturating(Frame.Index), seed = HashSeed.Of<FilmGate>(Frame.Seed).Parameters(),
-            };
+        // --- [STAGES]
 
-        internal IO<MPSImage> Spread(MPSImage light, film_spread_code cause, film_stage_code stage)
-            => from across in Target.Scratch
-               from down in Target.Scratch
-               from first in Target.Scope.Dispatch(new Film_spread { format = Format(stage), cause = cause }, across, [light, Table])
-               from second in Target.Scope.Dispatch(new Film_spread { format = Format(stage), cause = cause, vertical = 1u }, down, [across, Table])
-               select (MPSImage)down;
+        private Seq<Func<MPSImage, MPSImage, IO<Unit>>> Stage(film_stage_code stage, Vector3 grain, Option<FilmWear> wear)
+            => Seq<Func<MPSImage, MPSImage, IO<Unit>>>((light, dyes) => Developed(light, dyes, stage))
+                + (grain == Vector3.Zero ? [] : Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, grained) => Grained(dyes, grained, grain, stage)))
+                + wear.ToSeq().Map<Func<MPSImage, MPSImage, IO<Unit>>>(held => (dyes, worn) => Run(
+                    Marked(Damage(held, Film.Frame, Film.Extent, Film.Origin, stage), held, Film.Frame, stage).Called("film_damage", 8L * int.Max(held.Marks.Count, 1)), worn, dyes));
 
-        internal IO<(MPSImage Dyes, film_stage_code Stage)> Printed(MPSImage camera)
-            => from paper in Target.Scratch
-               from lit in Target.Scope.Dispatch(Parameters.NoArguments.Called("film_printing"), paper, [camera, Table])
-               from print in Developed(paper, film_stage_code.print, Frame.PrintGrain, Frame.PrintWear)
-               select (print, film_stage_code.print);
+        private IO<Unit> Developed(MPSImage light, MPSImage dyes, film_stage_code stage)
+            => (from soft in Target.Scratch
+                from softened in Spread(light, soft, film_spread_code.light, stage)
+                from halo in Halo(light, stage)
+                from inhibitor in Target.Scratch
+                from inhibited in (from formed in Target.Scratch
+                                   from released in Run(Formatted("film_inhibition", stage), formed, soft)
+                                   from spread in Spread(formed, inhibitor, film_spread_code.inhibitor, stage)
+                                   select spread).Bracket()
+                from developed in Run(Formatted("film_dyes", stage), dyes, soft, halo, inhibitor)
+                select developed).Bracket();
 
-        internal IO<MPSImage> Developed(MPSImage light, film_stage_code stage, Vector3 grain, Option<FilmWear> wear)
-            => from soft in Spread(light, film_spread_code.light, stage)
-               from halo in Halo(light, stage)
-               from formed in Target.Scratch
-               from inhibited in Target.Scope.Dispatch(Called("film_inhibition", Format(stage)), formed, [soft, Table])
-               from inhibitor in Spread(formed, film_spread_code.inhibitor, stage)
-               from dyes in Target.Scratch
-               from developed in Target.Scope.Dispatch(Called("film_dyes", Format(stage)), dyes, [soft, halo, inhibitor, Table])
-               from grained in grain == Vector3.Zero ? IO.pure<MPSImage>(dyes) : Grained(dyes, stage, grain)
-               from worn in wear.Match(Some: held => Worn(grained, held, stage), None: () => IO.pure(grained))
-               select worn;
+        private IO<Unit> Grained(MPSImage dyes, MPSImage grained, Vector3 amount, film_stage_code stage)
+            => (from crystals in Seq(0, 1, 2).MapM(_ => Target.Scratch)
+                from drawn in Run(KernelPrograms.Kernel(new Film_grain {
+                    format = Format(Film.Frame, Film.Extent, stage), origin = Film.Origin.Parameters(), amount = amount,
+                    seed = HashSeed.Of<FilmFrame>(Film.Frame.Seed, 2u * (uint)Film.Frame.Index + (uint)stage).Parameters(),
+                }, 16L), crystals, dyes)
+                from clouds in Seq(0, 1, 2).MapM(_ => Target.Scratch)
+                from spread in Run(Formatted("film_clouds", stage, 9L), clouds, [.. crystals])
+                from joined in Run(Formatted("film_image", stage, 9L), grained, [dyes, .. clouds])
+                select joined).Bracket();
 
-        private IO<MPSImage> Halo(MPSImage light, film_stage_code stage)
-            => from pyramid in Resampling.Pyramid(Target.Extent, light, Halvings(Target.Extent.Width), Halvings(Target.Extent.Height), (image, size, _) =>
-                   from coarse in Target.Scope.Scratch(size)
-                   from halved in Target.Scope.Dispatch(Parameters.NoArguments.Called("film_reduction", 4L), coarse, [image])
-                   select (MPSImage)coarse)
-               let smallest = pyramid[^1]
-               from halo in Target.Scope.Scratch(smallest.Extent)
-               from spread in Target.Scope.Dispatch(Called("film_halation", Films.Format(Frame.Width / smallest.Extent.Width, stage), 128L), halo, [smallest.Image, Table])
-               select (MPSImage)halo;
+        // --- [LIGHT]
 
-        private int Halvings(int side) => int.Clamp((int)double.Floor(double.Log2(double.Max(Length.FromMicrometers(125) / Pixel / 2d, 1d))), 0, int.Log2(side));
+        private IO<Unit> Spread(MPSImage light, MPSImage into, film_spread_code cause, film_stage_code stage) {
+            Film_spread across = new() { format = Format(Film.Frame, Film.Extent, stage), cause = cause };
+            return (from middle in Target.Scratch
+                    from first in Run(across, middle, light)
+                    from second in Run(across with { vertical = 1u }, into, middle)
+                    select second).Bracket();
+        }
 
-        private IO<MPSImage> Grained(MPSImage dyes, film_stage_code stage, Vector3 amount)
-            => from fast in Target.Scratch
-               from medium in Target.Scratch
-               from slow in Target.Scratch
-               from drawn in Target.Scope.Dispatch(Parameters.Of(Grain(Format(stage), Point.Empty, HashSeed.Of<FilmFrame>(Frame.Seed, uint.CreateSaturating(2 * Frame.Index + (int)stage)), amount))
-                   .Called("film_grain", 16L), fast, [dyes, Table], additionalDestinations: [medium, slow])
-               from clouds in Target.Scratch
-               from mediumClouds in Target.Scratch
-               from slowClouds in Target.Scratch
-               from spread in Target.Scope.Dispatch(Called("film_clouds", Format(stage), 9L), clouds, [fast, medium, slow, Table], additionalDestinations: [mediumClouds, slowClouds])
-               from image in Target.Scratch
-               from joined in Target.Scope.Dispatch(Called("film_image", Format(stage), 9L), image, [dyes, clouds, mediumClouds, slowClouds, Table])
-               select (MPSImage)image;
+        private IO<MPSImage> Halo(MPSImage light, film_stage_code stage) {
+            Film_format format = Format(Film.Frame, Film.Extent, stage);
+            int halvings = int.Max((int)float.Floor(float.Log2(LongestTexel / format.pixel)), 0);
+            return from pyramid in Resampling.Pyramid(Target.Extent, light, int.Min(halvings, int.Log2(Target.Extent.Width)), int.Min(halvings, int.Log2(Target.Extent.Height)), (image, size, _) =>
+                       from coarse in Target.Scope.Scratch(size)
+                       from halved in Target.Scope.Dispatch("film_reduction", coarse, [image], 4L)
+                       select (MPSImage)coarse)
+                   let smallest = pyramid[^1]
+                   from halo in Target.Scope.Scratch(smallest.Extent)
+                   from spread in Run(Parameters.Of(format with { pixel = format.pixel * Target.Extent.Width / smallest.Extent.Width }).Called("film_halation", 128L), halo, smallest.Image)
+                   select (MPSImage)halo;
+        }
 
-        private IO<MPSImage> Worn(MPSImage dyes, FilmWear wear, film_stage_code stage)
-            => from marked in Target.Scratch
-               from worn in Target.Scope.Dispatch(Films.Worn(Damage(wear, Frame, Format(stage), Target.Extent, Point.Empty), wear).Called("film_damage", 8L * int.Max(wear.Marks.Count, 1)), marked, [dyes, Table])
-               select (MPSImage)marked;
+        // --- [DISPATCHES]
+
+        private KernelDispatch Formatted(string entry, film_stage_code stage, long taps = 1L) => Parameters.Of(Format(Film.Frame, Film.Extent, stage)).Called(entry, taps);
+
+        private IO<Unit> Run<T>(T record, MPSImage into, MPSImage input) where T : unmanaged => Run(KernelPrograms.Kernel(record), into, input);
+
+        private IO<Unit> Run(KernelDispatch dispatch, MPSImage into, params Seq<MPSImage> inputs) => Target.Scope.Dispatch(dispatch, into, inputs.Add(Table));
+
+        private IO<Unit> Run(KernelDispatch dispatch, Seq<MPSTemporaryImage> into, params Seq<MPSImage> inputs)
+            => Target.Scope.Dispatch(dispatch, into[0], inputs.Add(Table), additionalDestinations: into.Tail.Map<MPSImage>(static image => image));
     }
 }

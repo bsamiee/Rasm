@@ -68,7 +68,7 @@ public enum MediaEffect: DrawnEffect {
         }
     }
 
-    case grain(stock: FilmStockCode = .vision3250d, amount: CGFloat = 1, filmWidth: CGFloat = 24.89, chromatic: CGFloat = 1, seed: UInt32 = 0, rate: Double = 24, window: FilmWindow? = nil)
+    case grain(stock: FilmStockCode = .vision3Daylight250, amount: CGFloat = 1, filmWidth: CGFloat = 24.89, chromatic: CGFloat = 1, seed: UInt32 = 0, rate: Double = 24, window: FilmWindow? = nil)
     case damage(
         marks: [FilmMarks] = [.dust, .lint, .scratches, .abrasion], stock: FilmStockCode = .vision2383, filmWidth: CGFloat = 24.89, framePitch: CGFloat = 19, gateWeave: CGFloat = 0.0006,
         flicker: CGFloat = 0.03, seed: UInt32 = 0, rate: Double = 18, flickerRate: Double = 12, weaveRate: Double = 3, window: FilmWindow? = nil)
@@ -187,7 +187,12 @@ public enum MediaEffect: DrawnEffect {
             let flutter = FlickerGain(
                 depth: Float(max(0, flicker)), position: Float(time * max(0, flickerRate)), octaves: NoiseOctaves(detail: 1, roughness: 0.5, lacunarity: 2), seed: still(FlickerGain.self))
             let record = FilmDamageRecord(picture: PictureDamage(damage: damage, stock: stock), flutter: flutter, weave: offset)
-            return EffectDraw(MediaFunction.damage, record, payload: Data(elements: marks), reach: square(Float(motion)))
+            let seeded = marks.enumerated().map { index, mark in
+                var held = mark
+                held.seed = SeedParameters(seed: mark.seed.seed ^ Int32(bitPattern: seed), period: UInt32(index), stream: FilmMarks.self)
+                return held
+            }
+            return EffectDraw(MediaFunction.damage, record, payload: Data(elements: seeded), reach: square(Float(motion)))
         case .crtRaster(let curvature, let scanlineStrength, let maskStrength, let scanlineCount, let triads, let fade, let sweepRate, let miss, let interlaced, let phosphorGap):
             let width = Float(size.width) / pixel
             let height = Float(size.height) / pixel
@@ -198,6 +203,7 @@ public enum MediaEffect: DrawnEffect {
             let face = SIMD2(tube.screen.face.size.y * width / height, tube.screen.face.size.y)
             let spacing = face.y / Float(lines)
             tube.screen.face.size = face
+            tube.screen.face.bezel = 0
             tube.screen.face.curvature = SIMD2(repeating: 2 * Float(min(max(curvature, 0), 0.5)) / face.x)
             tube.screen.pitch = pitch * face.x / width
             tube.screen.leak = 1 - Self.unit(maskStrength)
@@ -222,17 +228,20 @@ public enum MediaEffect: DrawnEffect {
             path.wiring = .separate
             path.frame = period(rate)
             path.seed = seed
-            let blanked = path.raster.lines - path.raster.active
-            path.raster.active = UInt32(min(max(2, lineCount), 16_384))
-            path.raster.lines = path.raster.active + blanked
-            let perPoint = path.raster.timing.picture / Float(max(1, size.width))
+            let blanked = path.standard.raster.lines - path.standard.raster.active
+            path.standard.raster.active = UInt32(min(max(2, lineCount), 16_384))
+            path.standard.raster.lines = path.standard.raster.active + blanked
+            let perPoint = path.standard.raster.picture / Float(max(1, size.width))
             path.tape.transport.jitter = Float(max(0, tracking)) * perPoint
             path.tape.band.chroma = SIMD2(repeating: 1 / max(4 * Float(max(0, chromaBleed)) * shortSide / 1080 * perPoint, 1 / path.tape.band.luma))
             path.tape.compensation = 1 - Self.unit(snowAmount)
             path.tape.dropoutLength = Float(max(0, snowLength)) * shortSide * perPoint
-            path.tape.lumaNoise = Float(max(0, noise))
-            path.tape.chromaNoise = 0.35 * path.tape.lumaNoise
-            path.tape.transport.headLines = Self.unit(headSwitch) * Float(path.raster.active / path.raster.fields)
+            let grain = Float(max(0, noise))
+            let luma = path.tape.band.luma
+            let channel = 1.4 * path.tape.deviation + 2 * luma
+            path.tape.carrierNoise = grain * (1 + path.tape.emphasis) * path.tape.deviation / luma * (3 * channel / luma).squareRoot()
+            path.tape.chromaNoise = 0.35 * grain
+            path.tape.transport.headLines = Self.unit(headSwitch) * Float(path.standard.raster.active / path.standard.raster.fields)
             var dropouts = snowDensity.record(at: time)
             dropouts.value /= max(path.tape.dropoutLength, perPoint)
             return EffectDraw(

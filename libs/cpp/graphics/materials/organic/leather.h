@@ -6,14 +6,14 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_dressing {
+typedef struct material_leather_finish {
     float load PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores between fibers that wax or oil fills, which deepens the color");
     float ior PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Index of refraction of the dressing");
     float pull PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dressing bending drives out of strained creases, which pales them");
     float rubbing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dye worn from strained creases and high domes");
     float burnish PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness handling polished from the domes");
     STAGE
-} material_dressing;
+} material_leather_finish;
 
 typedef struct material_perforation {
     packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance between holes along a row and between rows") USUAL(0.003F, 0.02F);
@@ -45,7 +45,7 @@ typedef struct material_leather {
     material_hide hide;
     material_emboss emboss;
     material_dye dye;
-    material_dressing dressing;
+    material_leather_finish dressing;
     material_coating finish MEANING("Pigment, resin or lacquer over the dressed grain");
     material_perforation perforation;
     material_quilting quilting;
@@ -58,7 +58,7 @@ typedef struct material_leather {
 
 // --- [COLOR]
 
-inline auto material_dressing::operator()(const Surface_state held) const -> Surface_state {
+inline auto material_leather_finish::operator()(const Surface_state held) const -> Surface_state {
     const float dome = 1.0F - held.pores;
     const float strained = held.wear;
     const float worn = rubbing * metal::saturate(strained + 0.35F * dome * dome);
@@ -153,8 +153,8 @@ inline auto material_leather::operator()(const Surface_state held) const -> Surf
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-PRESET material_dressing material_dressing_wax = {.load = 0.75F, .ior = 1.45F, .pull = 0.95F, .rubbing = 0.35F, .burnish = 0.3F};
-PRESET material_dressing material_dressing_fatliquor = {.load = 0.12F, .ior = 1.46F, .pull = 0.2F, .burnish = 0.35F};
+PRESET material_leather_finish material_leather_finish_wax = {.load = 0.75F, .ior = 1.45F, .pull = 0.95F, .rubbing = 0.35F, .burnish = 0.3F};
+PRESET material_leather_finish material_leather_finish_fatliquor = {.load = 0.12F, .ior = 1.46F, .pull = 0.2F, .burnish = 0.35F};
 
 PRESET material_perforation material_perforation_car_seat = {.pitch = {0.0062F, 0.0031F}, .stagger = 0.5F, .radius = 0.0005F, .lip = 0.0002F, .thickness = 0.0011F, .backing = 1.0F, .lining = {0.02F, 0.02F, 0.021F, 1.0F}};
 
@@ -164,26 +164,26 @@ PRESET material_quilting material_quilting_channel = {.twine = {0.55F, 0.42F, 0.
 PRESET material_leather material_leather_aniline = {
     .hide = material_hide_calf,
     .dye = {.color = {0.2F, 0.055F, 0.014F, 1.0F}, .depth = 0.9F, .absorption = 0.6F, .mottling = 0.3F, .reach = 0.03F, .seed = 2U},
-    .dressing = material_dressing_fatliquor
+    .dressing = material_leather_finish_fatliquor
 };
 
 PRESET material_leather material_leather_pigmented = {
     .hide = material_hide_cow,
     .dye = {.color = {0.03F, 0.06F, 0.08F, 1.0F}, .depth = 1.2F, .absorption = 0.5F, .mottling = 0.1F, .reach = 0.05F, .seed = 2U},
     .dressing = {.burnish = 0.1F},
-    .finish = {.film = {.colorants = {{{0.055F, 0.115F, 0.145F}, 0.2F, 250000.0F}}, .thickness = 0.000022F, .leveling = 0.00012F, .cling = 0.35F, .unevenness = 0.08F, .reach = 0.15F, .roughness = 0.5F, .ior = 1.5F}, .seed = 7U}
+    .finish = {.film = {.colorants = {{{{0.055F, 0.115F, 0.145F}, 250000.0F}, 0.2F}}, .thickness = 0.000022F, .leveling = 0.00012F, .cling = 0.35F, .unevenness = 0.08F, .reach = 0.15F, .roughness = 0.5F, .ior = 1.5F}, .seed = 7U}
 };
 
 PRESET material_leather material_leather_waxed = {
     .hide = material_hide_calf,
     .dye = {.color = {0.13F, 0.045F, 0.015F, 1.0F}, .depth = 1.3F, .absorption = 0.5F, .mottling = 0.35F, .reach = 0.05F, .seed = 2U},
-    .dressing = material_dressing_wax
+    .dressing = material_leather_finish_wax
 };
 
 PRESET material_leather material_leather_patent = {
     .hide = material_hide_calf,
     .dye = {.color = {0.012F, 0.012F, 0.013F, 1.0F}, .depth = 3.0F, .absorption = 0.2F, .seed = 2U},
-    .finish = {.film = {.colorants = {{{0.9F, 0.9F, 0.9F}, 0.0F, 1000.0F}}, .thickness = 0.00012F, .leveling = 0.006F, .cling = 0.35F, .unevenness = 0.08F, .reach = 0.15F, .roughness = 0.05F, .ior = 1.5F}, .seed = 7U}
+    .finish = {.film = {.colorants = {{{{0.9F, 0.9F, 0.9F}, 1000.0F}, 0.0F}}, .thickness = 0.00012F, .leveling = 0.006F, .cling = 0.35F, .unevenness = 0.08F, .reach = 0.15F, .roughness = 0.05F, .ior = 1.5F}, .seed = 7U}
 };
 
 PRESET material_leather material_leather_distressed = {
@@ -196,28 +196,28 @@ PRESET material_leather material_leather_saffiano = {
     .hide = material_hide_calf,
     .emboss = material_emboss_saffiano,
     .dye = {.color = {0.02F, 0.022F, 0.03F, 1.0F}, .depth = 1.5F, .absorption = 0.3F, .seed = 2U},
-    .finish = {.film = {.colorants = {{{0.020F, 0.026F, 0.050F}, 0.2F, 250000.0F}}, .thickness = 0.000025F, .leveling = 0.0001F, .cling = 0.35F, .unevenness = 0.08F, .reach = 0.15F, .roughness = 0.33F, .ior = 1.5F}, .seed = 7U}
+    .finish = {.film = {.colorants = {{{{0.020F, 0.026F, 0.050F}, 250000.0F}, 0.2F}}, .thickness = 0.000025F, .leveling = 0.0001F, .cling = 0.35F, .unevenness = 0.08F, .reach = 0.15F, .roughness = 0.33F, .ior = 1.5F}, .seed = 7U}
 };
 
 PRESET material_leather material_leather_perforated = {
     .hide = material_hide_calf,
     .emboss = material_emboss_haircell,
     .dye = {.color = {0.02F, 0.018F, 0.017F, 1.0F}, .depth = 2.0F, .absorption = 0.3F, .seed = 2U},
-    .finish = {.film = {.colorants = {{{0.028F, 0.027F, 0.027F}, 0.2F, 250000.0F}}, .thickness = 0.000025F, .leveling = 0.0001F, .cling = 0.35F, .unevenness = 0.08F, .reach = 0.15F, .roughness = 0.52F, .ior = 1.5F}, .seed = 7U},
+    .finish = {.film = {.colorants = {{{{0.028F, 0.027F, 0.027F}, 250000.0F}, 0.2F}}, .thickness = 0.000025F, .leveling = 0.0001F, .cling = 0.35F, .unevenness = 0.08F, .reach = 0.15F, .roughness = 0.52F, .ior = 1.5F}, .seed = 7U},
     .perforation = material_perforation_car_seat
 };
 
 PRESET material_leather material_leather_quilted = {
     .hide = material_hide_lamb,
     .dye = {.color = {0.014F, 0.013F, 0.013F, 1.0F}, .depth = 2.2F, .absorption = 0.3F, .seed = 2U},
-    .dressing = material_dressing_fatliquor,
+    .dressing = material_leather_finish_fatliquor,
     .quilting = material_quilting_diamond
 };
 
 PRESET material_leather material_leather_cracked = {
     .hide = material_hide_calf,
     .dye = {.color = {0.12F, 0.05F, 0.02F, 1.0F}, .depth = 0.8F, .absorption = 0.5F, .mottling = 0.4F, .reach = 0.04F, .seed = 2U},
-    .finish = {.film = {.colorants = {{{0.10F, 0.022F, 0.014F}, 0.22F, 250000.0F}}, .thickness = 0.00006F, .leveling = 0.0003F, .cling = 0.35F, .unevenness = 0.15F, .reach = 0.05F, .roughness = 0.42F, .ior = 1.5F},
+    .finish = {.film = {.colorants = {{{{0.10F, 0.022F, 0.014F}, 250000.0F}, 0.22F}}, .thickness = 0.00006F, .leveling = 0.0003F, .cling = 0.35F, .unevenness = 0.15F, .reach = 0.05F, .roughness = 0.42F, .ior = 1.5F},
         .cracks = {.walls = {.amplitude = 0.0008F, .reach = 0.01F, .hurst = 0.6F, .ductility = 0.3F}, .spacing = {0.02F, 0.035F, 0.0F}, .orientation = {0.2F, 0.0F, 0.0F}, .turn = 0.5F, .spread = 0.7F, .bend = 0.3F, .share = 0.9F, .aperture = 0.00035F, .aperture_spread = 0.6F, .scaling = 0.8F, .bias = 0.4F, .zone = 0.05F, .zoning = 1.2F, .divisions = 8U, .division = 0.85F, .curl = 0.00006F, .curl_reach = 0.0008F, .seed = 21U},
         .loss = {.fronts = {.preference = {.reach = 0.002F, .clustering = 1.4F, .cluster = 0.05F}, .spacing = 0.02F, .delay = 5.0F, .speed = 0.0015F, .speed_spread = 1.5F, .raggedness = 0.5F, .grain = 0.01F, .seed = 22U}, .dose = 1.2F, .breakage = 0.8F, .scatter = 0.0015F},
         .seed = 7U}

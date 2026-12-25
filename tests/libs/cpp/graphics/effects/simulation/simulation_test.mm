@@ -67,15 +67,12 @@ struct Library {
     id<MTLDevice> device = checked(default_device().and_then([](id<MTLDevice> found) {
         return supporting(found, "Metal 4 command queues", [found supportsFamily:MTLGPUFamilyMetal4]).transform([found] { return found; });
     }));
-    id<MTL4CommandQueue> queue = [device newMTL4CommandQueue];
     std::unique_ptr<simulation_library, Destroyed<simulation_library_destroy>> held = [this] {
         simulation_library* opened = nullptr;
-        const std::array paths{SIMULATION_SHADERS};
-        done([&](const simulation_error** error) { return simulation_library_open((__bridge void*)device, &scheduling_pace_shared, paths.data(), paths.size(), &opened, error); });
+        const simulation_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
+        done([&](const simulation_error** error) { return simulation_library_open(simulation_library_interface_digest(), (__bridge void*)device, &scheduling_pace_shared, &shaders, 1U, &opened, error); });
         return decltype(held){opened};
     }();
-
-    auto metal4() const -> void* { return (__bridge void*)queue; }
 
     auto read(void* texture) const -> std::vector<std::array<float, 4>> {
         const auto source = (__bridge id<MTLTexture>)texture;
@@ -111,7 +108,7 @@ struct Fluid {
     }
 
     auto at(double time, simulation_field field) const -> std::vector<std::array<float, 4>> {
-        done([&](const simulation_error** error) { return simulation_fluid_advance(held.get(), library.metal4(), time, error); });
+        done([&](const simulation_error** error) { return simulation_fluid_advance(held.get(), time, error); });
         return library.read(simulation_fluid_field_read(held.get(), field));
     }
 };
@@ -241,7 +238,7 @@ TEST_CASE_METHOD(Library, "ripples leave through open sides and stay between clo
     const auto steepness_after = [&](std::size_t frames, bool pushed) {
         const wave_step step{.domain = pond, .speed = 1.0F, .damping = 0.0F, .shore = 0.1F, .interval = 1.0F / 60.0F};
         std::ranges::for_each(std::views::indices(frames), [&](std::size_t) {
-            done([&](const simulation_error** error) { return simulation_waves_advance(waves.get(), metal4(), &step, pushed ? (__bridge void*)push : nullptr, nullptr, nullptr, 0U, error); });
+            done([&](const simulation_error** error) { return simulation_waves_advance(waves.get(), &step, pushed ? (__bridge void*)push : nullptr, nullptr, nullptr, 0U, error); });
         });
         return std::ranges::fold_left(read(simulation_waves_surface_read(waves.get())), 0.0, [](double held, const auto& surface) static { return held + double{surface[1]} * surface[1] + double{surface[2]} * surface[2]; });
     };
@@ -281,7 +278,7 @@ TEST_CASE_METHOD(Library, "sand falls at the speed its drag balances", "[simulat
     std::ranges::for_each(std::views::indices(200U), [&](std::uint32_t at) {
         particle_step placed = step;
         placed.time = float(at) * step.interval;
-        done([&](const simulation_error** error) { return simulation_particles_advance(particles.get(), metal4(), &placed, &hopper, at == 0U ? float{grains} : 0.0F, nullptr, error); });
+        done([&](const simulation_error** error) { return simulation_particles_advance(particles.get(), &placed, &hopper, at == 0U ? float{grains} : 0.0F, nullptr, error); });
     });
     REQUIRE(simulation_particles_count_read(particles.get()) == grains);
     const auto falling = elements<particle>((__bridge id<MTLBuffer>)simulation_particles_buffer_read(particles.get()));
@@ -299,7 +296,7 @@ TEST_CASE_METHOD(Library, "every point stands once in the span of its own cell",
     const id<MTLBuffer> offsets = [device newBufferWithLength:simulation_neighbors_size_read(&grid) options:MTLResourceStorageModeShared];
     const id<MTLBuffer> ordered = [device newBufferWithLength:count * sizeof(std::uint32_t) options:MTLResourceStorageModeShared];
     done([&](const simulation_error** error) {
-        return simulation_neighbors_index(held.get(), metal4(), (__bridge void*)placed, count, &grid, (__bridge void*)offsets, (__bridge void*)ordered, error);
+        return simulation_neighbors_index(held.get(), (__bridge void*)placed, count, &grid, (__bridge void*)offsets, (__bridge void*)ordered, error);
     });
     const auto cell_of = [&](std::uint32_t point) {
         const auto axis = [&](std::uint32_t at) { return static_cast<std::uint32_t>(points[3U * point + at] / grid.reach); };

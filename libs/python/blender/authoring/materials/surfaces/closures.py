@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Mapping
 from functools import cache
 from types import MappingProxyType
-from typing import Final, Self
+from typing import Annotated, Final, Self
 
 import bpy
 from expression import Ok, option
@@ -11,7 +11,7 @@ import msgspec
 
 from rasm.datablocks.rna.values import Value
 from rasm.materials.surfaces.inputs import product, unit_factor
-from rasm.nodes.expressions.terms import broadcast_term, Expr, Term, typed_mix
+from rasm.nodes.expressions.terms import broadcast_term, Expr, mixed, Term
 from rasm.nodes.interfaces.stock import resolve_stocks, StockInput
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -59,9 +59,9 @@ type Bsdf = type[bpy.types.ShaderNodeBsdfPrincipled | bpy.types.ShaderNodeBsdfOp
 class ThinFilm(msgspec.Struct, frozen=True):
     """An optical film in micrometers with its own index of refraction and area weight."""
 
-    thickness_um: Term
-    ior: Term = None
-    weight: Term = None
+    thickness_um: Annotated[Term, FILM_THICKNESS]
+    ior: Annotated[Term, "Thin Film IOR"] = None
+    weight: Annotated[Term, FILM_WEIGHT] = None
 
     @classmethod
     def from_inputs(cls, kind: Bsdf, native: Mapping[str, Term], /) -> Self | None:
@@ -69,11 +69,8 @@ class ThinFilm(msgspec.Struct, frozen=True):
         thickness, weight = native.get(FILM_THICKNESS), native.get(FILM_WEIGHT)
         if thickness is None and weight is None:
             return None
-        width = input_value(kind, FILM_THICKNESS, native)
-        ior = input_value(kind, "Thin Film IOR", native)
-        if kind is bpy.types.ShaderNodeBsdfOpenPBR:
-            return cls(width, ior, unit_factor(weight) if weight is not None else stock_default(kind, FILM_WEIGHT))
-        return cls(product(width, 0.001), ior, unit_factor(weight) if weight is not None else 1.0)
+        micrometers, area = (1.0, stock_default(kind, FILM_WEIGHT)) if kind is bpy.types.ShaderNodeBsdfOpenPBR else (0.001, 1.0)
+        return cls(product(input_value(kind, FILM_THICKNESS, native), micrometers), input_value(kind, "Thin Film IOR", native), unit_factor(area if weight is None else weight))
 
     def inputs(self, kind: Bsdf, /) -> dict[str, Term]:
         """Projects micrometers to the native closure's film thickness units."""
@@ -121,9 +118,9 @@ def bsdf_inputs(kind: Bsdf, roles: Iterable[tuple[str | None, Term]], /) -> dict
     supplied = ports(roles)
     if kind is bpy.types.ShaderNodeBsdfOpenPBR:
         return supplied
-    if (weight := supplied.get("Base Weight")) is not None:
+    if (weight := supplied.get("Base Weight")) not in {None, 1.0}:
         color = option.of_optional(supplied.get("Base Color")).default_with(lambda: stock_default(kind, "Base Color"))
-        supplied = supplied | {"Base Color": typed_mix(bpy.types.NodeSocketColor, 1.0, color, weight, blend="MULTIPLY")}
+        supplied = supplied | {"Base Color": mixed(1.0, color, weight, blend="MULTIPLY", socket_type=bpy.types.NodeSocketColor)}
     if (radius := supplied.get("Subsurface Radius Scale")) is not None:
         supplied = supplied | {"Subsurface Radius Scale": broadcast_term(radius, bpy.types.NodeSocketVector)}
     scale = {FILM_THICKNESS: 1000.0, "Specular Weight": 0.5}

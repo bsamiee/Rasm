@@ -26,7 +26,6 @@ namespace {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-constexpr std::uint32_t capacity = 32'768;
 constexpr metal_packed_float3x2 centered{.rows = {{1, 0}, {0, 1}, {0.5F, 0.5F}}};
 
 auto places(float density, float spacing, float size, float gain, std::uint32_t levels, metal_distribution_parameters sizes) -> metal_scatter_parameters {
@@ -54,21 +53,32 @@ auto clustered(float size) -> metal_population_parameters {
 }
 
 auto emitted(const imaging::Image& image, const metal_population_parameters& population, std::uint32_t tiles, float contact = 0) -> std::vector<population_element> {
-    const population_emission emission{.population = population, .within = centered, .origin = {-1, -1}, .tile = 2.0F / static_cast<float>(tiles), .clearance = 0, .contact = contact, .tiles = tiles};
-    const auto stored = test::metal::checked(image.gpu.buffer(capacity * sizeof(population_element)));
-    const auto draw = image.uniform(population_draw{.count = 0, .capacity = capacity, .groups = {0, 1, 1}});
-    const auto threads = std::bit_ceil(tiles) * std::bit_ceil(tiles);
-    const std::vector<test::metal::Step> steps{test::metal::Dispatch{
-        .entry = "population_emit",
-        .grid = MTLSizeMake(threads, 1, 1),
-        .buffers = {{.index = 0, .buffer = stored}, {.index = 1, .buffer = draw}, {.index = 2, .buffer = image.uniform(emission)}},
-    }};
-    test::metal::checked(image.gpu.run(steps));
-    const auto [total, held, groups] = test::metal::buffer_span<const population_draw>(draw).front();
-    REQUIRE(total > 100);
-    REQUIRE(total <= held);
-    CHECK(groups[0] == (total + population_batch - 1) / population_batch);
-    return test::metal::buffer_span<const population_element>(stored) | std::views::take(total) | std::ranges::to<std::vector>();
+    struct Stored {
+        std::uint32_t found;
+        std::vector<population_element> held;
+    };
+    const auto emission = image.uniform(
+        population_emission{.population = population, .within = centered, .origin = {-1, -1}, .tile = 2.0F / static_cast<float>(tiles), .clearance = 0, .contact = contact, .tiles = tiles});
+    const auto side = std::bit_ceil(tiles);
+    const auto stored = [&](std::uint32_t capacity) {
+        const auto elements = test::metal::checked(image.gpu.buffer(capacity * sizeof(population_element)));
+        const auto draw = image.uniform(population_draw{.count = 0, .capacity = capacity, .groups = {0, 1, 1}});
+        const std::vector<test::metal::Step> steps{test::metal::Dispatch{
+            .entry = "population_emit",
+            .grid = MTLSizeMake(side * side, 1, 1),
+            .buffers = {{.index = 0, .buffer = elements}, {.index = 1, .buffer = draw}, {.index = 2, .buffer = emission}},
+        }};
+        test::metal::checked(image.gpu.run(steps));
+        const auto [found, room, groups] = test::metal::buffer_span<const population_draw>(draw).front();
+        const auto held = std::min(found, room);
+        CHECK(groups[0] == (held + population_batch - 1) / population_batch);
+        return Stored{.found = found, .held = test::metal::buffer_span<const population_element>(elements) | std::views::take(held) | std::ranges::to<std::vector>()};
+    };
+    const auto wanted = stored(population_batch).found;
+    REQUIRE(wanted > population_batch);
+    const auto whole = stored(wanted);
+    REQUIRE(whole.found == wanted);
+    return whole.held;
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

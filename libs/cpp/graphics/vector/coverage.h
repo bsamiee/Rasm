@@ -39,7 +39,7 @@ struct Pixel_samples {
     }
 
     auto area() const -> float {
-        const uint4 counts = fold(0U, groups, 1U, uint4(0U), [&](const uint group, const uint4 sum) { return sum + metal::popcount(rows[group]); });
+        const uint4 counts = fold(Steps<groups>(), uint4(0U), [&](const uint group, const uint4 sum) { return sum + metal::popcount(rows[group]); });
         return float(counts.x + counts.y + counts.z + counts.w) / float(width * height);
     }
 };
@@ -140,7 +140,7 @@ struct Winding_counts {
 
     auto add(const uint group, const uint4 members, const bool negative) -> void {
         const uint4 inverted(negative ? ~0U : 0U);
-        fold(0U, Depth, 1U, members, [&](const uint plane, const uint4 carry) {
+        fold(Steps<Depth>(), members, [&](const uint plane, const uint4 carry) {
             const uint4 held = planes[group][plane];
             planes[group][plane] = held ^ carry;
             return (held ^ inverted) & carry;
@@ -151,7 +151,7 @@ struct Winding_counts {
         const auto cut = [&] {
             const Quadratic_arc arc = segment.arc;
             const bool crossed = segment.crossing < 1.0F;
-            each(0U, Pixel_samples::groups, 1U, [&](const uint group) {
+            each(Steps<Pixel_samples::groups>(), [&](const uint group) {
                 const float4 y = Pixel_samples::down(group);
                 const float4 x = Quadratic_arc::sampled(arc.parameters(1U, y), float4(arc.start.x), float4(arc.control.x), float4(arc.end.x)).position;
                 const auto among = [](const bool4 held) { return metal::select(uint4(0U), uint4(~0U), held); };
@@ -164,13 +164,13 @@ struct Winding_counts {
 
     auto differing(const uint group, const int winding) const -> uint4 {
         const int offset = winding - base;
-        return fold(0U, Depth, 1U, uint4(offset < -limit || offset >= limit ? ~0U : 0U), [&](const uint plane, const uint4 held) {
+        return fold(Steps<Depth>(), uint4(offset < -limit || offset >= limit ? ~0U : 0U), [&](const uint plane, const uint4 held) {
             return held | (planes[group][plane] ^ (((offset >> plane) & 1) != 0 ? ~0U : 0U));
         });
     }
 
     auto within(const int least) const -> bool {
-        const uint4 outside = fold(0U, Pixel_samples::groups, 1U, uint4(0U), [&](const uint group, const uint4 held) { return held | (differing(group, least) & differing(group, least + 1)); });
+        const uint4 outside = fold(Steps<Pixel_samples::groups>(), uint4(0U), [&](const uint group, const uint4 held) { return held | (differing(group, least) & differing(group, least + 1)); });
         return metal::all(outside == 0U);
     }
 
@@ -194,8 +194,8 @@ struct Shape_outlines {
 
     template <typename State, typename Step>
     [[gnu::always_inline]] auto over_segments(const vector_tile tile, const State state, const Step step) const -> State {
-        const uint capacity = view.segment_capacity;
-        return fold(metal::min(tile.first, capacity), metal::min(tile.first + tile.count, capacity), 1U, state, [&](const uint at, const State held) { return step(segments[at], held); });
+        const Steps<vector_tile_segment_limit> steps(metal::min(tile.count, metal::subsat(view.segment_capacity, tile.first)));
+        return fold(steps, state, [&](const uint index, const State held) { return step(segments[tile.first + index], held); });
     }
 
     auto filled(const uint shape, const float2 at) const -> bool {

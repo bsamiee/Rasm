@@ -5,13 +5,13 @@
 namespace {
 
 using graphics::scheduling::Argument;
+using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Outcome;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::Schedule;
 using graphics::simulation::borrowed;
-using graphics::simulation::buffer;
 using graphics::simulation::reported;
 using graphics::simulation::valid;
 
@@ -41,9 +41,10 @@ constexpr auto entries_of(const neighbor_grid& grid) -> std::size_t {
 
 auto summed(Schedule& schedule, id<MTLBuffer> counts, std::size_t entries) -> Outcome<> {
     const auto blocks = blocks_of(entries);
-    return buffer(counts.device, blocks_of(blocks) * prefix_block * sizeof(std::uint32_t), MTLResourceStorageModePrivate).and_then([&](id<MTLBuffer> carries) {
+    return buffer(counts.device, blocks_of(blocks) * prefix_block * sizeof(std::uint32_t)).and_then([&](id<MTLBuffer> carries) {
         const auto pass = [&](const char* kernel) {
-            return schedule.run(Pass{.kernel = {kernel}, .grid = {blocks * prefix_lanes, 1U, 1U}, .arguments = {{0U, Range{counts}}, {1U, Range{carries}}}, .group = MTLSize{prefix_lanes, 1U, 1U}});
+            const MTLSize lanes{prefix_lanes, 1U, 1U};
+            return schedule.run(Pass{.kernel = {kernel}, .grid = {blocks * lanes.width, 1U, 1U}, .arguments = {{0U, Range{counts}}, {1U, Range{carries}}}, .group = lanes});
         };
         const auto carried = [&] { return pass("prefix_reduce").and_then([&] { return summed(schedule, carries, blocks); }); };
         return schedule.fill(Range{carries}).and_then([&] { return blocks > 1U ? carried() : Outcome<>{}; }).and_then([&] { return pass("prefix_scan"); });
@@ -56,25 +57,31 @@ auto summed(Schedule& schedule, id<MTLBuffer> counts, std::size_t entries) -> Ou
 
 auto simulation_neighbors_size_read(const neighbor_grid* grid) noexcept -> size_t { return blocks_of(entries_of(*grid)) * prefix_block * sizeof(std::uint32_t); }
 
-auto simulation_neighbors_index(
-    simulation_library* library, void* metal4_queue, void* points, uint32_t count, const neighbor_grid* grid, void* offsets, void* ordered, const simulation_error** error) noexcept -> simulation_status {
+auto simulation_neighbors_index(simulation_library* library,
+    void* points,
+    uint32_t count,
+    const neighbor_grid* grid,
+    void* offsets,
+    void* ordered,
+    const simulation_error** error) noexcept -> simulation_status {
     return reported(error, [&] {
-        const auto device = library->machine->device();
         const auto placed = borrowed<id<MTLBuffer>>(points);
         const auto starts = borrowed<id<MTLBuffer>>(offsets);
         const auto sorted = borrowed<id<MTLBuffer>>(ordered);
         const auto read = count > 0U ? (count - 1UZ) * grid->stride + std::min(grid->stride, 3U) : 0UZ;
         return valid({
-                         {entries_of(*grid) > 0U, "a grid has cells on every axis, at most 65,536 rows and layers where it is deep, and fewer than 2^32 in all"},
+                         {entries_of(*grid) > 0U, std::format("a grid has cells on every axis, at most {} rows and layers where it is deep, and fewer than 2^32 in all", 1UZ << interleaved_bits)},
                          {grid->reach > 0.0F && grid->stride >= 2U, "a grid states the reach of a neighbor and at least 2 floats a point"},
                          {placed.length >= read * sizeof(float), "the points end before their count"},
                          {starts.length >= simulation_neighbors_size_read(grid), "the offsets need the bytes simulation_neighbors_size_read states"},
                          {sorted.length >= count * sizeof(std::uint32_t), "the order needs 4 bytes a point"},
                      })
-            .and_then([&] { return buffer(device, std::max(count, 1U) * sizeof(simd_uint2), MTLResourceStorageModePrivate); })
+            .and_then([&] { return buffer(library->device(), count * sizeof(simd_uint2)); })
             .and_then([&](id<MTLBuffer> slots) {
-                Schedule schedule{*library->machine, borrowed<id<MTL4CommandQueue>>(metal4_queue), library->pace};
-                const auto pass = [&](const char* kernel, std::vector<Argument> arguments) { return schedule.run(Pass{.kernel = {kernel}, .grid = {count, 1U, 1U}, .arguments = std::move(arguments)}); };
+                auto schedule = library->schedule();
+                const auto pass = [&](const char* kernel, std::vector<Argument> arguments) {
+                    return schedule.run(Pass{.kernel = {kernel}, .grid = {count, 1U, 1U}, .arguments = std::move(arguments)});
+                };
                 return schedule.fill(Range{starts})
                     .and_then([&] { return pass("neighbor_grid_count", {{0U, Range{placed}}, {1U, Range{starts}}, {2U, Range{slots}}, {3U, bytes(*grid)}}); })
                     .and_then([&] { return summed(schedule, starts, entries_of(*grid)); })

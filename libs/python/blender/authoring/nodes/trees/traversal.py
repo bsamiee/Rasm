@@ -1,11 +1,10 @@
 """Traverse sockets through live links, reroutes, and group instances."""
 
-from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
+from itertools import groupby
 from types import MappingProxyType
 
 import bpy
-from expression.collections import seq
 from msgspec import Struct
 
 from rasm.nodes.interfaces.sockets import socket_at
@@ -45,49 +44,36 @@ def nested[T: bpy.types.NodeTree](roots: Iterable[T], *, muted: bool = True) -> 
 
 def feeds(trees: Iterable[bpy.types.NodeTree], /) -> Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]:
     """Index sources of valid, unmuted links in native sibling order for a fixed topology."""
-    fed: defaultdict[bpy.types.NodeSocket, list[bpy.types.NodeLink]] = defaultdict(list)
-    seq.iter(lambda pair: fed[pair[0]].append(pair[1]))((target, link) for tree in trees for link in tree.links if link.is_valid and not link.is_muted and (target := link.to_socket) is not None)
-    return MappingProxyType({
-        target: tuple(
-            (node, socket)
-            for link in (sorted(links, key=lambda link: link.multi_input_sort_id, reverse=True) if target.is_multi_input else links)
-            if (node := link.from_node) is not None and (socket := link.from_socket) is not None
-        )
-        for target, links in fed.items()
-    })
+    live = (link for tree in trees for link in tree.links if link.is_valid and not link.is_muted)
+    rows = sorted(((target, link.multi_input_sort_id, source, outlet) for link in live for source, outlet, _, target in (endpoints(link),)), key=lambda row: (row[0].as_pointer(), -row[1]))
+    return MappingProxyType({target: tuple((source, outlet) for _, _, source, outlet in held) for target, held in groupby(rows, key=lambda row: row[0])})
 
 
 def upstream(inputs: Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]] | None = None, /) -> Callable[[SocketOccurrence], tuple[SocketOccurrence, ...] | None]:
     """Follow current links, reroutes, mute bypasses, and group instances. An optional feeds index serves a fixed topology."""
 
+    def fed(socket: bpy.types.NodeSocket, /) -> Iterable[bpy.types.NodeSocket]:
+        if inputs is None:
+            return (endpoints(link)[1] for link in links_of(socket) if link.is_valid and not link.is_muted)
+        return (outlet for _, outlet in inputs.get(socket, ()))
+
+    def entered(child: bpy.types.NodeTree, occurrence: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
+        inlet = active_output(child).bind(lambda output: socket_at(output.inputs, occurrence.socket.identifier))
+        return tuple(SocketOccurrence(socket, (*occurrence.groups, occurrence.node)) for socket in inlet.to_option().to_list())
+
     def followed(occurrence: SocketOccurrence, /) -> tuple[SocketOccurrence, ...] | None:
         socket, groups = occurrence.socket, occurrence.groups
-        if not socket.is_output:
-            sources = (
-                (outlet for link in links_of(socket) if link.is_valid and not link.is_muted and (outlet := link.from_socket) is not None)
-                if inputs is None
-                else (outlet for _, outlet in inputs.get(socket, ()))
-            )
-            return tuple(SocketOccurrence(outlet, groups) for outlet in sources)
-
-        node = occurrence.node
-        match node:
+        match occurrence.node:
+            case _ if not socket.is_output:
+                return tuple(SocketOccurrence(outlet, groups) for outlet in fed(socket))
             case bpy.types.NodeReroute():
                 return occurrence.inputs()
-            case bpy.types.Node(mute=True):
-                return tuple(SocketOccurrence(link.from_socket, groups) for link in node.internal_links if link.to_socket == socket and link.from_socket is not None)
+            case bpy.types.Node(mute=True) as node:
+                return tuple(SocketOccurrence(outlet, groups) for link in node.internal_links for _, outlet, _, inlet in (endpoints(link),) if inlet == socket)
             case bpy.types.NodeGroupInput() if groups:
                 return tuple(SocketOccurrence(inlet, groups[:-1]) for inlet in socket_at(groups[-1].inputs, socket.identifier).to_option().to_list())
-            case _:
-                return (
-                    group_tree(node)
-                    .map(
-                        lambda child: tuple(
-                            SocketOccurrence(inlet, (*groups, node)) for inlet in active_output(child).bind(lambda output: socket_at(output.inputs, socket.identifier)).to_option().to_list()
-                        )
-                    )
-                    .to_optional()
-                )
+            case node:
+                return group_tree(node).map(lambda child: entered(child, occurrence)).to_optional()
 
     return followed
 
@@ -98,9 +84,9 @@ def predecessors(tree: bpy.types.NodeTree, /) -> Mapping[bpy.types.Node, tuple[b
 
 
 def _adjacent(tree: bpy.types.NodeTree, edges: Iterable[tuple[bpy.types.Node, bpy.types.Node]], /) -> Mapping[bpy.types.Node, tuple[bpy.types.Node, ...]]:
-    indexed: dict[bpy.types.Node, dict[bpy.types.Node, None]] = {node: {} for node in tree.nodes}
-    seq.iter(lambda pair: indexed[pair[0]].setdefault(pair[1], None))(edges)
-    return MappingProxyType({node: tuple(neighbors) for node, neighbors in indexed.items()})
+    order = {node: index for index, node in enumerate(tree.nodes)}
+    grouped = groupby(sorted(dict.fromkeys(edges), key=lambda edge: order[edge[0]]), key=lambda edge: edge[0])
+    return MappingProxyType({**dict.fromkeys(order, ()), **{node: tuple(other for _, other in held) for node, held in grouped}})
 
 
 def successors(tree: bpy.types.NodeTree, /, *, accepts: Callable[[bpy.types.NodeLink], bool] = lambda _link: True) -> Mapping[bpy.types.Node, tuple[bpy.types.Node, ...]]:

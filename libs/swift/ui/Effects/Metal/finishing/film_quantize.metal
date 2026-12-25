@@ -62,26 +62,19 @@ struct Phosphor {
     auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
         const device shader_tube_display* const set = site.items<shader_tube_display>();
-        const device Display_tube* const tube = &set->tube;
-        const Display_view view = set->view;
-        const Display_face face = tube->screen.face;
-        const float2 size = face.size;
-        const float2 sweep = display::swept(tube);
-        const float2 extent = site.extent() / site.pixel;
+        const display::Raster raster{&set->tube};
+        const float2 size = set->tube.screen.face.size;
+        const float2 sweep = raster.swept();
         const float2 pixel = (site.position - site.bounds.xy) / site.pixel;
-        const display::Sight sight = display::sighted(face, view, pixel, extent);
         const auto picture = [&](const float2 place) { return metal::all(place == metal::saturate(place)) ? site.linear(at.clamped(site.bounds.xy + place * site.bounds.zw)) : float4(0.0F); };
         const auto beam = [&](const float2 place) {
             const float3 light = picture(float2((place.x - 0.5F) * size.x / sweep.x + 0.5F, place.y)).rgb;
-            return display::Beam{light, display::spot_radius(tube, light)};
+            return display::Beam{light, raster.spot(light)};
         };
         const auto older = [](const float2, const display::Beam landed) { return landed.energy; };
-        const auto halo = [&](const float2 point) { return picture(point / sweep + 0.5F).rgb; };
-        const auto lit = [&] {
-            const float3 shown = display::tube_light(tube, view, sight, pixel.y / extent.y, beam, older, halo);
-            return site.shown(float4(display::housed(face, view, sight, shown, halo), picture(sight.point / size + 0.5F).a));
-        };
-        return display::within(face, sight.point) ? lit() : half4(0.0H);
+        const auto halo = [&](const float2 point) { return raster.gathered() * picture(point / sweep + 0.5F).rgb; };
+        const auto lit = [&](const display::Sight sight) { return float4(raster.shown(set->view, sight, beam, older, halo), picture(sight.point / size + 0.5F).a); };
+        return site.shown(display::viewed(set->tube.screen.face, set->view, pixel, site.extent() / site.pixel, lit, halo));
     }
 };
 
@@ -91,24 +84,24 @@ struct Tape_static {
     auto operator()(const Layer_site at) const -> half4 {
         constexpr float samples_per_cycle = 2.5F;
         const Site site = at;
-        const Video_raster raster = record.path.raster;
+        const Video_raster raster = record.path.standard.raster;
         const auto dropouts = [&] {
             Video_path path = record.path;
             path.tape.dropouts = record.dropouts.least < 1.0F ? varied(record.dropouts, site.place(), [&] { return at.center(); }) : record.dropouts.value;
             return path;
         };
-        const video::Clock clock(dropouts(), samples_per_cycle * record.path.tape.band.luma);
-        const float2 signal(raster.timing.picture * clock.rate, float(raster.active));
+        const video::Clock clock{dropouts(), samples_per_cycle * record.path.tape.band.luma};
+        const float2 signal(raster.picture * clock.rate, float(raster.active));
         const float2 place = site.uv() * signal;
         const uint row = metal::min(uint(place.y), raster.active - 1U);
-        const auto scanned = [&](const float column, const uint line) {
-            const float2 point = site.bounds.xy + float2(column, float(line) + 0.5F) / signal * site.bounds.zw;
+        const auto scanned = [&](const int column, const uint line) {
+            const float2 point = site.bounds.xy + (float2(float(column), float(line)) + 0.5F) / signal * site.bounds.zw;
             const float3 straight = unpremultiply(float4(at.clamped(point))).rgb;
-            return video::component_of(transferred(site.encoding) ? straight : srgb_encoded(straight));
+            return float4(video::component_of(transferred(site.encoding) ? straight : srgb_encoded(straight)), 0.0F);
         };
-        const auto track = [&](const int column, const uint line) { return scanned(float(column) + 0.5F, line); };
-        const auto component = [&](const float column, const uint line) { return video::played(clock, column, line, track); };
-        const float3 light = video::shown(clock, place.x, row, video::line_error(clock, row), component);
+        const auto track = [&](const int column, const uint line) { return video::reproduced(clock, column, line, scanned); };
+        const auto component = [&](const float moved, const uint line) { return video::played(clock, moved, line, track); };
+        const float3 light = video::shown(clock, place.x, row, component);
         const float alpha = float(at.center().a);
         return half4(premultiply(float4(transferred(site.encoding) ? srgb_encoded(light) : light, alpha)));
     }

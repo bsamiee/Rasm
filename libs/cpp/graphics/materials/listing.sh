@@ -23,8 +23,8 @@ case $output in
 *.apinotes) "${filter[@]}" -r -f "$folder/notes.jq" "$work/declarations.json" >"$output" ;;
 *)
     "${filter[@]}" --arg digest "$(cat -- "${INTERFACE_DIGEST:-/dev/null}")" -f "$folder/listing.jq" "$work/declarations.json" >"$work/facts.json"
-    jq -r '.. | objects | .measured // empty | tostring + ","' "$work/facts.json" >"$work/values.inc"
+    jq -r '.. | objects | .measured // empty | "MEASURED(\(.))"' "$work/facts.json" >"$work/values.inc"
     "${compiler[@]}" "$folder/listing.c" -o "$work/listing"
-    "$work/listing" | jq -s . | jq --slurpfile values /dev/stdin -f "$folder/measured.jq" "$work/facts.json" >"$output"
+    "$work/listing" | jq --slurpfile values /dev/stdin -f "$folder/measured.jq" "$work/facts.json" >"$output"
     ;;
 esac

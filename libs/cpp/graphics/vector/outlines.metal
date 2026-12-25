@@ -52,8 +52,8 @@ struct Tile_sink {
             const float2 span = metal::clamp(float2(float(row), float(row + 1)) * side, top.y, bottom.y);
             return metal::clamp(arc.at(arc.parameters(0U, float4(float(column) * side)).x).y, span.x, span.y);
         };
-        const uint count = reach.x < high.x ? uint(metal::max(rows.y - rows.x + 1, 0)) : 0U;
-        fold(0U, count, 1U, rows.x == first.y ? first.x : column_at(rows.x), [&](const uint step, const int entry) {
+        const Steps<vector_grid_limit> steps(reach.x < high.x ? uint(metal::max(rows.y - rows.x + 1, 0)) : 0U);
+        fold(steps, rows.x == first.y ? first.x : column_at(rows.x), [&](const uint step, const int entry) {
             const int row = rows.x + int(step);
             const int exit = row == last.y ? last.x : column_at(row + 1);
             const int inner = metal::max(entry + 1, low.x);
@@ -61,7 +61,7 @@ struct Tile_sink {
             const auto turned = [&] { metal::atomic_fetch_add_explicit(&reinterpret_cast<device metal::atomic_int&>(tile(inner, row).backdrop), int(heading), metal::memory_order_relaxed); };
             (row > first.y && counting() && inner < high.x) ? turned() : void();
             const int start = metal::max(least, low.x);
-            each(0U, uint(metal::max(metal::min(metal::max(entry, exit), high.x - 1) - start + 1, 0)), 1U, [&](const uint offset) {
+            each(Steps<vector_grid_limit>(uint(metal::max(metal::min(metal::max(entry, exit), high.x - 1) - start + 1, 0))), [&](const uint offset) {
                 const int column = start + int(offset);
                 record(column, row, arc, column > least ? crossing_at(column, row) : NAN);
             });
@@ -70,7 +70,7 @@ struct Tile_sink {
     }
 
     auto operator()(const Quadratic_arc traced) const -> void {
-        constexpr float grid = 0x1p11F;
+        constexpr float grid = float(vector_pixel_steps);
         const auto snapped = [](const float2 at) { return metal::rint(at * grid) / grid; };
         const Quadratic_arc arc{snapped(traced.start), traced.control, snapped(traced.end)};
         const float2 low = metal::min3(arc.start, arc.control, arc.end);
@@ -82,7 +82,7 @@ struct Tile_sink {
             const float2 bend = (arc.end - arc.control) - rise;
             const float2 turns = metal::select(metal::saturate(-rise / bend), float2(0.0F), bend == 0.0F);
             const float3 cuts(metal::min(turns.x, turns.y), metal::max(turns.x, turns.y), 1.0F);
-            fold(0U, 3U, 1U, float3(arc.start, 0.0F), [&](const uint index, const float3 from) {
+            fold(Steps<3U>(), float3(arc.start, 0.0F), [&](const uint index, const float3 from) {
                 const auto piece = [&] {
                     const Quadratic_arc part = arc.between(float2(from.z, cuts[index]));
                     const float2 end = snapped(part.end);
@@ -107,8 +107,9 @@ struct Tile_sink {
     const uint index [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]]) {
     const vector_contour contour = contours[index];
-    const float whole = fold(0U, contour.curve_count, simd_lanes, 0.0F, [&](const uint first, const float before) {
-        const uint at = first + lane;
+    const Steps<vector_curve_limit / simd_lanes> steps((contour.curve_count + simd_lanes - 1U) / simd_lanes);
+    const float whole = fold(steps, 0.0F, [&](const uint round, const float before) {
+        const uint at = round * simd_lanes + lane;
         const bool own = at < contour.curve_count;
         const float length = own ? cubic_curve(curves[contour.first_curve + at]).length(1.0F) : 0.0F;
         const float preceding = before + metal::simd_prefix_exclusive_sum(length);
@@ -137,15 +138,16 @@ struct Tile_sink {
     const uint index = shape.first_curve + position - placement.preceding_curves;
     const metal::float3x2 place = transform(shape.transform);
     const Projection projection{transform(view.transform) * metal::float3x3(float3(place[0], 0.0F), float3(place[1], 0.0F), float3(place[2], 1.0F))};
+    const float tolerance = metal::max(view.tolerance, 1.0F / float(vector_pixel_steps));
     const Tile_sink sink{placement, tiles, segments, view.segment_capacity, float(view.tile_size)};
     const float2 low = float2(placement.outline.first) * sink.side;
     const Region region{low, low + float2(placement.outline.extent) * sink.side};
     const auto filled = [&] {
         const vector_contour contour = contours[stations[index].contour];
         const Cubic_curve curve = cubic_curve(curves[index]);
-        fill_outline(curve, projection, region, view.tolerance, sink);
+        fill_outline(curve, projection, region, tolerance, sink);
         index + 1U == contour.first_curve + contour.curve_count ? emit_line(projection.point(curve.end), projection.point(float2(curves[contour.first_curve].start)), sink) : void();
     };
-    const auto stroked = [&] { stroke_outline(Outline_source{curves, contours, stations, dashes, widths}, strokes[shape.stroke], index, at, projection, region, view.tolerance, sink); };
+    const auto stroked = [&] { stroke_outline(Outline_source{curves, contours, stations, dashes, widths}, strokes[shape.stroke], index, at, projection, region, tolerance, sink); };
     metal::all(placement.outline.extent > 0U) ? (shape.stroke == vector_none ? filled() : stroked()) : void();
 }

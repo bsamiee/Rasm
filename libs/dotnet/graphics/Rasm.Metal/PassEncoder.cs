@@ -80,10 +80,10 @@ public sealed class PassEncoder : IDisposable {
     internal HeldResource<CIContext> Context { get; }
     internal OidnDevice Oidn { get; }
 
-    private PassEncoder(IMTLDevice device, IMTLCommandQueue queue, IMTLSharedEvent turns) {
+    private PassEncoder(IMTLDevice device, IMTLCommandQueue queue) {
         Device = device;
         Queue = queue;
-        Paced = new PacedQueue(queue, turns);
+        Paced = new PacedQueue(queue);
         Pipelines = new PipelineCache(device);
         Textures = new TexturePool(device);
         MpsKernels = new MpsKernelCache(device);
@@ -105,9 +105,7 @@ public sealed class PassEncoder : IDisposable {
             ulong id = device.RegistryId;
             return s_encoders.TryGetValue(id, out PassEncoder? held)
                 ? held
-                : (from queue in Optional(device.CreateCommandQueue())
-                   from turns in Optional(device.CreateSharedEvent())
-                   select s_encoders[id] = new PassEncoder(device, queue, turns)).ToFin(Fault.Of(MetalReason.Refused, device.Name));
+                : Optional(device.CreateCommandQueue()).Map(queue => s_encoders[id] = new PassEncoder(device, queue)).ToFin(Fault.Of(MetalReason.Refused, device.Name));
         }
     }
 
@@ -142,7 +140,7 @@ public sealed class PassEncoder : IDisposable {
         using NSAutoreleasePool pool = new();
         return CommandStream.Opened(Queue).Map(first => {
             using (first)
-                return new CommandStream(first, new CommandResources(Textures, () => ReleaseStream()), Paced, pace);
+                return new CommandStream(first, new CommandResources(Textures, () => ReleaseStream()), Pipelines, Paced, pace);
         });
     }
 
@@ -203,7 +201,7 @@ public sealed class PassEncoder : IDisposable {
         };
 
     private unsafe IO<HashMap<UInt128, UInt128>> Digested(Seq<(Seq<UInt128> Keys, IMTLTexture Texture)> bound)
-        => (from pipeline in use(IO.lift(() => Pipelines.Kernel(typeof(PassEncoder).Assembly, "texture_digest")))
+        => (from pipeline in use(Pipelines.Kernel(Parameters.NoArguments.Called("texture_digest")))
             from sums in use(IO.lift(() => Optional(Device.CreateBuffer((nuint)(bound.Count * Unsafe.SizeOf<UInt128>()), MTLResourceOptions.StorageModeShared))
                 .ToFin(Fault.Of(MetalReason.Refused, bound.Count))))
             from buffer in use(IO.lift(() => CommandStream.Opened(Queue)))
@@ -325,7 +323,7 @@ public sealed class PassEncoder : IDisposable {
     public IO<Unit> Present(IMTLTexture source, IMTLTexture destination, Option<Rectangle> region = default,
         Option<(ColorMetadata Source, ColorMetadata Destination)> color = default)
         => (from stream in use(Opened())
-            from transfer in IO.lift(() => stream.Transfer(source, destination, region, color, Pipelines))
+            from transfer in IO.lift(() => stream.Transfer(source, destination, region, color))
             from copied in transfer
             from completed in Completed(stream).Uninterrupted
             select completed).Bracket();
@@ -335,7 +333,7 @@ public sealed class PassEncoder : IDisposable {
                && float.IsNormal(texelSizeInMeters.Y) && texelSizeInMeters.Y > 0f, ImagingReason.Unsupported, texelSizeInMeters))
            let wrap = edges.IfNone((WrapMode.Clamp, WrapMode.Clamp))
            let parameters = new Height_normals { texel_size = texelSizeInMeters, across = wrap.Across.Code(), down = wrap.Down.Code() }
-           from drawn in HeightNormals(Parameters.Of(parameters).Called(KernelPrograms.Named(parameters)) with { WorkUnits = 4L }, [heights], destination)
+           from drawn in HeightNormals(Parameters.Of(parameters).Called(parameters, taps: 4L), [heights], destination)
            select drawn;
 
     public IO<Unit> HeightNormals(
@@ -360,7 +358,7 @@ public sealed class PassEncoder : IDisposable {
 
     internal IO<Unit> Dispatch(KernelDispatch dispatch, Seq<IMTLTexture> destinations, Seq<Option<IMTLTexture>> inputs)
         => (from stream in use(Opened())
-            from issued in dispatch.Encode(stream, IO.lift(() => Pipelines.Kernel(dispatch.Library, dispatch.Function)), destinations[0],
+            from issued in dispatch.Encode(stream, destinations[0],
                 destinations.Tail.Map(Some) + inputs)
             from completed in Completed(stream).Uninterrupted
             select completed).Bracket();
@@ -376,8 +374,8 @@ public sealed class PassEncoder : IDisposable {
         => (from stream in use(Opened())
             from offsets in use(IO.lift(() => Textures.Private(bytes)))
             from sites in use(IO.lift(() => Textures.Private(bytes)))
-            from rows in use(IO.lift(() => Pipelines.Kernel(typeof(PassEncoder).Assembly, "atlas_rows")))
-            from columns in use(IO.lift(() => Pipelines.Kernel(typeof(PassEncoder).Assembly, "atlas_nearest")))
+            from rows in use(Pipelines.Kernel(Parameters.NoArguments.Called("atlas_rows")))
+            from columns in use(Pipelines.Kernel(Parameters.NoArguments.Called("atlas_nearest")))
             from swept in CommandStream.Encoded(() => stream.RootCommandBuffer.ComputeCommandEncoder, pass => {
                 pass.SetTexture(properties, 0);
                 pass.SetBuffer(offsets, 0, 0);
@@ -404,7 +402,7 @@ public sealed class PassEncoder : IDisposable {
     internal unsafe IO<ReadOnlyMemory<population_element>> Emitted(population_emission emission, uint capacity) {
         return (from stored in use(Shared((nuint)capacity * (nuint)sizeof(population_element)))
                 from draw in use(Shared((nuint)sizeof(population_draw)))
-                from pipeline in use(IO.lift(() => Pipelines.Kernel(typeof(PassEncoder).Assembly, "population_emit")))
+                from pipeline in use(Pipelines.Kernel(Parameters.NoArguments.Called("population_emit")))
                 from stream in use(Opened())
                 from emitted in CommandStream.Encoded(() => stream.RootCommandBuffer.ComputeCommandEncoder, pass => {
                     nint side = (nint)BitOperations.RoundUpToPowerOf2(emission.tiles);

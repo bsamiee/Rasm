@@ -6,6 +6,8 @@
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 MATERIAL_STAGE(material_dye);
+MATERIAL_STAGE(material_fading);
 MATERIAL_STAGE(material_coating);
 MATERIAL_STAGE(material_flakes);
 MATERIAL_STAGE(material_paint);
+MATERIAL_STAGE(material_stain);

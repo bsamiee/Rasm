@@ -1,6 +1,7 @@
 #pragma once
 
 #include <limits>
+#include <optional>
 #include <span>
 #include <variant>
 #include <vector>
@@ -19,6 +20,7 @@ struct Shape {
     std::size_t levels{1U};
     std::size_t slices{};
     MTLTextureUsage usage{MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite};
+    std::optional<MTLTextureType> type{};
 };
 
 struct Lifetime {

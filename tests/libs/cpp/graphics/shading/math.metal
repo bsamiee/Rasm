@@ -361,7 +361,7 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
         return float4(float3(0.25F, 0.5F, 0.75F) * alpha, alpha);
     };
     const auto neutral = [&](const float2 position) { return float4(float3(ramp(position)), 1.0F); };
-    const auto bent = [&](const auto picture) { return lens_light(picture, [&](const float at) { return refracted_position(float2(0.0F), float3(0.6F, 0.0F, 0.8F), 12.0F, at); }, glass, 1.0F); };
+    const auto bent = [&](const auto picture) { return lens_light(picture, [&](const float at) { return Lens_surface{float3(0.6F, 0.0F, 0.8F), 12.0F}.crossing(at).xy; }, glass, 1.0F); };
     output[index] = packed_float4([&]() -> float4 {
         switch (shading_spectral_case(probe_case)) {
         case shading_spectral_case_indices:

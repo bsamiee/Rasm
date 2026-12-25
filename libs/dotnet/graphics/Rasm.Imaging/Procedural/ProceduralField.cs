@@ -193,7 +193,7 @@ public closed record ProceduralField {
 
     public sealed record ScatterCoverage(PointScatter Elements, float Softness) : ProceduralField;
 
-    public sealed record FilmTable(Tone.FilmProcess Process) : ProceduralField;
+    public sealed record FilmTable(FilmProcess Process, Gamut Working) : ProceduralField;
 
     public sealed record ScatterSites(uint Seed, Relaxation Relaxation) : ProceduralField;
 

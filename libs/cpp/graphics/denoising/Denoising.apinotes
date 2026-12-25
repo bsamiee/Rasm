@@ -25,6 +25,8 @@ Tags:
       Fields:
           - { Name: input_scale, SwiftName: inputScale }
           - { Name: memory_budget_mib, SwiftName: memoryBudgetMiB }
+    - { Name: metal_light_layer, SwiftName: LightLayer }
+    - { Name: metal_illumination_request, SwiftName: IlluminationRequest }
 
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 

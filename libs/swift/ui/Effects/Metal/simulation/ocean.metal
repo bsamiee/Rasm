@@ -5,6 +5,7 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/numerics/fourier.h"
 #include "graphics/shading/optics.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surface_layers.h"
 #include "materials/surface_words.h"
 
@@ -196,8 +197,8 @@ template <bool Sky>
             surface.ior = sea.refractive_index;
             return surface;
         };
-        const auto surface = shading::viewed(shading::Base{wet(), shading::basis(normal, tangent)}, -ray, normal);
-        const float3 reflected = Sky ? surface.gathered([&](const float3 heading, const float) { return environment(heading); }) : fresnel * studio_environment(reflection, float2(roughness, 1.0F));
+        const auto surface = shading::viewed(shading::Base{wet(), shading::basis(normal, tangent)}, -ray);
+        const float3 reflected = Sky ? surface.gathered([&](const float3 heading, const float) { return environment(heading); }, sample_sequence(uint2(0U), 0U, 0U, 16U)) : fresnel * studio_environment(reflection, float2(roughness, 1.0F));
         const auto sun_at_surface = [&] {
             const float3 air_origin(0.0F, air.medium.planet_radius, 0.0F);
             return air.irradiance * solar_transport(air_origin, sun, air.medium, depth, air.solar_radius);

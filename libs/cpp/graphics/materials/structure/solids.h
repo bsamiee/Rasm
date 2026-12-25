@@ -403,8 +403,8 @@ PRESET material_face material_face_sandblasted = {.figures = {{.pitch = {1.3e-4F
 PRESET material_face material_face_cast = {.figures = {{.pitch = {0.03F, 0.045F}, .depth = -9.0e-4F, .rounding = 0.6F, .scatter = 1.0F, .spread = 0.8F}, {.pitch = {0.004F, 0.0055F}, .depth = -6.0e-5F, .rounding = 0.6F, .scatter = 1.0F, .spread = 0.9F}}, .swell = {8.0e-4F, 0.07F}};
 PRESET material_face material_face_scalloped = {.figures = {{.pitch = {0.16F, 0.13F}, .depth = -0.022F, .rounding = 0.12F, .scatter = 0.8F, .spread = 0.35F}, {.pitch = {0.011F, 0.011F}, .depth = -2.5e-4F, .rounding = 0.4F, .scatter = 1.0F, .spread = 0.8F}}, .swell = {0.02F, 0.7F}, .roughness = 0.09F};
 
-PRESET material_inclusions material_inclusions_seeds = {.content = 0.014F, .diameter = 0.0016F, .spread = 1.3F, .elongation = 0.15F, .disorder = 3.1416F, .depth = {0.15F, 0.85F}, .clustering = 0.6F, .cluster = 0.05F};
-PRESET material_inclusions material_inclusions_drawn_seeds = {.content = 2.0e-4F, .diameter = 4.0e-4F, .spread = 0.8F, .elongation = 1.2F, .direction = 1.5708F, .disorder = 0.1F, .depth = {0.1F, 0.9F}, .clustering = 1.0F, .cluster = 0.06F};
+PRESET material_inclusions material_inclusions_seeds = {.content = 0.015F, .diameter = 0.0016F, .spread = 1.3F, .elongation = 0.15F, .disorder = 3.1416F, .depth = {0.15F, 0.85F}, .clustering = 0.6F, .cluster = 0.05F};
+PRESET material_inclusions material_inclusions_drawn_seeds = {.content = 2.6e-4F, .diameter = 4.0e-4F, .spread = 0.8F, .elongation = 1.2F, .direction = 1.5708F, .disorder = 0.1F, .depth = {0.1F, 0.9F}, .clustering = 1.0F, .cluster = 0.06F};
 PRESET material_inclusions material_inclusions_stones = {.color = {0.75F, 0.72F, 0.66F, 1.0F}, .content = 3.0e-5F, .diameter = 0.001F, .spread = 0.8F, .elongation = 0.2F, .disorder = 3.1416F, .depth = {0.1F, 0.9F}, .raggedness = 0.5F, .seed = 1U};
 
 PRESET material_clefts material_clefts_quenched = {

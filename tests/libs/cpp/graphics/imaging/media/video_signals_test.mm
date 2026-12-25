@@ -5,7 +5,6 @@
 #include <array>
 #include <cmath>
 #include <string>
-#include <tuple>
 #include <vector>
 
 #include "metal/image.hpp"
@@ -36,10 +35,10 @@ auto received(const Image& image, id<MTLTexture> picture, const Video_path& path
     };
     const auto whole = image.extent;
     const auto scanned = then("video_scan", {picture}, whole);
-    const bool sequential = path.raster.carrier.system == video_color_system_secam && path.wiring != video_wiring_component;
-    const auto modulated = sequential ? then("video_phase", {then("video_frequency", {scanned}, whole)}, MTLSizeMake(1U, whole.height, 1U)) : scanned;
+    const bool sequential = path.standard.carrier.system == video_color_system_secam && path.wiring != video_wiring_component;
+    const auto modulated = sequential ? then("video_phase", {scanned}, MTLSizeMake(1U, whole.height, 1U)) : scanned;
     const auto wires = then("video_transmit", {then("video_encode", {modulated}, whole)}, whole);
-    const auto decoded = then("video_decode", {wires, then("video_demodulate", {wires}, whole)}, whole);
+    const auto decoded = then("video_decode", {then("video_demodulate", {wires}, whole)}, whole);
     return image.read(then("video_synchronize", {decoded}, whole), steps);
 }
 
@@ -48,18 +47,17 @@ auto received(const Image& image, id<MTLTexture> picture, const Video_path& path
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Every color system and wiring returns a flat color it was sent", "[gpu][media]") {
-    const auto [raster, band] = GENERATE(
-        std::tuple{video_raster_ntsc, video_band_ntsc}, std::tuple{video_raster_nes, Video_band{}}, std::tuple{video_raster_pal, video_band_pal}, std::tuple{video_raster_secam, video_band_secam});
+    const auto standard = GENERATE(video_standard_ntsc, video_standard_nes, video_standard_pal, video_standard_secam);
     const auto wiring = GENERATE(video_wiring_composite, video_wiring_separate, video_wiring_component);
     const auto color = GENERATE(std::array{0.5F, 0.5F, 0.5F, 1.0F}, std::array{0.5F, 0.2F, 0.1F, 1.0F}, std::array{0.1F, 0.25F, 0.5F, 1.0F});
     constexpr NSUInteger width = 920;
     constexpr NSUInteger height = 16;
     constexpr NSUInteger margin = 80;
-    CAPTURE(raster.carrier.system, raster.lines, wiring, color);
+    CAPTURE(standard.carrier.system, standard.raster.lines, wiring, color);
     with_image(width, height, [&](const Image& image) {
         auto receiver = video_receiver_pal;
         receiver.gamma = 2.2F;
-        const Video_path path{.raster = raster, .wiring = wiring, .source = band, .receiver = receiver, .seed = 1U};
+        const Video_path path{.standard = standard, .wiring = wiring, .receiver = receiver, .seed = 1U};
         image.each_pixel(received(image, image.solid(color), path), [&](NSUInteger x, NSUInteger y, const auto& pixel) {
             if (x >= margin && x < width - margin) {
                 CAPTURE(x, y);

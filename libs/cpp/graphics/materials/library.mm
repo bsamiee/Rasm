@@ -28,9 +28,9 @@ struct Reflected_type {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array reflected_types{
-    Reflected_type{MTLDataTypeFloat, 1U, material_scalar_float}, Reflected_type{MTLDataTypeFloat2, 2U, material_scalar_float}, Reflected_type{MTLDataTypeFloat3, 3U, material_scalar_float},
-    Reflected_type{MTLDataTypeFloat4, 4U, material_scalar_float}, Reflected_type{MTLDataTypeUInt, 1U, material_scalar_uint}, Reflected_type{MTLDataTypeInt, 1U, material_scalar_int},
-    Reflected_type{MTLDataTypeUShort, 1U, material_scalar_short}, Reflected_type{MTLDataTypeUChar, 1U, material_scalar_byte}
+    Reflected_type{MTLDataTypeFloat, 1U, material_scalar_float32}, Reflected_type{MTLDataTypeFloat2, 2U, material_scalar_float32}, Reflected_type{MTLDataTypeFloat3, 3U, material_scalar_float32},
+    Reflected_type{MTLDataTypeFloat4, 4U, material_scalar_float32}, Reflected_type{MTLDataTypeUInt, 1U, material_scalar_uint32}, Reflected_type{MTLDataTypeInt, 1U, material_scalar_int32},
+    Reflected_type{MTLDataTypeUShort, 1U, material_scalar_uint16}, Reflected_type{MTLDataTypeUChar, 1U, material_scalar_uint8}
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -68,7 +68,7 @@ auto each_field(MTLStructType* _Nullable type, const std::string& prefix, std::s
             const auto path = prefix + std::string{scheduling::text(member.name)} + (row != nil ? '[' + std::to_string(index) + ']' : "");
             const auto offset = base + member.offset + index * (row != nil ? row.stride : 0U);
             const auto* const known = std::ranges::find(reflected_types, kind, &Reflected_type::type);
-            nested != nil ? each_field(nested, path + '.', offset, step) : step(path, {static_cast<std::uint32_t>(offset), known != reflected_types.end() ? known->lanes : 0U, known != reflected_types.end() ? known->scalar : material_scalar_float});
+            nested != nil ? each_field(nested, path + '.', offset, step) : step(path, {static_cast<std::uint32_t>(offset), known != reflected_types.end() ? known->lanes : 0U, known != reflected_types.end() ? known->scalar : material_scalar_float32});
         });
     }];
 }
@@ -76,8 +76,8 @@ auto each_field(MTLStructType* _Nullable type, const std::string& prefix, std::s
 auto written(std::vector<std::byte>& record, Stored at, const std::array<double, 4U>& values) -> void {
     std::ranges::for_each(std::views::indices(std::size_t{at.lanes}), [&](std::size_t lane) {
         const auto value = values[lane];
-        const auto word = at.scalar == material_scalar_float ? std::bit_cast<std::array<std::byte, 4U>>(static_cast<float>(value))
-                          : at.scalar == material_scalar_int ? std::bit_cast<std::array<std::byte, 4U>>(static_cast<std::int32_t>(value))
+        const auto word = at.scalar == material_scalar_float32 ? std::bit_cast<std::array<std::byte, 4U>>(static_cast<float>(value))
+                          : at.scalar == material_scalar_int32 ? std::bit_cast<std::array<std::byte, 4U>>(static_cast<std::int32_t>(value))
                                                              : std::bit_cast<std::array<std::byte, 4U>>(static_cast<std::uint32_t>(value));
         const auto size = scalar_size(at.scalar);
         std::ranges::copy(word | std::views::take(size), std::span{record}.subspan(at.offset + lane * size, size).begin());
@@ -122,7 +122,7 @@ auto listed(Json* stage, id<MTLBufferBinding> binding, std::uint32_t surfaces) -
         Json* const values = preset[@"values"];
         [values enumerateKeysAndObjectsUsingBlock:[&](NSString* path, id value, BOOL*) {
             const auto found = fields.find(std::string{scheduling::text(path)});
-            found != fields.end() ? written(record, found->second, numbers<double>(value)) : strangers.emplace_back(scheduling::text(path));
+            found != fields.end() ? written(record, found->second, numbers<double>(value)) : void(strangers.emplace_back(scheduling::text(path)));
         }];
         made->presets.push_back({.name = kept(preset, @"name"), .record = record.data()});
     });
@@ -154,9 +154,9 @@ using graphics::materials::text;
 
 auto material_library::binding(const std::string& kernel, NSUInteger slot) const -> id<MTLBufferBinding> _Nullable {
     NSString* const name = @(kernel.c_str());
-    const auto& libraries = machine->pipelines().functions();
-    const auto found = std::ranges::find_if(libraries, [name](id<MTLLibrary> library) { return [library.functionNames containsObject:name]; });
-    NSArray<id<MTLBinding>>* const bindings = found != libraries.end() ? [*found reflectionForFunctionWithName:name].bindings : @[];
+    NSArray<id<MTLBinding>>* const none = @[];
+    const id<MTLLibrary> holder = machine->pipelines().library(kernel);
+    NSArray<id<MTLBinding>>* const bindings = holder != nil ? [holder reflectionForFunctionWithName:name].bindings : none;
     const auto at = [bindings indexOfObjectPassingTest:^BOOL(id<MTLBinding> held, NSUInteger, BOOL*) { return held.type == MTLBindingTypeBuffer && held.index == slot; }];
     return at != NSNotFound ? static_cast<id<MTLBufferBinding>>(bindings[at]) : nil;
 }
@@ -164,9 +164,8 @@ auto material_library::binding(const std::string& kernel, NSUInteger slot) const
 auto material_library::open(const material_shaders& source) -> Outcome<> {
     const auto* const located = source.path;
     const std::string path{located != nullptr ? located : ""};
-    NSURL* const beside = [NSURL fileURLWithPath:@((path.substr(0U, path.find_last_of('.')) + ".json").c_str())];
     NSData* const stated = [NSData dataWithBytes:source.listing length:source.listing_size];
-    NSData* const listing = stated.length > 0U || path.empty() ? stated : [NSData dataWithContentsOfURL:beside];
+    NSData* const listing = stated.length > 0U || path.empty() ? stated : [NSData dataWithContentsOfURL:graphics::materials::file_at(path.substr(0U, path.find_last_of('.')) + ".json")];
     const auto staged = [&](Json* stage) -> Outcome<> {
         const auto name = text(stage, @"name");
         return required<id<MTLBufferBinding>>(binding(name, 0U), nil, name + " is in no opened shader library", Cause::missing).and_then([&](id<MTLBufferBinding> record) {
@@ -195,14 +194,11 @@ auto material_library::open(const material_shaders& source) -> Outcome<> {
         channels.empty() ? each_item(document, @"channels", channelled) : void();
         return each(std::views::indices(rows.count), [&](NSUInteger row) { return staged(rows[row]); });
     };
-    NSError* error = nil;
-    const id<MTLLibrary> opened = path.empty() ? [device() newLibraryWithData:dispatch_data_create(static_cast<const void* _Nonnull>(source.bytes), source.size, nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT) error:&error]
-                                               : [device() newLibraryWithURL:[NSURL fileURLWithPath:@(path.c_str())] error:&error];
-    return required(opened, error, "the shader library could not be opened", Cause::missing).and_then([&](id<MTLLibrary> made) -> Outcome<> {
-        machine->pipelines().add(made);
-        NSError* unread = nil;
-        Json* const document = listing.length > 0U ? [NSJSONSerialization JSONObjectWithData:listing options:0 error:&unread] : @{};
-        return required(document, unread, "the listing could not be read").and_then(described);
+    auto& pipelines = machine->pipelines();
+    return (path.empty() ? pipelines.add(graphics::materials::viewed(static_cast<const std::byte*>(source.bytes), source.size)) : pipelines.add(graphics::materials::file_at(path))).and_then([&] {
+        NSError* error = nil;
+        Json* const document = listing.length > 0U ? [NSJSONSerialization JSONObjectWithData:listing options:0 error:&error] : @{};
+        return required(document, error, "the listing could not be read").and_then(described);
     });
 }
 

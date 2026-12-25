@@ -35,6 +35,9 @@ typedef struct material_maps {
     void* _Nullable rows MEANING("Array texture of baked rows, null for a uniform surface");
     uint32_t row_mask MEANING("Bit of every row the array holds, as in material_bake");
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Size of the surface the maps cover");
+    material_program* _Nullable program MEANING("Material the scene bakes over the extent, in place of given rows");
+    packed_float2 corner PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Where on the material's endless surface that bake starts");
+    uint32_t texels MEANING("Texels of that bake along the longer side");
 } material_maps;
 
 typedef struct material_strand_set {
@@ -88,14 +91,30 @@ typedef struct material_sheet {
 // --- [PRESETS] -------------------------------------------------------------------------
 
 PRESET metal_light material_lights_photographic[] = {
-    {.shape = metal_light_shape_rectangle, .center = {-1.5F, 1.0F, 0.75F}, .across = {-0.0970725F, -0.1456088F, 0.0F}, .up = {-0.0559299F, 0.0372866F, -0.1615752F}, .radiance = {161.1F, 161.1F, 161.1F}},
-    {.shape = metal_light_shape_rectangle, .center = {1.2F, 1.3F, 1.5F}, .across = {-0.5878428F, 0.5426241F, 0.0F}, .up = {0.3509128F, 0.3801555F, -0.6101983F}, .radiance = {1.7407F, 1.7407F, 1.7407F}}
+    {.shape = metal_light_shape_rectangle,
+        .center = {-1.5F, 1.0F, 0.75F},
+        .across = {-0.0970725F, -0.1456088F, 0.0F},
+        .up = {-0.0559299F, 0.0372866F, -0.1615752F},
+        .radiance = {161.1F, 161.1F, 161.1F}},
+    {.shape = metal_light_shape_rectangle,
+        .center = {1.2F, 1.3F, 1.5F},
+        .across = {-0.5878428F, 0.5426241F, 0.0F},
+        .up = {0.3509128F, 0.3801555F, -0.6101983F},
+        .radiance = {1.7407F, 1.7407F, 1.7407F}}
 };
 
 PRESET material_lighting material_lighting_photographic = {
     .lights = material_lights_photographic,
     .light_count = sizeof(material_lights_photographic) / sizeof(metal_light),
-    .backdrop = {.sky = {0.39F, 0.47F, 0.59F}, .ground = 0.25F, .horizon = {0.56F, 0.42F, 0.3F}, .horizon_height = -0.18F, .softbox = {0.85F, 0.85F, 0.85F}, .softbox_side = -0.37F, .horizon_width = 0.12F, .softbox_width = 0.11F},
+    .backdrop =
+        {.sky = {0.39F, 0.47F, 0.59F},
+            .ground = 0.25F,
+            .horizon = {0.56F, 0.42F, 0.3F},
+            .horizon_height = -0.18F,
+            .softbox = {0.85F, 0.85F, 0.85F},
+            .softbox_side = -0.37F,
+            .horizon_width = 0.12F,
+            .softbox_width = 0.11F},
     .gain = {1.0F, 1.0F, 1.0F},
     .size = 1.0F,
     .side = 512U,
@@ -105,14 +124,7 @@ PRESET material_lighting material_lighting_photographic = {
 PRESET material_shot material_shot_quick = {.jitter = {NAN, NAN}, .samples = 48U, .bounces = 8U, .scatterings = 32U, .brightest = 10.0F, .white_luminance = 1.0F, .exterior_ior = 1.0F};
 
 PRESET material_sheet material_sheet_quick = {
-    .views = material_view_flags_usual,
-    .size = 0.5F,
-    .close_up = 0.18F,
-    .thickness = 0.06F,
-    .rounding = 0.1F,
-    .texels = 1024U,
-    .cells = 1024U,
-    .shot = material_shot_quick
+    .views = material_view_flags_usual, .size = 0.5F, .close_up = 0.18F, .thickness = 0.06F, .rounding = 0.1F, .texels = 1024U, .cells = 1024U, .shot = material_shot_quick
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -128,10 +140,8 @@ PRESET material_sheet material_sheet_quick = {
 
 // --- [SCENE]
 
-[[gnu::nothrow]] material_status material_scene_create(material_library* library, const material_body* body, material_scene* _Nullable* _Nonnull scene, const material_error* _Nullable* _Nullable error);
-
-[[gnu::nothrow]] material_status material_program_scene_create(
-    material_program* program, const material_relief* relief, uint32_t texels, scheduling_pace pace, material_scene* _Nullable* _Nonnull scene, const material_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] material_status material_scene_create(
+    material_library* library, const material_body* body, material_scene* _Nullable* _Nonnull scene, const material_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] material_camera material_camera_aim(packed_float3 eye,
     packed_float3 target,
@@ -144,8 +154,13 @@ PRESET material_sheet material_sheet_quick = {
 
 [[gnu::nothrow]] bool material_scene_show_supports(void* device);
 
-[[gnu::nothrow]] material_status material_scene_show(
-    material_scene* scene, const material_studio* studio, const material_shot* shot, uint32_t width, uint32_t height, void* output, scheduling_pace pace, const material_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] material_status material_scene_show(material_scene* scene,
+    const material_studio* studio,
+    const material_shot* shot,
+    void* output MEANING("Private texture receiving the denoised light, linear"),
+    float scale MEANING("Side of the traced picture over the side of the output, 0.5 for a quarter of the paths"),
+    scheduling_pace pace,
+    const material_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void material_scene_destroy(material_scene* _Nullable scene);
 

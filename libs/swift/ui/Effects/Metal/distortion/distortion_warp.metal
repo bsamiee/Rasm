@@ -2,7 +2,7 @@
 
 #include "effect.h"
 #include "graphics/effects/warp.h"
-#include "graphics/imaging/optics/warping.h"
+#include "graphics/imaging/warping/coordinate_maps.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/distortion.h"
 #include "graphics/shading/hash.h"
@@ -43,11 +43,35 @@ template <metal_wrap_mode_code Across, metal_wrap_mode_code Down>
     return reframed<Across, Down>(at, target.xy, share, target.z);
 }
 
+static inline auto shifted(const Layer_site at, const float2 offset) -> Layer_site {
+    const auto [bounds, position, pixel, encoding, color, colors, payload, image] = at.site;
+    return {{bounds, position + offset, pixel, encoding, color, colors, payload, image}, at.layer};
+}
+
 template <typename Field, metal_wrap_mode_code Across = metal_wrap_mode_code_mirror, metal_wrap_mode_code Down = metal_wrap_mode_code_mirror>
 struct Mapped {
     Field field;
 
-    auto moved(const Layer_site at, const float share) const -> half4 { return share == 0.0F ? at.center() : reframed<Across, Down>(at, field(at), share); }
+    static constexpr constant float most_taps = 4.0F;
+
+    auto moved(const Layer_site at, const float share) const -> half4 {
+        const float pixel = at.site.pixel;
+        const auto target = field(at);
+        const auto spanned = [&](const float2 step) { return metal::length(field(shifted(at, step)).xy - target.xy) / pixel; };
+        const auto averaged = [&](const uint2 taps) {
+            const float4 light = fold(Steps<uint(most_taps * most_taps)>(taps.x * taps.y), float4(0.0F), [&](const uint index, const float4 held) {
+                const Layer_site placed = shifted(at, pixel * ((float2(uint2(index % taps.x, index / taps.x)) + 0.5F) / float2(taps) - 0.5F));
+                return held + at.site.linear(reframed<Across, Down>(placed, field(placed), share));
+            });
+            return at.site.shown(light / float(taps.x * taps.y));
+        };
+        const auto resampled = [&] {
+            const float2 reach = share * float2(spanned(float2(pixel, 0.0F)), spanned(float2(0.0F, pixel)));
+            const uint2 taps = present(reach) ? uint2(metal::clamp(metal::ceil(reach - 0.5F), 1.0F, most_taps)) : uint2(1U);
+            return metal::any(taps > 1U) ? averaged(taps) : reframed<Across, Down>(at, target, share);
+        };
+        return share == 0.0F ? at.center() : resampled();
+    }
 
     auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
 };
@@ -186,7 +210,7 @@ struct Ripple {
             const auto [crest, slope] = bearing(lag * wave.frequency);
             return ring * float3(safe_normalize(delta) * (wave.amplitude * slope), wave.crest * metal::max(crest, 0.0F));
         };
-        const float3 ripple = fold(0U, count, 1U, float3(0.0F), [&](const uint index, const float3 sum) { return sum + waved(waves[index]); });
+        const float3 ripple = fold(Steps<shader_ripple_most_waves>(count), float3(0.0F), [&](const uint index, const float3 sum) { return sum + waved(waves[index]); });
         const half4 color = reframed<metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp>(at, at.site.position - ripple.xy, share);
         return lit_surface(at.site.encoding, color, float3(share * ripple.z));
     }

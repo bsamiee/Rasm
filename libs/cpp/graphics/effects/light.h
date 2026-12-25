@@ -7,10 +7,15 @@
 #include <stdint.h>
 #endif
 
-#include "../imaging/optics/flares.h"
+#include "../imaging/lens/flares.h"
 #include "../shading/aperture.h"
 #include "../shading/color.h"
 #include "coverage.h"
+#include "illumination.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { shader_foil_orders = 2, shader_most_radiance_steps = 32, shader_most_radiance_rays = 32, shader_shadow_deviations = 3, shader_outline_taps = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,6 +44,9 @@ typedef struct shader_foil {
     uint32_t seed;
     shader_foil_pattern pattern;
     float softness;
+    metal_grating grating;
+    packed_float4 motif MEANING("Lines per side, arms, radius of the core and share of a turn the pattern gives the grooves");
+    float rocking MEANING("Slope the sheet rocks by over a cycle of the phase");
 } shader_foil;
 
 typedef struct shader_glitter {
@@ -54,14 +62,16 @@ typedef struct shader_glitter {
 } shader_glitter;
 
 typedef struct shader_coat {
-    simd_float4 light;
-    simd_float2 center;
-    simd_float2 pitch;
+    shader_illumination room;
+    packed_float2 center;
+    packed_float2 pitch;
     float angle;
     float roughness;
     float metalness;
     float brush;
     float intensity;
+    float dome MEANING("Slope of the sheet at its edge, which spreads the reflection of the room");
+    float relief MEANING("Slope of the deepest groove");
     uint32_t seed;
 } shader_coat;
 
@@ -76,13 +86,17 @@ typedef struct shader_glare {
     simd_float2 center;
     float radius;
     float intensity;
+    float arms;
+    float sharpness MEANING("Power that narrows an arm");
+    float core MEANING("Radius of the bright middle as a share of the whole");
+    float star MEANING("Light of the arms beside that of the halo");
 } shader_glare;
 
-static_assert(sizeof(shader_foil) == 560U && alignof(shader_foil) == 16U);
+static_assert(sizeof(shader_foil) == 592U && alignof(shader_foil) == 16U);
 static_assert(sizeof(shader_glitter) == 544U && alignof(shader_glitter) == 16U);
-static_assert(sizeof(shader_coat) == 64U && alignof(shader_coat) == 16U);
+static_assert(sizeof(shader_coat) == 132U && alignof(shader_coat) == 4U);
 static_assert(sizeof(shader_sweep) == 24U && alignof(shader_sweep) == 8U);
-static_assert(sizeof(shader_glare) == 16U && alignof(shader_glare) == 8U);
+static_assert(sizeof(shader_glare) == 32U && alignof(shader_glare) == 8U);
 
 // --- [LIGHTING]
 

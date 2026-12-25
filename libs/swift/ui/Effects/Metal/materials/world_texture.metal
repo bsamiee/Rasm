@@ -1,5 +1,5 @@
 #include "graphics/effects/material.h"
-#include "graphics/effects/surface.h"
+#include "graphics/shading/surface_location.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"
@@ -80,7 +80,7 @@ template <Tile_map Map>
         const uint object = ids.read(pixel).x;
         const auto continuous = same_chart(charts, pixel);
         const auto steps = surface_steps(positions, pixel, position, [&](const uint2 neighbor) { return ids.read(neighbor).x == object && continuous(neighbor); });
-        const auto place = Surface_location{position.xyz - record.origin.xyz, steps.at.dx, steps.at.dy} * float3(1.0F / record.tile);
+        const auto place = Surface_location{position.xyz - record.origin.xyz, steps.dx, steps.dy} * float3(1.0F / record.tile);
         const float3 weight = leading_shares(metal::fast::powr(metal::max(metal::abs(world_normal), 1e-5F), float3(record.sharpness)));
         const auto project = [&](const uint axis) -> float4 {
             const auto frame = projection_for(world_normal, axis);

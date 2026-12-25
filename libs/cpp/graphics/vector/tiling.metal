@@ -42,7 +42,7 @@ auto strip_overlap(const vector_tile_range range, const uint2 first, const uint 
 }
 
 auto transposed(const uint bits, const uint lane) -> uint {
-    return fold(0U, metal::ctz(simd_lanes), 1U, uint3(bits, ~0U >> (simd_lanes / 2U), simd_lanes / 2U), [&](const uint, const uint3 held) {
+    return fold(Steps<uint(__builtin_ctz(simd_lanes))>(), uint3(bits, ~0U >> (simd_lanes / 2U), simd_lanes / 2U), [&](const uint, const uint3 held) {
         const uint low = held.y;
         const uint stride = held.z;
         const uint peer = metal::simd_shuffle_xor(held.x, ushort(stride));
@@ -66,11 +66,12 @@ auto transposed(const uint bits, const uint lane) -> uint {
 
     const uint first = placements[shape].first_tile;
     const uint2 extent = placements[shape].outline.extent;
-    each(lane, extent.y, simd_lanes, [&](const uint row) {
-        device vector_tile* const held = tiles + first + row * extent.x;
-        const uint count = fold(0U, extent.x, 1U, 0U, [&](const uint column, const uint sum) { return sum + held[column].count; });
+    const Steps<vector_grid_limit> steps(extent.x);
+    each(Steps<vector_grid_limit / simd_lanes>((metal::subsat(extent.y, lane) + simd_lanes - 1U) / simd_lanes), [&](const uint round) {
+        device vector_tile* const held = tiles + first + (round * simd_lanes + lane) * extent.x;
+        const uint count = fold(steps, 0U, [&](const uint column, const uint sum) { return sum + held[column].count; });
         const uint start = reserved(reinterpret_cast<device metal::atomic_uint&>(tiles->first), count);
-        fold(0U, extent.x, 1U, Row{0, start}, [&](const uint column, const Row before) {
+        fold(steps, Row{0, start}, [&](const uint column, const Row before) {
             const vector_tile counted = held[column];
             const Row next{before.winding + counted.backdrop, before.slot + counted.count};
             held[column] = {next.winding, next.slot, counted.count};
@@ -91,21 +92,21 @@ auto transposed(const uint bits, const uint lane) -> uint {
     const uint2 grid = vector_tile_grid(view);
     const uint2 first(group.x * simd_lanes, group.y);
     const uint width = metal::min(metal::subsat(grid.x, first.x), simd_lanes);
-    const uint batches = view.shape_count / simd_lanes + uint(view.shape_count % simd_lanes != 0U);
+    const Steps<vector_shape_limit / simd_lanes> steps((view.shape_count + simd_lanes - 1U) / simd_lanes);
     const Tile_occupancy occupancy{shapes, placements, tiles, paints};
     const auto crossing = [&](const uint batch) {
         const uint shape = batch * simd_lanes + lane;
         const uint2 overlap = shape < view.shape_count && shapes[shape].drawn != 0U ? strip_overlap(placements[shape].shown, first, width) : uint2(0U);
         return uint2(overlap.x, metal::simd_any(overlap.y != 0U) ? transposed(overlap.y, lane) : 0U);
     };
-    const uint2 tally = fold(0U, batches, 1U, uint2(0U), [&](const uint batch, const uint2 held) {
+    const uint2 tally = fold(steps, uint2(0U), [&](const uint batch, const uint2 held) {
         const uint2 found = crossing(batch);
         return held + uint2(found.x, metal::popcount(found.y));
     });
     const uint offset = metal::simd_sum(tally.x) + metal::simd_prefix_exclusive_sum(tally.y);
-    const uint end = fold(0U, batches, 1U, offset, [&](const uint batch, const uint slot) {
+    const uint end = fold(steps, offset, [&](const uint batch, const uint slot) {
         const uint members = crossing(batch).y;
-        return fold(0U, metal::popcount(members), 1U, uint2(members, slot), [&](const uint, const uint2 held) {
+        return fold(Steps<simd_lanes>(uint(metal::popcount(members))), uint2(members, slot), [&](const uint, const uint2 held) {
             const uint2 tile = first + uint2(lane, 0U);
             const vector_tile_reference own = occupancy.reference(batch * simd_lanes + metal::ctz(held.x), tile);
             const uint over = shapes[own.shape].over;

@@ -3,6 +3,7 @@
 #include "graphics/materials/metals/corrosion.h"
 #include "graphics/materials/metals/finishes.h"
 #include "graphics/materials/metals/liquid.h"
+#include "graphics/materials/metals/sheet.h"
 #include "graphics/materials/metals/spangle.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -15,3 +16,9 @@ MATERIAL_STAGE(material_corrosion);
 MATERIAL_STAGE(material_finish);
 MATERIAL_STAGE(material_spangle);
 MATERIAL_STAGE(material_molten);
+MATERIAL_STAGE(material_profile);
+MATERIAL_STAGE(material_stamping);
+MATERIAL_STAGE(material_mesh);
+MATERIAL_STAGE(material_dents);
+MATERIAL_STAGE(material_weld);
+MATERIAL_STAGE(material_sheet_metal);

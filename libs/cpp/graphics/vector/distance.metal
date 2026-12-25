@@ -30,9 +30,9 @@ struct Outline_distance {
         constexpr uint halvings = 8U;
         const auto at = [&](const uint probe) { return metal::mix(nearest, end, float(probe) / float(probes)); };
         const uint found =
-            fold(1U, probes + 1U, 1U, probes + 1U, [&](const uint probe, const uint) { return divides(arc, at(probe)) ? probe : probes + 1U; }, [](const uint held) { return held > probes; });
+            fold(Steps<probes>(), probes + 1U, [&](const uint step, const uint) { return divides(arc, at(step + 1U)) ? step + 1U : probes + 1U; }, [](const uint held) { return held > probes; });
         const auto narrowed = [&] {
-            return fold(0U, halvings, 1U, float2(at(found - 1U), at(found)), [&](const uint, const float2 span) {
+            return fold(Steps<halvings>(), float2(at(found - 1U), at(found)), [&](const uint, const float2 span) {
                 const float middle = 0.5F * (span.x + span.y);
                 return divides(arc, middle) ? float2(span.x, middle) : float2(middle, span.y);
             }).y;
@@ -89,18 +89,20 @@ struct Outline_distance {
         const uint first = uint(metal::max3(nearest.x, nearest.y, 0));
         const uint limit = uint(metal::max3(farthest.x, farthest.y, -1) + 1);
         return fold(
-            first,
-            limit,
-            1U,
+            Steps<vector_grid_limit>(metal::subsat(limit, first)),
             Search{{float2(0.0F), reach}, (float(first) - 1.0F) * side + margin},
-            [&](const uint ring, const Search held) {
+            [&](const uint step, const Search held) {
+                const uint ring = first + step;
                 const int radius = int(ring);
                 const int2 from = metal::max(home - radius, low);
                 const int2 to = metal::min(home + radius, high) + 1;
-                const auto edge = fold(uint(from.y), uint(metal::max(to.y, from.y)), 1U, held.edge, [&](const uint row, const Nearest_edge best) {
+                const auto edge = fold(Steps<vector_grid_limit>(uint(metal::max(to.y - from.y, 0))), held.edge, [&](const uint down, const Nearest_edge best) {
+                    const uint row = uint(from.y) + down;
                     const bool full = metal::abs(int(row) - home.y) == radius;
                     const int start = full || home.x - radius >= low.x ? from.x : home.x + radius;
-                    return fold(uint(start), uint(metal::max(to.x, start)), full ? 1U : 2U * ring, best, [&](const uint column, const Nearest_edge at) { return visit(uint2(column, row), at); });
+                    const uint stride = full ? 1U : 2U * ring;
+                    const Steps<vector_grid_limit> steps((uint(metal::max(to.x - start, 0)) + stride - 1U) / stride);
+                    return fold(steps, best, [&](const uint across, const Nearest_edge at) { return visit(uint2(uint(start) + across * stride, row), at); });
                 });
                 return Search{edge, float(radius) * side + margin};
             },

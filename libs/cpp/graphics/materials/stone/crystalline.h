@@ -63,13 +63,13 @@ typedef struct material_crystalline {
 #define PYROXENE(red, green, blue) \
     {.color = {red, green, blue, 0.35F}, .radius = {5.0e-5F, 5.0e-5F, 5.0e-5F, 0.0F}, .luster = {0.3F, 0.28F, 0.25F, 0.08F}, .grain = {.mottle = 0.25F, .pitch = 0.0005F, .length = 2.0F}, .cleavage = {.pitch = 0.0005F, .width = 2.0e-5F, .tone = 0.5F}, .luster_roughness = 0.25F, .ior = 1.69F, .gloss = 0.06F, .softness = 0.4F}
 #define QUARTZ(red, green, blue, spread) \
-    {.color = {red, green, blue, spread}, .core = {1.45F * red, 1.45F * green, 1.45F * blue, 0.4F}, .radius = {0.003F, 0.003F, 0.0028F, 0.6F}, .grain = {.mottle = 0.45F, .pitch = 0.0022F, .length = 1.0F}, .cleavage = {.pitch = 0.0016F, .width = 3.0e-5F, .tone = 0.8F, .bend = 1.1F}, .crossing = {.pitch = 0.0021F, .width = 3.0e-5F, .tone = 0.8F, .bend = 1.1F}, .ior = 1.544F, .gloss = 0.03F, .rim = 0.35F, .rim_width = 8.0e-5F}
+    {.color = {red, green, blue, spread}, .core = {1.45F * red, 1.45F * green, 1.45F * blue, 0.4F}, .radius = {0.003F, 0.003F, 0.0028F, 0.6F}, .grain = {.mottle = 0.45F, .pitch = 0.0022F, .length = 1.0F}, .cleavage = {.pitch = 0.0016F, .width = 3.0e-5F, .tone = 0.5F, .bend = 0.3F}, .crossing = {.pitch = 0.0021F, .width = 3.0e-5F, .tone = 0.5F, .bend = 0.3F}, .ior = 1.544F, .gloss = 0.03F, .rim = 0.35F, .rim_width = 8.0e-5F}
 #define PLAGIOCLASE(red, green, blue, inner_red, inner_green, inner_blue) \
     {.color = {red, green, blue, 0.14F}, .core = {inner_red, inner_green, inner_blue, 0.6F}, .radius = {9.0e-4F, 8.0e-4F, 7.0e-4F, 0.5F}, .luster = {0.8F, 0.8F, 0.78F, 0.1F}, .grain = {.mottle = 0.35F, .pitch = 0.0009F, .length = 1.5F, .strings = -0.18F, .width = 0.12F}, .cleavage = {.pitch = 0.0012F, .width = 5.0e-5F, .tone = -0.15F}, .crossing = {.pitch = 0.0004F, .turn = 0.12F}, .luster_roughness = 0.25F, .ior = 1.54F, .gloss = 0.05F, .softness = 0.15F, .rim = -0.18F, .rim_width = 8.0e-5F}
 #define ORTHOCLASE(red, green, blue, inner_red, inner_green, inner_blue) \
-    {.color = {red, green, blue, 0.16F}, .core = {inner_red, inner_green, inner_blue, 0.4F}, .radius = {0.0011F, 8.0e-4F, 6.0e-4F, 0.5F}, .luster = {0.8F, 0.75F, 0.7F, 0.1F}, .grain = {.mottle = 0.6F, .pitch = 0.0016F, .length = 5.0F, .strings = 0.25F, .width = 0.25F}, .cleavage = {.pitch = 0.0022F, .width = 6.0e-5F, .tone = 0.4F, .bend = 0.2F}, .crossing = {.pitch = 0.008F, .turn = 0.2F}, .luster_roughness = 0.25F, .ior = 1.522F, .gloss = 0.05F, .softness = 0.15F, .rim = -0.18F, .rim_width = 8.0e-5F}
+    {.color = {red, green, blue, 0.16F}, .core = {inner_red, inner_green, inner_blue, 0.4F}, .radius = {0.0011F, 8.0e-4F, 6.0e-4F, 0.5F}, .luster = {0.8F, 0.75F, 0.7F, 0.1F}, .grain = {.mottle = 0.45F, .pitch = 0.0012F, .length = 6.0F, .strings = 0.25F, .width = 0.25F}, .cleavage = {.pitch = 0.0011F, .width = 5.0e-5F, .tone = 0.4F, .bend = 0.1F}, .crossing = {.pitch = 0.008F, .width = 1.0e-4F, .tone = 0.8F, .bend = 0.3F, .turn = 0.2F}, .luster_roughness = 0.25F, .ior = 1.522F, .gloss = 0.05F, .softness = 0.15F, .rim = -0.18F, .rim_width = 8.0e-5F}
 #define LARVIKITE(red, green, blue, bright, flash_red, flash_green, flash_blue, flash) \
-    {.color = {red, green, blue, 0.5F}, .core = {bright * red, bright * green, bright * blue, 0.5F}, .radius = {0.0012F, 0.0012F, 0.0014F, 0.4F}, .luster = {flash_red, flash_green, flash_blue, flash}, .luster_core = {0.62F, 0.74F, 0.78F, 0.45F}, .grain = {.mottle = 0.9F, .pitch = 0.0013F, .length = 7.0F, .strings = -0.4F, .width = 0.22F}, .cleavage = {.pitch = 0.0008F, .width = 1.0e-4F, .tone = -0.55F, .bend = 0.15F}, .crossing = {.pitch = 0.006F, .turn = 0.1F}, .luster_roughness = 0.38F, .ior = 1.53F, .gloss = 0.05F, .softness = 0.15F, .rim = -0.45F, .rim_width = 1.2e-4F}
+    {.color = {red, green, blue, 0.28F}, .core = {bright * red, bright * green, bright * blue, 0.4F}, .radius = {0.0012F, 0.0012F, 0.0014F, 0.4F}, .luster = {flash_red, flash_green, flash_blue, flash}, .luster_core = {0.72F, 0.84F, 0.86F, 0.6F}, .grain = {.mottle = 0.9F, .pitch = 0.0013F, .length = 7.0F, .strings = -0.4F, .width = 0.22F}, .cleavage = {.pitch = 0.0008F, .width = 1.0e-4F, .tone = -0.55F, .bend = 0.15F}, .crossing = {.pitch = 0.006F, .turn = 0.1F}, .luster_roughness = 0.38F, .ior = 1.53F, .gloss = 0.05F, .softness = 0.15F, .rim = -0.45F, .rim_width = 1.2e-4F}
 #define ORE {.color = {0.022F, 0.022F, 0.024F, 0.2F}, .radius = {2.0e-5F, 2.0e-5F, 2.0e-5F, 0.0F}, .luster = {0.45F, 0.44F, 0.42F, 0.5F}, .luster_roughness = 0.2F, .ior = 2.4F, .gloss = 0.06F}
 #define GARNET(red, green, blue) {.color = {red, green, blue, 0.35F}, .radius = {4.0e-4F, 1.0e-4F, 1.0e-4F, 0.4F}, .grain = {.mottle = 0.6F, .pitch = 0.0009F, .length = 1.0F, .strings = -0.6F, .width = 0.12F}, .ior = 1.8F, .gloss = 0.05F, .rim = -0.5F, .rim_width = 2.5e-4F}
 #define GROUNDMASS(red, green, blue) {.color = {red, green, blue, 0.35F}, .radius = {1.5e-4F, 6.0e-5F, 6.0e-5F, 0.3F}, .ior = 1.56F, .gloss = 0.05F, .softness = 0.1F}
@@ -82,12 +82,12 @@ typedef struct material_crystalline {
         .inclination = lean, .azimuth = trend, .seed = block}
 
 PRESET material_crystalline material_crystalline_bianco_sardo = {
-    .growth = {.phases = {{.share = 0.10F, .size = 0.0011F, .spread = 0.75F, FLAKE, .affinity = 1.6F},
+    .growth = {.phases = {{.share = 0.09F, .size = 0.0006F, .spread = 0.75F, FLAKE, .affinity = 2.0F},
                    {.share = 0.32F, .size = 0.0027F, .spread = 0.6F, TABULAR, .affinity = -0.3F, .generation = 1U},
                    {.share = 0.23F, .size = 0.0054F, .spread = 0.55F, TABULAR, .affinity = -0.3F, .generation = 1U},
                    {.share = 0.35F, .size = 0.0031F, .spread = 0.55F, INTERSTITIAL, .affinity = 0.7F, .generation = 1U}},
-        .domain = 0.007F, .clustering = 0.7F, .count = 4U, .confluent = 1U, .seed = 11U},
-    .minerals = {MICA(0.012F, 0.013F, 0.013F), PLAGIOCLASE(0.74F, 0.73F, 0.72F, 0.56F, 0.56F, 0.54F), ORTHOCLASE(0.56F, 0.53F, 0.46F, 0.62F, 0.60F, 0.55F), QUARTZ(0.23F, 0.22F, 0.21F, 0.38F)},
+        .domain = 0.007F, .clustering = 0.7F, .merging = 1.5e-4F, .count = 4U, .confluent = 1U, .seed = 11U},
+    .minerals = {MICA(0.012F, 0.013F, 0.013F), PLAGIOCLASE(0.60F, 0.585F, 0.605F, 0.49F, 0.48F, 0.48F), ORTHOCLASE(0.52F, 0.49F, 0.43F, 0.57F, 0.55F, 0.51F), QUARTZ(0.20F, 0.19F, 0.19F, 0.38F)},
     POLISHED,
 };
 
@@ -97,42 +97,42 @@ PRESET material_crystalline material_crystalline_rosa_porrino = {
                    {.share = 0.18F, .size = 0.0036F, .spread = 0.55F, TABULAR, .affinity = -0.2F, .generation = 2U},
                    {.share = 0.17F, .size = 0.0056F, .spread = 0.5F, TABULAR, .affinity = -0.4F, .generation = 2U},
                    {.share = 0.355F, .size = 0.0052F, .spread = 0.5F, INTERSTITIAL, .affinity = 0.7F, .generation = 2U}},
-        .domain = 0.013F, .clustering = 0.7F, .count = 5U, .confluent = 1U, .seed = 5U},
+        .domain = 0.013F, .clustering = 0.7F, .merging = 1.5e-4F, .count = 5U, .confluent = 1U, .seed = 5U},
     .minerals = {MICA(0.012F, 0.012F, 0.012F), ORTHOCLASE(0.47F, 0.215F, 0.14F, 0.60F, 0.36F, 0.26F), PLAGIOCLASE(0.63F, 0.575F, 0.49F, 0.46F, 0.44F, 0.33F), ORTHOCLASE(0.45F, 0.20F, 0.13F, 0.57F, 0.33F, 0.24F), QUARTZ(0.14F, 0.13F, 0.13F, 0.4F)},
     POLISHED,
 };
 
 PRESET material_crystalline material_crystalline_baltic_brown = {
-    .growth = {.phases = {{.share = 0.075F, .size = 0.0009F, .spread = 0.6F, FLAKE, .affinity = 0.5F},
-                   {.share = 0.41F, .size = 0.019F, .spread = 0.4F, ROUNDED, .affinity = -0.2F, .mantle = 0.05F, .overgrowth = 2U, .generation = 1U},
-                   {.share = 0.07F, .size = 0.0026F, .spread = 0.55F, TABULAR, .generation = 2U},
-                   {.share = 0.155F, .size = 0.0028F, .spread = 0.65F, TABULAR, .affinity = -1.0F, .generation = 2U},
-                   {.share = 0.15F, .size = 0.0034F, .spread = 0.5F, ROUNDED, .affinity = 0.6F, .generation = 2U},
-                   {.share = 0.14F, .size = 0.0024F, .spread = 0.6F, FLAKE, .affinity = 1.2F, .generation = 2U}},
-        .domain = 0.009F, .clustering = 0.7F, .count = 6U, .confluent = 1U, .seed = 3U},
-    .minerals = {MICA(0.016F, 0.012F, 0.009F), ORTHOCLASE(0.24F, 0.14F, 0.06F, 0.44F, 0.29F, 0.135F), PLAGIOCLASE(0.105F, 0.095F, 0.072F, 0.17F, 0.155F, 0.115F), ORTHOCLASE(0.23F, 0.135F, 0.06F, 0.42F, 0.28F, 0.13F), QUARTZ(0.026F, 0.020F, 0.018F, 0.5F), MICA(0.010F, 0.010F, 0.008F)},
+    .growth = {.phases = {{.share = 0.08F, .size = 0.0006F, .spread = 0.7F, FLAKE, .affinity = 1.4F},
+                   {.share = 0.36F, .size = 0.017F, .spread = 0.5F, .nucleation = 0.6F, .aspect = {0.9F, 0.8F}, .faceting = 0.3F, .raggedness = 0.3F, .affinity = -0.2F, .mantle = 0.07F, .overgrowth = 2U, .generation = 1U},
+                   {.share = 0.07F, .size = 0.0018F, .spread = 0.6F, TABULAR, .generation = 2U},
+                   {.share = 0.21F, .size = 0.0017F, .spread = 0.7F, TABULAR, .affinity = -1.0F, .generation = 2U},
+                   {.share = 0.15F, .size = 0.0030F, .spread = 0.5F, ROUNDED, .affinity = 0.6F, .generation = 2U},
+                   {.share = 0.13F, .size = 0.0012F, .spread = 0.7F, FLAKE, .affinity = 1.2F, .generation = 2U}},
+        .domain = 0.009F, .clustering = 0.8F, .merging = 1.2e-4F, .count = 6U, .confluent = 1U, .seed = 3U},
+    .minerals = {MICA(0.016F, 0.012F, 0.009F), ORTHOCLASE(0.24F, 0.14F, 0.06F, 0.44F, 0.29F, 0.135F), PLAGIOCLASE(0.22F, 0.17F, 0.105F, 0.30F, 0.24F, 0.16F), ORTHOCLASE(0.23F, 0.135F, 0.06F, 0.42F, 0.28F, 0.13F), QUARTZ(0.024F, 0.015F, 0.012F, 0.5F), MICA(0.010F, 0.010F, 0.008F)},
     POLISHED,
 };
 
 PRESET material_crystalline material_crystalline_blue_pearl = {
     .growth = {.phases = {{.share = 0.05F, .size = 0.001F, .spread = 0.7F, INTERSTITIAL, .affinity = 1.2F},
                    {.share = 0.09F, .size = 0.0022F, .spread = 0.65F, INTERSTITIAL, .affinity = 1.2F},
-                   {.share = 0.40F, .size = 0.011F, .spread = 0.6F, TABULAR, .alignment = 0.55F, .affinity = 0.2F, .generation = 1U},
-                   {.share = 0.26F, .size = 0.005F, .spread = 0.6F, TABULAR, .alignment = 0.55F, .affinity = 0.2F, .generation = 1U},
-                   {.share = 0.20F, .size = 0.0032F, .spread = 0.6F, TABULAR, .alignment = 0.3F, .affinity = -0.6F, .generation = 1U}},
-        .domain = 0.035F, .clustering = 0.7F, .swing = 1.4F, .count = 5U, .confluent = 1U, .seed = 7U},
-    .minerals = {ORE, PYROXENE(0.006F, 0.006F, 0.007F), LARVIKITE(0.013F, 0.018F, 0.024F, 1.7F, 0.05F, 0.17F, 0.62F, 0.95F), LARVIKITE(0.030F, 0.036F, 0.043F, 2.0F, 0.20F, 0.38F, 0.72F, 0.85F), LARVIKITE(0.034F, 0.025F, 0.021F, 1.8F, 0.42F, 0.32F, 0.24F, 0.35F)},
+                   {.share = 0.56F, .size = 0.017F, .spread = 0.5F, TABULAR, .alignment = 0.55F, .affinity = 0.2F, .generation = 1U},
+                   {.share = 0.23F, .size = 0.007F, .spread = 0.6F, TABULAR, .alignment = 0.55F, .affinity = 0.2F, .generation = 1U},
+                   {.share = 0.07F, .size = 0.004F, .spread = 0.6F, TABULAR, .alignment = 0.3F, .affinity = -0.6F, .generation = 1U}},
+        .domain = 0.04F, .clustering = 0.7F, .swing = 1.4F, .merging = 1.0e-4F, .count = 5U, .confluent = 1U, .seed = 7U},
+    .minerals = {ORE, PYROXENE(0.006F, 0.006F, 0.007F), LARVIKITE(0.017F, 0.026F, 0.027F, 1.6F, 0.08F, 0.24F, 0.68F, 0.95F), LARVIKITE(0.024F, 0.033F, 0.036F, 1.8F, 0.18F, 0.38F, 0.74F, 0.9F), LARVIKITE(0.032F, 0.025F, 0.021F, 1.6F, 0.42F, 0.34F, 0.26F, 0.35F)},
     POLISHED,
 };
 
 PRESET material_crystalline material_crystalline_kashmir_white = {
-    .growth = {.phases = {{.share = 0.017F, .size = 0.0024F, .spread = 0.6F, ROUNDED, .affinity = 1.2F},
-                   {.share = 0.022F, .size = 0.00032F, .spread = 0.7F, FLAKE, .alignment = 0.5F, .affinity = 1.6F},
+    .growth = {.phases = {{.share = 0.012F, .size = 0.0015F, .spread = 0.5F, INTERSTITIAL, .affinity = 2.2F},
+                   {.share = 0.008F, .size = 0.0004F, .spread = 0.6F, FLAKE, .alignment = 0.5F, .affinity = 2.4F},
                    {.share = 0.42F, .size = 0.0014F, .spread = 0.6F, TABULAR, .alignment = 0.4F, .affinity = -0.3F, .generation = 1U},
                    {.share = 0.25F, .size = 0.0014F, .spread = 0.6F, TABULAR, .affinity = -0.3F, .generation = 1U},
-                   {.share = 0.291F, .size = 0.0014F, .spread = 0.6F, INTERSTITIAL, .alignment = 0.7F, .affinity = 0.6F, .generation = 1U}},
-        .domain = 0.012F, .clustering = 0.6F, .count = 5U, .confluent = 1U, .seed = 9U},
-    .minerals = {GARNET(0.095F, 0.016F, 0.015F), MICA(0.035F, 0.040F, 0.045F), ORTHOCLASE(0.66F, 0.63F, 0.58F, 0.50F, 0.46F, 0.37F), PLAGIOCLASE(0.71F, 0.68F, 0.63F, 0.60F, 0.56F, 0.49F), QUARTZ(0.50F, 0.485F, 0.455F, 0.16F)},
+                   {.share = 0.31F, .size = 0.0014F, .spread = 0.6F, INTERSTITIAL, .alignment = 0.7F, .affinity = 0.6F, .generation = 1U}},
+        .domain = 0.005F, .clustering = 0.9F, .merging = 2.5e-4F, .count = 5U, .confluent = 1U, .seed = 9U},
+    .minerals = {GARNET(0.155F, 0.030F, 0.031F), MICA(0.075F, 0.085F, 0.095F), ORTHOCLASE(0.66F, 0.63F, 0.58F, 0.50F, 0.46F, 0.37F), PLAGIOCLASE(0.71F, 0.68F, 0.63F, 0.60F, 0.56F, 0.49F), QUARTZ(0.55F, 0.54F, 0.52F, 0.08F)},
     FOLIATED(0.7F, 0.003F, 0.35F, 1.5F, 1.5708F, 6U),
     POLISHED,
     .banding = 0.8F,
@@ -288,12 +288,13 @@ static inline auto parted(const material_crystal_planes planes, const Crystallit
 
 static inline auto sectioned(const material_rock_mineral mineral, const Crystallite crystal, const Surface_location at, const metal_surface_properties blank) -> Rock_section {
     constexpr float tone_exponent = 0.6F;
+    constexpr uint tone_octaves = 4U;
     const float pixel = at.footprint();
     const bool distinct = crystal.population == 1.0F;
     const float4 draw = unit_draws(int4(0), crystal.key);
     const material_crystal_grain grain = mineral.grain;
     const float3 stretch(1.0F / grain.length, 1.0F, 1.0F);
-    const Wander cloud = grain.pitch > 0.0F && distinct ? wander(crystal.local * stretch, grain.pitch, tone_exponent, 1.0F, 0.5F * pixel, crystal.key) : Wander{float4(0.0F), metal::matrix<float, 3, 4>(0.0F)};
+    const Wander cloud = grain.pitch > 0.0F && distinct ? wander<tone_octaves>(crystal.local * stretch, grain.pitch, tone_exponent, 1.0F, pixel, crystal.key) : Wander{float4(0.0F), metal::matrix<float, 3, 4>(0.0F)};
     const Dual<3> mottle(cloud.shift.x, crystal.frame * (stretch * float3(cloud.rate[0].x, cloud.rate[1].x, cloud.rate[2].x)));
     const float band = metal::max(metal::max(pixel * metal::length(mottle.slope), grain.width), FLT_MIN);
     const float strung = metal::mix(grain.width, metal::smoothstep(-0.5F, 0.5F, (0.5F * grain.width - metal::abs(mottle.value)) / band), distinct ? noise_visibility(pixel / metal::max(grain.pitch, FLT_MIN)) : 0.0F);

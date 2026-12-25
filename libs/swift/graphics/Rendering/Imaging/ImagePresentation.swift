@@ -157,6 +157,6 @@ public struct ImageStudioLight: Sendable {
     public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
         let samples = highlights.flatMap { light in [SIMD4(light.center.x, light.center.y, light.sharpness, light.intensity), SIMD4(light.color.x, light.color.y, light.color.z, 0)] } + [.zero]
         let table = try ImageGPU.table(samples, on: target.device, rowWidth: samples.count)
-        return ImageGPU.kernel("reference_scene", into: target, reading: [table], buffers: [.value(ambient), ImageGPU.origin])
+        return ImageGPU.kernel("reference_scene", into: target, reading: [table], buffers: [.value(ambient)])
     }
 }

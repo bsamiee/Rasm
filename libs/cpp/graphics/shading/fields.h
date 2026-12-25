@@ -529,8 +529,8 @@ static inline auto spot_threshold(const metal_spot_function_code spot, const flo
     const float2 offset = 2.0F * metal::fract(at) - 1.0F;
     const float2 magnitude = metal::abs(offset);
     const auto disc = [&](const float aspect) { return disc_coverage(metal::length(offset * float2(1.0F, aspect)), aspect); };
-    const auto stripe = [&](const float amplitude) {
-        const float wave = offset.y - amplitude * metal::sinpi(offset.x);
+    const auto wavy = [&] {
+        const float wave = offset.y - swing * metal::sinpi(offset.x);
         return metal::abs(wave - 2.0F * metal::rint(0.5F * wave));
     };
     const float largest = metal::max(magnitude.x, magnitude.y);
@@ -547,7 +547,7 @@ static inline auto spot_threshold(const metal_spot_function_code spot, const flo
     case metal_spot_function_code_line:
         return magnitude.y;
     case metal_spot_function_code_wavy_line:
-        return stripe(swing);
+        return wavy();
     case metal_spot_function_code_cross:
         return 1.0F - outside * outside;
     }
@@ -565,35 +565,6 @@ static inline auto spot_coverage(const metal_spot_function_code spot, const floa
         return metal::mix(tone, uniform_cdf(tone - spot_threshold(spot, at) + 0.5F * (widths.x + widths.y), widths), resolved);
     };
     return tone > 0.0F && tone < 1.0F && resolved > 0.0F ? screened() : tone;
-}
-
-// --- [JUMP_FLOOD]
-
-template <typename Label>
-static inline auto seed_distances_squared(const int2 point, const metal::vec<Label, 4> seeds) -> int2 {
-    const int4 delta = point.xyxy - int4(seeds);
-    const bool2 valid = seeds.xz >= Label(0) && seeds.yw >= Label(0);
-    return metal::select(int2(INT_MAX), delta.xz * delta.xz + delta.yw * delta.yw, valid);
-}
-
-template <typename Label>
-static inline auto jump_flood_step(const metal::texture2d<Label, metal::access::read> labels, const uint2 point, const int stride) -> metal::vec<Label, 4> {
-    struct Nearest_seeds {
-        metal::vec<Label, 4> sites;
-        int2 squared;
-    };
-
-    const int2 own = int2(point);
-    const auto flooded = [&](const uint tap, const Nearest_seeds held) {
-        const int cell = int(tap + tap / 4U);
-        const auto candidate = clamped(labels, own + stride * int2(cell % 3 - 1, cell / 3 - 1));
-        const int2 squared = seed_distances_squared(own, candidate);
-        const bool2 earlier = candidate.yw < held.sites.yw || (candidate.yw == held.sites.yw && candidate.xz < held.sites.xz);
-        const bool2 closer = squared < held.squared || (squared == held.squared && squared < INT_MAX && earlier);
-        return Nearest_seeds{metal::select(held.sites, candidate, closer.xxyy), metal::min(squared, held.squared)};
-    };
-    const metal::vec<Label, 4> center = labels.read(point);
-    return fold(Steps<8U>(), Nearest_seeds{center, seed_distances_squared(own, center)}, flooded).sites;
 }
 
 // --- [FORMER_NAMES]

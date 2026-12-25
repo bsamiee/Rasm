@@ -70,7 +70,7 @@ Harvest the descriptors used to make real pipelines. A serializer receives data 
 4. Compile the script for the target GPU family and deployment, resolving its library entries to the same shader builds
 
 ```bash
-xcrun metal-tt -gpu-family "$gpu_family" "-macos-version-min=$deployment_target" -L "$library_dir" "$pipeline_script" -o "$archive"
+xcrun metal-tt -gpu-family "$gpu_family" -L "$library_dir" "$pipeline_script" -o "$archive"
 ```
 
 - Resolve relative script library paths from the working directory or `-L` search directories

@@ -2,11 +2,12 @@
 
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from graphlib import CycleError, TopologicalSorter
-from itertools import accumulate, chain, groupby, starmap
+from itertools import accumulate, chain, groupby
 from operator import sub
 from typing import Final
 
 import bpy
+from expression.extra.result import catch
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import root_in
@@ -21,104 +22,85 @@ LOCATION: Final = Descriptor(root=bpy.types.Node, prop=bpy.types.Node.bl_rna.pro
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def placeable_nodes(tree: bpy.types.NodeTree, namespace: str) -> dict[str, bpy.types.Node]:
-    """Owned nodes a layout places, leaving frames to wrap their members, keyed by node name."""
-    return {node.name: node for node in owned(tree, namespace).values() if not isinstance(node, bpy.types.NodeFrame)}
+@catch(exception=CycleError)
+def generations[K: Hashable](feeding: Mapping[K, Iterable[K]], /) -> tuple[tuple[K, ...], ...]:
+    """Columns of keys whose sources all sit in earlier columns."""
+    sorter = TopologicalSorter(feeding)
+    sorter.prepare()
+
+    def ready() -> tuple[K, ...]:
+        keys = sorter.get_ready()
+        sorter.done(*keys)
+        return keys
+
+    return tuple(iter(ready, ()))
 
 
 def arranged_positions[K: Hashable](
     sizes: Mapping[K, tuple[float, float]],
     links: Iterable[tuple[K, int, K]],
     banded: Callable[[K], Hashable],
-    origin: Callable[[K], tuple[float, ...]],
+    origin: Callable[[K], tuple[float, float]],
     *,
     across: float = 80.0,
     down: float = 20.0,
     band: float = 60.0,
 ) -> dict[K, tuple[float, float]]:
-    """Computes layered top-left positions for boxes over acyclic `(source, slot, target)` links, growing right and down from the first box's origin."""
-    if not sizes:
-        return {}
+    """Computes layered top-left positions for boxes over `(source, slot, target)` links, growing right and down from the first box's origin, none for a cycle."""
     order = {key: index for index, key in enumerate(sizes)}
     feeds = {target: tuple((source, slot) for source, slot, _ in incoming) for target, incoming in groupby(sorted(links, key=lambda link: order[link[2]]), key=lambda link: link[2])}
-    sorter: TopologicalSorter[K] = TopologicalSorter({key: (source for source, _ in feeds.get(key, ())) for key in sizes})
-    try:
-        sorter.prepare()
-    except CycleError:
-        return {}
-
-    def settled() -> tuple[K, ...]:
-        ready = sorter.get_ready()
-        sorter.done(*ready)
-        return ready
-
-    columns = tuple(iter(settled, ()))
+    columns = generations({key: tuple(source for source, _ in feeds.get(key, ())) for key in sizes}).default_value(())
     ordered = tuple(chain.from_iterable(columns))
-    position = {key: index for index, key in enumerate(ordered)}
-    left, top = origin(ordered[0])[:2] if ordered else (0.0, 0.0)
-    advances = accumulate((max(sizes[key][0] for key in column) + across for column in columns), initial=left)
-    entries = tuple((banded(key), x, key) for x, column in zip(advances, columns) for key in column)
-    bands = {group: index for index, group in enumerate(dict.fromkeys(group for group, _, _ in entries))}
-    positions = {place: index for index, place in enumerate(dict.fromkeys((group, x) for group, x, _ in entries))}
-    stacks = tuple(
-        tuple((x, tuple(key for _, _, key in placed)) for x, placed in groupby(members, key=lambda row: row[1]))
-        for _, members in groupby(sorted(entries, key=lambda row: (bands[row[0]], positions[row[:2]])), key=lambda row: row[0])
+    if not ordered:
+        return {}
+    rank = {key: index for index, key in enumerate(ordered)}
+    groups = {key: banded(key) for key in ordered}
+    left, top = origin(ordered[0])
+    placed = tuple(
+        (x, sorted(column, key=lambda key: min(((rank[source], slot) for source, slot in feeds.get(key, ())), default=(0, 0))))
+        for x, column in zip(accumulate((max(sizes[key][0] for key in column) + across for column in columns), initial=left), columns)
     )
-    tops = accumulate((max(sum(sizes[key][1] for key in keys) + down * (len(keys) - 1) for _, keys in stack) + band for stack in stacks), sub, initial=top)
+    stacks = tuple(tuple((x, rows) for x, column in placed if (rows := tuple(key for key in column if groups[key] == group))) for group in dict.fromkeys(groups.values()))
+    heights = (max(sum(sizes[key][1] + down for key in rows) for _, rows in stack) - down + band for stack in stacks)
     return {
         key: (x, y)
-        for stack, start in zip(stacks, tops)
-        for x, keys in stack
-        for rows in (sorted(keys, key=lambda row: min(((position[source], slot) for source, slot in feeds.get(row, ())), default=(0, 0))),)
-        for key, y in zip(rows, accumulate((sizes[row][1] + down for row in rows), sub, initial=start))
+        for stack, start in zip(stacks, accumulate(heights, sub, initial=top))
+        for x, rows in stack
+        for key, y in zip(rows, accumulate((sizes[key][1] + down for key in rows), sub, initial=start))
     }
 
 
-def compute_moves(
-    tree: bpy.types.NodeTree, marked: Mapping[str, bpy.types.Node], /, *, across: float, down: float, band: float, beside: Iterable[bpy.types.Node] = ()
-) -> Iterable[tuple[bpy.types.Node, tuple[float, float]]]:
+def node_size(node: bpy.types.Node, scale: float, /) -> tuple[float, float]:
+    """Measured node box in UI units, falling back to native width/height estimates before first draw."""
+    width, height = node.dimensions
+    rows = 0 if node.hide else sum(socket.enabled and not socket.hide for socket in chain(node.inputs, node.outputs))
+    return (width / scale if width > 0.0 else max(node.width, node.bl_width_default), height / scale if height > 0.0 else max(node.height, node.bl_height_default, 40.0 + 22.0 * rows))
+
+
+def arrange_tree(tree: bpy.types.NodeTree, namespace: str, *, across: float = 80.0, down: float = 20.0, band: float = 60.0, nodes: Iterable[bpy.types.Node] | None = None) -> Outcome[bool]:
+    """Arranges owned nodes, or places the supplied nodes beside the rest of the tree, frames wrapping their members."""
+    moving = {node.name: node for node in (owned(tree, namespace).values() if nodes is None else nodes) if not isinstance(node, bpy.types.NodeFrame)}
+    parents = {node.parent for node in moving.values()}
+    beside = () if nodes is None else (node for node in tree.nodes if node.name not in moving and node not in parents)
     scale = root_in(bpy.types.Preferences, bpy.context).map(lambda preferences: preferences.system.ui_scale).default_value(1.0)
-    sizes = {name: node_size(node, scale) for name, node in marked.items()}
-    slots = {socket: slot for node in marked.values() for slot, socket in enumerate(node.outputs)}
+    boundary = max((node.location_absolute.x + node_size(node, scale)[0] + across for node in beside), default=None)
+    slots = {socket: slot for node in moving.values() for slot, socket in enumerate(node.outputs)}
     links = (
         (source.name, slots[outlet], target.name)
         for link in tree.links
         if link.is_valid
         for source, outlet, target, _ in (endpoints(link),)
-        if source != target and outlet in slots and target.name in marked
+        if source != target and outlet in slots and target.name in moving
     )
-    boundary = max((node.location_absolute.x + node_size(node, scale)[0] + across for node in beside), default=None)
 
     def origin(name: str) -> tuple[float, float]:
-        at = marked[name].location_absolute
+        at = moving[name].location_absolute
         return (at.x if boundary is None else max(at.x, boundary), at.y)
 
-    arranged = arranged_positions(sizes, links, lambda name: marked[name].parent, origin, across=across, down=down, band=band)
-    return ((marked[name], at) for name, at in arranged.items() if not LOCATION.equal(LOCATION.read(marked[name]), at))
-
-
-def node_size(node: bpy.types.Node, scale: float) -> tuple[float, float]:
-    """Measured node box in UI units, falling back to native width/height estimates before first draw."""
-    measured = node.dimensions
-    width, height = measured.x, measured.y
-    rows = sum(socket.enabled and not socket.hide for socket in chain(node.inputs, node.outputs)) if height == 0.0 and not node.hide else 0
-    return (width / scale if width > 0.0 else max(node.width, node.bl_width_default), height / scale if height > 0.0 else max(node.height, node.bl_height_default, 40.0 + 22.0 * rows))
-
-
-def node_moves(tree: bpy.types.NodeTree, namespace: str, *, across: float = 80.0, down: float = 20.0, band: float = 60.0) -> tuple[tuple[str, tuple[float, float]], ...]:
-    """Changed positions by node name."""
-    return tuple((node.name, at) for node, at in compute_moves(tree, placeable_nodes(tree, namespace), across=across, down=down, band=band))
-
-
-def arrange_tree(tree: bpy.types.NodeTree, namespace: str, *, across: float = 80.0, down: float = 20.0, band: float = 60.0, nodes: Iterable[bpy.types.Node] | None = None) -> Outcome[bool]:
-    """Arranges owned nodes, or places the supplied nodes beside the rest of the tree."""
-    moving = placeable_nodes(tree, namespace) if nodes is None else {node.name: node for node in nodes if not isinstance(node, bpy.types.NodeFrame)}
-    parents = {node.parent for node in moving.values()}
-    beside = () if nodes is None else (node for node in tree.nodes if node.name not in moving and node not in parents)
-    moves = compute_moves(tree, moving, across=across, down=down, band=band, beside=beside)
-    return accumulated(starmap(LOCATION.write, moves)).map(lambda rows: any(row.is_some() for row in rows))
+    positions = arranged_positions({name: node_size(node, scale) for name, node in moving.items()}, links, lambda name: moving[name].parent, origin, across=across, down=down, band=band)
+    return accumulated(LOCATION.write(moving[name], at) for name, at in positions.items()).map(lambda rows: any(row.is_some() for row in rows))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LOCATION", "arrange_tree", "arranged_positions", "node_moves"]
+__all__ = ["LOCATION", "arrange_tree", "arranged_positions"]

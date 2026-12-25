@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Numerics;
 using MetalFX;
 using Rasm.Imaging;
@@ -87,7 +88,9 @@ public static partial class ShaderTypes {
 
     // --- [RECORDS]
 
-    public static metal_iris_parameters Parameters(this Iris iris) => Map(iris) with { rotation = (float)double.Ieee754Remainder(iris.Rotation, double.Tau / iris.Blades) };
+    public static metal_iris_parameters Parameters(this Iris iris) => Map(iris) with {
+        blades = int.Min(iris.Blades, (int)ShadingTypes.iris_most_blades), rotation = (float)double.Ieee754Remainder(iris.Rotation, double.Tau / iris.Blades),
+    };
 
     public static Fin<metal_noise_source_parameters> Parameters(this NoiseSource source, double time, float fourthCoordinate = 0f) {
         metal_noise_source_parameters basis = source.Basis.Parameters();
@@ -359,4 +362,32 @@ public static partial class ShaderTypes {
 
     [UserMapping]
     private static float Radians(Angle value) => (float)value.Radians;
+
+    // --- [FILM]
+
+    internal static partial Film_tables Parameters(this FilmProcess source, metal_working_gamut working);
+
+    internal static partial Film_marks Parameters(this FilmMarks source, film_place_code place, Vector2 position, uint frame, metal_seed_parameters seed);
+
+    internal static partial Film_damage Parameters(
+        this FilmWear source, Film_format format, metal_grid_origin origin, Vector2 frame, float pitch, uint index, metal_seed_parameters seed, uint populations);
+
+    internal static partial Film_gate Parameters(
+        this FilmGate source, Film_format format, metal_grid_origin origin, Vector2 frame, Vector2 weave, float phase, uint index, metal_seed_parameters seed);
+
+    internal static metal_working_gamut Parameters(this Gamut gamut)
+        => new() { to_xyz = gamut.ToXyz.Packed(), from_xyz = Matrix4x4.Invert(gamut.ToXyz, out Matrix4x4 back) ? back.Packed() : default };
+
+    internal static metal_grid_origin Parameters(this Point origin) => new() { x = uint.CreateSaturating(origin.X), y = uint.CreateSaturating(origin.Y) };
+
+    private static film_stock_code Code(Option<FilmStock> stock) => stock.Map(static held => held.Code()).IfNone(film_stock_code.none);
+
+    [UserMapping]
+    private static float Micrometers(UnitsNet.Length value) => (float)value.Micrometers;
+
+    [UserMapping]
+    private static float Kelvins(UnitsNet.Temperature value) => (float)value.Kelvins;
+
+    [UserMapping]
+    private static float Kelvins(Option<UnitsNet.Temperature> value) => value.Map(Kelvins).IfNone(0f);
 }

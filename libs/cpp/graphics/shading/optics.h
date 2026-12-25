@@ -70,9 +70,18 @@ static inline auto dielectric_fresnel(const float cos_theta, const float refract
 }
 
 static inline auto mean_dielectric_fresnel(const float refractive_index) -> float {
-    const float denser = metal::max(refractive_index, 1.0F / refractive_index);
-    const float entering = metal::log((10893.0F * denser - 1438.2F) / metal::fma(denser, metal::fma(denser, -774.4F, 10212.0F), 1.0F));
-    return metal::saturate(refractive_index >= 1.0F ? entering : 1.0F - refractive_index * refractive_index * (1.0F - entering));
+#pragma METAL fp math_mode(safe)
+    const float n = metal::max(refractive_index, 1.0F / refractive_index);
+    const float rise = n - 1.0F;
+    const float span = n + 1.0F;
+    const float squared = n * n;
+    const float sum = squared + 1.0F;
+    const float difference = rise * span;
+    const float level = 0.5F + rise * (3.0F * n + 1.0F) / (6.0F * span * span) - 2.0F * n * squared * (squared + 2.0F * n - 1.0F) / (sum * sum * difference);
+    const float across = squared * difference * difference * metal::precise::log(rise / span);
+    const float along = 8.0F * squared * squared * (squared * squared + 1.0F) / (difference * difference) * metal::precise::log(n);
+    const float entering = rise > 0.0F ? metal::saturate(level + (across + along) / (sum * sum * sum)) : 0.0F;
+    return refractive_index >= 1.0F ? entering : 1.0F - refractive_index * refractive_index * (1.0F - entering);
 }
 
 static inline auto refraction_cosine(const float cosine, const float refractive_index) -> float {
@@ -190,27 +199,33 @@ static inline auto lens_light(const Tap tap, const Place place, const metal_lens
 
 template <typename Sampler>
 static inline auto optical_frost(const Sampler sample, const float2 position, const float radius) -> float4 {
-    const auto quarter = [&](const float2 heading) __attribute__((always_inline)) {
-        const metal::float2x2 axes = rotation(heading);
-        const auto tap = [&](const float x, const float y) __attribute__((always_inline)) { return float4(sample(position + axes * float2(x, y))); };
-        return 8.0F * tap(2.0F, 0.0F) + 10.0F * tap(1.0F, 1.0F) + 2.0F * tap(2.0F, 2.0F) + tap(3.0F, 1.0F) + tap(1.0F, 3.0F);
+    constexpr int deviations = 2;
+    constexpr int side = 2 * deviations + 1;
+    const auto gathered = [&](const uint index, const metal::float2x4 sum) {
+        const float2 step = float2(int2(int(index) % side, int(index) / side) - deviations);
+        const float weight = metal::exp(-0.5F * metal::length_squared(step));
+        return sum + weight * weighed(float4(sample(position + step * (radius / float(deviations)))));
     };
-    const float2 reach(0.5F * radius, 0.0F);
-    const float4 center = float4(sample(position));
-    return radius > 0.0F ? (8.0F * center + quarter(reach.xy) + quarter(reach.yx) + quarter(-reach.xy) + quarter(-reach.yx)) * (1.0F / 96.0F) : center;
+    const auto spread = [&] {
+        const metal::float2x4 sum = fold(Steps<uint(side * side)>(), metal::float2x4(0.0F), gathered);
+        return sum[0] / sum[1];
+    };
+    return radius > 0.0F ? spread() : float4(sample(position));
 }
 
 // --- [HIGHLIGHTS]
 
 template <typename T>
 static inline auto foil_interference(const T phase, const T shift) -> metal::vec<T, 3> {
-    const metal::vec<T, 3> wave = metal::cospi(phase + shift + metal::vec<T, 3>(T(0.0F), T(1.0F / 3.0F), T(2.0F / 3.0F)));
+    constexpr int channels = 3;
+    const metal::vec<T, channels> wave = metal::cospi(phase + shift + metal::vec<T, channels>(T(0), T(1), T(2)) / T(channels));
     return wave * wave;
 }
 
+static inline auto highlight_band(const float distance, const float width) -> float { return 1.0F - metal::smoothstep(0.0F, metal::max(width, FLT_MIN), metal::abs(distance)); }
+
 static inline auto specular_sweep_band(const float2 uv, const float2 direction, const float progress, const float width) -> float {
-    const float distance = metal::abs(metal::dot(uv - 0.5F, safe_normalize(direction)) - metal::mix(-1.0F, 1.0F, progress));
-    return 1.0F - metal::smoothstep(0.0F, metal::max(width, FLT_MIN), distance);
+    return highlight_band(metal::dot(uv - 0.5F, safe_normalize(direction)) - (2.0F * progress - 1.0F), width);
 }
 
 static inline auto optical_diagonal_band(const float2 local, const float2 half_size, const float3 angle_width_radius) -> float {
@@ -221,7 +236,7 @@ static inline auto optical_diagonal_band(const float2 local, const float2 half_s
     const float2 across = local - metal::clamp(local, -spine, spine);
     const float2 toward_corner = local - metal::copysign(spine + branch, local);
     const float2 offset = metal::length_squared(across) <= metal::length_squared(toward_corner) ? across : toward_corner;
-    return specular_sweep_band(offset / metal::max(2.0F * side, 1.0F) + 0.5F, bearing(angle_width_radius.x), 0.5F, angle_width_radius.y);
+    return highlight_band(safe_div(metal::dot(offset, bearing(angle_width_radius.x)), 2.0F * side), angle_width_radius.y);
 }
 
 #endif

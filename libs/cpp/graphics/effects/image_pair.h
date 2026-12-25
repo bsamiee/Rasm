@@ -2,7 +2,6 @@
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/microfacet.h"
@@ -10,7 +9,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/sampling.h"
-#include "graphics/shading/surface_layers.h"
 #include "transitions.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -43,6 +41,12 @@ struct Transition_location {
     auto during(const float moment, const float2 iris, const float share, const float2 inside) const -> Transition_location { return {uv, extent, pixel, moment, iris, share, inside}; }
 };
 
+static inline auto fitted_scale(const shader_picture_fit fit, const float2 extent, const float2 size) -> float2 {
+    const float2 widths = extent / size;
+    const float held = fit == shader_picture_fit_contained ? metal::min(widths.x, widths.y) : metal::max(widths.x, widths.y);
+    return fit == shader_picture_fit_stretched ? float2(1.0F) : widths / held;
+}
+
 [[gnu::noinline]] static auto decoded(const float4 texel, const metal_pixel_encoding stored) -> float4 { return display_decoded(texel, stored); }
 
 struct Picture {
@@ -54,9 +58,7 @@ struct Picture {
 
     static auto fitted(const metal::texture2d<float> image, const metal_pixel_encoding stored, const shader_transition_frame& frame, const float2 extent, const bool manual) -> Picture {
         const float2 size = metal::is_null_texture(image) ? extent : float2(texture_extent(image));
-        const float2 widths = extent / size;
-        const float held = frame.fit == shader_picture_fit_contained ? metal::min(widths.x, widths.y) : metal::max(widths.x, widths.y);
-        return {image, stored, frame.surround, frame.fit == shader_picture_fit_stretched ? float2(1.0F) : widths / held, manual};
+        return {image, stored, frame.surround, fitted_scale(frame.fit, extent, size), manual};
     }
 
     auto filtered(const float2 at) const -> float4 {
@@ -64,7 +66,7 @@ struct Picture {
         const float2 point = at * float2(texture_extent(image)) - 0.5F;
         const float2 base = metal::floor(point);
         const float2 share = point - base;
-        return fold(0U, metal::any(share > 0.0F) ? 4U : 1U, 1U, float4(0.0F), [&](const uint tap, const float4 sum) {
+        return fold(Steps<4U>(metal::any(share > 0.0F) ? 4U : 1U), float4(0.0F), [&](const uint tap, const float4 sum) {
             const uint2 corner(tap & 1U, tap >> 1U);
             const float2 weight = metal::select(1.0F - share, share, bool2(corner));
             return sum + weight.x * weight.y * decoded(image.read(edge, int2(base), int2(corner)), stored);
@@ -79,16 +81,17 @@ struct Picture {
 
     [[gnu::noinline]] auto operator()(const float2 uv, const metal::float2x2 steps = metal::float2x2(0.0F)) const -> float4 {
         const float2 at = metal::fma(metal::saturate(uv) - 0.5F, scale, float2(0.5F));
-        const auto shown = [&] { return sampled(metal::saturate(at), metal::gradient2d(steps[0] * scale, steps[1] * scale)); };
-        const float inside = metal::is_null_texture(image) || !present(uv) ? 0.0F : float(metal::all(at == metal::saturate(at)));
-        return inside > 0.0F ? shown() : metal::is_null_texture(image) ? float4(0.0F) : surround;
+        const bool missing = metal::is_null_texture(image);
+        const bool inside = !missing && present(uv) && metal::all(at == metal::saturate(at));
+        return inside ? sampled(at, metal::gradient2d(steps[0] * scale, steps[1] * scale)) : missing ? float4(0.0F) : surround;
     }
 
-    auto value(const float2 uv) const -> float4 {
+    auto value(const float2 uv, const bool smooth = true) const -> float4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::nearest);
         constexpr auto clamp = metal_wrap_mode_code_clamp;
-        const auto read = [&] { return manual ? bilinear(image, uv * float2(texture_extent(image)), clamp, clamp) : image.sample(linear, uv); };
-        return metal::is_null_texture(image) ? float4(0.0F) : read();
+        const auto filled = [&] { return manual ? bilinear(image, uv * float2(texture_extent(image)), clamp, clamp) : image.sample(linear, uv); };
+        return metal::is_null_texture(image) ? float4(0.0F) : smooth ? filled() : image.sample(nearest, uv);
     }
 
     auto endpoint(const uint2 at, const float2 extent, const metal_pixel_encoding output) const -> float4 {
@@ -116,6 +119,8 @@ struct Picture_pair {
 
     auto returning(const float2 uv) const -> float4 { return backward.value(uv); }
 
+    auto depth(const float2 uv, const bool incoming) const -> float { return (incoming ? backward : field).value(uv, false).x; }
+
     auto trust(const float2 uv) const -> float { return metal::is_null_texture(confidence.image) ? 1.0F : confidence.value(uv).r; }
 
     auto coverage(const shader_coverage mask, const float2 uv) const -> float {
@@ -126,9 +131,17 @@ struct Picture_pair {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto ramp(const float time, const float duration) -> float { return duration > 0.0F ? metal::saturate(time / duration) : float(time >= 0.0F); }
+template <typename Time>
+static inline auto ramp(const Time time, const float duration) -> Time {
+    return duration > 0.0F ? metal::saturate(time / duration) : Time(time >= 0.0F);
+}
 
 static inline auto crossing(const float progress, const float duration) -> float { return ramp(progress - 0.5F * (1.0F - duration), duration); }
+
+static inline auto clearance(const float2 uv, const float2 reach) -> float {
+    const float2 inset = safe_div(metal::min(uv, 1.0F - uv), metal::abs(reach), float2(1.0F));
+    return metal::saturate(metal::min(inset.x, inset.y));
+}
 
 static inline auto dimmed(const float4 color, const float amount) -> float4 { return float4(color.rgb * (1.0F - amount), color.a); }
 
@@ -145,8 +158,7 @@ static inline auto lit(const shader_transition_light& light, const float4 color,
             const float3 seen = view * frame;
             const float3 falling = lamp * frame;
             const float3 between = safe_normalize(seen + falling);
-            const float geometry = polish.masking(seen) * polish.masking(falling) / (4.0F * seen.z);
-            return seen.z > 0.0F && falling.z > 0.0F ? polish.distribution(between) * geometry * dielectric_fresnel(metal::saturate(metal::dot(seen, between)), light.ior) : 0.0F;
+            return polish.reflected(seen, falling, between).x * dielectric_fresnel(metal::saturate(metal::dot(seen, between)), light.ior);
         };
         const float highlight = metal::max(sun * shine(normal) - shine(float3(0.0F, 0.0F, 1.0F)), 0.0F);
         const float sheen = dielectric_fresnel(metal::saturate(metal::dot(normal, view)), light.ior) - dielectric_fresnel(1.0F, light.ior);
@@ -162,18 +174,21 @@ static inline auto lit(const shader_transition_light& light, const float4 color,
 
 template <typename Transition, typename Pictures>
 [[gnu::always_inline]] static inline auto transitioned(const shader_transition_frame& frame, const Transition& transition, const Transition_location at, const Pictures pictures) -> float4 {
-    const float3 delay = float3(frame.delay);
-    const float3 times = (frame.progress - delay) / (1.0F - metal::max3(delay.x, delay.y, delay.z));
+    constexpr uint most_taps = shader_transition_limit_taps;
+    const float3 delay(frame.delay);
+    const float3 times = metal::saturate((frame.progress - delay) / (1.0F - metal::max3(delay.x, delay.y, delay.z)));
     const uint channels = metal::any(delay != delay.x) ? 3U : 1U;
-    const uint taps = metal::clamp(frame.taps, uint(Transition::least_taps), uint(shader_transition_limit_taps));
+    const uint taps = metal::clamp(frame.taps, uint(Transition::least_taps), most_taps);
     const float share = metal::rsqrt(float(taps));
+    const float reach = frame.shutter.reach();
     const auto draws = sample_sequence(uint2(at.uv * at.extent / at.pixel), frame.index, frame.seed, taps);
-    const auto gathered = fold(0U, channels * taps, 1U, metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
+    const auto gathered = fold(Steps<3U * most_taps>(channels * taps), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
         const uint tap = index / channels;
-        const float4 seen = channels == 1U ? float4(1.0F) : float4(float3(uint3(0U, 1U, 2U) == index % channels), 1.0F);
-        const float time = channels == 1U ? frame.progress : metal::saturate(times[index % channels]);
-        const auto exposed = [&] { return frame.shutter(taps > 1U ? draws(tap, 1U).square.x : 0.5F, at.uv) * metal::min(1.0F, metal::min(time, 1.0F - time) / frame.shutter.reach()); };
-        const float moment = frame.shutter.exposure > 0.0F ? exposed() : 0.0F;
+        const uint channel = index % channels;
+        const float4 seen = channels == 1U ? float4(1.0F) : float4(float3(uint3(0U, 1U, 2U) == channel), 1.0F);
+        const float time = times[channel];
+        const auto exposed = [&] { return frame.shutter(taps > 1U ? draws(tap, 1U).square.x : 0.5F, at.uv) * metal::min(1.0F, metal::min(time, 1.0F - time) / reach); };
+        const float moment = reach > 0.0F ? exposed() : 0.0F;
         const float2 lens = taps > 1U ? draws(tap).square : float2(0.5F, 0.0F);
         const float2 inside = taps > 1U ? draws(tap, 2U).square - 0.5F : float2(0.0F);
         const float4 color = transition(at.during(time + moment, lens, share, inside), pictures);

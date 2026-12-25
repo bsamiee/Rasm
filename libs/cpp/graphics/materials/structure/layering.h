@@ -91,8 +91,7 @@ struct Strata_point {
     auto blur(const Dual<3> level) const -> float { return metal::max(Blur::of(metal::length_squared(level.slope * pixel), level.variance).width, FLT_MIN); }
 };
 
-struct Layer {
-    Dual<3> depth;
+struct Layer_group {
     Dual<3> base;
     Dual<3> roof;
     float4 grade;
@@ -100,24 +99,20 @@ struct Layer {
     float resolved;
     int index;
     uint key;
+};
 
-    auto upper() const -> bool { return roof.value - depth.value < depth.value - base.value; }
-
-    auto margin() const -> Dual<3> { return upper() ? roof - depth : depth - base; }
-
-    auto unit() const -> float { return safe_div(1.0F, metal::length(margin().slope), 1.0F); }
-
-    auto place() const -> Dual<3> { return (depth - base) / max(roof - base, FLT_EPSILON); }
-
-    auto contact() const -> Dual<3> { return margin() * unit(); }
-
-    auto normal() const -> float3 { return contact().slope * (upper() ? -1.0F : 1.0F); }
-
-    auto thickness() const -> float { return (roof.value - base.value) * unit(); }
-
-    auto nearest() const -> int { return index + int(upper()); }
-
-    auto graded(const float4 blended) const -> Layer { return {depth, base, roof, blended, unseen, resolved, index, key}; }
+struct Layer {
+    Dual<3> height;
+    Dual<3> place;
+    Dual<3> contact;
+    float3 normal;
+    float thickness;
+    float resolved;
+    float4 grade;
+    float4 unseen;
+    int nearest;
+    int index;
+    uint key;
 };
 
 struct Layered {
@@ -132,6 +127,11 @@ struct Layered {
 
 // --- [DEFORMATION]
 
+template <uint Most>
+static inline auto octave_weight(const Steps<Most> steps, const float kept) -> float {
+    return fold(steps, 0.0F, [&](const uint, const float sum) { return sum * kept + 1.0F; });
+}
+
 static inline auto unfolded(const material_fold wave, const Strata_point held, const uint field) -> Strata_point {
     constexpr float lacunarity = 2.0F;
     const Steps<material_fold_octaves> steps(wave.octaves);
@@ -143,8 +143,7 @@ static inline auto unfolded(const material_fold wave, const Strata_point held, c
             return cuspation != 0.0F ? mix(level, cusped(), metal::abs(cuspation)) : level;
         });
         const Cascade cascade{{float(steps.count) - 1.0F, wave.roughness, lacunarity}, {metal_fractal_code_fbm, 0.0F, 0.0F}, 0.0F, 0.0F, math_golden_angle};
-        const float weight = fold(steps, 0.0F, [&](const uint, const float sum) { return sum * wave.roughness + 1.0F; });
-        const Dual<3> swell = crests.octaves(cascade)(place) * (wave.amplitude * weight);
+        const Dual<3> swell = crests.octaves(cascade)(place) * (wave.amplitude * octave_weight(steps, wave.roughness));
         const auto zoned = [&] {
             const float still = noise_deviation * normal_quantile(wave.calm);
             return swell * gradient_noise(field).scaled(1.0F / lacunarity).shaped(smooth_step(still, still + noise_deviation))(place);
@@ -189,22 +188,21 @@ static inline auto group_variance(const T variation, const T share, const uint s
     return step == last ? left : left * share;
 }
 
-static inline auto grouped(const material_sequence sequence, const Strata_point at, const Dual<3> depth, const uint field) -> Layer {
+static inline auto grouped(const material_sequence sequence, const Strata_point at, const float depth, const uint field) -> Layer_group {
     const Steps<material_sequence_doublings> steps(sequence.doublings);
     const auto deviation = [](const auto variance) { return metal::sqrt(metal::exp(variance) - 1.0F); };
     const auto standard = [](const auto draw) { return metal::sqrt(3.0F) * (2.0F * draw - 1.0F); };
-    const float pixel = at.blur(depth);
+    const float pixel = at.blur(at.depth);
     const auto shown = [&](const float thickness) { return metal::saturate(thickness / pixel - 1.0F); };
 
     const float size = (sequence.thickness > 0.0F ? sequence.thickness : 1.0F / FLT_EPSILON) * metal::exp2(float(steps.count));
     const float4 rich = group_variance(sequence.contrast, sequence.coherence, 0U, steps.count);
     const float loose = group_variance(sequence.variation, sequence.correlation, 0U, steps.count);
     const auto boundary = [&](const float index) { return size * (index + metal::clamp(M_SQRT1_2_F * deviation(loose) * standard(unit_draws(int2(int(index), 0), field).x), -0.5F, 0.5F)); };
-    const float nearest = metal::rint(depth.value / size);
-    const float first = nearest - float(depth.value < boundary(nearest));
+    const float nearest = metal::rint(depth / size);
+    const float first = nearest - float(depth < boundary(nearest));
     const float whole = shown(2.0F * size);
-    const Layer group{.depth = depth,
-        .base = boundary(first),
+    const Layer_group group{.base = boundary(first),
         .roof = boundary(first + 1.0F),
         .grade = 1.0F + whole * metal::clamp(deviation(rich) * standard(unit_draws(int2(int(first), 1), field)), -1.0F, 1.0F),
         .unseen = log_variance(sequence.contrast) - rich * (whole * whole),
@@ -214,22 +212,21 @@ static inline auto grouped(const material_sequence sequence, const Strata_point 
 
     const float wedge = sequence.pinching * noise_deviation;
     const float gain = metal::rsqrt(1.0F + wedge * wedge);
-    const auto halved = [&](const uint step, const Layer held) {
+    const auto halved = [&](const uint step, const Layer_group held) {
         const Dual<3> body = held.roof - held.base;
         const float4 mineral = group_variance(sequence.contrast, sequence.coherence, step + 1U, steps.count);
         const float spread = group_variance(sequence.variation, sequence.correlation, step + 1U, steps.count);
         const Dual<3> change = sequence.pinching > 0.0F ? at.drift(sequence.extent * size * metal::exp2(-float(step)), held.key) * sequence.pinching : Dual<3>(0.0F);
         const Dual<3> share = saturate((change + standard(unit_draws(uint2(held.key)).x)) * (0.5F * gain * deviation(spread)) + 0.5F);
         const Dual<3> contact = held.base + body * share;
-        const float offset = depth.value - contact.value;
+        const float offset = depth - contact.value;
         const bool upper = offset >= 0.0F;
         const float soft = sequence.gradation * metal::min(share.value, 1.0F - share.value) * body.value;
         const float lower = 1.0F - smootherstep(-soft, soft, offset);
         const float4 swing = 2.0F * gain * deviation(mineral) * (standard(unit_draws(int2(0), held.key)) + change.value);
         const float4 enriched = metal::clamp(swing, -1.0F / (1.0F - share.value + FLT_EPSILON), 1.0F / (share.value + FLT_EPSILON));
         const float resolved = shown(body.value);
-        return Layer{.depth = depth,
-            .base = select(held.base, contact, upper),
+        return Layer_group{.base = select(held.base, contact, upper),
             .roof = select(contact, held.roof, upper),
             .grade = held.grade * (1.0F + resolved * enriched * (lower - share.value)),
             .unseen = held.unseen - mineral * (resolved * resolved * (1.0F - gain * gain * change.variance)),
@@ -237,22 +234,37 @@ static inline auto grouped(const material_sequence sequence, const Strata_point 
             .index = 2 * held.index + int(upper),
             .key = branch(held.key, uint(upper))};
     };
-    return fold(steps, group, halved, [](const Layer held) { return held.resolved > 0.0F; });
+    return fold(steps, group, halved, [](const Layer_group held) { return held.resolved > 0.0F; });
 }
 
 static inline auto layer(const material_sequence sequence, const Strata_point at, const uint field) -> Layer {
-    const Layer own = grouped(sequence, at, at.depth, field);
-    const Dual<3> margin = own.margin();
+    const Layer_group own = grouped(sequence, at, at.depth.value, field);
+    const Dual<3> above = at.depth - own.base;
+    const Dual<3> below = own.roof - at.depth;
+    const Dual<3> thickness = own.roof - own.base;
+    const bool upper = below.value < above.value;
+    const Dual<3> margin = select(above, below, upper);
+    const float unit = safe_div(1.0F, metal::length(margin.slope), 1.0F);
     const float inside = metal::saturate(0.5F + margin.value / at.blur(margin));
-    const auto beyond = [&] { return grouped(sequence, at, at.depth + (own.upper() ? 2.0F : -2.0F) * margin.value, field).grade; };
-    return inside < 1.0F ? own.graded(metal::mix(beyond(), own.grade, inside)) : own;
+    const auto beyond = [&] { return grouped(sequence, at, at.depth.value + (upper ? 2.0F : -2.0F) * margin.value, field).grade; };
+    return {.height = above,
+        .place = above / max(thickness, FLT_EPSILON),
+        .contact = margin * unit,
+        .normal = (upper ? -unit : unit) * margin.slope,
+        .thickness = thickness.value * unit,
+        .resolved = own.resolved,
+        .grade = inside < 1.0F ? metal::mix(beyond(), own.grade, inside) : own.grade,
+        .unseen = own.unseen,
+        .nearest = own.index + int(upper),
+        .index = own.index,
+        .key = own.key};
 }
 
 static inline auto dipping(const material_layering layers, const Strata_point at, const Layer bed) -> Strata_point {
     const float4 draw = unit_draws(int2(0), bed.key);
     const float2 dip = bearing(layers.foreset * draw.y);
     const Strata_point run = at.turned(bearing(layers.wander * (2.0F * draw.x - 1.0F)));
-    const Dual<3> rise = (bed.depth - bed.base) * powr(max(bed.place(), FLT_EPSILON), -layers.tangency) / (1.0F - layers.tangency);
+    const Dual<3> rise = bed.height * powr(max(bed.place, FLT_EPSILON), -layers.tangency) / (1.0F - layers.tangency);
     return {run.along * dip.x + rise * dip.y, rise * dip.x - run.along * dip.y, run.strike, run.bulge, run.pixel};
 }
 
@@ -261,8 +273,7 @@ inline auto material_layering::operator()(const Strata_point at) const -> Layere
     const Layer bed = layer(beds, at, stream);
     const bool dipped = foreset > 0.0F && beds.thickness > 0.0F;
     const Layer lamina = layer(laminae, dipped ? dipping(*this, at, bed) : at, branch(dipped ? bed.key : stream, laminae.seed));
-    const Dual<3> margin = bed.margin();
-    const float seen = dipped ? metal::saturate(2.0F * margin.value / at.blur(margin)) : 1.0F;
+    const float seen = dipped ? metal::saturate(2.0F * bed.contact.value / at.blur(bed.contact)) : 1.0F;
     return {at, bed, lamina, bed.grade * metal::mix(float4(1.0F), lamina.grade, seen), bed.unseen + metal::mix(log_variance(laminae.contrast), lamina.unseen, seen * seen)};
 }
 

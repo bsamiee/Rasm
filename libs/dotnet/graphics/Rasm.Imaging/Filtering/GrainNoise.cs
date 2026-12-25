@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Numerics;
-using System.Numerics.Tensors;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -21,7 +20,7 @@ public static class GrainNoise {
     public static Fin<PixelPass> Photon(PixelPass input, float shot, float read, float chroma, double exposure,
         Gamut working, HashSeed seed, float size, float row, PointScatter hot, Option<HotPixelResponse> response = default,
         Option<(PixelExtent Extent, Point Origin)> window = default)
-        => from mix in Mix(chroma)
+        => from mix in Fault.Unless(chroma is >= 0f and <= 1f, ImagingReason.Range, chroma).Map(_ => new Vector4(new Vector3(float.Sqrt(chroma)), float.Sqrt(1f - chroma)))
            let gain = double.Exp2(-exposure)
            let photons = (float)(shot * gain * shot / Metering.MiddleGray)
            let noise = (float)double.Pow(read * gain, 2d)
@@ -32,7 +31,4 @@ public static class GrainNoise {
            select (photons, noise, streak, hot.Density.Value) is (0f, 0f, 0f, 0f) ? input
                : new PixelPass.Positional(input,
                    new PositionalOperation.PhotonNoise(photons, noise, mix, working, seed, size, streak, hot) { Response = response, Window = window });
-
-    private static Fin<Vector4> Mix(float chroma)
-        => Fault.Unless(chroma is >= 0f and <= 1f, ImagingReason.Range, chroma).Map(_ => new Vector4(new Vector3(float.Sqrt(chroma)), float.Sqrt(1f - chroma)));
 }

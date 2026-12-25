@@ -5,7 +5,7 @@ from typing import Annotated, overload
 import bpy
 import msgspec
 
-from rasm.nodes.expressions.terms import Expr, math, Scalar, Term
+from rasm.nodes.expressions.terms import clamped, Expr, math, Scalar, Term
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ def unit_factor(value: Expr, /) -> Expr: ...
 def unit_factor(value: Term, /) -> Expr | float: ...
 def unit_factor(value: Term, /) -> Expr | float:
     """Restricts a factor to its physical interval."""
-    return min(1.0, max(0.0, value)) if isinstance(value, int | float) else math("MULTIPLY", value, 1.0, clamp=True)
+    return min(1.0, max(0.0, value)) if isinstance(value, int | float) else clamped(value)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

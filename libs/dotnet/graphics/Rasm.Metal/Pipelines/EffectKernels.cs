@@ -87,6 +87,7 @@ internal static class EffectKernels {
                     steps = (uint)shadow.Settings.Steps,
                     samples = (uint)shadow.Settings.Samples,
                     seed = unchecked((uint)shadow.Settings.Seed),
+                    frame = shadow.Period,
                     soft = new Vector2(shadow.Settings.Softness.Near, shadow.Settings.Softness.Far),
                     fade = shadow.Settings.Fade,
                     grazing = shadow.Settings.Grazing,
@@ -103,6 +104,7 @@ internal static class EffectKernels {
             style = new Vector4((float)settings.Radius.Meters, (float)settings.Thickness.Meters, settings.Strength, settings.Slices),
             steps = (uint)settings.Steps,
             seed = unchecked((uint)settings.Seed),
+            frame = pass.Period,
             has_normals = pass.NormalMap.IsSome.Flag,
         }) { Taps = 2L * settings.Steps * settings.Slices }, [pass.PositionMap, normals], extent);
 
@@ -120,6 +122,7 @@ internal static class EffectKernels {
             Reprojection.Relight light =>
                 from layout in Fault.Unless(light.Lights.Width is 3, ImagingReason.Miscounted, light.Lights.Width)
                 let count = light.Lights.Texels.Length / light.Lights.Width
+                from bound in Fault.Unless(count <= (int)MetalTypes.relight_most_lights, ImagingReason.Miscounted, count)
                 select (Work)Dispatch(new Depth_relight {
                     camera = light.Camera.Parameters(),
                     discontinuity = light.Discontinuity,

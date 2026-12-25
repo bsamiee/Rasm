@@ -6,17 +6,16 @@ using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-file sealed record Impression(
-    Printing.Sheet Sheet, Parameters Process, ReadOnlyMemory<float> Paper, PixelPass Inks, PixelPass Table, Option<PixelPass> Tile, PixelExtent Extent);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Impressions {
+    private sealed record Impression(
+        Printing.Sheet Sheet, Parameters Process, ReadOnlyMemory<float> Paper, PixelPass Inks, PixelPass Table, Option<PixelPass> Tile, PixelExtent Extent);
+
     internal static Fin<Work> Encode(Printing field, PixelExtent extent)
         => field switch {
             Printing.InkFilms films => new Work.Kernel(Parameters.Of(films.Process).Called("ink_films", 4L * (long)Separation_table.rounds)),
@@ -138,13 +137,13 @@ internal static class Impressions {
                     Screening.Raster raster => Struck(scope, state, raster, tones, plates),
                     Screening.Spots or Screening.Grain => from tile in state.Tile.Traverse(scope.Image).As()
                                                           from screened in scope.DispatchSlots(
-                                                              state.Process.Called("plate_screens", 9L + 33L * count), plates[0], [plates.At(1), Some(tones[0]), tones.At(1), tile])
+                                                              state.Process.Called("plate_screens", 9L + 33L * count), plates[0], [plates.At(1), Some(tones[0]), tones.At(1), tile, Some(inks)])
                                                           select screened,
                 }
                 from spent in IO.lift(separations.Free)
                 from impressions in scope.Scratch(extent, channels)
                 from films in Fourier.Slices(scope, impressions)
-                from inked in scope.DispatchSlots(state.Process.Called("ink_impressions", 10L * count), films[0], [films.At(1), Some(plates[0]), plates.At(1), relief])
+                from inked in scope.DispatchSlots(state.Process.Called("ink_impressions", 10L * count), films[0], [films.At(1), Some(plates[0]), plates.At(1), relief, Some(inks)])
                 from released in IO.lift(exposures.Free)
                 from finished in sheet.Scan.Match(
                     Some: scan => from page in scope.Scratch(extent)

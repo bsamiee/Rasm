@@ -16,8 +16,9 @@ typedef struct material_stone_finish {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the last abrasive leaves on every mineral");
     float relief PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief between constituents that remains, 0 cutting them to one plane");
     float wear PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Depth the softest mineral recedes") USUAL(0.0F, 0.0005F);
-    float swell PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height of the undulation a brush or flame leaves");
+    float swell PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height of the undulation a brush or flame leaves, or depth of a pit");
     float swell_pitch PARAMETER(parameter_unit_meter, 0.0001F, 0.5F, "Distance between swells");
+    float blows PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Times a tool struck each place, every blow a pit as wide as the pitch, 0 for one continuous undulation");
     float bruising PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Light scattered by the crushed skin over that of the sound stone");
     float easing PARAMETER(parameter_unit_meter, 0.000001F, 0.01F, "Distance over which the rim of a crystal rounds off");
     float fracture PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Steepest slope of the planes crystals break along, 0 cutting them flat");
@@ -41,10 +42,12 @@ PRESET material_stone_finish material_stone_finish_honed = {.roughness = 0.42F, 
 PRESET material_stone_finish material_stone_finish_sawn = {.roughness = 0.62F, .relief = 0.1F, .swell_pitch = 0.05F, .bruising = 1.0F, .easing = 0.0002F};
 PRESET material_stone_finish material_stone_finish_leathered = {.roughness = 0.30F, .relief = 1.0F, .wear = 0.0005F, .swell = 0.0004F, .swell_pitch = 0.012F, .bruising = 0.1F, .easing = 0.0006F};
 PRESET material_stone_finish material_stone_finish_flamed = {.roughness = 0.62F, .relief = 0.6F, .wear = 0.0003F, .swell = 0.0005F, .swell_pitch = 0.008F, .bruising = 1.2F, .easing = 0.0003F, .fracture = 0.45F};
+PRESET material_stone_finish material_stone_finish_bush_hammered = {.roughness = 0.75F, .relief = 1.0F, .wear = 0.0003F, .swell = 0.0012F, .swell_pitch = 0.006F, .blows = 2.0F, .bruising = 2.0F, .easing = 0.0004F, .fracture = 0.9F};
 
 #ifdef __METAL_VERSION__
 
 #include "../../shading/pigment.h"
+#include "../../shading/strewing.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -90,12 +93,21 @@ inline auto material_stone_finish::dressed(const Surface_state held, const Stone
     surface.subsurface.rgb = bruised(surface.subsurface.rgb, bruising);
     surface.subsurface_radius.rgb /= 1.0F + bruising;
     const auto swelled = [&] { return along(broken_face({.amplitude = swell, .reach = swell_pitch, .hurst = 1.0F, .ductility = 1.0F}, held.stock, seed), held.stock); };
+    const auto struck = [&] {
+        const auto pitted = [&](const Dual<2> face, const Strewn<3> blow) { return min(face, (dot(blow.local, blow.local) - 1.0F) * swell); };
+        const auto merged = [&](const Dual<2>, const Dual<2> pits, const Strewn_level level) {
+            const float unseen = 1.0F - level.seen;
+            const float steepness = 2.0F * swell / (0.5F * level.size);
+            return pits * level.seen + Dual<2>(-0.5F * swell * unseen, 0.0F, metal::float2x2(0.0F), 0.0F, 0.5F * steepness * steepness * unseen);
+        };
+        return strewn<3>({.share = blows, .size = swell_pitch, .least = 0.5F}, held.stock, seed, Dual<2>(0.0F), pitted, merged);
+    };
     const auto spalled = [&] {
         const float steepness = metal::length(grain.plane.slope) / metal::max(held.stock.footprint(), FLT_MIN);
         return grain.plane * metal::rsqrt(1.0F + steepness * steepness / (fracture * fracture));
     };
     const auto receded = [&] { return saturate(grain.edge * (-1.0F / easing)) * (-grain.softness * wear); };
-    const Dual<2> dressed_face = (grain.softness * wear > 0.0F ? receded() : Dual<2>(0.0F)) + (swell > 0.0F ? swelled() : Dual<2>(0.0F)) + (fracture > 0.0F ? spalled() : Dual<2>(0.0F));
+    const Dual<2> dressed_face = (grain.softness * wear > 0.0F ? receded() : Dual<2>(0.0F)) + (swell <= 0.0F ? Dual<2>(0.0F) : blows > 0.0F ? struck() : swelled()) + (fracture > 0.0F ? spalled() : Dual<2>(0.0F));
     return held.with<&Surface_state::surface>(surface).raised(held.height * (relief - 1.0F) + dressed_face);
 }
 

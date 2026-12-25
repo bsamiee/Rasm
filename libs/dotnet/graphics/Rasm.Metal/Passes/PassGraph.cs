@@ -216,7 +216,7 @@ internal sealed class PassGraph {
                     luminance: Jpeg_color_code.luminance, ratio444: Jpeg_color_code.ratio444, ratio422: Jpeg_color_code.ratio422, ratio420: Jpeg_color_code.ratio420,
                     ratio411: Jpeg_color_code.ratio411, ratio410: Jpeg_color_code.ratio410, rgb: Jpeg_color_code.rgb, cmyk: Jpeg_color_code.cmyk, ycck: Jpeg_color_code.ycck), generations = jpeg.Generations, has_coded = jpeg.Coded.IsSome.Flag,
                 width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
-            }).Called(KernelPrograms.Named(jpeg)) with { WorkUnits = 576L * long.Max(jpeg.Generations, 1) },
+            }).Called(jpeg, taps: 576L * long.Max(jpeg.Generations, 1)),
             [input]) {
             Coded = jpeg.Coded.Map(coded => (coded, resampling)),
         };
@@ -258,7 +258,7 @@ internal sealed class PassGraph {
                     scope.Image(pass.Spread).Bind(spread => Fourier.Convolved(scope, source, spread, pass, destination))))),
             PixelPass.Composited composited => Fault.Unless(composited.Masks.Count <= (int)Composited_limit.masks
                     && composited.Space is { White: > 0f and < float.PositiveInfinity } and (BlendingSpace.Display or BlendingSpace.Signal
-                        or BlendingSpace.SceneLinear { Grey: > 0f } or BlendingSpace.Logarithmic { Grey: > 0f, Latitude: > 1f }),
+                        or BlendingSpace.SceneLinear { Grey: > 0f and < float.PositiveInfinity } or BlendingSpace.Logarithmic { Grey: > 0f and < float.PositiveInfinity, Latitude: > 1f }),
                 ImagingReason.Range, (composited.Masks.Count, composited.Space))
                 .Bind(_ => Lower(composited, new Work.Layers(composited.Backdrop, [(PixelKernels.Composited(composited), composited.Layer)]))),
             PixelPass.Measured measured => Lower(measured, Statistics.Plan(measured)),

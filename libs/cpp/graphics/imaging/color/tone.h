@@ -212,8 +212,8 @@ inline auto tone_curve_hable_applied(const float3 color, const Tone_curve_hable_
 
 inline auto tone_curve_peak_applied(const float3 color, const Tone_curve_peak_parameters parameters) -> float3 {
     const float room = parameters.shown_gray / (parameters.peak - parameters.shown_gray);
-    const float3 raised = room * metal::powr(metal::max(color, 0.0F) / parameters.middle_gray, parameters.contrast * (1.0F + room));
-    return tone_curve_graded(color, parameters.peak * (1.0F - 1.0F / (1.0F + raised)), parameters.tone_curve);
+    const float3 beneath = metal::powr(parameters.middle_gray / metal::max(color, 0.0F), parameters.contrast * (1.0F + room)) / room;
+    return tone_curve_graded(color, parameters.peak / (1.0F + beneath), parameters.tone_curve);
 }
 
 // --- [INVERSES]
@@ -242,7 +242,8 @@ inline auto tone_curve_hable_restored(const float3 color, const Tone_curve_hable
     const float3 a = parameters.a * (1.0F - level);
     const float3 b = parameters.b * (parameters.c - level);
     const float3 c = parameters.d * (parameters.e - parameters.f * level);
-    return metal::max((metal::sqrt(metal::max(b * b - 4.0F * a * c, 0.0F)) - b) / (2.0F * metal::max(a, FLT_EPSILON)), 0.0F);
+    const float3 root = metal::sqrt(metal::max(b * b - 4.0F * a * c, 0.0F));
+    return metal::max(metal::select((root - b) / (2.0F * metal::max(a, FLT_EPSILON)), -2.0F * c / (root + b), b > 0.0F), 0.0F);
 }
 
 inline auto tone_curve_sigmoid_restored(const float3 color, const Tone_curve_sigmoid_parameters parameters) -> float3 {
@@ -274,7 +275,7 @@ inline auto aces_fitted_restored(const float3 color) -> float3 {
     const float3 shown = metal::saturate(color);
     const float3 a = numerator.x - denominator.x * shown;
     const float3 b = denominator.y * shown - numerator.y;
-    return (b + metal::sqrt(b * b + 4.0F * a * denominator.z * shown)) / (2.0F * exposure * a);
+    return 2.0F * denominator.z * shown / (exposure * (metal::sqrt(b * b + 4.0F * a * denominator.z * shown) - b));
 }
 
 // --- [DISPLAY]

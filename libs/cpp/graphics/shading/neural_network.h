@@ -63,12 +63,12 @@ struct Neural_format {
     }
 
     static auto store(const device float* const values, device uchar* const data, device uchar* const scale) -> void {
-        using eight = metal::packed_numeric_type<Format, 8U>;
+        using eight = metal::packed_numeric_type<Format, 8>;
         constexpr int zero = 127;
         const float peak = fold(Steps<block>(), 0.0F, [&](const uint index, const float held) { return metal::max(held, metal::abs(values[index])); });
         const int exponent = peak > 0.0F ? metal::clamp(int(metal::ceil(metal::log2(peak / largest))), -zero, zero) : 0;
         const float gain = metal::exp2(-float(exponent));
-        const auto packed = [&](const uint first, const auto... lane) { return metal::pack<Format>(float8((values[first + lane] * gain)...)); };
+        const auto packed = [&](const uint first, const auto... lane) { return metal::pack<Format>(metal::vec<float, 8>((values[first + lane] * gain)...)); };
         *scale = uchar(exponent + zero);
         each(Steps<block / 8U>(), [&](const uint group) {
             reinterpret_cast<device typename eight::storage_type*>(data)[group] = packed(group * 8U, 0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U).as_storage_type();

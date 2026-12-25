@@ -12,6 +12,8 @@
 #include <print>
 #include <ranges>
 
+#include "graphics/materials/library.hpp"
+
 namespace test::material {
 
 using metal::Compute_error;
@@ -47,7 +49,8 @@ auto named(auto listed, std::string_view name) -> const typename decltype(listed
 // --- [LIBRARY]
 
 auto Bakery::open(std::span<const std::filesystem::path> beside) -> std::expected<Bakery, Compute_error> {
-    const auto idle = metal::require(!std::filesystem::exists(stalled), Compute_failure::command, std::format("a command that never ended is noted in {} and may still hold the GPU, so restart this Mac first", stalled));
+    const auto idle = metal::require(
+        !std::filesystem::exists(stalled), Compute_failure::command, std::format("a command that never ended is noted in {} and may still hold the GPU, so restart this Mac first", stalled));
     return idle.and_then(metal::default_device).and_then([&](id<MTLDevice> device) {
         std::vector<std::filesystem::path> paths{MATERIAL_SHADERS};
         paths.append_range(beside);
@@ -73,7 +76,7 @@ auto Bakery::channels() const -> std::span<const material_channel> {
     return viewed(listed, count);
 }
 
-auto Bakery::usage() const -> material_usage { return material_library_usage_read(library()); }
+auto Bakery::usage() const -> graphics::scheduling::Usage { return library_->machine->take_usage(); }
 
 // --- [PROGRAMS]
 
@@ -110,7 +113,8 @@ auto output(Region region) -> std::expected<id<MTLTexture>, Compute_error> {
     descriptor.arrayLength = row_count;
     descriptor.usage = MTLTextureUsageShaderWrite;
     descriptor.storageMode = MTLStorageModeShared;
-    return metal::default_device().and_then([&](id<MTLDevice> device) { return metal::present([device newTextureWithDescriptor:descriptor], Compute_failure::texture, "Cannot allocate material rows"); });
+    return metal::default_device().and_then(
+        [&](id<MTLDevice> device) { return metal::present([device newTextureWithDescriptor:descriptor], Compute_failure::texture, "Cannot allocate material rows"); });
 }
 
 auto bake(material_program& program, Region region, id<MTLTexture> output, const material_environment& environment) -> std::expected<void, Compute_error> {
@@ -158,12 +162,13 @@ auto Bakery::sample(std::span<const Formed> chain, std::size_t count) const -> s
         return program(chain).and_then([&](const std::shared_ptr<material_program>& made) {
             constexpr std::size_t side = 512U;
             constexpr float step = 0x1p-9F;
-            const auto points = std::views::indices(count)
-                                | std::views::transform([](std::size_t at) static { return packed_float3{.x = static_cast<float>(at % side) * step, .y = static_cast<float>(at / side) * step, .z = 0.0F}; })
-                                | std::ranges::to<std::vector>();
+            const auto points = std::views::indices(count) | std::views::transform([](std::size_t at) static {
+                return packed_float3{.x = static_cast<float>(at % side) * step, .y = static_cast<float>(at / side) * step, .z = 0.0F};
+            }) | std::ranges::to<std::vector>();
             std::vector<packed_float4> values(count);
-            return accepted(answer([&](const material_error** error) { return material_program_sample(made.get(), points.data(), count, step, material_property_color, values.data(), error); }))
-                .transform([&] { return std::move(values); });
+            return accepted(answer([&](const material_error** error) {
+                return material_program_sample(made.get(), points.data(), count, step, material_property_color, values.data(), error);
+            })).transform([&] { return std::move(values); });
         });
     }
 }
@@ -178,7 +183,8 @@ auto Bakery::appearance(std::span<const Formed> chain) const -> std::expected<ap
             const auto level = [](const Baked& from, std::size_t x, std::size_t y) static { return from.at(material_property_height, x, y); };
             constexpr auto sound = [](float value) static { return std::isfinite(value); };
             appearance::Window made{.texel = texel, .side = side, .color = over(seen), .height = over(level)};
-            return metal::require(std::ranges::all_of(made.color | std::views::join, sound) && std::ranges::all_of(made.height, sound), Compute_failure::readback, "A picture holds a value that is no number")
+            return metal::require(
+                std::ranges::all_of(made.color | std::views::join, sound) && std::ranges::all_of(made.height, sound), Compute_failure::readback, "A picture holds a value that is no number")
                 .transform([&] { return std::move(made); });
         });
     };

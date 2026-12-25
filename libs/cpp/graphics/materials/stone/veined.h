@@ -30,7 +30,7 @@ typedef struct material_ground {
 
 typedef struct material_flecks {
     material_constituent body MEANING("Mineral of a fleck, or the wall of a shell");
-    float share PARAMETER(parameter_unit_one, 0.0F, 0.6F, "Share of the rock that lies within flecks");
+    float share PARAMETER(parameter_unit_one, 0.0F, 0.6F, "Share of the rock taken by the balls that hold the flecks");
     float size PARAMETER(parameter_unit_meter, 0.00001F, 0.5F, "Length of the largest fleck");
     float least PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Smallest length over largest within one generation");
     uint32_t levels PARAMETER(parameter_unit_one, 0, material_fleck_levels, "Generations, each half as long as the one before");
@@ -67,27 +67,27 @@ struct Fleck_cover {
 };
 
 struct Overlay {
-    float4 color;
-    float4 radius;
-    float2 optics;
-    float gloss;
-    float hidden;
-    float covered;
-    float3 kept;
+    float4 color = 0.0F;
+    float4 radius = 0.0F;
+    float3 finish = 0.0F;
+    float conducting = 0.0F;
+    float3 kept = 1.0F;
     Dual<2> rise;
 
     auto over(const material_constituent below, const float share, const float opacity = 1.0F) const -> Overlay {
-        const float colored = (1.0F - hidden) * share * opacity;
-        const float glossed = (1.0F - covered) * share;
+        const float colored = (1.0F - color.a) * share * opacity;
+        const float glossed = (1.0F - finish.z) * share;
         const float squared = below.roughness * below.roughness;
-        return {color + colored * float4(below.color.rgb * kept, 1.0F), radius + colored * below.radius, optics + float2(glossed * below.ior, colored * below.metalness), gloss + glossed * squared * squared, hidden + colored, covered + glossed, kept, rise};
+        return {color + colored * float4(below.color.rgb * kept, 1.0F), radius + colored * below.radius.a * float4(below.radius.rgb, 1.0F), finish + glossed * float3(below.ior, squared * squared, 1.0F), conducting + colored * below.metalness, kept, rise};
     }
 
-    auto tinted(const float3 tint, const Dual<2> relief) const -> Overlay { return {color, radius, optics, gloss, hidden, covered, kept * tint, rise + relief}; }
+    auto tinted(const float3 tint, const Dual<2> relief) const -> Overlay { return {color, radius, finish, conducting, kept * tint, rise + relief}; }
 
-    auto open() const -> bool { return metal::min(hidden, covered) < 1.0F - least_share; }
+    auto open() const -> bool { return metal::min(color.a, finish.z) < 1.0F - least_share; }
 
-    auto constituent() const -> material_constituent { return {color, radius, metal::sqrt(metal::sqrt(gloss)), optics.x, optics.y, 0.0F}; }
+    auto constituent() const -> material_constituent {
+        return {color / color.a, float4(safe_div(float3(radius.rgb), float3(radius.a)), radius.a / color.a), metal::sqrt(metal::sqrt(finish.y / finish.z)), finish.x / finish.z, conducting / color.a, 0.0F};
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -95,8 +95,7 @@ struct Overlay {
 inline auto material_ground::mineral(const Surface_location at, const uint element, const float strain) const -> material_constituent {
     const Layered layers = foliation(at);
     const float blur = at.footprint();
-    const float3 place = float3(layers.point.depth.value, layers.point.along.value / stretch, layers.point.strike.value / stretch);
-    const float cloudy = wander<5U>(place, cloud, 0.6F, 1.0F, blur, branch(seed, 1U)).shift.x * metal::rsqrt(wander_variance);
+    const float cloudy = wander<5U>(layers.point.position() / float3(stretch, 1.0F, stretch), cloud, brownian, 1.0F, blur, branch(seed, 1U)).standard().x;
     const float own = normal_quantile(unit_draws(pcg(uint4(element, seed, 0U, 0U))).x);
     const float crystal = sparkle > 0.0F ? sparkle * wander<2U>(at.point, grain, 1.0F, 0.0F, blur, branch(seed, 2U)).shift.x : 0.0F;
     const float load = share * layers.grade.x * (1.0F + straining * strain) * lognormal(clouding, cloudy) * lognormal(variety, own) + crystal;
@@ -108,18 +107,24 @@ inline auto material_ground::operator()(const Surface_state held) const -> Surfa
 }
 
 inline auto material_flecks::cover(const Surface_location at) const -> float {
-    const float solid = 1.0F - (1.0F - shell) * (1.0F - shell) * (1.0F - shell);
+    constexpr float outline = 0.7F;
+    const float hollow = 1.0F - shell;
+    const float filled_share = (1.0F - hollow * hollow * hollow) * elongation * elongation;
     const auto painted = [&](const Fleck_cover held, const Strewn<3> fleck) {
+        const float breadth = elongation * fleck.radius;
         const auto turn = turned(safe_normalize(2.0F * fleck.draw.yzw - 1.0F), math_tau * unit_draws(fleck.words).x);
-        const Dual<2> outer = (length(turn * fleck.local * float3(1.0F, float2(1.0F / elongation))) - 1.0F) * (elongation * fleck.radius);
-        return Fleck_cover{min(held.edge, shell < 1.0F ? max(outer, -(outer + shell * elongation * fleck.radius)) : outer), held.share};
+        const Dual<2> outer = (length(turn * fleck.local * float3(1.0F, float2(1.0F / elongation))) - 1.0F) * breadth;
+        return Fleck_cover{min(held.edge, shell < 1.0F ? max(outer, -(outer + shell * breadth)) : outer), held.share};
     };
-    const auto merged = [&](const Fleck_cover held, const Fleck_cover drawn, const Strewn_level level) {
-        const float ragged = raggedness > 0.0F && drawn.edge.value < level.size ? raggedness * level.size * wander<4U>(at.point, level.size, 0.7F, 0.7F, at.footprint(), branch(seed, 2U)).shift.x : 0.0F;
-        const float seen = drawn.edge.value < INFINITY ? coverage(drawn.edge + ragged, grading * level.size).value : 0.0F;
-        return Fleck_cover{held.edge, held.share + (1.0F - held.share) * metal::mix(level.share * solid * elongation * elongation, seen, level.seen)};
+    const auto merged = [&](const Fleck_cover held, const Fleck_cover placed, const Strewn_level level) {
+        const auto outlined = [&] {
+            const float ragged = raggedness > 0.0F ? raggedness * level.size * wander<4U>(at.point, level.size, outline, outline, at.footprint(), branch(seed, 2U)).shift.x : 0.0F;
+            return coverage(placed.edge + ragged, grading * level.size).value;
+        };
+        const float seen = placed.edge.value < level.size ? outlined() : 0.0F;
+        return Fleck_cover{held.edge, held.share + (1.0F - held.share) * metal::mix(level.share * filled_share, seen, level.seen)};
     };
-    return strewn<3>({.share = share, .size = size, .least = least, .levels = levels}, at, seed, Fleck_cover{Dual<2>(INFINITY), 0.0F}, painted, merged).share;
+    return strewn<3>({.share = share, .size = size, .least = least, .levels = levels}, at, seed, Fleck_cover{INFINITY, 0.0F}, painted, merged).share;
 }
 
 inline auto material_flecks::operator()(const Surface_state held) const -> Surface_state { return held.replaced(surfaced(body, held.surface), cover(held.stock) * opacity, 1U); }
@@ -131,13 +136,13 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
         uint element;
         float strain;
     };
+
     const Surface_state sawn = slabs(held);
     const auto unmoved = [&](const Descent at) {
         const Flowed before = flow.undone(at.stock);
         return Descent{at.above, before.stock, at.element, before.strain};
     };
-    const Descent top{{float4(0.0F), float4(0.0F), float2(0.0F), 0.0F, 0.0F, 0.0F, float3(1.0F), Dual<2>(0.0F)}, sawn.stock, sawn.element, 0.0F};
-    const Descent rock = fold(Steps<material_vein_generations>(), top, [&](const uint age, const Descent younger) {
+    const Descent rock = fold(Steps<material_vein_generations>(), Descent{Overlay{}, sawn.stock, sawn.element, 0.0F}, [&](const uint age, const Descent younger) {
         const uint index = uint(material_vein_generations) - 1U - age;
         const material_fractures set = veins[index];
         const Descent at = index + 1U == carried ? unmoved(younger) : younger;
@@ -158,7 +163,7 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
         return flecked.over(ground.mineral(at.stock, at.element, at.strain), 1.0F);
     };
     const Overlay whole = rock.above.open() ? grounded() : rock.above;
-    const uint kind = uint(rock.above.hidden > 0.5F);
+    const uint kind = uint(rock.above.color.a > 0.5F);
     return sawn.with<&Surface_state::surface, &Surface_state::constituent>(surfaced(whole.constituent(), held.surface), kind).raised(whole.rise) >> finish;
 }
 
@@ -178,58 +183,64 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
 #define OPENED(portion, width, variation) .share = portion, .aperture = width, .aperture_spread = variation
 #define ZONED(distance, contrast) .zone = distance, .zoning = contrast
 #define SEAMED(width, variation) .margin_width = width, .margin_spread = variation
-#define ALTERED(red, green, blue, strength, distance) .alteration = {red, green, blue, strength}, .alteration_reach = distance, .alteration_spread = 0.6F
+#define ALTERED(red, green, blue, strength, distance) .alteration = {red, green, blue, strength}, .alteration_reach = distance, .alteration_spread = 0.95F
 #define BANDED(width, contrast) .band = width, .banding = contrast
-#define FOLIATED(strike, layer, deviation) .foliation = {.beds = {.thickness = 1.0F}, .laminae = {.contrast = {deviation}, .coherence = {0.3F}, .thickness = layer, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F, .azimuth = (strike) + 1.5708F}
+#define FOLIATED(strike, layer, deviation) .foliation = {.laminae = {.contrast = {deviation, 0.0F, 0.0F, 0.0F}, .coherence = {0.3F, 0.0F, 0.0F, 0.0F}, .thickness = layer, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F, .azimuth = (strike) + 1.5708F}
 #define FLOWED(strike, rise, length, distance, breadth, travel) .flow = {.folds = {{.amplitude = rise, .wavelength = length, .hinge = 1.5F * (length), .persistence = length, .roughness = 0.35F, .octaves = 2U}}, .shear = {.spacing = distance, .width = breadth, .spread = 0.4F, .strain = travel, .scatter = 0.8F}, .orientation = {strike, 0.3F, 0.0F}, .seed = 1U}
 #define POLISHED .slabs = {.kerf = 0.024F}, .finish = {.roughness = 0.08F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
+#define CLOUDY(contrast, size, length) .clouding = contrast, .cloud = size, .stretch = length
+#define FINE .grain = 0.0007F, .sparkle = 0.03F, .seed = 2U
+#define LINED(mineral, rim, cover, ...) .filling = {.body = mineral, .margin = rim, .opacity = cover, __VA_ARGS__}
+#define CORED(mineral, heart, rim, cover, portion, ...) .filling = {.body = mineral, .core = heart, .margin = rim, .opacity = cover, .core_share = portion, __VA_ARGS__}
+#define LIMONITE(red, green, blue, portion, ...) .filling = {.body = STAINED(0.4F, 0.165F, 0.05F), .core = STAINED(red, green, blue), .margin = DENSE(0.1F, 0.038F, 0.015F), .opacity = 1.0F, .core_share = portion, __VA_ARGS__}
+#define HEMATITE(...) .filling = {.body = CLOUDED(0.17F, 0.075F, 0.075F), .core = CLOUDED(0.27F, 0.15F, 0.14F), .margin = DENSE(0.09F, 0.035F, 0.04F), .opacity = 0.97F, .core_share = 0.4F, __VA_ARGS__}
 
 // --- [WHITE]
 
 PRESET material_veined material_veined_carrara = {
     POLISHED, FLOWED(0.95F, 0.03F, 0.45F, 0.3F, 0.1F, 1.7F), .carried = 2U,
-    .ground = {FOLIATED(0.95F, 0.004F, 0.5F), .matrix = CALCITE(0.78F, 0.775F, 0.76F), .impurity = CLOUDED(0.19F, 0.2F, 0.22F), .share = 0.11F, .clouding = 0.55F, .cloud = 0.6F, .stretch = 2.0F, .straining = 0.6F, .grain = 0.0007F, .sparkle = 0.05F, .seed = 2U},
+    .ground = {FOLIATED(0.95F, 0.004F, 0.5F), .matrix = CALCITE(0.78F, 0.775F, 0.76F), .impurity = CLOUDED(0.19F, 0.2F, 0.22F), .share = 0.11F, CLOUDY(0.9F, 0.6F, 2.0F), .straining = 0.6F, .grain = 0.0007F, .sparkle = 0.05F, .seed = 2U},
     .flecks = {{.body = CLOUDED(0.2F, 0.21F, 0.23F), .share = 0.03F, .size = 0.008F, .least = 0.3F, .levels = 3U, .elongation = 0.45F, .shell = 1.0F, .raggedness = 0.8F, .grading = 0.5F, .opacity = 0.6F, .seed = 3U},
         {.body = STAINED(0.62F, 0.46F, 0.2F), .share = 0.0006F, .size = 0.003F, .least = 0.4F, .levels = 1U, .elongation = 0.7F, .shell = 1.0F, .raggedness = 0.6F, .grading = 0.4F, .opacity = 0.7F, .seed = 4U}},
-    .veins = {{.filling = {.body = CLOUDED(0.36F, 0.37F, 0.4F), .margin = CLOUDED(0.2F, 0.21F, 0.23F), .opacity = 0.4F, BANDED(0.0008F, 0.4F), SEAMED(0.0002F, 0.6F), ALTERED(0.55F, 0.57F, 0.61F, 0.7F, 0.002F), .batter = 1.0F},
+    .veins = {{LINED(CLOUDED(0.36F, 0.37F, 0.4F), CLOUDED(0.2F, 0.21F, 0.23F), 0.4F, BANDED(0.0008F, 0.4F), SEAMED(0.0002F, 0.95F), ALTERED(0.55F, 0.57F, 0.61F, 0.7F, 0.002F), .batter = 1.0F),
                   DUCTILE(0.007F, 0.06F), STRIKING(0.11F, 0.36F, 0.95F, 0.3F), DIVIDED(12U, 0.45F), OPENED(0.34F, 0.0022F, 0.7F), ZONED(0.3F, 1.5F), .bias = 0.5F, .rounding = 0.04F, .seed = 6U},
-        {.filling = {.body = CLOUDED(0.33F, 0.34F, 0.37F), .margin = CLOUDED(0.17F, 0.18F, 0.2F), .opacity = 0.45F, BANDED(0.0015F, 0.6F), SEAMED(0.0003F, 0.7F), ALTERED(0.5F, 0.51F, 0.55F, 0.75F, 0.006F), .batter = 1.0F, .feathering = 0.6F},
+        {LINED(CLOUDED(0.33F, 0.34F, 0.37F), CLOUDED(0.17F, 0.18F, 0.2F), 0.45F, BANDED(0.0015F, 0.6F), SEAMED(0.0003F, 1.1F), ALTERED(0.5F, 0.51F, 0.55F, 0.75F, 0.006F), .batter = 1.0F, .feathering = 0.6F),
             DUCTILE(0.012F, 0.12F), STRIKING(0.24F, 0.95F, 0.95F, 0.3F), DIVIDED(12U, 0.3F), OPENED(0.36F, 0.007F, 0.8F), ZONED(0.4F, 1.0F), .bias = 0.7F, .rounding = 0.05F, .seed = 5U}}
 };
 
 PRESET material_veined material_veined_statuario = {
     POLISHED, FLOWED(0.62F, 0.05F, 1.2F, 1.1F, 0.25F, 2.6F), .carried = 2U,
-    .ground = {FOLIATED(0.62F, 0.006F, 0.5F), .matrix = CALCITE(0.88F, 0.885F, 0.88F), .impurity = CLOUDED(0.4F, 0.44F, 0.46F), .share = 0.035F, .clouding = 0.7F, .cloud = 0.8F, .stretch = 2.5F, .straining = 0.8F, .grain = 0.0007F, .sparkle = 0.03F, .seed = 2U},
-    .veins = {{.filling = {.body = CLOUDED(0.42F, 0.47F, 0.49F), .margin = CLOUDED(0.2F, 0.24F, 0.25F), .opacity = 0.7F, BANDED(0.002F, 0.5F), SEAMED(0.0005F, 0.8F), ALTERED(0.7F, 0.74F, 0.76F, 0.7F, 0.005F), .batter = 0.9F, .feathering = 0.6F},
+    .ground = {FOLIATED(0.62F, 0.006F, 0.5F), .matrix = CALCITE(0.88F, 0.885F, 0.88F), .impurity = CLOUDED(0.4F, 0.44F, 0.46F), .share = 0.035F, CLOUDY(1.2F, 0.8F, 2.5F), .straining = 0.8F, FINE},
+    .veins = {{LINED(CLOUDED(0.42F, 0.47F, 0.49F), CLOUDED(0.2F, 0.24F, 0.25F), 0.7F, BANDED(0.002F, 0.5F), SEAMED(0.0005F, 1.25F), ALTERED(0.7F, 0.74F, 0.76F, 0.7F, 0.005F), .batter = 0.9F, .feathering = 0.6F),
                   DUCTILE(0.03F, 0.3F), STRIKING(0.7F, 2.4F, 0.62F, 0.3F), DIVIDED(11U, 0.3F), OPENED(0.32F, 0.009F, 0.8F), ZONED(0.6F, 0.8F), .bias = 0.8F, .rounding = 0.05F, .seed = 8U},
-        {.filling = {.body = CLOUDED(0.3F, 0.37F, 0.39F), .core = CLOUDED(0.46F, 0.53F, 0.54F), .margin = DENSE(0.12F, 0.16F, 0.17F), .opacity = 0.95F, .core_share = 0.6F, BANDED(0.006F, 0.5F), SEAMED(0.0014F, 0.8F), ALTERED(0.62F, 0.68F, 0.7F, 0.7F, 0.012F), .batter = 0.1F, .feathering = 0.5F},
+        {CORED(CLOUDED(0.3F, 0.37F, 0.39F), CLOUDED(0.46F, 0.53F, 0.54F), DENSE(0.12F, 0.16F, 0.17F), 0.95F, 0.6F, BANDED(0.006F, 0.5F), SEAMED(0.0014F, 1.25F), ALTERED(0.62F, 0.68F, 0.7F, 0.7F, 0.012F), .batter = 0.1F, .feathering = 0.5F),
             DUCTILE(0.06F, 0.5F), STRIKING(1.5F, 3.6F, 0.8F, 0.3F), DIVIDED(6U, 0.35F), OPENED(0.3F, 0.12F, 0.6F), ZONED(0.9F, 0.3F), .bias = 0.8F, .rounding = 0.1F, .seed = 7U}}
 };
 
 PRESET material_veined material_veined_calacatta_gold = {
     POLISHED, FLOWED(0.52F, 0.05F, 1.1F, 0.8F, 0.24F, 2.6F), .carried = 3U,
-    .ground = {FOLIATED(0.52F, 0.004F, 0.9F), .matrix = CALCITE(0.86F, 0.85F, 0.8F), .impurity = STAINED(0.6F, 0.47F, 0.27F), .share = 0.12F, .clouding = 0.8F, .cloud = 0.9F, .stretch = 3.0F, .variety = 0.7F, .straining = 0.9F, .grain = 0.0007F, .sparkle = 0.03F, .seed = 2U},
-    .veins = {{.filling = {.body = STAINED(0.62F, 0.5F, 0.33F), .core = STAINED(0.8F, 0.7F, 0.52F), .margin = CLOUDED(0.3F, 0.25F, 0.19F), .opacity = 0.9F, .core_share = 0.6F, BANDED(0.007F, 0.6F), SEAMED(0.0007F, 0.9F), ALTERED(0.88F, 0.82F, 0.72F, 0.6F, 0.02F), .batter = 0.3F, .feathering = 0.8F},
+    .ground = {FOLIATED(0.52F, 0.004F, 0.9F), .matrix = CALCITE(0.86F, 0.85F, 0.8F), .impurity = STAINED(0.6F, 0.47F, 0.27F), .share = 0.12F, CLOUDY(1.35F, 0.9F, 3.0F), .variety = 0.7F, .straining = 0.9F, FINE},
+    .veins = {{CORED(STAINED(0.62F, 0.5F, 0.33F), STAINED(0.8F, 0.7F, 0.52F), CLOUDED(0.3F, 0.25F, 0.19F), 0.9F, 0.6F, BANDED(0.007F, 0.6F), SEAMED(0.0007F, 1.4F), ALTERED(0.88F, 0.82F, 0.72F, 0.6F, 0.02F), .batter = 0.3F, .feathering = 0.8F),
                   DUCTILE(0.045F, 0.5F), STRIKING(0.75F, 3.4F, 0.52F, 0.25F), DIVIDED(9U, 0.22F), OPENED(0.6F, 0.11F, 0.6F), ZONED(0.7F, 0.4F), .bias = 0.85F, .rounding = 0.1F, .seed = 5U},
-        {.filling = {.body = CLOUDED(0.5F, 0.48F, 0.43F), .margin = CLOUDED(0.24F, 0.21F, 0.17F), .opacity = 0.6F, BANDED(0.002F, 0.6F), SEAMED(0.0007F, 0.9F), ALTERED(0.72F, 0.7F, 0.65F, 0.7F, 0.006F), .batter = 0.9F, .feathering = 0.8F},
+        {LINED(CLOUDED(0.5F, 0.48F, 0.43F), CLOUDED(0.24F, 0.21F, 0.17F), 0.6F, BANDED(0.002F, 0.6F), SEAMED(0.0007F, 1.4F), ALTERED(0.72F, 0.7F, 0.65F, 0.7F, 0.006F), .batter = 0.9F, .feathering = 0.8F),
             DUCTILE(0.03F, 0.25F), STRIKING(0.5F, 2.2F, 0.55F, 0.35F), DIVIDED(12U, 0.32F), OPENED(0.5F, 0.012F, 0.8F), ZONED(0.5F, 0.7F), .bias = 0.75F, .rounding = 0.05F, .seed = 15U},
-        {.filling = {.body = DENSE(0.3F, 0.19F, 0.09F), .margin = DENSE(0.16F, 0.1F, 0.05F), .opacity = 0.7F, BANDED(0.001F, 0.6F), .batter = 0.6F},
+        {LINED(DENSE(0.3F, 0.19F, 0.09F), DENSE(0.16F, 0.1F, 0.05F), 0.7F, BANDED(0.001F, 0.6F), .batter = 0.6F),
             BRITTLE(0.02F, 0.2F), STRIKING(0.9F, 1.8F, 0.75F, 0.3F), DIVIDED(12U, 0.5F), OPENED(0.18F, 0.0016F, 0.9F), ZONED(0.6F, 1.6F), .rounding = 0.02F, .seed = 25U}}
 };
 
 PRESET material_veined material_veined_calacatta_viola = {
     POLISHED, FLOWED(1.15F, 0.06F, 1.0F, 1.3F, 0.3F, 1.4F), .carried = 2U,
-    .ground = {FOLIATED(1.15F, 0.006F, 0.5F), .matrix = CALCITE(0.84F, 0.835F, 0.83F), .impurity = STAINED(0.55F, 0.38F, 0.4F), .share = 0.045F, .clouding = 0.8F, .cloud = 0.6F, .stretch = 1.6F, .straining = 0.6F, .grain = 0.0007F, .sparkle = 0.03F, .seed = 2U},
-    .veins = {{.filling = {.body = STAINED(0.52F, 0.2F, 0.24F), .core = CALCITE(0.75F, 0.55F, 0.57F), .margin = DENSE(0.25F, 0.04F, 0.06F), .opacity = 0.8F, .core_share = 0.5F, BANDED(0.002F, 0.8F), SEAMED(0.0009F, 0.9F), ALTERED(0.8F, 0.42F, 0.46F, 0.7F, 0.018F), .batter = 0.5F, .feathering = 0.8F},
+    .ground = {FOLIATED(1.15F, 0.006F, 0.5F), .matrix = CALCITE(0.84F, 0.835F, 0.83F), .impurity = STAINED(0.55F, 0.38F, 0.4F), .share = 0.045F, CLOUDY(1.35F, 0.6F, 1.6F), .straining = 0.6F, FINE},
+    .veins = {{CORED(STAINED(0.52F, 0.2F, 0.24F), CALCITE(0.75F, 0.55F, 0.57F), DENSE(0.25F, 0.04F, 0.06F), 0.8F, 0.5F, BANDED(0.002F, 0.8F), SEAMED(0.0009F, 1.4F), ALTERED(0.8F, 0.42F, 0.46F, 0.7F, 0.018F), .batter = 0.5F, .feathering = 0.8F),
                   BRITTLE(0.03F, 0.2F), STRIKING(0.7F, 1.4F, 1.0F, 0.3F), DIVIDED(12U, 0.6F), OPENED(0.28F, 0.014F, 1.0F), ZONED(0.8F, 1.8F), .rounding = 0.1F, .seed = 12U},
-        {.filling = {.body = CLOUDED(0.46F, 0.42F, 0.46F), .core = CLOUDED(0.62F, 0.58F, 0.62F), .margin = DENSE(0.13F, 0.06F, 0.075F), .opacity = 0.95F, .core_share = 0.45F, BANDED(0.005F, 0.7F), SEAMED(0.002F, 0.8F), ALTERED(0.74F, 0.62F, 0.66F, 0.7F, 0.012F), .batter = 0.1F, .feathering = 0.5F},
+        {CORED(CLOUDED(0.46F, 0.42F, 0.46F), CLOUDED(0.62F, 0.58F, 0.62F), DENSE(0.13F, 0.06F, 0.075F), 0.95F, 0.45F, BANDED(0.005F, 0.7F), SEAMED(0.002F, 1.25F), ALTERED(0.74F, 0.62F, 0.66F, 0.7F, 0.012F), .batter = 0.1F, .feathering = 0.5F),
             DUCTILE(0.05F, 0.35F), STRIKING(0.75F, 1.7F, 1.15F, 0.25F), DIVIDED(9U, 0.45F), OPENED(0.7F, 0.055F, 0.8F), ZONED(0.6F, 0.4F), .bias = 0.6F, .rounding = 0.12F, .seed = 5U}}
 };
 
 PRESET material_veined material_veined_arabescato = {
     POLISHED, FLOWED(1.05F, 0.05F, 0.9F, 0.9F, 0.3F, 1.2F), .carried = 1U,
-    .ground = {FOLIATED(1.05F, 0.006F, 0.4F), .matrix = CALCITE(0.86F, 0.845F, 0.79F), .impurity = CLOUDED(0.35F, 0.34F, 0.3F), .share = 0.03F, .clouding = 0.5F, .cloud = 0.4F, .stretch = 2.0F, .straining = 0.5F, .grain = 0.0007F, .sparkle = 0.03F, .seed = 2U},
-    .veins = {{.filling = {.body = CLOUDED(0.42F, 0.42F, 0.38F), .core = CLOUDED(0.62F, 0.61F, 0.55F), .margin = DENSE(0.07F, 0.075F, 0.075F), .opacity = 0.9F, .core_share = 0.4F, BANDED(0.003F, 0.9F), SEAMED(0.0022F, 0.6F), ALTERED(0.62F, 0.62F, 0.58F, 0.7F, 0.006F), .batter = 0.3F, .feathering = 0.8F},
+    .ground = {FOLIATED(1.05F, 0.006F, 0.4F), .matrix = CALCITE(0.86F, 0.845F, 0.79F), .impurity = CLOUDED(0.35F, 0.34F, 0.3F), .share = 0.03F, CLOUDY(0.85F, 0.4F, 2.0F), .straining = 0.5F, FINE},
+    .veins = {{CORED(CLOUDED(0.42F, 0.42F, 0.38F), CLOUDED(0.62F, 0.61F, 0.55F), DENSE(0.07F, 0.075F, 0.075F), 0.9F, 0.4F, BANDED(0.003F, 0.9F), SEAMED(0.0022F, 0.95F), ALTERED(0.62F, 0.62F, 0.58F, 0.7F, 0.006F), .batter = 0.3F, .feathering = 0.8F),
         DUCTILE(0.03F, 0.18F), STRIKING(0.34F, 0.75F, 1.05F, 0.25F), DIVIDED(10U, 0.45F), OPENED(0.95F, 0.022F, 0.7F), ZONED(0.5F, 0.6F), .bias = 0.55F, .healing = 0.6F, .rounding = 0.16F, .rotation = 0.05F, .seed = 5U}}
 };
 
@@ -237,83 +248,83 @@ PRESET material_veined material_veined_arabescato = {
 
 PRESET material_veined material_veined_nero_marquina = {
     POLISHED,
-    .ground = {FOLIATED(0.2F, 0.01F, 0.3F), .matrix = DENSE(0.016F, 0.016F, 0.017F), .impurity = DENSE(0.12F, 0.12F, 0.12F), .share = 0.12F, .clouding = 0.7F, .cloud = 0.10F, .stretch = 1.3F, .grain = 0.0012F, .sparkle = 0.12F, .seed = 2U},
+    .ground = {FOLIATED(0.2F, 0.01F, 0.3F), .matrix = DENSE(0.016F, 0.016F, 0.017F), .impurity = DENSE(0.12F, 0.12F, 0.12F), .share = 0.12F, CLOUDY(1.2F, 0.10F, 1.3F), .grain = 0.0012F, .sparkle = 0.12F, .seed = 2U},
     .flecks = {{.body = CLOUDED(0.5F, 0.49F, 0.47F), .share = 0.05F, .size = 0.030F, .least = 0.3F, .levels = 3U, .elongation = 0.5F, .shell = 0.35F, .raggedness = 0.25F, .grading = 0.08F, .opacity = 0.8F, .seed = 4U},
         {.body = CLOUDED(0.24F, 0.24F, 0.24F), .share = 0.10F, .size = 0.012F, .least = 0.3F, .levels = 3U, .elongation = 0.35F, .shell = 1.0F, .raggedness = 0.5F, .grading = 0.3F, .opacity = 0.55F, .seed = 3U}},
-    .veins = {{.filling = {.body = CLOUDED(0.3F, 0.3F, 0.31F), .margin = DENSE(0.1F, 0.1F, 0.1F), .opacity = 0.8F, BANDED(0.001F, 0.7F), .batter = 0.6F},
-                  BRITTLE(0.012F, 0.15F), STRIKING(0.10F, 0.8F, 1.45F, 0.2F), CROSSING(3U, 0.25F), OPENED(0.45F, 0.0012F, 0.8F), ZONED(0.5F, 0.5F), .seed = 5U},
-        {.filling = {.body = CLOUDED(0.42F, 0.42F, 0.43F), .margin = DENSE(0.12F, 0.12F, 0.12F), .opacity = 0.9F, BANDED(0.001F, 0.6F), .batter = 0.5F},
-            BRITTLE(0.012F, 0.3F), STRIKING(0.14F, 1.2F, 0.2F, 0.2F), CROSSING(3U, 0.2F), OPENED(0.5F, 0.002F, 0.9F), ZONED(0.6F, 0.6F), .slip = 1.0F, .seed = 25U},
-        {.filling = {.body = CALCITE(0.7F, 0.7F, 0.69F), .core = CALCITE(0.84F, 0.84F, 0.83F), .margin = CLOUDED(0.3F, 0.3F, 0.3F), .opacity = 1.0F, .core_share = 0.5F, BANDED(0.002F, 0.7F), .batter = 0.3F, .feathering = 0.5F},
+    .veins = {{LINED(CLOUDED(0.3F, 0.3F, 0.31F), DENSE(0.1F, 0.1F, 0.1F), 0.8F, BANDED(0.001F, 0.7F), .batter = 0.6F),
+                  BRITTLE(0.012F, 0.15F), STRIKING(0.10F, 0.8F, 1.45F, 0.2F), CROSSING(3U, 0.25F), OPENED(0.2F, 0.0012F, 0.8F), ZONED(0.5F, 0.5F), .seed = 5U},
+        {LINED(CLOUDED(0.42F, 0.42F, 0.43F), DENSE(0.12F, 0.12F, 0.12F), 0.9F, BANDED(0.001F, 0.6F), .batter = 0.5F),
+            BRITTLE(0.012F, 0.3F), STRIKING(0.14F, 1.2F, 0.2F, 0.2F), CROSSING(3U, 0.2F), OPENED(0.25F, 0.002F, 0.9F), ZONED(0.6F, 0.6F), .slip = 1.0F, .seed = 25U},
+        {CORED(CALCITE(0.7F, 0.7F, 0.69F), CALCITE(0.84F, 0.84F, 0.83F), CLOUDED(0.3F, 0.3F, 0.3F), 1.0F, 0.5F, BANDED(0.002F, 0.7F), .batter = 0.3F, .feathering = 0.5F),
             BRITTLE(0.035F, 0.25F), STRIKING(1.6F, 2.2F, 0.45F, 0.25F), DIVIDED(9U, 0.55F), OPENED(0.17F, 0.018F, 0.8F), ZONED(0.7F, 0.6F), .bias = 0.3F, .rounding = 0.02F, .seed = 45U}}
 };
 
 PRESET material_veined material_veined_nero_saint_laurent = {
     POLISHED,
-    .ground = {FOLIATED(0.4F, 0.01F, 0.3F), .matrix = DENSE(0.026F, 0.026F, 0.031F), .impurity = DENSE(0.06F, 0.05F, 0.048F), .share = 0.15F, .clouding = 0.6F, .cloud = 0.5F, .stretch = 1.5F, .grain = 0.0006F, .sparkle = 0.05F, .seed = 3U},
-    .veins = {{.filling = {.body = STAINED(0.4F, 0.165F, 0.05F), .core = STAINED(0.66F, 0.38F, 0.15F), .margin = DENSE(0.1F, 0.038F, 0.015F), .opacity = 1.0F, .core_share = 0.35F, BANDED(0.001F, 0.9F), SEAMED(0.0006F, 0.6F), .batter = 0.4F, .feathering = 0.3F},
-                  BRITTLE(0.02F, 0.3F), STRIKING(0.22F, 1.2F, 2.3F, 0.2F), CROSSING(3U, 0.35F), OPENED(0.6F, 0.0035F, 0.7F), ZONED(0.6F, 0.4F), .seed = 11U},
-        {.filling = {.body = STAINED(0.4F, 0.165F, 0.05F), .core = STAINED(0.66F, 0.38F, 0.15F), .margin = DENSE(0.1F, 0.038F, 0.015F), .opacity = 1.0F, .core_share = 0.35F, BANDED(0.001F, 0.9F), SEAMED(0.0006F, 0.6F), .batter = 0.4F, .feathering = 0.3F},
-            BRITTLE(0.02F, 0.35F), STRIKING(0.28F, 1.6F, 0.6F, 0.2F), CROSSING(3U, 0.35F), OPENED(0.7F, 0.0045F, 0.7F), ZONED(0.6F, 0.4F), .seed = 21U},
-        {.filling = {.body = STAINED(0.4F, 0.165F, 0.05F), .core = STAINED(0.72F, 0.44F, 0.2F), .margin = DENSE(0.1F, 0.038F, 0.015F), .opacity = 1.0F, .core_share = 0.4F, BANDED(0.0018F, 1.1F), SEAMED(0.001F, 0.7F), .batter = 0.3F, .feathering = 1.0F},
+    .ground = {FOLIATED(0.4F, 0.01F, 0.3F), .matrix = DENSE(0.026F, 0.026F, 0.031F), .impurity = DENSE(0.06F, 0.05F, 0.048F), .share = 0.15F, CLOUDY(1.0F, 0.5F, 1.5F), .grain = 0.0006F, .sparkle = 0.05F, .seed = 3U},
+    .veins = {{LIMONITE(0.66F, 0.38F, 0.15F, 0.35F, BANDED(0.001F, 0.9F), SEAMED(0.0006F, 0.95F), .batter = 0.4F, .feathering = 0.3F),
+                  BRITTLE(0.02F, 0.3F), STRIKING(0.22F, 1.2F, 2.3F, 0.2F), CROSSING(3U, 0.35F), OPENED(0.36F, 0.0035F, 0.7F), ZONED(0.6F, 0.4F), .seed = 11U},
+        {LIMONITE(0.66F, 0.38F, 0.15F, 0.35F, BANDED(0.001F, 0.9F), SEAMED(0.0006F, 0.95F), .batter = 0.4F, .feathering = 0.3F),
+            BRITTLE(0.02F, 0.35F), STRIKING(0.28F, 1.6F, 0.6F, 0.2F), CROSSING(3U, 0.35F), OPENED(0.49F, 0.0045F, 0.7F), ZONED(0.6F, 0.4F), .seed = 21U},
+        {LIMONITE(0.72F, 0.44F, 0.2F, 0.4F, BANDED(0.0018F, 1.1F), SEAMED(0.001F, 1.1F), .batter = 0.3F, .feathering = 1.0F),
             BRITTLE(0.04F, 0.35F), STRIKING(1.0F, 2.4F, 2.35F, 0.2F), DIVIDED(8U, 0.45F), OPENED(0.55F, 0.024F, 0.8F), ZONED(0.6F, 0.6F), .bias = 0.4F, .rounding = 0.04F, .seed = 31U}}
 };
 
 PRESET material_veined material_veined_portoro = {
     POLISHED, FLOWED(0.1F, 0.03F, 0.8F, 0.9F, 0.25F, 1.0F), .carried = 1U,
-    .ground = {FOLIATED(0.1F, 0.01F, 1.2F), .matrix = DENSE(0.0045F, 0.0055F, 0.0075F), .impurity = DENSE(0.035F, 0.036F, 0.036F), .share = 0.12F, .clouding = 0.7F, .cloud = 0.3F, .stretch = 3.0F, .variety = 0.5F, .grain = 0.0006F, .sparkle = 0.05F, .seed = 3U},
-    .veins = {{.filling = {.body = STAINED(0.42F, 0.24F, 0.09F), .core = CALCITE(0.42F, 0.38F, 0.34F), .margin = STAINED(0.34F, 0.2F, 0.08F), .opacity = 1.0F, .core_share = 0.6F, BANDED(0.003F, 0.7F), SEAMED(0.0012F, 0.6F), .batter = 0.2F, .feathering = 0.5F},
+    .ground = {FOLIATED(0.1F, 0.01F, 1.2F), .matrix = DENSE(0.0045F, 0.0055F, 0.0075F), .impurity = DENSE(0.035F, 0.036F, 0.036F), .share = 0.12F, CLOUDY(1.2F, 0.3F, 3.0F), .variety = 0.5F, .grain = 0.0006F, .sparkle = 0.05F, .seed = 3U},
+    .veins = {{CORED(STAINED(0.42F, 0.24F, 0.09F), CALCITE(0.42F, 0.38F, 0.34F), STAINED(0.34F, 0.2F, 0.08F), 1.0F, 0.6F, BANDED(0.003F, 0.7F), SEAMED(0.0012F, 0.95F), .batter = 0.2F, .feathering = 0.5F),
                   DUCTILE(0.025F, 0.14F), STRIKING(0.2F, 0.42F, 0.1F, 0.2F), DIVIDED(8U, 0.4F), OPENED(0.55F, 0.022F, 0.9F), ZONED(0.5F, 1.4F), .bias = 0.4F, .healing = 0.5F, .rounding = 0.16F, .seed = 5U},
-        {.filling = {.body = CALCITE(0.5F, 0.5F, 0.48F), .margin = DENSE(0.15F, 0.15F, 0.15F), .opacity = 0.9F, BANDED(0.001F, 0.5F), .batter = 0.5F},
-            BRITTLE(0.012F, 0.2F), STRIKING(0.4F, 1.6F, 1.35F, 0.2F), CROSSING(2U, 0.3F), OPENED(0.5F, 0.0022F, 0.7F), ZONED(0.6F, 0.6F), .seed = 9U}}
+        {LINED(CALCITE(0.5F, 0.5F, 0.48F), DENSE(0.15F, 0.15F, 0.15F), 0.9F, BANDED(0.001F, 0.5F), .batter = 0.5F),
+            BRITTLE(0.012F, 0.2F), STRIKING(0.4F, 1.6F, 1.35F, 0.2F), CROSSING(2U, 0.3F), OPENED(0.25F, 0.0022F, 0.7F), ZONED(0.6F, 0.6F), .seed = 9U}}
 };
 
 // --- [COLORED]
 
 PRESET material_veined material_veined_emperador = {
     POLISHED,
-    .ground = {FOLIATED(0.5F, 0.01F, 0.3F), .matrix = DENSE(0.032F, 0.021F, 0.013F), .impurity = DENSE(0.13F, 0.085F, 0.05F), .share = 0.16F, .clouding = 0.8F, .cloud = 0.25F, .stretch = 1.2F, .variety = 0.45F, .grain = 0.001F, .sparkle = 0.1F, .seed = 3U},
-    .veins = {{.filling = {.body = CLOUDED(0.2F, 0.14F, 0.08F), .margin = DENSE(0.09F, 0.055F, 0.03F), .opacity = 0.8F, BANDED(0.001F, 0.7F), .batter = 0.6F},
-                  BRITTLE(0.01F, 0.1F), STRIKING(0.10F, 0.5F, 0.7F, 0.2F), CROSSING(3U, 0.45F), OPENED(0.5F, 0.0014F, 0.8F), ZONED(0.4F, 0.9F), .seed = 5U},
-        {.filling = {.body = CLOUDED(0.36F, 0.29F, 0.2F), .margin = DENSE(0.14F, 0.09F, 0.05F), .opacity = 0.9F, BANDED(0.001F, 0.6F), .batter = 0.4F},
-            BRITTLE(0.012F, 0.25F), STRIKING(0.2F, 1.0F, 2.4F, 0.2F), CROSSING(3U, 0.4F), OPENED(0.55F, 0.0028F, 0.8F), ZONED(0.6F, 0.6F), .slip = 1.0F, .seed = 21U},
-        {.filling = {.body = CLOUDED(0.42F, 0.35F, 0.26F), .core = CALCITE(0.62F, 0.56F, 0.48F), .margin = DENSE(0.18F, 0.12F, 0.07F), .opacity = 0.95F, .core_share = 0.5F, BANDED(0.0025F, 0.8F), .batter = 0.2F, .feathering = 0.7F},
+    .ground = {FOLIATED(0.5F, 0.01F, 0.3F), .matrix = DENSE(0.032F, 0.021F, 0.013F), .impurity = DENSE(0.13F, 0.085F, 0.05F), .share = 0.16F, CLOUDY(1.35F, 0.25F, 1.2F), .variety = 0.45F, .grain = 0.001F, .sparkle = 0.1F, .seed = 3U},
+    .veins = {{LINED(CLOUDED(0.2F, 0.14F, 0.08F), DENSE(0.09F, 0.055F, 0.03F), 0.8F, BANDED(0.001F, 0.7F), .batter = 0.6F),
+                  BRITTLE(0.01F, 0.1F), STRIKING(0.10F, 0.5F, 0.7F, 0.2F), CROSSING(3U, 0.45F), OPENED(0.25F, 0.0014F, 0.8F), ZONED(0.4F, 0.9F), .seed = 5U},
+        {LINED(CLOUDED(0.36F, 0.29F, 0.2F), DENSE(0.14F, 0.09F, 0.05F), 0.9F, BANDED(0.001F, 0.6F), .batter = 0.4F),
+            BRITTLE(0.012F, 0.25F), STRIKING(0.2F, 1.0F, 2.4F, 0.2F), CROSSING(3U, 0.4F), OPENED(0.3F, 0.0028F, 0.8F), ZONED(0.6F, 0.6F), .slip = 1.0F, .seed = 21U},
+        {CORED(CLOUDED(0.42F, 0.35F, 0.26F), CALCITE(0.62F, 0.56F, 0.48F), DENSE(0.18F, 0.12F, 0.07F), 0.95F, 0.5F, BANDED(0.0025F, 0.8F), .batter = 0.2F, .feathering = 0.7F),
             BRITTLE(0.04F, 0.2F), STRIKING(0.8F, 1.3F, 0.5F, 0.2F), DIVIDED(11U, 0.7F), OPENED(0.32F, 0.03F, 0.9F), ZONED(0.6F, 1.8F), .rounding = 0.1F, .rotation = 0.2F, .seed = 33U}}
 };
 
 PRESET material_veined material_veined_verde_guatemala = {
     POLISHED,
-    .ground = {FOLIATED(2.0F, 0.01F, 0.5F), .matrix = {.color = {0.024F, 0.062F, 0.032F, 1.0F}, .radius = {1.0e-4F, 2.0e-4F, 1.0e-4F, 0.4F}, .ior = 1.56F}, .impurity = DENSE(0.009F, 0.02F, 0.011F), .share = 0.4F, .clouding = 0.8F, .cloud = 0.3F, .stretch = 1.8F, .variety = 0.45F, .grain = 0.0009F, .sparkle = 0.06F, .seed = 2U},
-    .veins = {{.filling = {.body = CLOUDED(0.06F, 0.14F, 0.065F), .margin = DENSE(0.012F, 0.024F, 0.013F), .opacity = 0.7F, BANDED(0.001F, 0.7F), .clarity = 0.006F, .batter = 0.7F},
-                  BRITTLE(0.015F, 0.3F), STRIKING(0.2F, 1.1F, 1.7F, 0.9F), CROSSING(2U, 0.45F), OPENED(0.6F, 0.0035F, 0.7F), ZONED(0.6F, 0.4F), .seed = 15U},
-        {.filling = {.body = CLOUDED(0.07F, 0.16F, 0.075F), .core = CLOUDED(0.2F, 0.32F, 0.18F), .margin = DENSE(0.012F, 0.024F, 0.013F), .opacity = 0.8F, .core_share = 0.35F, BANDED(0.0015F, 0.8F), SEAMED(0.0007F, 0.6F), .clarity = 0.015F, .batter = 0.9F, .feathering = 0.8F},
+    .ground = {FOLIATED(2.0F, 0.01F, 0.5F), .matrix = {.color = {0.024F, 0.062F, 0.032F, 1.0F}, .radius = {1.0e-4F, 2.0e-4F, 1.0e-4F, 0.4F}, .ior = 1.56F}, .impurity = DENSE(0.009F, 0.02F, 0.011F), .share = 0.4F, CLOUDY(1.35F, 0.3F, 1.8F), .variety = 0.45F, .grain = 0.0009F, .sparkle = 0.06F, .seed = 2U},
+    .veins = {{LINED(CLOUDED(0.06F, 0.14F, 0.065F), DENSE(0.012F, 0.024F, 0.013F), 0.7F, BANDED(0.001F, 0.7F), .clarity = 0.006F, .batter = 0.7F),
+                  BRITTLE(0.015F, 0.3F), STRIKING(0.2F, 1.1F, 1.7F, 0.9F), CROSSING(2U, 0.45F), OPENED(0.36F, 0.0035F, 0.7F), ZONED(0.6F, 0.4F), .seed = 15U},
+        {CORED(CLOUDED(0.07F, 0.16F, 0.075F), CLOUDED(0.2F, 0.32F, 0.18F), DENSE(0.012F, 0.024F, 0.013F), 0.8F, 0.35F, BANDED(0.0015F, 0.8F), SEAMED(0.0007F, 0.95F), .clarity = 0.015F, .batter = 0.9F, .feathering = 0.8F),
             DUCTILE(0.03F, 0.4F), STRIKING(0.45F, 1.4F, 2.0F, 1.0F), DIVIDED(9U, 0.4F), OPENED(0.55F, 0.01F, 0.8F), ZONED(0.6F, 0.3F), .bias = 0.5F, .rounding = 0.01F, .slip = 3.0F, .seed = 5U},
-        {.filling = {.body = DENSE(0.012F, 0.01F, 0.006F), .core = DENSE(0.06F, 0.028F, 0.012F), .margin = DENSE(0.006F, 0.007F, 0.005F), .opacity = 0.95F, .core_share = 0.35F, BANDED(0.0012F, 0.8F), SEAMED(0.0006F, 0.6F), ALTERED(0.3F, 0.3F, 0.27F, 0.8F, 0.008F), .batter = 0.6F},
-            BRITTLE(0.014F, 0.4F), STRIKING(0.35F, 1.8F, 0.6F, 0.2F), CROSSING(2U, 0.5F), OPENED(0.65F, 0.006F, 0.6F), ZONED(0.6F, 0.3F), .slip = 2.0F, .seed = 35U}}
+        {CORED(DENSE(0.012F, 0.01F, 0.006F), DENSE(0.06F, 0.028F, 0.012F), DENSE(0.006F, 0.007F, 0.005F), 0.95F, 0.35F, BANDED(0.0012F, 0.8F), SEAMED(0.0006F, 0.95F), ALTERED(0.3F, 0.3F, 0.27F, 0.8F, 0.008F), .batter = 0.6F),
+            BRITTLE(0.014F, 0.4F), STRIKING(0.35F, 1.8F, 0.6F, 0.2F), CROSSING(2U, 0.5F), OPENED(0.42F, 0.006F, 0.6F), ZONED(0.6F, 0.3F), .slip = 2.0F, .seed = 35U}}
 };
 
 PRESET material_veined material_veined_rosso_levanto = {
     POLISHED,
-    .ground = {FOLIATED(0.9F, 0.01F, 0.5F), .matrix = DENSE(0.072F, 0.022F, 0.026F), .impurity = DENSE(0.013F, 0.013F, 0.012F), .share = 0.3F, .clouding = 0.6F, .cloud = 0.3F, .stretch = 1.4F, .variety = 1.0F, .grain = 0.001F, .sparkle = 0.1F, .seed = 3U},
-    .veins = {{.filling = {.body = CLOUDED(0.22F, 0.1F, 0.09F), .core = CALCITE(0.42F, 0.32F, 0.28F), .margin = DENSE(0.035F, 0.02F, 0.018F), .opacity = 0.95F, .core_share = 0.35F, BANDED(0.003F, 1.0F), SEAMED(0.0016F, 0.6F), .batter = 0.15F, .feathering = 0.8F},
+    .ground = {FOLIATED(0.9F, 0.01F, 0.5F), .matrix = DENSE(0.072F, 0.022F, 0.026F), .impurity = DENSE(0.013F, 0.013F, 0.012F), .share = 0.3F, CLOUDY(1.0F, 0.3F, 1.4F), .variety = 1.0F, .grain = 0.001F, .sparkle = 0.1F, .seed = 3U},
+    .veins = {{CORED(CLOUDED(0.22F, 0.1F, 0.09F), CALCITE(0.42F, 0.32F, 0.28F), DENSE(0.035F, 0.02F, 0.018F), 0.95F, 0.35F, BANDED(0.003F, 1.0F), SEAMED(0.0016F, 0.95F), .batter = 0.15F, .feathering = 0.8F),
                   BRITTLE(0.03F, 0.18F), STRIKING(0.45F, 0.75F, 0.9F, 0.2F), DIVIDED(9U, 0.7F), OPENED(0.75F, 0.035F, 0.8F), ZONED(0.5F, 0.9F), .rounding = 0.1F, .rotation = 0.5F, .seed = 5U},
-        {.filling = {.body = CALCITE(0.52F, 0.5F, 0.46F), .core = CALCITE(0.7F, 0.74F, 0.71F), .margin = CLOUDED(0.2F, 0.12F, 0.11F), .opacity = 0.95F, .core_share = 0.4F, BANDED(0.0012F, 0.7F), .batter = 0.4F, .feathering = 0.4F},
+        {CORED(CALCITE(0.52F, 0.5F, 0.46F), CALCITE(0.7F, 0.74F, 0.71F), CLOUDED(0.2F, 0.12F, 0.11F), 0.95F, 0.4F, BANDED(0.0012F, 0.7F), .batter = 0.4F, .feathering = 0.4F),
             BRITTLE(0.014F, 0.12F), STRIKING(0.35F, 0.7F, 2.2F, 0.2F), DIVIDED(11U, 0.8F), OPENED(0.42F, 0.0045F, 0.8F), ZONED(0.5F, 1.0F), .rounding = 0.05F, .seed = 17U},
-        {.filling = {.body = CALCITE(0.7F, 0.73F, 0.7F), .core = CALCITE(0.8F, 0.83F, 0.81F), .margin = CLOUDED(0.3F, 0.24F, 0.22F), .opacity = 1.0F, .core_share = 0.5F, BANDED(0.002F, 0.6F), .batter = 0.2F, .feathering = 0.7F},
+        {CORED(CALCITE(0.7F, 0.73F, 0.7F), CALCITE(0.8F, 0.83F, 0.81F), CLOUDED(0.3F, 0.24F, 0.22F), 1.0F, 0.5F, BANDED(0.002F, 0.6F), .batter = 0.2F, .feathering = 0.7F),
             BRITTLE(0.04F, 0.2F), STRIKING(1.3F, 1.9F, 0.75F, 0.2F), DIVIDED(8U, 0.6F), OPENED(0.3F, 0.022F, 0.8F), ZONED(0.6F, 0.8F), .rounding = 0.03F, .seed = 27U}}
 };
 
 PRESET material_veined material_veined_breccia = {
     POLISHED, FLOWED(1.2F, 0.03F, 0.8F, 1.0F, 0.3F, 0.7F), .carried = 3U,
-    .ground = {FOLIATED(0.8F, 0.006F, 0.9F), .matrix = CALCITE(0.6F, 0.52F, 0.42F), .impurity = CLOUDED(0.33F, 0.2F, 0.14F), .share = 0.22F, .clouding = 0.5F, .cloud = 0.2F, .stretch = 2.0F, .variety = 0.8F, .grain = 0.0008F, .sparkle = 0.05F, .seed = 3U},
-    .veins = {{.filling = {.body = CLOUDED(0.17F, 0.075F, 0.075F), .core = CLOUDED(0.27F, 0.15F, 0.14F), .margin = DENSE(0.09F, 0.035F, 0.04F), .opacity = 0.97F, .core_share = 0.4F, BANDED(0.002F, 0.9F), SEAMED(0.0008F, 0.6F), .batter = 0.15F, .feathering = 0.4F},
+    .ground = {FOLIATED(0.8F, 0.006F, 0.9F), .matrix = CALCITE(0.6F, 0.52F, 0.42F), .impurity = CLOUDED(0.33F, 0.2F, 0.14F), .share = 0.22F, CLOUDY(0.85F, 0.2F, 2.0F), .variety = 0.8F, .grain = 0.0008F, .sparkle = 0.05F, .seed = 3U},
+    .veins = {{HEMATITE(BANDED(0.002F, 0.9F), SEAMED(0.0008F, 0.95F), .batter = 0.15F, .feathering = 0.4F),
                   BRITTLE(0.006F, 0.03F), STRIKING(0.045F, 0.08F, 1.2F, 0.25F), DIVIDED(7U, 0.7F), OPENED(0.6F, 0.006F, 0.8F), ZONED(0.2F, 1.2F), .rounding = 0.1F, .rotation = 1.2F, .seed = 9U},
-        {.filling = {.body = CLOUDED(0.17F, 0.075F, 0.075F), .core = CLOUDED(0.27F, 0.15F, 0.14F), .margin = DENSE(0.09F, 0.035F, 0.04F), .opacity = 0.97F, .core_share = 0.4F, BANDED(0.002F, 0.9F), SEAMED(0.0008F, 0.6F), .batter = 0.15F, .feathering = 0.4F},
+        {HEMATITE(BANDED(0.002F, 0.9F), SEAMED(0.0008F, 0.95F), .batter = 0.15F, .feathering = 0.4F),
             BRITTLE(0.015F, 0.07F), STRIKING(0.14F, 0.24F, 1.2F, 0.25F), DIVIDED(6U, 0.7F), OPENED(0.75F, 0.02F, 0.8F), ZONED(0.35F, 0.8F), .rounding = 0.1F, .rotation = 1.0F, .seed = 13U},
-        {.filling = {.body = CLOUDED(0.17F, 0.075F, 0.075F), .core = CLOUDED(0.26F, 0.145F, 0.135F), .margin = DENSE(0.08F, 0.032F, 0.036F), .opacity = 0.97F, .core_share = 0.4F, BANDED(0.004F, 1.0F), SEAMED(0.0012F, 0.6F), .batter = 0.1F, .feathering = 0.5F},
+        {HEMATITE(BANDED(0.004F, 1.0F), SEAMED(0.0012F, 0.95F), .batter = 0.1F, .feathering = 0.5F),
             BRITTLE(0.05F, 0.2F), STRIKING(0.55F, 0.95F, 1.2F, 0.25F), DIVIDED(6U, 0.7F), OPENED(0.85F, 0.11F, 0.7F), ZONED(0.6F, 0.6F), .rounding = 0.12F, .rotation = 0.9F, .seed = 5U},
-        {.filling = {.body = CALCITE(0.62F, 0.55F, 0.47F), .margin = CLOUDED(0.3F, 0.18F, 0.15F), .opacity = 0.85F, BANDED(0.001F, 0.5F), .batter = 0.5F},
-            BRITTLE(0.012F, 0.2F), STRIKING(0.4F, 1.4F, 0.4F, 0.2F), CROSSING(2U, 0.45F), OPENED(0.4F, 0.0022F, 0.7F), ZONED(0.6F, 0.6F), .seed = 23U}}
+        {LINED(CALCITE(0.62F, 0.55F, 0.47F), CLOUDED(0.3F, 0.18F, 0.15F), 0.85F, BANDED(0.001F, 0.5F), .batter = 0.5F),
+            BRITTLE(0.012F, 0.2F), STRIKING(0.4F, 1.4F, 0.4F, 0.2F), CROSSING(2U, 0.45F), OPENED(0.16F, 0.0022F, 0.7F), ZONED(0.6F, 0.6F), .seed = 23U}}
 };
 
 #undef CALCITE
@@ -333,3 +344,9 @@ PRESET material_veined material_veined_breccia = {
 #undef FOLIATED
 #undef FLOWED
 #undef POLISHED
+#undef CLOUDY
+#undef FINE
+#undef LINED
+#undef CORED
+#undef LIMONITE
+#undef HEMATITE

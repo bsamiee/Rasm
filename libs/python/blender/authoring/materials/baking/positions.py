@@ -8,6 +8,7 @@ from expression import Error
 import numpy
 from numpy.typing import NDArray
 
+from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.image_data.pixels.arrays import pixels
 from rasm.materials.baking.cycles import bake_maps
@@ -20,17 +21,15 @@ from rasm.textures.materials.listing import Plane
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def surface_positions(
-    context: bpy.types.Context, receiver: bpy.types.Object, shape: tuple[int, int], /, *, uv_map: str, meters_per_unit: float
-) -> Outcome[tuple[Plane, NDArray[numpy.uint32]]]:
+def surface_positions(context: bpy.types.Context, receiver: bpy.types.Object, shape: tuple[int, int], /, *, uv_map: str) -> Outcome[tuple[Plane, NDArray[numpy.uint32]]]:
     """Bakes where every texel of a UV map lies, moving with the receiver and keeping its scale.
 
     Returns:
         Top-first `(rows, columns, 4)` positions in meters with coverage in the fourth lane and
         `(rows, columns)` chart numbers from 1, 0 outside the charts, or the fault of the bake.
     """
-    mesh = receiver.data
-    if not isinstance(mesh, bpy.types.Mesh) or (layer := mesh.uv_layers.find(uv_map)) < 0:
+    mesh, scene = receiver.data, context.scene
+    if scene is None or not isinstance(mesh, bpy.types.Mesh) or (layer := mesh.uv_layers.find(uv_map)) < 0:
         return Error(Fault.of(Reason.ABSENT, receiver, member=uv_map))
     rows, columns = shape
 
@@ -39,7 +38,7 @@ def surface_positions(
         return numpy.dstack((positions[::-1, :, :3], numbers > 0)).astype(numpy.float32), numbers
 
     def read(images: tuple[bpy.types.Image, ...], /) -> Outcome[tuple[Plane, NDArray[numpy.uint32]]]:
-        scope.callback(bpy.data.batch_remove, images)
+        scope.callback(bpy.data.batch_remove, ids=images)
         return combined(packed, *map(pixels, images))
 
     with ExitStack() as scope:
@@ -52,7 +51,7 @@ def surface_positions(
         scope.callback(lambda: mesh.attributes.remove(mesh.attributes[name]))
         attribute.data.foreach_set("value", numbers)
         local = Expr.of(bpy.types.ShaderNodeTexCoord, socket="Object", socket_type=bpy.types.NodeSocketVector)
-        metric = vector("MULTIPLY", local, tuple(receiver.matrix_world.to_scale() * meters_per_unit))
+        metric = vector("MULTIPLY", local, tuple(receiver.matrix_world.to_scale() * length_scale(scene.unit_settings)))
         bakes = (Bake(image=(columns, rows), source=ShaderField(value=term), clear=True, margin=0) for term in (metric, geometry_mask(name)))
         return bake_maps(context, receiver, bakes, uv_map=uv_map).bind(read)
 

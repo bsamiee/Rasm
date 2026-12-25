@@ -11,8 +11,10 @@ enum { sort_row_texels = 1 << 12, radix_digits = 1 << 8, radix_threads = 1 << 8,
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef enum Sort_metric : uint32_t { sort_metric_hue, sort_metric_saturation, sort_metric_luma } Sort_metric;
+
 typedef struct Spans_parameters {
-    packed_float3 axis;
+    Sort_metric metric;
     Grading_style_parameters style;
     packed_float3 luminance;
     float low;
@@ -28,7 +30,7 @@ typedef struct Radix_pass {
     uint32_t descending;
 } Radix_pass;
 
-static_assert(sizeof(Spans_parameters) == 136U && alignof(Spans_parameters) == 4U);
+static_assert(sizeof(Spans_parameters) == 128U && alignof(Spans_parameters) == 4U);
 static_assert(sizeof(Radix_pass) == 12U && alignof(Radix_pass) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

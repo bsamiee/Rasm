@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using CoreFoundation;
 using Foundation;
 using Metal;
@@ -25,17 +26,17 @@ public sealed record GpuPace {
     internal NodaTime.Duration Rest(NodaTime.Duration ran) => ran * (1d / Share - 1d);
 }
 
-internal sealed class PacedQueue(IMTLCommandQueue queue, IMTLSharedEvent turns) : IDisposable {
+internal sealed class PacedQueue(IMTLCommandQueue queue) : IDisposable {
     private const double UnmeasuredSecondsPerUnit = 1e-9;
 
     private static readonly DispatchQueue s_rests = DispatchQueue.GetGlobalQueue(DispatchQualityOfService.UserInitiated);
 
     private readonly Lock _commits = new();
-    private readonly Lock _signals = new();
+    private readonly Lock _releases = new();
+    private readonly Queue<(ulong Turn, IMTLCommandBuffer Gate)> _gates = [];
     private readonly ConcurrentDictionary<string, double> _secondsPerUnit = new(StringComparer.Ordinal);
     private ulong _issued;
     private ulong _finished;
-    private bool _disposed;
 
     // --- [COSTS]
 
@@ -80,27 +81,25 @@ internal sealed class PacedQueue(IMTLCommandQueue queue, IMTLSharedEvent turns) 
     private Unit Held(ulong turn) {
         using NSAutoreleasePool pool = new();
         return Optional(queue.CommandBuffer()).Iter(gate => {
-            using (gate) {
-                gate.EncodeWait(turns, turn);
-                gate.Commit();
-            }
+            gate.Enqueue();
+            lock (_releases)
+                _gates.Enqueue((turn, gate));
+            _ = Finished(turn: 0);
         });
     }
 
     private Unit Finished(ulong turn) {
-        lock (_signals) {
-            Volatile.Write(ref _finished, ulong.Max(_finished, turn));
-            return _disposed ? unit : ignore(turns.SignaledValue = _finished);
+        lock (_releases) {
+            _finished = ulong.Max(_finished, turn);
+            while (_gates.TryPeek(out (ulong Turn, IMTLCommandBuffer Gate) held) && held.Turn <= _finished)
+                using (_gates.Dequeue().Gate)
+                    held.Gate.Commit();
         }
+
+        return unit;
     }
 
     // --- [CLEANUP]
 
-    public void Dispose() {
-        ignore(Finished(ulong.MaxValue));
-        lock (_signals) {
-            _disposed = true;
-            turns.Dispose();
-        }
-    }
+    public void Dispose() => _ = Finished(ulong.MaxValue);
 }

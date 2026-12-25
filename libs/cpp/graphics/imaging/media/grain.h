@@ -91,7 +91,8 @@ static inline auto film_grain(const Film_crystals film, const float3 dye, const 
     const uint field = seeded(grain.seed);
     const float pixel = grain.format.pixel;
     const float area = pixel * pixel;
-    const metal::float3x3 shares = Film_crystals::developed(safe_div(dye, film.ceiling));
+    const float3 filled = film.filled(dye);
+    const metal::float3x3 shares = Film_crystals::developed(filled);
     const auto formed = [&](const int speed) {
         const float3 mass = film.mass[speed];
         const float3 share = shares[speed];
@@ -106,7 +107,7 @@ static inline auto film_grain(const Film_crystals film, const float3 dye, const 
         const float3 amount = metal::any(population > 0.0F && population < resolved) ? float3(crystal(0), crystal(1), crystal(2)) : counted;
         return (amount - population * share) * mass / area;
     };
-    const float3 fog = metal::sqrt(film.fog / area) * normal_quantile(unit_draws(pcg(uint4(at, field, 3U))).xyz);
+    const float3 fog = metal::sqrt(film.fog * (1.0F - filled) / area) * normal_quantile(unit_draws(pcg(uint4(at, field, 3U))).xyz);
     return {grain.amount[0] * (formed(0) + fog), grain.amount[1] * formed(1), grain.amount[2] * formed(2)};
 }
 
@@ -124,12 +125,13 @@ static inline auto grained(const float4 color, const uint2 at, const Picture_gra
         return grain[0] * softened(0) + grain[1] * softened(1) + grain[2] * softened(2);
     };
     const auto scanned = [&] {
-        const metal::float3x3 shares = Film_crystals::developed(safe_div(dye, film.ceiling));
+        const float3 filled = film.filled(dye);
+        const metal::float3x3 shares = Film_crystals::developed(filled);
         const auto variance = [&](const int speed) {
             const float3 passed = picture.grain.amount[speed] * softened(speed);
             return passed * passed * film.mass[speed] * crystal_shares[speed] * film.ceiling * shares[speed] * (1.0F - shares[speed] + film.size_variance());
         };
-        return metal::sqrt((variance(0) + variance(1) + variance(2) + film.fog) / area) * picture.scan.read(at).rgb;
+        return metal::sqrt((variance(0) + variance(1) + variance(2) + film.fog * (1.0F - filled)) / area) * picture.scan.read(at).rgb;
     };
     const float3 change = metal::is_null_texture(picture.scan) ? drawn() : scanned();
     const float3 shared = metal::dot(change, float3(1.0F / 3.0F)) * metal::sqrt(3.0F);

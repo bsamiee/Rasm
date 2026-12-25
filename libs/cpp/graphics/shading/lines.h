@@ -32,7 +32,7 @@ static inline auto periodic_distance(const T level) -> T {
 
 static inline auto line_coverage(const float distance, const float footprint, const float width) -> float {
     const float scale = metal::max(footprint, FLT_MIN);
-    return sdf_aa_stroke(distance / scale, width, 1.0F);
+    return field_stroke(distance / scale, width, 1.0F);
 }
 
 static inline auto strip_coverage(const float position, const float footprint, const float diameter) -> float {

@@ -44,10 +44,12 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal CommandResources Resources { get; }
 
+    internal PipelineCache Pipelines { get; }
+
     internal Option<(double GpuStart, double ScheduleStart)> FirstTimes { get; private set; }
 
-    internal CommandStream(IMTLCommandBuffer first, CommandResources resources, PacedQueue queue, GpuPace pace) : base(first) {
-        Resources = resources;
+    internal CommandStream(IMTLCommandBuffer first, CommandResources resources, PipelineCache pipelines, PacedQueue queue, GpuPace pace) : base(first) {
+        (Resources, Pipelines) = (resources, pipelines);
         (_queue, _pace) = (queue, pace);
     }
 
@@ -58,12 +60,12 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     // --- [TRANSFERS]
 
-    internal Fin<Unit> Output(Option<IO<Unit>> publishing, IMTLTexture source, Option<FrameTextures> frame, PipelineCache pipelines,
+    internal Fin<Unit> Output(Option<IO<Unit>> publishing, IMTLTexture source, Option<FrameTextures> frame,
         Action<(double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd), Fin<Unit>> completed)
         => publishing.Match(Some: static work => Some(work), None: () => frame.Traverse(textures => Fault.Unless(
             (textures.Write.Width, textures.Write.Height) == (source.Width, source.Height) && textures.Write.ArrayLength >= source.ArrayLength,
             MetalReason.Mismatch, ((source.Width, source.Height, source.ArrayLength), (textures.Write.Width, textures.Write.Height, textures.Write.ArrayLength)))
-            .Bind(_ => Transfer(source, textures.Write, textures.Region, None, pipelines))).As())
+            .Bind(_ => Transfer(source, textures.Write, textures.Region, None))).As())
             .Map(output => {
                 _onComplete = completed;
                 _copyOutput = output.IfNone(() => IO.pure(unit));
@@ -71,7 +73,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
             });
 
     internal Fin<IO<Unit>> Transfer(IMTLTexture source, IMTLTexture target, Option<Rectangle> region,
-        Option<(ColorMetadata Source, ColorMetadata Destination)> color, PipelineCache pipelines)
+        Option<(ColorMetadata Source, ColorMetadata Destination)> color)
         => from conversion in ViewportPresenter.Converted(
                color.Filter(pair => source.PixelFormat != target.PixelFormat || pair.Source.Content != pair.Destination.Content || pair.Source.EdrHeadroom > pair.Destination.EdrHeadroom),
                source.PixelFormat, target.PixelFormat)
@@ -88,10 +90,10 @@ internal sealed class CommandStream : MPSCommandBuffer {
            let bounds = new Rectangle(0, 0, (int)nuint.Min(source.Width, target.Width), (int)nuint.Min(source.Height, target.Height))
            let clip = Rectangle.Intersect(bounds, region.IfNone(bounds))
            select clip is { Width: > 0, Height: > 0 } && source.Handle != target.Handle
-               ? Copied(source, target, clip, conversion, blit, pipelines)
+               ? Copied(source, target, clip, conversion, blit)
                : IO.pure(unit);
 
-    private IO<Unit> Copied(IMTLTexture source, IMTLTexture target, Rectangle clip, Option<Present_color> color, bool blit, PipelineCache pipelines) {
+    private IO<Unit> Copied(IMTLTexture source, IMTLTexture target, Rectangle clip, Option<Present_color> color, bool blit) {
         MTLOrigin origin = new(clip.X, clip.Y, 0);
         MTLSize size = new(clip.Width, clip.Height, 1);
         nuint slices = nuint.Min(source.ArrayLength, target.ArrayLength);
@@ -109,13 +111,13 @@ internal sealed class CommandStream : MPSCommandBuffer {
         };
 
         IO<Unit> Drawn(Present_color conversion) {
-            KernelDispatch step = Parameters.NoArguments.Record(Parameters.Of(conversion)).Called("pixel_conversion");
-            return KernelDispatch.Draw(this, pipelines.Run([step.Function], target.PixelFormat), target, [(step, source, [])], coverage: Some(new MTLRegion(origin, size)));
+            KernelDispatch step = KernelPrograms.Stitched([Parameters.Of(conversion).Called("pixel_conversion")]);
+            return KernelDispatch.Draw(this, target, [(step, source, [])], coverage: Some(new MTLRegion(origin, size)));
         }
 
         IO<Unit> Dispatched(Parameters parameters, string function) {
             KernelDispatch transfer = parameters.Called(source.TextureType is MTLTextureType.k2DArray ? $"{function}_array" : function);
-            return transfer.Encode(this, IO.lift(() => pipelines.Kernel(transfer.Library, transfer.Function)), target, [Some(source)],
+            return transfer.Encode(this, target, [Some(source)],
                 coverage: Some(new MTLRegion(origin, new MTLSize(size.Width, size.Height, (nint)slices))));
         }
     }

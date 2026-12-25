@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 public import EffectsLayout
+internal import ImagingLayout
 internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -26,16 +27,18 @@ public enum FieldImageEffect: ComputeEffect {
     private func distance(threshold: Float, mask: any MTLTexture, output: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
         try output.validateField(inputs: [mask], device: session.device, formats: [.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
         let (field, passes) = try Self.distanceSeeds(from: mask, threshold: threshold, session: session, in: graph)
-        let resolve = EffectLibrary.pass("field_jump_flood_resolve", textures: [output, field])
+        let resolve = Pass("flood_distance", bindings: Pass.bindings([output, field]), library: .rendering)
         try EffectLibrary.encode(passes + [resolve], into: &graph)
     }
 
     fileprivate static func distanceSeeds(
         from mask: any MTLTexture, threshold: Float, session: ComputeEffectSession, in graph: borrowing PassGraph, reach: Int? = nil
     ) throws(RenderingError) -> (labels: any MTLTexture, passes: [Pass]) {
-        try RenderingError.require(mask.width <= Int(Int16.max) && mask.height <= Int(Int16.max), .parameters)
+        try RenderingError.require(max(mask.width, mask.height) < Int(UInt16.max), .parameters)
         let (seedTarget, flood, field) = try EffectLibrary.jumpFlood(width: mask.width, height: mask.height, session: session, in: graph, reach: reach)
-        let seed = EffectLibrary.pass("field_jump_flood_seed", textures: [seedTarget, mask], buffers: [.value(threshold), .value(mask.pixelFormat.defaultCoverageChannel)])
+        let channel = UInt32(1) << mask.pixelFormat.defaultCoverageChannel.rawValue
+        let record = FloodSeedParameters(threshold: threshold, first: channel, second: channel, complement: 1)
+        let seed = Pass("flood_seeds", bindings: Pass.bindings([seedTarget, mask], buffers: [.value(record)]), library: .rendering)
         return (field, [seed] + flood)
     }
 

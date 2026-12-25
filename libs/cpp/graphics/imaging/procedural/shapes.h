@@ -83,7 +83,8 @@ static inline auto bolt_draw(const Bolt_path parameters, const int3 cell) -> flo
 template <int Levels>
 static inline auto bolt_vertex(const Bolt_path parameters, const int2 at, const float2 start, const float2 direction, const float length) -> float2 {
     constexpr int segments = 1 << Levels;
-    const auto displaced = [&](const uint level, const float offset) -> float {
+    const auto displaced = [&](const uint order, const float offset) -> float {
+        const uint level = order + 1U;
         const int step = segments >> level;
         const int middle = (at.x / (2 * step)) * (2 * step) + step;
         const float tent = 1.0F - float(metal::abs(at.x - middle) << level) / float(segments);
@@ -93,7 +94,7 @@ static inline auto bolt_vertex(const Bolt_path parameters, const int2 at, const 
     const int vertex_depth = Levels - metal::ctz(at.x | segments);
     const int detail = metal::min(vertex_depth, parameters.roughness > 0.0F ? Levels : 1);
     const uint depth = parameters.displacement != 0.0F && length != 0.0F ? uint(metal::clamp(parameters.depth, 0, detail)) : 0U;
-    return start + float(at.x) * length / float(segments) * direction + fold(1U, depth + 1U, 1U, 0.0F, displaced) * float2(-direction.y, direction.x);
+    return start + float(at.x) * length / float(segments) * direction + fold(Steps<bolt_limit_levels>(depth), 0.0F, displaced) * float2(-direction.y, direction.x);
 }
 
 static inline auto bolt_channel(const Bolt_path parameters, const int node) -> float2 {

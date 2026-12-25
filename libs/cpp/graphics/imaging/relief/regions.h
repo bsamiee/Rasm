@@ -28,12 +28,12 @@ typedef struct Region_tally {
 
 typedef struct Region_link {
     uint32_t piece MEANING("Piece the link leads to");
-    int32_t across MEANING("Tile widths that move the linked piece beside it");
-    int32_t down MEANING("Tile heights that move the linked piece beside it");
+    int32_t across MEANING("Tile widths that move this piece beside the other");
+    int32_t down MEANING("Tile heights that move this piece beside the other");
 } Region_link;
 
 typedef struct Region_piece {
-    uint32_t sums[region_sums][2] MEANING("Low and high words of the count and the moments x, y, xx, xy and yy, in texels");
+    uint32_t sums[region_sums][2];
     Region_link region MEANING("Piece that stands for the whole region");
     uint32_t seam MEANING("Number of the link to another piece over a seam, 0 for none");
     uint32_t endless MEANING("Axes along which the piece was found to meet itself");
@@ -95,8 +95,6 @@ static inline auto region_offset(const Region region, const Region_variation var
     return metal::dot(local, variation.tilt * draws.xy) + variation.rise * draws.z;
 }
 
-static inline auto region_tint(const Region region, const Region_variation variation) -> float3 {
-    return metal::fast::exp(float3(variation.density) * region_normals(region, variation.seed).w);
-}
+static inline auto region_tint(const Region region, const Region_variation variation) -> float3 { return metal::fast::exp(float3(variation.density) * region_normals(region, variation.seed).w); }
 
 #endif

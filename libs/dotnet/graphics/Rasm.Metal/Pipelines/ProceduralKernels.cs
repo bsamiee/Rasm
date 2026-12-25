@@ -20,6 +20,8 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ProceduralKernels {
+    private const float GhostRim = -0.2f;
+    private const float GhostClipping = 0.35f;
     private static readonly PixelExtent s_rampBins = PixelExtent.Validated(64, 64).ThrowIfFail();
     private static readonly PixelExtent s_rampBlocks = PixelExtent.Validated(8, 8).ThrowIfFail();
     internal static Fin<PixelTable> Quadrature { get; } = PixelTable.Row([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))]);
@@ -71,7 +73,7 @@ internal static class ProceduralKernels {
                 vane_angle = (float)pupil.VaneAngle.Radians, field = (float)pupil.Field.Radians, samples = (uint)pupil.Samples,
             }).Called("star_instrument_spread", (long)pupil.Samples * pupil.Samples * (4L + pupil.Vanes + pupil.Edges))),
             ProceduralField.InstrumentReach reach => new Work.Kernel(Parameters.NoArguments.Called("star_instrument_reach", generated.Extent.Width), [reach.Instrument]),
-            ProceduralField.FilmTable film => Films.Table(film.Process),
+            ProceduralField.FilmTable film => Films.Table(film),
             ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), new TensorImage(generated.Extent), Populations.Relaxed),
             ProceduralField.PopulationLayer population => population.Outline.Match(
                 Some: outline => Interpreted(population, outline, Matrix3x2.Identity, program => Parameters.Of(bind => Populations.Layer(population, plane => bind(plane), program)),
@@ -169,7 +171,10 @@ internal static class ProceduralKernels {
                 let bar = double.SinCos(flare.BarAngle.Radians)
                 select (Work)Dispatch(new Flare_layer {
                     anchor = Anchored(flare.Anchor), streaks = flare.Streaks.Parameters(),
-                    iris = flare.Aperture.Parameters(), field = flare.Field.Parameters(), draws = flare.Draws.Parameters(),
+                    lens = new Lens {
+                        pupil = new Lens_pupil { iris = flare.Aperture.Parameters(), axial_color = flare.Fringe, spherical = GhostRim, barrel = GhostClipping },
+                    },
+                    field = flare.Field.Parameters(), draws = flare.Draws.Parameters(),
                     spectra = ramps.Fold((Start: 0U, Spectra: default(Flare_spectra)), static (held, row) => (
                         held.Start + (uint)row.Colors.Samples.Length,
                         row.Place(held.Spectra, new Flare_ramp { first = held.Start, count = (uint)row.Colors.Samples.Length, offset = row.Colors.Sampling.Offset }))).Spectra,
@@ -180,7 +185,7 @@ internal static class ProceduralKernels {
                     ring_gain = Gain(flare.Ring.Map(static band => band.Stops)), ring_radius = flare.RingRadius, ring_width = flare.RingWidth, ring_band = flare.RingBand,
                     ring_magnification = flare.RingMagnification, ghost_gain = Gain(flare.Ghosts.Map(static band => band.Stops)), ghost_size = flare.GhostSize, ghost_first = flare.GhostFirst,
                     ghost_last = flare.GhostLast, ghost_variation = flare.GhostVariation,
-                    ghost_softness = flare.GhostSoftness, ghost_count = flare.GhostCount, fringe = flare.Fringe,
+                    ghost_softness = flare.GhostSoftness, ghost_count = flare.GhostCount,
                     bar_fall = flare.BarFalloff, ghost_spacing = flare.GhostSpacing,
                 },
                 [
@@ -204,11 +209,10 @@ internal static class ProceduralKernels {
             ProceduralField.Spread spread => spread.Function switch {
                 PointSpread.Veiling veiling => Work.Draw((veiling, generated.Extent), Fourier.Layout(generated.Extent), Fourier.Veiled),
                 PointSpread.Diffraction diffraction => Work.Draw((diffraction, generated.Extent), Fourier.Layout(generated.Extent), Fourier.Diffracted),
-                PointSpread.Bokeh bokeh => new Work.Kernel(
-                    Parameters.Of(new metal_spread_bokeh_parameters {
-                        iris = bokeh.Iris.Parameters(), fringe = (float)bokeh.Fringe,
-                        radii = bokeh.Radii,
-                    }).Called(spread, bokeh)),
+                PointSpread.Bokeh bokeh => Dispatch(new Defocus_spread {
+                    block = new Spread_block { width = generated.Extent.Width, height = generated.Extent.Height },
+                    pupil = new Lens_pupil { iris = bokeh.Iris.Parameters(), axial_color = (float)bokeh.Fringe }, radii = bokeh.Radii,
+                }, []),
             },
             ProceduralField.Surface surface => (surface.Glass, new Surface_parameters { scale = surface.Scale, seed = surface.Seed.Parameters() }) switch {
                 (GlassSurface.Raindrops rain, _) => surface.Drops.ToFin(Fault.Of(MetalReason.Missing, rain))
@@ -297,20 +301,16 @@ internal static class ProceduralKernels {
         => face.Halo.Map(PixelPass (size) => new PixelPass.Kernel(Media(face, "display_halo_down", 64L), [new PixelPass.Kernel(Media(face, "display_halo_across", 64L), [picture], size)], size));
 
     private static Fin<Work> Received(ProceduralField.VideoReception video, PixelExtent extent) {
-        bool sequential = video.Path is { raster.system: Video_color_system.secam, wiring: not Video_wiring.component };
-        PixelPass scanned = Step(video.Path, "video_scan", 4L, video.Picture);
-        PixelPass copied = toSeq(Range(0, video.Copies)).Fold(scanned, (signal, copy) => {
-            Video_path path = video.Path with { generation = (uint)copy };
-            return Step(path, "tape_play", 96L, Step(path, "tape_record", 32L, signal));
-        });
-        PixelPass modulated = sequential
-            ? new PixelPass.Kernel(Media(video.Path, "video_phase", extent.Width) with { Block = PixelExtent.Validated(extent.Width, 1).ToOption() }, [Step(video.Path, "video_frequency", 24L, copied)], extent)
-            : copied;
-        PixelPass wires = Step(video.Path, "video_transmit", 24L, Step(video.Path, "video_encode", 32L, modulated));
-        PixelPass decoded = Step(video.Path, "video_decode", 48L, wires, Step(video.Path, "video_demodulate", 32L, wires));
-        return Fault.Unless(video.Copies >= 0, ImagingReason.Range, video.Copies).Map<Work>(_ => Kernel(Media(video.Path, "video_synchronize", 16L), [decoded]));
-
-        PixelPass Step(Video_path path, string entry, long taps, params Seq<PixelPass> reads) => new PixelPass.Kernel(Media(path, entry, taps), reads, extent);
+        Video_path path = video.Path;
+        return from copies in Fault.Unless(video.Copies >= 0, ImagingReason.Range, video.Copies).Map(_ => path.tape.deviation > 0f ? video.Copies : 0)
+               from line in PixelExtent.Validated(extent.Width, 1)
+               let copied = toSeq(Range(0, copies)).Map(copy => path with { generation = path.generation + (uint)copy })
+                   .Fold(Step(path, video.Picture, ("video_scan", 4L)), static (signal, copy) => (Signal: signal, Path: copy), Taped)
+               let modulated = path is { standard.carrier.system: Video_color_system.secam, wiring: not Video_wiring.component }
+                   ? new PixelPass.Kernel(Media(path, "video_phase", extent.Width) with { Block = Some(line) }, [copied], extent)
+                   : copied
+               let decoded = Seq(("video_encode", 96L), ("video_transmit", 24L), ("video_demodulate", 64L), ("video_decode", 64L)).Fold(modulated, (signal, stage) => Step(path, signal, stage))
+               select (Work)Kernel(Media(path, "video_synchronize", 16L), [decoded]);
     }
 
     internal static KernelDispatch NormalDispatch(ProceduralField.Normals normals)

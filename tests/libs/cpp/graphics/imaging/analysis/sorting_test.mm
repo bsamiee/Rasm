@@ -25,9 +25,9 @@ namespace imaging {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto keyed_spans = [](std::span<const std::array<float, 4>> input, packed_float3 axis, float low, float high, std::uint32_t descending = 0) static {
+constexpr auto keyed_spans = [](std::span<const std::array<float, 4>> input, Sort_metric metric, float low, float high, std::uint32_t descending = 0) static {
     const Spans_parameters settings{
-        .axis = axis,
+        .metric = metric,
         .style = {.saturation_scale = 1, .style = grading_style_code_video, .encoding = {}},
         .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F},
         .low = low,
@@ -50,7 +50,7 @@ TEST_CASE("Hue intervals close at both ends and reverse their seam order when so
     const auto input = hue_wheel | std::views::transform(premultiply) | std::ranges::to<std::vector>();
     constexpr auto sectors = std::ssize(hue_wheel);
     const auto hue = [](std::ptrdiff_t sector) static { return static_cast<float>(sector) / sectors; };
-    const auto actual = keyed_spans(input, {.x = 1, .y = 0, .z = 0}, hue(start), hue(finish), descending);
+    const auto actual = keyed_spans(input, sort_metric_hue, hue(start), hue(finish), descending);
     REQUIRE(actual.size() == hue_wheel.size());
     std::ranges::for_each(std::views::enumerate(actual), [&](const auto& item) {
         const auto& [sector, key] = item;
@@ -66,7 +66,7 @@ TEST_CASE("Luminance sorting recovers straight light but excludes hidden colors"
     const auto alpha = GENERATE(0.0F, 0.125F, 1.0F);
     const auto scale = alpha > 0 ? alpha : 1.0F;
     CAPTURE(alpha);
-    const auto actual = keyed_spans(std::views::single(std::array{scale, scale * 0.5F, 0.0F, alpha}), {.x = 0, .y = 0, .z = 1}, 0.5F, 0.75F);
+    const auto actual = keyed_spans(std::views::single(std::array{scale, scale * 0.5F, 0.0F, alpha}), sort_metric_luma, 0.5F, 0.75F);
     CHECK(actual.front() == (alpha > 0 ? std::array{0.5F, 1.0F, 0.0F, 0.0F} : std::array<float, 4>{}));
 }
 

@@ -2,11 +2,13 @@
 
 #include "../primitives.h"
 #include "iteration.h"
+#include "reduction.h"
 
 #ifdef __METAL_VERSION__
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+constexpr constant uint fourier_longest_line = 32768U / (2U * sizeof(float4));
 constexpr constant float2 fourier_sixteenths[] = {
     float2(1.0F, 0.0F),
     float2(0.92387953F, 0.38268343F),
@@ -17,7 +19,9 @@ constexpr constant float2 fourier_sixteenths[] = {
     float2(-M_SQRT1_2_F, M_SQRT1_2_F),
     float2(-0.92387953F, 0.38268343F)
 };
-constexpr constant float2 fourier_fifths[] = {float2(1.0F, 0.0F), float2(0.30901699F, 0.95105652F), float2(-0.80901699F, 0.58778525F), float2(-0.80901699F, -0.58778525F), float2(0.30901699F, -0.95105652F)};
+constexpr constant float2 fourier_fifths[] = {
+    float2(1.0F, 0.0F), float2(0.30901699F, 0.95105652F), float2(-0.80901699F, 0.58778525F), float2(-0.80901699F, -0.58778525F), float2(0.30901699F, -0.95105652F)
+};
 constexpr constant float2 fourier_thirds[] = {float2(1.0F, 0.0F), float2(-0.5F, 0.8660254F), float2(-0.5F, -0.8660254F)};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -35,7 +39,7 @@ static inline auto conjugate(const float2 value) -> float2 { return float2(value
 // --- [BUTTERFLIES]
 
 template <uint Radix, typename Wave, uint... Pair>
-static inline auto odd_butterfly(const Wave wave, constant const float2* const roots, metal::integer_sequence<uint, Pair...>) -> metal::array<float4, Radix> {
+static inline auto odd_butterfly(const Wave wave, const constant float2* const roots, metal::integer_sequence<uint, Pair...>) -> metal::array<float4, Radix> {
     const auto combined = [&](const uint order) {
         const auto pair = [&](const uint at) {
             const float2 root = roots[(at + 1U) * order % Radix];
@@ -110,22 +114,21 @@ struct Fourier_line {
 
     static auto storage(threadgroup float4* const scratch, const uint size, const uint line) -> Fourier_waves { return {scratch + 2U * size * line, scratch + (2U * line + 1U) * size, 1.0F}; }
 
-    template <uint Radix>
-    auto stage(const uint span, const Fourier_waves waves) const -> void {
-        constexpr metal::make_integer_sequence<uint, Radix> taps{};
+    template <uint Radix, uint... Tap>
+    auto stage(const uint span, const Fourier_waves waves, metal::integer_sequence<uint, Tap...>) const -> void {
         const uint stride = size / Radix;
-        each(lane, stride, lanes, [&](const uint at) {
+        each_share<fourier_longest_line>(stride, lane, lanes, [&](const uint at) {
             const uint within = at % span;
             const Fourier_turns turns = Fourier_turns::of(bearing(-math_tau * float(within) / float(span * Radix)));
-            const auto turned = collected([&](const uint tap) { return complex_product(turns(tap), waves.held[at + tap * stride]); }, taps);
+            const metal::array<float4, Radix> turned{{complex_product(turns(Tap), waves.held[at + Tap * stride])...}};
             const auto joined = butterfly([&](const uint tap) { return turned[tap]; }, metal::integral_constant<uint, Radix>{});
-            each([&](const uint tap) { waves.spare[(at - within) * Radix + within + tap * span] = joined[tap]; }, taps);
+            ((waves.spare[(at - within) * Radix + within + Tap * span] = joined[Tap]), ...);
         });
     }
 
     template <uint... Radix>
     auto stage(const uint radix, const uint span, const Fourier_waves waves, metal::integer_sequence<uint, Radix...>) const -> void {
-        (static_cast<void>(radix == Radix ? (stage<Radix>(span, waves), 0U) : 0U), ...);
+        (static_cast<void>(radix == Radix ? (stage<Radix>(span, waves, metal::make_integer_sequence<uint, Radix>{}), 0U) : 0U), ...);
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     }
 
@@ -137,14 +140,18 @@ struct Fourier_line {
         };
 
         const Fourier_waves loaded{storage.spare, storage.held, sense};
-        each(lane, size, lanes, [&](const uint at) { loaded.held[at] = load(at) * float2(1.0F, sense).xyxy; });
+        each_share<fourier_longest_line>(size, lane, lanes, [&](const uint at) { loaded.held[at] = load(at) * float2(1.0F, sense).xyxy; });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        const uint most = uint(metal::numeric_limits<uint>::digits) - metal::clz(size);
-        return fold(0U, most, 1U, Progress{1U, loaded}, [&](const uint, const Progress done) {
-            const uint radix = fourier_radix(size / done.span);
-            stage(radix, done.span, done.waves, metal::integer_sequence<uint, 2U, 3U, 4U, 5U, 16U>{});
-            return Progress{done.span * radix, {done.waves.spare, done.waves.held, sense}};
-        }, [&](const Progress done) { return done.span < size; }).waves;
+        return fold(
+            Steps<uint(metal::numeric_limits<uint>::digits)>(),
+            Progress{1U, loaded},
+            [&](const uint, const Progress done) {
+                const uint radix = fourier_radix(size / done.span);
+                stage(radix, done.span, done.waves, metal::integer_sequence<uint, 2U, 3U, 4U, 5U, 16U>{});
+                return Progress{done.span * radix, {done.waves.spare, done.waves.held, sense}};
+            },
+            [&](const Progress done) { return done.span < size; })
+            .waves;
     }
 };
 #endif

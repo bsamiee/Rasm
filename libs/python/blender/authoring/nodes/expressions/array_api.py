@@ -5,7 +5,7 @@ from math import e
 from typing import Final
 
 from rasm.nodes.expressions.choices import where
-from rasm.nodes.expressions.terms import Expr, math, vector, xyz
+from rasm.nodes.expressions.terms import clamped, Expr, math, vector, xyz
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -25,6 +25,7 @@ class ExpressionNamespace:
     less = staticmethod(partial(math, "LESS_THAN"))
     greater = staticmethod(partial(math, "GREATER_THAN"))
     logical_and = staticmethod(partial(math, "MULTIPLY"))
+    clip = staticmethod(clamped)
     where = staticmethod(where)
 
     @staticmethod

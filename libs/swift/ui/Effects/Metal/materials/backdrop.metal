@@ -178,7 +178,7 @@ struct Silk {
         const auto threads = shading::basis(normal, tangent);
         const shading::Fuzz sheen{record.sheen, metal::sqrt(shade.rgb), shading::Microflakes::upright(record.roughness), threads};
         const auto silk = shading::Over{sheen, shading::Base{woven(), threads}};
-        const float3 glint = shading::viewed(silk, float3(0.0F, 0.0F, 1.0F), normal)(record.lamp);
+        const float3 glint = shading::viewed(silk, float3(0.0F, 0.0F, 1.0F))(record.lamp);
         return float4(shade.rgb * record.ambient + metal::min(glint * record.highlight, record.limit), shade.a);
     }
 };

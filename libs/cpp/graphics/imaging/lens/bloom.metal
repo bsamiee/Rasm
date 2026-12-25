@@ -54,9 +54,9 @@ constexpr constant uint ghost_limit = 64U;
     const float2 extent = float2(texture_extent(output));
     const float2 offset = pixel_offset(position, extent);
     const float2 detail = float2(metal::max(texture_extent(narrow), texture_extent(wide))) / extent;
-    const Steps<ghost_limit> copies(float(record.count));
-    const float3 light = fold(copies, float3(0.0F), [&](const uint copy, const float3 held) {
-        const float place = float(copy) / float(metal::max(copies.count, 2U) - 1U);
+    const Steps<ghost_limit> steps(float(record.count));
+    const float3 light = fold(steps, float3(0.0F), [&](const uint copy, const float3 held) {
+        const float place = float(copy) / float(metal::max(steps.count, 2U) - 1U);
         const float size = metal::mix(record.first, record.last, place);
         const float2 edge = 0.5F * extent * metal::abs(size);
         const float2 low = metal::max(offset - 0.5F, -edge);
@@ -82,5 +82,5 @@ constexpr constant uint ghost_limit = 64U;
         };
         return metal::all(area > 0.0F) ? held + imaged() : held;
     });
-    output.write(float4(light / float(metal::max(copies.count, 1U)), 0.0F), position);
+    output.write(float4(light / float(metal::max(steps.count, 1U)), 0.0F), position);
 }

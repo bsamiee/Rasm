@@ -35,15 +35,20 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], constant Spans_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float4 stored = input.read(position);
-    const float3 axis = float3(parameters.axis);
     const float3 weights = float3(parameters.luminance);
-    const bool hue = metal::all(axis == float3(1.0F, 0.0F, 0.0F));
+    const bool hue = parameters.metric == sort_metric_hue;
+    const auto measured = [&]() -> float {
+        switch (parameters.metric) {
+        case sort_metric_hue:
+            return hexcone_hue(stored.rgb);
+        case sort_metric_saturation:
+            return to_hsy(unpremultiply_translucent(stored).rgb, weights, parameters.style).y;
+        case sort_metric_luma:
+            return metal::dot(stored.rgb, weights) / translucency(stored.a);
+        }
+    };
     const auto keyed = [&] {
-        const auto coordinates = [&] {
-            const float3 hsy = to_hsy(unpremultiply_translucent(stored).rgb, weights, parameters.style);
-            return metal::dot(axis, metal::select(hsy, float3(0.0F), axis == 0.0F));
-        };
-        const float key = hue ? hexcone_hue(stored.rgb) : metal::all(axis == float3(0.0F, 0.0F, 1.0F)) ? metal::dot(stored.rgb, weights) / translucency(stored.a) : coordinates();
+        const float key = measured();
         const auto jittered = [&] { return metal::fma(-parameters.jitter, 2.0F * unit_draws(int4(0, int(position.y), 0, 0), seeded(parameters.seed)).x - 1.0F, key); };
         const float shifted = parameters.jitter > 0.0F ? jittered() : key;
         const float metric = hue ? metal::fract(shifted) : shifted;

@@ -188,8 +188,8 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
     internal static Fin<PixelExtent> Bounded(PixelExtent extent)
         => Fault.Unless(extent.Width <= MaximumExtent && extent.Height <= MaximumExtent, MetalReason.Oversize, (extent.Width, extent.Height)).Map(_ => extent);
 
-    internal static MPSTemporaryImage Temporary(MPSCommandBuffer buffer, PixelExtent extent, int readers, int channels, TargetKind kind) {
-        using MPSImageDescriptor descriptor = Describe(extent, channels, kind);
+    internal static MPSTemporaryImage Temporary(MPSCommandBuffer buffer, PixelExtent extent, int readers, int channels, TargetKind kind, MPSImageFeatureChannelFormat format) {
+        using MPSImageDescriptor descriptor = Describe(extent, channels, kind, format);
         MPSTemporaryImage image = MPSTemporaryImage.GetTemporaryImage(buffer, descriptor);
         image.ReadCount = (nuint)readers;
         return image;
@@ -317,9 +317,10 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
             return allocate(descriptor);
         });
 
-    private static MPSImageDescriptor Describe(PixelExtent extent, int channels, TargetKind kind)
+    private static MPSImageDescriptor Describe(
+        PixelExtent extent, int channels, TargetKind kind, MPSImageFeatureChannelFormat format = MPSImageFeatureChannelFormat.Float32)
         => MPSImageDescriptor.GetImageDescriptor(
-            MPSImageFeatureChannelFormat.Float32, (nuint)extent.Width, (nuint)extent.Height, (nuint)channels, 1,
+            format, (nuint)extent.Width, (nuint)extent.Height, (nuint)channels, 1,
             MTLTextureUsage.ShaderRead | MTLTextureUsage.RenderTarget | kind switch {
                 TargetKind.Written => MTLTextureUsage.ShaderWrite,
                 TargetKind.Drawn => MTLTextureUsage.Unknown,

@@ -43,7 +43,7 @@ public enum ImageEdges: Sendable {
         case (let first?, let count?) where first.tile != nil && operators.dropFirst().allSatisfy(first.sharesWindow):
             let record = ConvolutionEdgeParameters(window: first.window, response: resolved, count: count)
             let weights = try target.device.buffer(copying: operators.flatMap(\.weights).span)
-            return [try first.sweep(weights: weights, into: target, reading: source, function: "convolution_edges_tiled", parameters: .value(record))]
+            return [try first.sweep(weights: weights, into: target, reading: source, function: "convolution_edges", parameters: .value(record))]
         default:
             let response = try ImageGPU.surface(target)
             let totals = try [ImageGPU.surface(target), ImageGPU.surface(target)]
@@ -64,12 +64,12 @@ public enum ImageEdges: Sendable {
         try ImageGPU.requireMatchingExtent([edges, strength ?? edges], target)
         try ImageGPU.requireDisjoint(reads, from: target)
         try RenderingError.require(width.isFinite && width >= 0 && least.isFinite && threshold.isFinite && (0...1).contains(minimumOpacity) && (0...1).contains(widthByStrength), .parameters)
-        let labels = try [ImageGPU.surface(target), ImageGPU.surface(target)]
+        let labels = try [ImageGPU.surface(target, format: .rgba16Unorm), ImageGPU.surface(target, format: .rgba16Unorm)]
         let colors = try [ink, underlay].map { color throws(RenderingError) in try ImageContours.ink(color, on: target.device) }
         let flood = ImageContours.flood(labels, reach: 0.5 * (width * max(1, abs(least)) + 1))
         let parameters = ImageGPU.attach(
             LineParameters(width: .init(coverage: .init(), value: width, least: least), floor: minimumOpacity, widthByStrength: widthByStrength), [(\.width.coverage, coverage)])
-        return [ImageGPU.kernel("edge_seeds", into: labels[0], reading: [edges], buffers: [.value(EdgeSeedParameters(threshold: threshold))])] + flood.passes + [
+        return [ImageContours.seeds(from: edges, into: labels[0], threshold: threshold, first: 0b0111)] + flood.passes + [
             ImageGPU.kernel("lines", into: target, reading: [flood.labels, strength ?? edges] + colors, buffers: [.value(parameters)], indirectReads: reads)
         ]
     }
@@ -109,7 +109,7 @@ public enum ImageContours: Sendable {
         try RenderingError.require(!strokes.isEmpty && strokes.allSatisfy { stroke in !stroke.marks.isEmpty }, .parameters)
         let marks = try [ImageGPU.surface(target), ImageGPU.surface(target)]
         let claims = try [ImageGPU.surface(target), ImageGPU.surface(target)]
-        let labels = try [ImageGPU.surface(target), ImageGPU.surface(target)]
+        let labels = try [ImageGPU.surface(target, format: .rgba16Unorm), ImageGPU.surface(target, format: .rgba16Unorm)]
         let layers = try [ImageGPU.surface(target, format: .rgba16Float), ImageGPU.surface(target, format: .rgba16Float)]
         let passes = try strokes.enumerated().map { index, stroke throws(RenderingError) in
             try RenderingError.require(
@@ -137,7 +137,7 @@ public enum ImageContours: Sendable {
             let previous = index == 0 ? light : layers[(index - 1) % 2]
             let preparation = [
                 ImageGPU.kernel("outline_claim", into: claim, reading: [mask, prior], buffers: [.value(OutlineClaim(first: width.first))]),
-                ImageGPU.kernel("outline_seeds", into: labels[0], reading: [claim])
+                Self.seeds(from: claim, into: labels[0], threshold: 0, first: 0b0001, second: 0b0010)
             ]
             let paint = ImageGPU.kernel("outlines", into: result, reading: [flood.labels, claim, light, stroke.taper?.texture ?? light, previous], buffers: [.value(width)], indirectReads: reads)
             return markPasses + preparation + flood.passes + [paint]
@@ -162,12 +162,16 @@ public enum ImageContours: Sendable {
         case .silhouette(let depthGuide, let orthographic, let threshold):
             try RenderingError.require(threshold.isFinite && threshold >= 0, .parameters)
             let record = SilhouetteOutlineParameters(first: beginning, stepSquared: threshold * threshold, orthographic: orthographic ? 1 : 0)
-            return ImageGPU.kernel("outlines_silhouette", into: target, reading: [depthGuide, depth, prior], buffers: [.value(record), ImageGPU.origin])
+            return ImageGPU.kernel("outlines_silhouette", into: target, reading: [depthGuide, depth, prior], buffers: [.value(record)])
         }
     }
 
     fileprivate static func ink(_ color: SIMD4<Float>, on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
         try ImageGPU.table([color * SIMD4(color.w, color.w, color.w, 1)], on: device)
+    }
+
+    fileprivate static func seeds(from mask: any MTLTexture, into labels: any MTLTexture, threshold: Float, first: UInt32, second: UInt32 = 0) -> Pass {
+        ImageGPU.kernel("flood_seeds", into: labels, reading: [mask], buffers: [.value(FloodSeedParameters(threshold: threshold, first: first, second: second, complement: 0))])
     }
 
     fileprivate static func flood(_ labels: [any MTLTexture], reach: Float) -> (labels: any MTLTexture, passes: [Pass]) {

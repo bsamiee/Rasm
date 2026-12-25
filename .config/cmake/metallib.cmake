@@ -42,7 +42,7 @@ function(compile_metal units includes)
 endfunction()
 
 function(target_metallib target)
-    cmake_parse_arguments(PARSE_ARGN library "" "INTERFACE;DIGEST" "SOURCES;INCLUDE_TARGETS;OPTIONS;EMBEDDED_IN")
+    cmake_parse_arguments(PARSE_ARGN library "" "INTERFACE" "SOURCES;INCLUDE_TARGETS;OPTIONS;EMBEDDED_IN")
     set(debug_info "$<NOT:$<CONFIG:Release>>")
     set(metal
         "${xcrun}"
@@ -56,20 +56,37 @@ function(target_metallib target)
     # --- [COMPILATION]
 
     set(air_files "")
+    set(units "${library_SOURCES}")
     if(library_SOURCES)
         list(TRANSFORM library_INCLUDE_TARGETS REPLACE "^(.+)$" "$<TARGET_PROPERTY:\\1,INTERFACE_INCLUDE_DIRECTORIES>" OUTPUT_VARIABLE includes)
         compile_metal("${library_SOURCES}" "${includes}")
     else()
         foreach(provider IN LISTS library_INCLUDE_TARGETS)
             get_property(kernels TARGET ${provider} PROPERTY SOURCE_SET_kernels)
+            list(APPEND units ${kernels})
             compile_metal("${kernels}" "$<TARGET_PROPERTY:${provider},INTERFACE_INCLUDE_DIRECTORIES>")
         endforeach()
     endif()
 
+    # --- [LAYOUT]
+
+    set(library_DIGEST "")
+    foreach(package IN LISTS library_INCLUDE_TARGETS target)
+        get_property(type TARGET ${package} PROPERTY TYPE)
+        get_property(sets TARGET ${package} PROPERTY INTERFACE_HEADER_SETS)
+        if(type STREQUAL SHARED_LIBRARY AND sets)
+            interface_digest(${package})
+            compile_metal("${interface_layout}" "")
+            list(APPEND library_DIGEST "${interface_digest}")
+        endif()
+    endforeach()
+    list(REMOVE_DUPLICATES air_files)
+    list(POP_FRONT library_DIGEST library_DIGEST)
+
     # --- [LISTING]
 
     set(published "")
-    foreach(unit IN LISTS library_SOURCES kernels)
+    foreach(unit IN LISTS units)
         file(STRINGS "${unit}" stages REGEX "^MATERIAL_(STAGE|JOIN)\\(" LIMIT_COUNT 1)
         if(stages)
             list(APPEND published "${unit}")

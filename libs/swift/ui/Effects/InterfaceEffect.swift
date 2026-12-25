@@ -3,6 +3,7 @@ public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 internal import Interface
+internal import ShadingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -320,13 +321,17 @@ public enum InterfaceEffect: DrawnEffect {
         let resolved: (SurfaceRegion) -> RegionRecord = { region in region.record(isRTL: context.isRTL) }
         let bearing: (Angle) -> SIMD2<Float> = { angle in SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))) }
         func merged(_ regions: [MergeRegionRecord], function: InterfaceFunction, radius: CGFloat, rim: Color, width: CGFloat, light: Angle, share: CGFloat) -> EffectDraw {
+            let regions = regions.prefix(Int(shader_most_regions))
             let radius = max(0, radius)
             let support = radius * log(CGFloat(max(1, regions.count)) / CGFloat(Float16.ulpOfOne))
+            let edge = bearing(light)
+            let lamp = MaterialLighting.Light(direction: SIMD3(edge.x, edge.y, 1), intensity: .pi * unit(share))
+            let room = MaterialLighting(roughness: 0.4, environment: 0, lights: [lamp]).illumination(in: context)
             let reach = function == .contentMerge ? support + max(width, pixel) + pixel : 0
             let record = ControlMergeRecord(
-                rimColor: color(rim), light: bearing(light), radius: Float(radius), rim: positive(width), reach: Float(reach), shading: unit(share), support: Float(support),
+                rimColor: color(rim), room: room.record, radius: Float(radius), rim: positive(width), reach: Float(reach), relief: Float(radius) * unit(share), index: 1.5, support: Float(support),
                 regions: UInt32(regions.count))
-            return EffectDraw(function, record, payload: Data(elements: regions), reach: CGSize(width: reach, height: reach))
+            return EffectDraw(function, record, payload: Data(elements: Array(regions)) + room.lamps, reach: CGSize(width: reach, height: reach))
         }
         switch self {
         case .controlMerge(let regions, let radius, let fill, let rim, let width, let light, let share):
@@ -354,7 +359,7 @@ public enum InterfaceEffect: DrawnEffect {
             return EffectDraw(luminance == nil ? InterfaceFunction.contrastVeil : .mappedContrastVeil, record, images: [luminance], reach: CGSize(width: reach, height: reach))
         case .spotlight(let regions, let dim, let feather, let rim, let width, let desaturation, let source, let falloff, let pointer):
             let offset = pointer?.position ?? .zero
-            let lit = regions.filter(\.isDrawable).map { region in region.record(isRTL: context.isRTL, offset: offset) }
+            let lit = regions.filter(\.isDrawable).prefix(Int(shader_most_regions)).map { region in region.record(isRTL: context.isRTL, offset: offset) }
             let presence = unit(pointer?.presence ?? 1)
             let attenuation = SIMD4<Float>(1, 1, 1, presence)
             let record = SpotlightRecord(
@@ -371,13 +376,17 @@ public enum InterfaceEffect: DrawnEffect {
         case .voiceOrb(let state, let listening, let thinking, let speaking, let rim, let frequency, let turbulence, let emission, let seed, let appearance):
             let mix = SIMD3<Float>(state.mix)
             let origin = appearance.highlightPosition
+            let glint = MaterialLighting.Light(
+                direction: SIMD3(Float(2 * origin.x - 1), Float(2 * origin.y - 1), 1), intensity: max(0, appearance.highlightGain), color: appearance.highlight, angularRadius: 0.1)
+            let room = MaterialLighting(roughness: pow(2 / (max(1, appearance.gloss) + 2), 0.25), lights: [glint]).illumination(in: context)
+            let tones = SIMD3<Float>(state.bands)
             let record = VoiceOrbRecord(
-                color: color(listening) * mix.x + color(thinking) * mix.y + color(speaking) * mix.z, bands: SIMD4(SIMD3<Float>(state.bands), 0), ribbon: color(appearance.ribbon),
-                highlight: color(appearance.highlight), glint: SIMD2(Float(2 * origin.x - 1), Float(2 * origin.y - 1)), opacity: SIMD2(appearance.opacity.lowerBound, appearance.opacity.upperBound),
-                agitation: mix.y, phase: Float(state.phase.truncatingRemainder(dividingBy: 1)), level: Float(state.level), rim: positive(rim), frequency: positive(frequency),
-                turbulence: positive(turbulence), emission: positive(emission), seed: seed, gloss: max(1, appearance.gloss), highlightGain: max(0, appearance.highlightGain),
-                ribbonGain: max(0, appearance.ribbonGain), haloGain: max(0, appearance.haloGain))
-            return EffectDraw(InterfaceFunction.voiceOrb, record)
+                color: color(listening) * mix.x + color(thinking) * mix.y + color(speaking) * mix.z, ribbon: color(appearance.ribbon), room: room.record,
+                bands: PackedFloat3(x: tones.x, y: tones.y, z: tones.z), level: Float(state.level), opacity: SIMD2(appearance.opacity.lowerBound, appearance.opacity.upperBound), index: 1.5,
+                agitation: mix.y, phase: Float(state.phase.truncatingRemainder(dividingBy: 1)), rim: positive(rim), frequency: positive(frequency), turbulence: positive(turbulence),
+                emission: positive(emission), ribbonGain: max(0, appearance.ribbonGain), haloGain: max(0, appearance.haloGain), resting: 0.35, haze: 0.2, sheet: 0.18, swirl: 1.4, depth: 1.6,
+                seed: seed)
+            return EffectDraw(InterfaceFunction.voiceOrb, record, payload: room.lamps)
         case .pixelLoupe(let center, let magnification, let region, let marked, let grid, let mark):
             let region = region ?? fallback
             let zoom = magnification.isFinite ? max(1, magnification) : 1
@@ -387,7 +396,7 @@ public enum InterfaceEffect: DrawnEffect {
                 width: abs(safeCenter.x - anchor.x) + region.frame.width / 2 * (1 - 1 / zoom) + pixel, height: abs(safeCenter.y - anchor.y) + region.frame.height / 2 * (1 - 1 / zoom) + pixel)
             let record = PixelLoupeRecord(
                 region: resolved(region), grid: color(grid), mark: color(mark), center: SIMD2(Float(safeCenter.x), Float(safeCenter.y)), anchor: SIMD2(Float(anchor.x), Float(anchor.y)),
-                marked: SIMD2<Float>(marked), zoom: Float(zoom))
+                marked: SIMD2<Float>(marked), onset: SIMD2(5, 7), zoom: Float(zoom))
             return EffectDraw(InterfaceFunction.pixelLoupe, record, reach: reach)
         case .liquidLevel(let level, let amplitude, let phase, let top, let bottom, let rim, let region, let meniscus, let waves, let rate, let noise, let seed, let back):
             let time = phase ?? context.time
@@ -397,7 +406,7 @@ public enum InterfaceEffect: DrawnEffect {
             }
             let record = LiquidLevelRecord(
                 region: resolved(region ?? fallback), top: color(top), bottom: color(bottom), rim: color(rim), waves: waves, phase: turns(rate), backPhase: turns(back ?? -0.72 * rate),
-                value: unit(level.value), tilt: Float(level.tilt), amplitude: positive(amplitude), meniscus: positive(meniscus), noise: positive(noise), seed: seed)
+                back: SIMD2(0.85, 0.42), value: unit(level.value), tilt: Float(level.tilt), amplitude: positive(amplitude), meniscus: positive(meniscus), noise: positive(noise), crest: 0.4, seed: seed)
             return EffectDraw(InterfaceFunction.liquidLevel, record)
         case .holdFill(let progress, let press, let region, let fill, let rim, let edgeWidth):
             let region = region ?? fallback
@@ -406,13 +415,14 @@ public enum InterfaceEffect: DrawnEffect {
             let point = CGPoint(x: min(max(safePress.x, region.frame.minX), region.frame.maxX), y: min(max(safePress.y, region.frame.minY), region.frame.maxY))
             let radius = held > 0 && held < 1 && region.isDrawable ? region.fillRadius(from: point, progress: held, isRTL: context.isRTL) : 0
             let record = HoldFillRecord(
-                region: resolved(region), fill: color(fill), rim: color(rim), press: SIMD2(Float(point.x), Float(point.y)), progress: Float(held), radius: Float(radius), edge: positive(edgeWidth))
+                region: resolved(region), fill: color(fill), rim: color(rim), press: SIMD2(Float(point.x), Float(point.y)), progress: Float(held), radius: Float(radius), edge: positive(edgeWidth),
+                wake: SIMD2(Float(max(5 * edgeWidth, 6 * pixel)), 0.28))
             return EffectDraw(InterfaceFunction.holdFill, record)
         case .scanReveal(let progress, let angle, let width, let analysis, let ink, let grid, let decay, let feather, let tint, let opacity, let guides):
             let region = color(tint ?? ink)
             let record = ScanRevealRecord(
                 color: color(ink), tint: SIMD4(region.x, region.y, region.z, region.w * unit(opacity)), axis: bearing(angle), progress: unit(progress), width: Float(max(pixel, width)),
-                grid: Float(max(pixel, grid)), decay: Float(max(pixel, decay)), feather: unit(feather), guides: unit(guides))
+                grid: Float(max(pixel, grid)), decay: Float(max(pixel, decay)), feather: unit(feather), guides: unit(guides), base: 0.2, fade: 0.08)
             return EffectDraw(InterfaceFunction.scanReveal, record, images: [analysis])
         }
     }

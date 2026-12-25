@@ -11,9 +11,9 @@ target_sources(
     rasm-test-material
     PUBLIC FILE_SET HEADERS BASE_DIRS "${support}" FILES "${support}/metal/appearance.hpp" "${support}/metal/bakery.hpp" "${support}/metal/photograph.hpp"
 )
-target_link_libraries(rasm-test-material PUBLIC rasm-material-shaders rasm-test-metal-compute)
+target_link_libraries(rasm-test-material PUBLIC rasm-material-shaders rasm-scheduling rasm-test-metal-compute)
 target_compile_definitions(rasm-test-material PUBLIC "MATERIAL_SHADERS=\"$<TARGET_FILE_DIR:rasm-material-shaders>/rasm-material-shaders.metallib\"")
-target_frameworks(rasm-test-material PRIVATE CoreGraphics ImageIO)
+target_frameworks(rasm-test-material PRIVATE ImageIO)
 add_dependencies(rasm-test-material rasm-material-shaders_metallib rasm-material-shaders_listing)
 
 add_executable(material-sheet "${support}/metal/sheet.mm")

@@ -2,143 +2,71 @@
 
 #include "effect.h"
 #include "graphics/effects/blur.h"
-#include "graphics/imaging/optics/convolution.h"
-#include "graphics/shading/aperture.h"
+#include "graphics/imaging/filters/convolution.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Layer_picture {
+    Layer_site at;
+
+    auto position() const -> float2 { return at.site.position; }
+
+    auto bounds() const -> float4 { return at.site.bounds; }
+
+    auto pixel() const -> float { return at.site.pixel; }
+
+    auto step(const float2) const -> float { return at.site.pixel; }
+
+    auto stride() const -> float { return transferred(at.site.encoding) ? 1.0F : 2.0F; }
+
+    auto gamut() const -> metal_working_gamut { return wide_gamut(at.site.encoding) ? display_p3_gamut : rec709_gamut; }
+
+    auto original() const -> float4 { return at.site.linear(at.center()); }
+
+    auto taps(const shader_blur_edge edge) const { return blur_taps(at.clamped_linear(), Blur_domain{bounds(), float2(pixel()), edge}); }
+
+    auto soft(const float radius, const float sigma, const float taps_most, const shader_blur_edge edge) const -> float4 {
+        return blur_disc(taps(edge), Blur_footprint{position(), radius, taps_most, sigma}, pixel());
+    }
+
+    auto measured(const shader_varying radius) const -> float {
+        return varied(radius, at.place(), [&] { return at.center(); });
+    }
+
+    auto tinted(const float4 color, const shader_backdrop_blur record) const -> float4 {
+        return blur_tint(color, record, unpremultiply(display_decoded_premultiplied(float4(at.site.colors[0]), at.site.encoding)));
+    }
+
+    template <typename Color>
+    auto resolved(const bool active, const Color color) const -> half4 {
+        return active ? at.site.shown(color()) : at.center();
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto linear_taps(const Layer_site at, const shader_blur_edge edge) { return blur_taps(at.clamped_linear(), Blur_domain{at.site.bounds, float2(at.site.pixel), edge}); }
+static inline auto linear_taps(const Layer_site at, const shader_blur_edge edge) { return Layer_picture{at}.taps(edge); }
 
-// --- [BLURS]
+template <typename Record>
+struct Layer_blur {
+    Record record;
 
-struct Gaussian_blur {
-    shader_gaussian_blur record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const auto filtered = [&] {
-            const auto tap = linear_taps(at, record.edge);
-            const bool round = metal::all(record.direction == 0.0F);
-            const Blur_footprint footprint{at.site.position, record.radius, record.taps, round ? record.sigma / record.radius : record.sigma};
-            return round ? blur_disc(tap, footprint, at.site.pixel) : blur_gaussian(tap, footprint, Blur_axis{record.direction, at.site.pixel, transferred(at.site.encoding) ? 1.0F : 2.0F});
-        };
-        return record.radius >= 0.25F ? at.site.shown(filtered()) : at.center();
-    }
+    auto operator()(const Layer_site at) const -> half4 { return blurred(record, Layer_picture{at}); }
 };
-
-struct Kawase_blur {
-    shader_kawase_blur record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const auto filtered = [&] {
-            const auto tap = linear_taps(at, record.edge);
-            const auto shared = [&](const float2 offset, const float share) __attribute__((always_inline)) {
-                const auto sample = tap(at.site.position + offset, share);
-                return sample * (record.karis == 0U ? 1.0F : karis_weight(blur_average(sample)));
-            };
-            const auto pyramid = fold(0U, uint(record.stages), 1U, shared(float2(0.0F), 4.0F), [&](const uint stage, const metal::float2x4 sum) {
-                const float radius = 0.45F * record.radius * metal::fast::exp2(-float(stage));
-                return sum + kawase_ring<true>(shared, float2(radius));
-            });
-            return blur_average(pyramid);
-        };
-        return record.radius >= 0.25F ? at.site.shown(filtered()) : at.center();
-    }
-};
-
-static inline auto spiralled(const Layer_site at, const float radius, const float taps, const shader_blur_edge edge) -> half4 {
-    const auto filtered = [&] { return at.site.shown(blur_disc(linear_taps(at, edge), Blur_footprint{at.site.position, radius, taps, 0.5F}, at.site.pixel)); };
-    return radius >= 0.25F ? filtered() : at.center();
-}
-
-struct Field_blur {
-    shader_field_blur record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        return spiralled(at, metal::abs(varied(record.radius, at.place(), [&] { return at.center(); })), record.taps, record.edge);
-    }
-};
-
-static inline auto dithered_sdr(const Layer_site at, const half4 color) -> half4 {
-    const bool sdr = transferred(at.site.encoding) && metal::all(color.rgb >= 0.0H) && metal::all(color.rgb <= color.a);
-    const float3 lift = pixel_sequence(at.site.position, at.site.pixel).triple(0U) - 0.5F;
-    return sdr ? half4(quantized_associated(float4(color), float(UCHAR_MAX), lift, [](const float3 code) { return srgb_decoded(code); })) : color;
-}
 
 struct Backdrop_blur {
     shader_backdrop_blur record;
 
     auto operator()(const Layer_site at) const -> half4 {
-        const float4 tint = unpremultiply(display_decoded_premultiplied(float4(at.site.colors[0]), at.site.encoding));
-        const auto filtered = [&] { return blur_disc(linear_taps(at, shader_blur_edge_normalize), Blur_footprint{at.site.position, record.radius, record.taps, record.falloff}, at.site.pixel); };
-        const float4 sampled = record.radius >= 0.25F ? filtered() : display_decoded_premultiplied(float4(at.center()), at.site.encoding);
-        return dithered_sdr(at, at.site.shown(blur_tint(sampled, record, tint)));
-    }
-};
-
-struct Directional_blur {
-    shader_directional_blur record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        return record.radius >= 0.25F
-                   ? at.site.shown(blur_streak(linear_taps(at, record.edge), at.site.position, blur_direction(record, at.site.position, at.site.bounds), at.site.pixel, record.taper, record.taps))
-                   : at.center();
-    }
-};
-
-struct Spectral_blur {
-    shader_spectral_blur record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        return metal::length_squared(record.axis) >= 0.01F ? at.site.shown(blur_spectral(linear_taps(at, record.edge), at.site.position, record.axis, at.site.pixel, record.taps)) : at.center();
-    }
-};
-
-struct Bokeh_blur {
-    shader_bokeh_blur record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const float radius = metal::abs(varied(record.radius, at.place(), [&] { return at.center(); }));
-        const auto blurred = [&] {
-            const float inv_pixel = 1.0F / at.site.pixel;
-            const float radius_pixels = radius * inv_pixel;
-            const float taps = metal::min(record.taps, disc_texels(radius / metal::min(record.iris.squeeze, 1.0F), at.site.pixel));
-            const float inv_taps = 1.0F / taps;
-            const auto outline = iris_outline(record.iris);
-            const auto aperture = iris_tap(record.iris, record.fringe);
-            const float2 radial = 2.0F * (at.site.uv() - 0.5F);
-            const auto vignetted = iris_cat_eye(record.iris, radial * record.cat_eye);
-            const float2 axes(1.0F / record.iris.squeeze, 1.0F);
-            const float2 first = bearing(record.swirl * metal::fast::length(radial));
-            const auto tap = linear_taps(at, shader_blur_edge_clamp);
-            const auto total = radial_sum(metal::float2x4(0.0F), first, math_golden_angle, taps, [&](const float2 heading, const float index) {
-                const float2 offset = axes * heading * (radius * metal::fast::sqrt((index + 0.5F) * inv_taps));
-                const float2 offset_pixels = offset * inv_pixel;
-                const float4 color = tap(at.site.position + offset, 1.0F)[0];
-                const float luma = metal::max(straight_luma(color), 0.0F);
-                const float gain = 1.0F + record.highlights * luma;
-                const float4 clipped = record.cat_eye > 0.0F ? vignetted(offset_pixels, float4(radius_pixels)) : float4(1.0F);
-                const float4 weights = aperture(outline(offset_pixels), radius_pixels) * clipped * float4(float3(gain), 1.0F);
-                return metal::float2x4(color * weights, weights);
-            });
-            const float4 light = safe_div(total[0], total[1], at.site.linear(at.center()));
-            return at.site.shown(float4(light.rgb, metal::saturate(light.a)));
-        };
-        return radius >= 0.25F ? blurred() : at.center();
-    }
-};
-
-struct Motion_blur {
-    shader_motion_blur record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const float2 travel = record.velocity * (record.shutter * 0.5F);
-        const auto exposed = [&] { return at.site.shown(blur_streak(linear_taps(at, shader_blur_edge_clamp), at.site.position, travel, at.site.pixel, record.taper, record.taps)); };
-        return metal::length_squared(travel) >= 0.0625F ? exposed() : at.center();
+        const half4 color = blurred(record, Layer_picture{at});
+        const bool sdr = transferred(at.site.encoding) && metal::all(color.rgb >= 0.0H) && metal::all(color.rgb <= color.a);
+        const float3 lift = pixel_sequence(at.site.position, at.site.pixel).triple(0U) - 0.5F;
+        return sdr ? half4(quantized_associated(float4(color), float(UCHAR_MAX), lift, [](const float3 code) { return srgb_decoded(code); })) : color;
     }
 };
 
@@ -212,22 +140,21 @@ struct Bilateral {
 
 // --- [OPTICS]
 
-struct Diffraction {
+struct Starburst {
     shader_diffraction record;
 
     auto operator()(const Layer_site at) const -> half4 {
         const auto sample = linear_taps(at, shader_blur_edge_transparent);
         const device float4* const profile = at.site.items<float4>();
         const float4 center = sample(at.site.position, 1.0F)[0];
-        const float3 direct = bright_light(center.rgb, record.threshold * center.a, 0.0F);
+        const auto exposed = [&](const float4 light) { return bright_light(light.rgb, record.threshold * light.a, 0.0F); };
+        const float3 direct = exposed(center);
         const auto starred = [&] {
-            const float3 halo = fold(0U, record.rays, 1U, float3(0.0F), [&](const uint ray, const float3 total) {
+            const float3 halo = fold(Steps<shader_diffraction_most_rays>(record.rays), float3(0.0F), [&](const uint ray, const float3 total) {
                 const float2 axis = profile[record.taps + ray].xy;
-                return fold(0U, record.taps, 1U, total, [&](const uint tap, const float3 sum) {
+                return fold(Steps<shader_blur_most_taps>(record.taps), total, [&](const uint tap, const float3 sum) {
                     const float4 energy = profile[tap];
-                    const float4 light = sample(at.site.position + energy.w * axis, 1.0F)[0];
-                    const float3 exposed = bright_light(light.rgb, record.threshold * light.a, 0.0F);
-                    return metal::fma(exposed - direct, energy.rgb, sum);
+                    return metal::fma(exposed(sample(at.site.position + energy.w * axis, 1.0F)[0]) - direct, energy.rgb, sum);
                 });
             });
             return at.site.shown(float4(center.a > 0.0F ? center.rgb + halo : float3(0.0F), center.a));
@@ -236,30 +163,18 @@ struct Diffraction {
     }
 };
 
-struct Chromatic_fringe {
-    shader_chromatic_fringe record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const float2 radial = at.site.uv() * 2.0F - 1.0F;
-        const float radius = metal::fast::length(radial);
-        const float2 axis = metal::any(record.axis != 0.0F) ? record.axis : radius > 0.0F ? radial * (metal::fast::powr(radius * M_SQRT1_2_F, record.order) / radius) : float2(0.0F);
-        const float2 shift = record.separation * axis;
-        return metal::length_squared(shift) >= 0.01F ? at.site.shown(blur_spectral(linear_taps(at, shader_blur_edge_clamp), at.site.position, shift, at.site.pixel, record.taps)) : at.center();
-    }
-};
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_EFFECT("gaussian_blur", SwiftUI::Layer, Gaussian_blur);
-INSTANTIATE_EFFECT("kawase_blur", SwiftUI::Layer, Kawase_blur);
-INSTANTIATE_EFFECT("field_blur", SwiftUI::Layer, Field_blur);
+INSTANTIATE_EFFECT("gaussian_blur", SwiftUI::Layer, Layer_blur<shader_gaussian_blur>);
+INSTANTIATE_EFFECT("kawase_blur", SwiftUI::Layer, Layer_blur<shader_kawase_blur>);
+INSTANTIATE_EFFECT("field_blur", SwiftUI::Layer, Layer_blur<shader_field_blur>);
 INSTANTIATE_EFFECT("backdrop_blur", SwiftUI::Layer, Backdrop_blur);
-INSTANTIATE_EFFECT("directional_blur", SwiftUI::Layer, Directional_blur);
-INSTANTIATE_EFFECT("spectral_blur", SwiftUI::Layer, Spectral_blur);
-INSTANTIATE_IMAGE_EFFECT("bokeh_blur", SwiftUI::Layer, Bokeh_blur);
-INSTANTIATE_IMAGE_EFFECT("motion_blur", SwiftUI::Layer, Motion_blur);
+INSTANTIATE_EFFECT("directional_blur", SwiftUI::Layer, Layer_blur<shader_directional_blur>);
+INSTANTIATE_EFFECT("spectral_blur", SwiftUI::Layer, Layer_blur<shader_spectral_blur>);
+INSTANTIATE_IMAGE_EFFECT("bokeh_blur", SwiftUI::Layer, Layer_blur<shader_bokeh_blur>);
+INSTANTIATE_IMAGE_EFFECT("motion_blur", SwiftUI::Layer, Layer_blur<shader_motion_blur>);
 INSTANTIATE_IMAGE_EFFECT("kuwahara", SwiftUI::Layer, Kuwahara);
 INSTANTIATE_IMAGE_EFFECT("sharpen", SwiftUI::Layer, Sharpen);
 INSTANTIATE_IMAGE_EFFECT("bilateral", SwiftUI::Layer, Bilateral);
-INSTANTIATE_IMAGE_EFFECT("diffraction", SwiftUI::Layer, Diffraction);
-INSTANTIATE_IMAGE_EFFECT("chromatic_fringe", SwiftUI::Layer, Chromatic_fringe);
+INSTANTIATE_IMAGE_EFFECT("diffraction", SwiftUI::Layer, Starburst);
+INSTANTIATE_IMAGE_EFFECT("chromatic_fringe", SwiftUI::Layer, Layer_blur<shader_chromatic_fringe>);

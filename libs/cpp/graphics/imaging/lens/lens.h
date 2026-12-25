@@ -125,6 +125,21 @@ static inline auto field_offset(const float2 centered, const float2 extent) -> f
     };
 }
 
+static inline auto highlight_weight(const float4 color, const float stops) -> float4 {
+    const float peak = metal::max3(color.r, color.g, color.b);
+    return float4(float3(metal::exp2(stops * metal::saturate(safe_div(peak, color.a, peak)))), 1.0F);
+}
+
+// --- [DISPERSION]
+
+template <typename Tap>
+static inline auto dispersed_along(const Tap tap, const float2 position, const float2 reach, const float pixel, const float most = float(visible_light.count), const metal_working_gamut gamut = rec709_gamut)
+    -> float4 {
+    const float taps = metal::clamp(metal::ceil(2.0F * metal::length(reach) / metal::max(pixel, FLT_MIN)), 1.0F, metal::max(most, 1.0F));
+    const float middle = 0.5F * (visible_light.shortest + visible_light.longest);
+    return dispersed(uint(taps), [&](const float length) { return tap(position + reach * ((length - middle) / (visible_light.longest - middle))); }, gamut);
+}
+
 // --- [ILLUMINATION]
 
 static inline auto lens_illumination(const Lens lens, const float2 pixel, const float strength) -> float {

@@ -2,8 +2,8 @@
 
 from collections.abc import Iterable, Mapping
 from functools import partial
-from itertools import batched, chain
-from math import hypot, log
+from itertools import batched, chain, islice, starmap
+from math import log
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Final, get_args, get_origin, get_type_hints, Self
@@ -13,25 +13,27 @@ from expression import Some
 from mathutils import Color
 import msgspec
 import numpy
+from numpy.typing import NDArray
+import PyOpenColorIO
 
-from rasm.image_data.sources.tags import Tag
 from rasm.materials.surfaces.anisotropy import aspect_fit, geometry_normal, lobe_inputs, Orientation
 from rasm.materials.surfaces.closures import Bsdf, bsdf, bsdf_inputs, bsdf_socket, conductor_bsdf, input_value, mix_shader, openpbr_role, openpbr_term, ports, socket_name, ThinFilm
 from rasm.materials.surfaces.inputs import product, unit_factor, value_or
 from rasm.materials.surfaces.layers import layered, mix_fields, mix_terms, phase_areas
 from rasm.materials.surfaces.normals import bump, displacement, uv_frame
+from rasm.materials.texture_maps.channels import DATA_TAG
 from rasm.materials.texture_maps.sampling import image_fields, ImagePlane
-from rasm.nodes.expressions.terms import Expr, math, rgba, Scalar, Term, vector, xyz
-from rasm.rasters.color.processors import REC709_SCENE
+from rasm.nodes.expressions.terms import Expr, math, Scalar, Term
 from rasm.records.faults import Outcome
 from rasm.records.fields import label
-from rasm.textures.materials.listing import Listing, Plane
+from rasm.textures.materials.listing import Listing
 from rasm.textures.materials.maps import MaterialMaps
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 REFERENCE_WHITE: Final = 203.0
-_COLOR_TAG: Final = Tag(space=Some(REC709_SCENE), alpha=Some("CHANNEL_PACKED"), view_as_render=Some(False))
+_SCENE_TAG: Final = msgspec.structs.replace(DATA_TAG, space=Some(PyOpenColorIO.ROLE_SCENE_LINEAR))
+_DARKEST: Final = 1e-5
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -76,6 +78,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
     substrate_normal: Annotated[Term, "Geometry Normal"] = None
     slope_variance: Scalar | None = None
     diffuse_roughness: Annotated[Scalar | None, "Base Diffuse Roughness"] = None
+    specular_color: Annotated[Term, "Specular Color"] = None
     coat: Coat | None = None
     cutout: Scalar | None = None
     parameters: Mapping[str, Term] = MappingProxyType({})
@@ -93,59 +96,48 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def from_maps(cls, maps: MaterialMaps, /, *, uv_map: str, name: str, white_luminance: float = REFERENCE_WHITE, geometry_m: Scalar | None = None) -> Self:
-        """Attaches a bake with its chart gutters filled, reaching every OpenPBR input the listing names.
+        """Binds a bake with its chart gutters filled to every OpenPBR input the listing names.
 
-        Emission of `white_luminance` cd/m² renders as 1.0. Varying properties the shading model has
-        no input for become controls under their listed names.
+        Emission of `white_luminance` cd/m² renders as 1.0. Varying single-lane properties without an
+        OpenPBR input become controls under their listed names, lengths under an `_m` suffix.
 
         Returns:
             Surface terms with uniform properties as literals and lobes of zero weight left out.
         """
         channels = maps.listing.channels
-        lanes, colors = _sampled(maps.extended(), name, uv_frame(uv_map)[0])
-        value = {key: held[0] for key, held in lanes.items()}
-        metalness, scale = lanes["conductor"][3], 1.0 / white_luminance
-        roughness, orientation = _lobe(value["specular_roughness"], *lanes["anisotropy"])
-        coat_roughness, coat_orientation = _lobe(value["coat_roughness"], *lanes["coat_anisotropy"])
-        body, scattering, depth = _medium(colors["transmission_color"], lanes["scattering"][:3], value["transmission_depth"])
-        stated = {
-            term: part for key, channel in channels.items() if not channel.derived for term, part in zip(channel.inputs, (colors.get(key, _vector(lanes[key])), lanes[key][-1]), strict=False)
-        } | {
-            "base_color": colors["color"],
-            "base_weight": None,
-            "specular_roughness": roughness,
-            "specular_color": mix_terms(metalness, colors["specular_color"], colors["edge_tint"]),
-            "specular_weight": mix_terms(metalness, lanes["specular_color"][3], value["conductor_weight"]),
-            "transmission_color": body,
-            "transmission_depth": None,
-            "transmission_scatter": scattering,
-            "transmission_scatter_anisotropy": lanes["scattering"][3],
-            "transmission_dispersion_scale": value["dispersion"],
-            "transmission_dispersion_abbe_number": 1.0,
-            "coat_roughness": coat_roughness,
-            "emission_luminance": product(lanes["emission_color"][3], scale),
-            "geometry_thin_walled": value["geometry_thin_walled"] == 1.0 or None,
-        }
-        absent = tuple(term.removesuffix(measure) for term, part in stated.items() for measure in ("weight", "luminance") if part == 0.0 and term.endswith(measure) and not term.startswith("specular"))
-        present = {term: part for term, part in stated.items() if part is not None and not term.startswith(absent)}
-        haze = value["haze"], value["haze_spread"]
-        low, high = lanes["element"]
+        colors, scalars, fields = _openpbr(maps.extended(), white_luminance)
+        whole = frozenset(key for key, channel in channels.items() if channel.most == numpy.iinfo(numpy.uint16).max)
+        terms = _sampled(colors, scalars | fields, whole, name, uv_frame(uv_map)[0])
+        roles = {openpbr_role(term): terms[term] for term in (*colors, *scalars)}
+        lobes = {lobe: {field: roles[role] for field, role in sockets.items() if role in roles} for lobe, sockets in _SOCKETS.items()}
+        lengths = {role: roles[role] for role in ("Transmission Depth", "Subsurface Radius") if role in roles}
+        stated = lengths.keys() | set(chain.from_iterable(sockets.values() for sockets in _SOCKETS.values()))
+        axis, coat_axis = ((terms[f"{key}_cosine"], terms[f"{key}_sine"]) for key in ("anisotropy", "coat_anisotropy"))
+        haze = terms["haze"], terms["haze_spread"]
         return cls(
+            **lobes[SurfaceFields],
             uv_map=uv_map,
-            metalness=metalness,
-            height_m=value["height"],
-            slope_variance=value["slope_variance"],
-            orientation=orientation,
-            coverage=value["coverage"],
-            coat=Coat(orientation=coat_orientation, slope_variance=value["coat_slope_variance"], height_m=value["coat_height"], height_weight=1.0, thickness_m=value["coat_thickness"])
-            if "coat_weight" in present
+            height_m=terms["height"],
+            slope_variance=terms["slope_variance"],
+            orientation=Orientation(*axis) if any(axis) else None,
+            coverage=terms["coverage"],
+            coat=Coat(
+                **lobes[Coat],
+                orientation=Orientation(*coat_axis) if any(coat_axis) else None,
+                slope_variance=terms["coat_slope_variance"],
+                height_m=terms["coat_height"],
+                height_weight=1.0,
+                thickness_m=terms["coat_thickness"],
+            )
+            if lobes[Coat]
             else None,
-            parameters={openpbr_role(term): part for term, part in present.items()},
-            lengths={role: length for role, length, weight in (("Transmission Depth", depth, "transmission_weight"), ("Subsurface Radius", 1.0, "subsurface_weight")) if weight in present},
-            thickness_m=None if value["thickness"] == 0.0 else value["thickness"],
-            haze=None if 0.0 in haze else haze,
-            element=None if low == high == 0.0 else high * 2.0**-16 + low * 2.0**-32,
-            controls={f"{key}_m" if channels[key].code == "m" else key: value[key] for key in maps.varying if channels[key].lanes == 1 and not channels[key].inputs},
+            film=ThinFilm(**lobes[ThinFilm]) if lobes[ThinFilm] else None,
+            parameters={role: term for role, term in roles.items() if role not in stated},
+            lengths=lengths,
+            thickness_m=terms["thickness"] or None,
+            haze=haze if all(haze) else None,
+            element=terms["element"] or None,
+            controls={f"{key}_m" if channels[key].code == "m" else key: terms[key] for key in maps.varying if key in fields},
             geometry_m=geometry_m,
         )
 
@@ -224,8 +216,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
 
 
 _SOCKETS: Final[Mapping[type[msgspec.Struct], Mapping[str, str]]] = {
-    lobe: {name: get_args(annotation)[1] for name, annotation in get_type_hints(lobe, include_extras=True).items() if get_origin(annotation) is Annotated}
-    for lobe in (SurfaceFields, Coat)
+    lobe: {name: get_args(annotation)[1] for name, annotation in get_type_hints(lobe, include_extras=True).items() if get_origin(annotation) is Annotated} for lobe in (SurfaceFields, Coat, ThinFilm)
 }
 
 _PORTS = (
@@ -345,67 +336,91 @@ def _units_per_meter(meters_per_unit: Term, /) -> Scalar:
     return 1.0 / meters_per_unit if isinstance(meters_per_unit, float | int) else math("DIVIDE", 1.0, math("MAXIMUM", meters_per_unit, 0.0))
 
 
-def _scene_linear(red: float, green: float, blue: float, /) -> tuple[float, float, float, float]:
-    scene = Color((red, green, blue)).from_rec709_linear_to_scene_linear()
-    return scene.r, scene.g, scene.b, 1.0
+# --- [MAPS]
 
 
-def _sampled(maps: MaterialMaps, name: str, coordinates: Term, /) -> tuple[dict[str, tuple[Scalar, ...]], dict[str, Term]]:
-    """Samples every stored property once in scene linear, each color from an image of its own and other lanes packed four to an image."""
-    base, conductor = maps["base_color"], maps["conductor"]
-    metalness = conductor[..., 3:]
-    channels = {key: channel for key, channel in maps.listing.channels.items() if not channel.derived or key == "color"}
-    held = {key: maps[key] for key in channels} | {"color": (1.0 - metalness) * base[..., :3] * base[..., 3:] + metalness * conductor[..., :3]}
-    uniform = {key: tuple(map(float, values[0, 0])) for key, values in held.items() if values.shape[:2] == (1, 1)}
-    literals = {key: (*_scene_linear(*lanes[:3])[:3], *lanes[3:]) if channels[key].color else lanes for key, lanes in uniform.items()}
-    varying = {key: values for key, values in held.items() if key not in uniform}
+def _openpbr(maps: MaterialMaps, white_luminance: float, /) -> tuple[dict[str, NDArray[numpy.floating]], dict[str, NDArray[numpy.floating]], dict[str, NDArray[numpy.floating]]]:
+    """Restates a bake in the terms of OpenPBR 1.1.
 
-    def pack(lanes: tuple[tuple[str, int], ...], interpolation: str, /) -> Iterable[tuple[tuple[str, int], Scalar]]:
-        plane = ImagePlane(f"{name} {' / '.join(dict.fromkeys(label(key) for key, _ in lanes))}", numpy.stack([varying[key][..., lane] for key, lane in lanes], axis=-1))
-        return zip(lanes, image_fields(plane, coordinates=coordinates, members={"interpolation": interpolation})[1:], strict=False)
+    Metal and body share the base and specular inputs by metalness. The medium takes a scattering coefficient
+    over a depth that keeps its extinction and every coefficient within the range Cycles reads.
 
-    def split(key: str, values: Plane, /) -> tuple[Expr, Scalar, Scalar, Scalar, Scalar]:
-        image, *_, weight = image_fields(ImagePlane(f"{name} {label(key)}", values), coordinates=coordinates, tag=_COLOR_TAG)
-        return image, image["Red"], image["Green"], image["Blue"], weight
+    Returns:
+        Scene-linear colors and other lanes by OpenPBR term, then single-lane fields by listed name with
+        lobe moments as double-angle UV axes.
+    """
+    channels = {key: channel for key, channel in maps.listing.channels.items() if not channel.derived}
+    held = {key: maps[key] for key in channels}
+    linear = numpy.array([Color(axis).from_rec709_linear_to_scene_linear()[:] for axis in numpy.eye(3).tolist()])
+    tints = {key: numpy.maximum(held[key][..., :3] @ linear, 0.0) for key, channel in channels.items() if channel.color}
+    colors = {channels[key].inputs[0]: tint for key, tint in tints.items() if channels[key].inputs}
+    scalars = {term: lanes for key, channel in channels.items() for term, lanes in zip(channel.inputs, (held[key][..., :3], held[key][..., 3:]), strict=False) if term not in colors}
+    fields = {key: held[key] for key, channel in channels.items() if channel.lanes == 1 and not channel.inputs}
+    tiny, metalness = numpy.finfo(numpy.float32).tiny, numpy.maximum(held["conductor"][..., 3:], scalars["base_metalness"])
 
-    images = {key: split(key, values) for key, values in varying.items() if channels[key].color}
-    data = {
-        interpolation: tuple((key, lane) for key, values in varying.items() if key not in images and (channels[key].most == numpy.iinfo(numpy.uint16).max) is whole for lane in range(values.shape[-1]))
-        for interpolation, whole in (("Linear", False), ("Closest", True))
+    def joined(body: NDArray[numpy.floating], metal: NDArray[numpy.floating], /) -> NDArray[numpy.floating]:
+        return body + metalness * (metal - body)
+
+    def lobe(roughness: str, moment: str, /) -> tuple[NDArray[numpy.floating], dict[str, NDArray[numpy.floating]]]:
+        steep = held[moment] / numpy.maximum(1.0, numpy.linalg.norm(held[moment], axis=-1, keepdims=True) / (1.0 - 2.0**-12))
+        strength = numpy.linalg.norm(steep, axis=-1, keepdims=True)
+        narrowed = numpy.sqrt(1.0 - strength**2)
+        axes = steep * (2.0, -2.0) / (1.0 + strength + narrowed)
+        return scalars[roughness] * narrowed**0.25, {f"{moment}_cosine": axes[..., :1], f"{moment}_sine": axes[..., 1:]}
+
+    width, axes = lobe("specular_roughness", "anisotropy")
+    coat_width, coat_axes = lobe("coat_roughness", "coat_anisotropy")
+    optical = -numpy.log(numpy.clip(colors["transmission_color"], tiny, 1.0))
+    scattered, depth, radius = tints["scattering"] * optical, scalars["transmission_depth"], scalars["subsurface_radius_scale"]
+    span = numpy.where(depth > 0.0, 1.0 / max(1.0, scattered.max(), optical.max() / -log(_DARKEST)), 1.0)
+    reach = radius.max(keepdims=True)
+    top, reference = held["coat_height" if "coat_height" in maps.values else "height"], fields["coat_thickness"]
+    laid = numpy.where(top > held["height"], top - held["height"], reference)
+    colors |= {
+        "base_color": joined(colors["base_color"] * scalars["base_weight"], tints["conductor"]),
+        "specular_color": joined(colors["specular_color"], tints["edge_tint"]),
+        "transmission_color": numpy.exp(-span * optical),
+        "transmission_scatter": span * scattered,
+        "coat_color": colors["coat_color"] ** numpy.where(reference > 0.0, laid / numpy.maximum(reference, tiny), 1.0),
     }
-    terms = dict(chain.from_iterable(pack(lanes, interpolation) for interpolation, held in data.items() for lanes in batched(held, 4)))
-    lanes = literals | {key: images[key][1 : 1 + values.shape[-1]] if key in images else tuple(terms[key, lane] for lane in range(values.shape[-1])) for key, values in varying.items()}
-    return lanes, {key: images[key][0] if key in images else (*lanes[key][:3], 1.0) for key, channel in channels.items() if channel.color}
+    scalars |= {
+        "base_weight": numpy.ones((1, 1, 1)),
+        "base_metalness": metalness,
+        "specular_weight": joined(scalars["specular_weight"], fields["conductor_weight"]),
+        "specular_roughness": width,
+        "transmission_depth": span * depth,
+        "transmission_scatter_anisotropy": held["scattering"][..., 3:],
+        "transmission_dispersion_scale": fields["dispersion"],
+        "transmission_dispersion_abbe_number": numpy.ones((1, 1, 1)),
+        "subsurface_radius": reach,
+        "subsurface_radius_scale": radius / numpy.maximum(reach, tiny),
+        "coat_roughness": coat_width,
+        "emission_luminance": scalars["emission_luminance"] / white_luminance,
+        "geometry_thin_walled": scalars["geometry_thin_walled"] > 0.5,
+    }
+    fields |= {"coat_height": top, "coat_thickness": laid, "element": held["element"] @ ((2.0**-32,), (2.0**-16,)), **axes, **coat_axes}
+    idle = tuple(
+        term.removesuffix(measure) for term, plane in scalars.items() for measure in ("weight", "luminance") if term.endswith(measure) and term != "specular_weight" and not plane.any()
+    )
+    present, kept = ({term: plane for term, plane in planes.items() if not term.startswith(idle)} for planes in (colors, scalars))
+    return present, kept, fields
 
 
-def _vector(lanes: tuple[Scalar, ...], /) -> Term:
-    return lanes[0] if len(lanes) < 3 else lanes[:3] if all(isinstance(lane, float) for lane in lanes[:3]) else xyz(*lanes[:3])
+def _sampled(colors: Mapping[str, NDArray[numpy.floating]], data: Mapping[str, NDArray[numpy.floating]], whole: frozenset[str], name: str, coordinates: Term, /) -> dict[str, Term]:
+    """Reads uniform planes as literals and the rest from images, a color with one scalar in its alpha and other scalars four to an image, never blending `whole` numbers."""
+    planes = {**colors, **data}
+    literals = {key: lanes[0] if len(lanes) == 1 else (*lanes, 1.0) for key, plane in planes.items() if (plane == plane[0, 0]).all() for lanes in (plane[0, 0].tolist(),)}
+    varying = tuple(key for key in planes if key not in literals)
+    tinted = tuple(key for key in varying if planes[key].shape[-1] == 3)
+    blended = iter([key for key in varying if key not in whole and key not in tinted])
+    packs = (*(((key, *islice(blended, 1)), "Linear") for key in tinted), *((pack, "Linear") for pack in batched(blended, 4)), *((pack, "Closest") for pack in batched(filter(whole.__contains__, varying), 4)))
 
+    def placed(pack: tuple[str, ...], interpolation: str, /) -> Iterable[tuple[str, Term]]:
+        plane = ImagePlane(f"{name} {' / '.join(map(label, pack))}", numpy.dstack([planes[key] for key in pack]).astype(numpy.float32))
+        image, *lanes = image_fields(plane, coordinates=coordinates, tag=_SCENE_TAG if pack[0] in colors else DATA_TAG, members={"interpolation": interpolation})
+        return zip(pack, (image, lanes[3]) if pack[0] in tinted else lanes, strict=False)
 
-def _lobe(roughness: Scalar, x: Scalar, y: Scalar, /) -> tuple[Scalar, Orientation | None]:
-    """Splits a slope moment over a raster, y down, into the geometric mean of the lobe's two widths and the orientation spreading them apart."""
-    if x == y == 0.0:
-        return roughness, None
-    longest = 1.0 - 2.0**-12
-    strength = min(hypot(x, y), longest) if isinstance(x, float) and isinstance(y, float) else math("MINIMUM", vector("LENGTH", xyz(x, y)), longest)
-    return product(roughness, (1.0 - strength**2.0) ** 0.125), Orientation(x / strength, -y / strength, 1.0 - ((1.0 - strength) / (1.0 + strength)) ** 0.5)
-
-
-def _medium(color: Expr | tuple[float, float, float, float], albedo: tuple[Scalar, ...], depth: Scalar, /) -> tuple[Term, Term, Scalar]:
-    """States a scattering albedo as OpenPBR 1.1's coefficient, over a depth that keeps the same medium and every coefficient within 1."""
-    darkest = 1e-5
-    match color, albedo:
-        case _, (0.0, 0.0, 0.0):
-            return color, None, depth
-        case (float(red), float(green), float(blue), _), (float(first), float(second), float(third)) if isinstance(depth, float):
-            scattered = tuple(-share * log(max(channel, darkest)) for share, channel in zip((first, second, third), (red, green, blue), strict=True))
-            span = 1.0 / max(1.0, *scattered) if depth > 0.0 else 1.0
-            return (red**span, green**span, blue**span, 1.0), (*(span * channel for channel in scattered), 1.0), span * depth
-        case _:
-            span = -1.0 / log(darkest)
-            channels = tuple(math("MAXIMUM", channel, darkest) for channel in ((color["Red"], color["Green"], color["Blue"]) if isinstance(color, Expr) else color[:3]))
-            red, green, blue = (product(share, math("LOGARITHM", channel, darkest)) for share, channel in zip(albedo, channels, strict=True))
-            return rgba(*(channel**span for channel in channels)), rgba(red, green, blue), product(depth, span)
+    return literals | dict(chain.from_iterable(starmap(placed, packs)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

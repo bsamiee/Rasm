@@ -51,7 +51,7 @@ public enum ImageField: Sendable {
             try RenderingError.require(
                 source.scaleX.isFinite && source.scaleX > 0 && source.scaleY.isFinite && source.scaleY > 0 && (1...4).contains(source.dimensions)
                     && (slice == 0 || source.dimensions == 4 && source.basis != .magic && slice.isFinite), .parameters)
-            return ImageGPU.kernel("noise", into: target, buffers: [.value(settings), ImageGPU.origin])
+            return ImageGPU.kernel("noise", into: target, buffers: [.value(settings)])
         case .gaussian(let seed, let lines):
             try RenderingError.require(lines.map { $0 > 0 } ?? true, .parameters)
             let settings = RandomNormalParameters(seed: seed, hasLines: lines == nil ? 0 : 1, lines: lines ?? 0)
@@ -92,7 +92,7 @@ public enum ImageField: Sendable {
                 colors.texture.height == 1 && colors.count == 3 && settings.rowHeight > 0 && settings.brickWidth > 0 && settings.band > 0 && (settings.squashFrequency <= 0 || settings.squash > 0),
                 .parameters)
             return ImageGPU.kernel("grid_layer", into: target, reading: [colors.texture], buffers: [.value(settings)])
-        case .solid(let color): return ImageGPU.kernel("signal_color", into: target, buffers: [.value(SignalColor(color: color)), ImageGPU.origin])
+        case .solid(let color): return ImageGPU.kernel("signal_color", into: target, buffers: [.value(SignalColor(color: color))])
         case .scatterCoverage(let settings, let densityCoverage, let sizeCoverage, let gainCoverage):
             let reads = [densityCoverage, sizeCoverage, gainCoverage].compactMap(\.self)
             try ImageGPU.requireDisjoint(reads, from: target)
@@ -101,7 +101,7 @@ public enum ImageField: Sendable {
                 scatter.spacing.isFinite && scatter.spacing > 0 && scatter.levels > 0 && settings.softness.isFinite && settings.softness >= 0
                     && [scatter.density, scatter.size, scatter.gain].allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)
             let record = ImageGPU.attach(settings, [(\.scatter.density.coverage, densityCoverage), (\.scatter.size.coverage, sizeCoverage), (\.scatter.gain.coverage, gainCoverage)])
-            return ImageGPU.kernel("scatter_coverage", into: target, buffers: [.value(record), ImageGPU.origin], indirectReads: reads)
+            return ImageGPU.kernel("scatter_coverage", into: target, buffers: [.value(record)], indirectReads: reads)
         }
     }
 }
@@ -179,7 +179,7 @@ public struct ImageDistanceProgram: Sendable {
     public func distances(into target: any MTLTexture) throws(RenderingError) -> Pass {
         let program = ImageRecord(layout, prefixed: false, followedBy: steps)
         let data = try target.device.buffer(copying: program.bytes.span)
-        return ImageGPU.kernel("distance", into: target, buffers: [.buffer(data), ImageGPU.origin])
+        return ImageGPU.kernel("distance", into: target, buffers: [.buffer(data)])
     }
 
     public func focus(feather: Float, power: Int32, cap: Float, into target: any MTLTexture) throws(RenderingError) -> Pass {
@@ -187,7 +187,7 @@ public struct ImageDistanceProgram: Sendable {
         let record = DistanceFieldFocusParameters(program: layout, feather: feather, power: power, cap: cap)
         let program = ImageRecord(record, prefixed: false, followedBy: steps)
         let data = try target.device.buffer(copying: program.bytes.span)
-        return ImageGPU.kernel("focus", into: target, buffers: [.buffer(data), ImageGPU.origin])
+        return ImageGPU.kernel("focus", into: target, buffers: [.buffer(data)])
     }
 
     public func copies(

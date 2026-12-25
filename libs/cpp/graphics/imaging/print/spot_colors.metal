@@ -10,16 +10,11 @@ namespace {
 
 inline auto written(const metal::array<metal::texture2d<float, metal::access::write>, 2> output, const Plate_films films, const uint2 at) -> void {
     output[0].write(films.first, at);
-    each(0U, uint(!metal::is_null_texture(output[1])), 1U, [&](const uint) { output[1].write(films.second, at); });
+    each(Steps<1U>(uint(!metal::is_null_texture(output[1]))), [&](const uint) { output[1].write(films.second, at); });
 }
 
 inline auto unfilmed(const Plate_films films, const uint count) -> Plate_films {
     return {metal::select(float4(0.0F), films.first, uint4(0U, 1U, 2U, 3U) < count), metal::select(float4(0.0F), films.second, uint4(4U, 5U, 6U, 7U) < count)};
-}
-
-inline auto table_layer(const metal::texture2d<float, metal::access::read> inks, const uint plate) -> Ink_layer {
-    const auto band = [&](const uint column) { return inks.read(uint2(column, plate)); };
-    return {{band(0U), band(1U)}, {band(2U), band(3U)}};
 }
 
 }
@@ -30,7 +25,8 @@ inline auto table_layer(const metal::texture2d<float, metal::access::read> inks,
 
 [[kernel]] void ink_films(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Print_process& process [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const Ink_layer ink = ink_layer(process.plates[position.y].ink);
+    const constant Print_plate& plate = process.plates[metal::min(position.y, uint(print_limit_plates) - 1U)];
+    const Ink_layer ink = ink_layer(plate.ink, process.press.film * (1.0F + plate.load));
     const metal::array<float4, 4> bands{{ink.passed.shorter, ink.passed.longer, ink.reflected.shorter, ink.reflected.longer}};
     output.write(bands[position.x], position);
 }
@@ -42,20 +38,20 @@ inline auto table_layer(const metal::texture2d<float, metal::access::read> inks,
     const Print_separation settings = process.separation;
     const uint count = metal::min(process.count, uint(print_limit_plates));
     const uint key = settings.key;
-    const Band_spectrum paper = Band_spectrum::reflecting(float3(process.stock.color));
+    const Band_spectrum paper = sampled_bands(process.stock.reflectance);
     const float3 white = paper.color();
     const auto seen = [&](const Plate_films tones) {
         const float allowed = settings.gain_compensation * process.press.spread;
         const auto grown = [&](const uint plate) { return spread_tone(process.plates[plate].screen, tones[plate], allowed); };
         const Plate_films films{float4(grown(0U), grown(1U), grown(2U), grown(3U)), float4(grown(4U), grown(5U), grown(6U), grown(7U))};
-        return printed_reflectance(paper, count, [&](const uint plate) { return table_layer(inks, plate); }, films, films).color() / white;
+        return printed_reflectance(paper, count, [&](const uint plate) { return solved_ink(inks, plate); }, films, films).color() / white;
     };
     const auto full = [&](const uint plate) { return Plate_films{float4(plate == uint4(0U, 1U, 2U, 3U)), float4(plate == uint4(4U, 5U, 6U, 7U))}; };
-    const float darkest = key < count ? rec709_luma(seen(full(key))) : fold(0U, count, 1U, 1.0F, [&](const uint plate, const float held) { return metal::min(held, rec709_luma(seen(full(plate)))); });
+    const float darkest = key < count ? rec709_luma(seen(full(key))) : fold(Steps<print_limit_plates>(count), 1.0F, [&](const uint plate, const float held) { return metal::min(held, rec709_luma(seen(full(plate)))); });
 
     const float3 coded = float3(uint3(position.x % separation_table_side, position.x / separation_table_side, position.y)) / float(separation_table_side - 1U);
     const float3 wanted = coded * coded;
-    const float3 target = metal::mix(wanted / white, metal::mix(float3(darkest), float3(1.0F), wanted), settings.adaptation);
+    const float3 target = metal::mix(metal::mix(float3(darkest), float3(1.0F), wanted), wanted / white, settings.absolute);
     const float3 goal = rgb_to_oklab(target);
     const float neutral = metal::saturate((1.0F - metal::sqrt(metal::saturate(metal::max3(target.r, target.g, target.b)))) / (1.0F - metal::sqrt(darkest)));
     const Plate_films start = full(key).mapped([&](const float4 on) { return on * neutral * settings.black_replacement; });
@@ -92,7 +88,7 @@ inline auto table_layer(const metal::texture2d<float, metal::access::read> inks,
         const metal::float2x4 bounded = solved(inside(held.first, free[0]), inside(held.second, free[1]));
         return Plate_films{metal::saturate(0.5F * (held.first + bounded[0])), metal::saturate(0.5F * (held.second + bounded[1]))};
     };
-    const Plate_films tones = unfilmed(fold(0U, separation_table_rounds, 1U, start, improved), count);
+    const Plate_films tones = unfilmed(fold(Steps<separation_table_rounds>(), start, improved), count);
     const float black = key < count ? tones[key] : 0.0F;
     const float share = metal::saturate(safe_div(settings.ink_limit - black, tones.total() - black, 1.0F));
     const Plate_films kept = full(key);
@@ -117,25 +113,28 @@ inline auto table_layer(const metal::texture2d<float, metal::access::read> inks,
 [[kernel]] void ink_impressions(metal::array<metal::texture2d<float, metal::access::write>, 2> output [[texture(0)]],
     metal::array<metal::texture2d<float, metal::access::sample>, 2> plates [[texture(2)]],
     metal::texture2d<float, metal::access::sample> relief [[texture(4)]],
+    metal::texture2d<float, metal::access::read> inks [[texture(5)]],
     constant Print_process& process [[buffer(0)]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 position = grid_position();
     const float texel = process.texel_size;
     const float2 extent = float2(texture_extent(output[0])) * texel;
-    const float2 point = shading::sample_position(position) * texel - 0.5F * extent;
+    const float2 center(process.center);
+    const float2 point = shading::sample_position(position) * texel - 0.5F * extent + center;
     const Print_press press = process.press;
     const Paper_stock stock = process.stock;
+    const Plate_films dark = solid_darkness(inks);
     const uint field = pcg(uint3(process.seed, 0U, 0U)).x;
     const float seen = noise_visibility(texel / stock.tooth_size);
     const float band = texel * metal::length(float2(1.0F, 2.0F * press.raggedness / stock.tooth_size));
-    const auto carried = [&] { return relief.sample(smooth, point / extent + 0.5F).r / metal::max(stock.tooth, FLT_MIN); };
+    const auto carried = [&] { return relief.sample(smooth, (point - center) / extent + 0.5F).r / metal::max(stock.tooth, FLT_MIN); };
     const float height = metal::is_null_texture(relief) ? tooth_of(stock, point, texel, process.seed).value : seen > 0.0F ? carried() : 0.0F;
 
     const auto impressed = [&](const uint index) {
         const Print_plate plate = process.plates[index];
         const uint own = branch(field, index + 16U);
         const auto edge_at = [&](const float2 place) {
-            const float2 uv = registered(plate, press, place, own) / extent + 0.5F;
+            const float2 uv = (registered(plate, press, place, own) - center) / extent + 0.5F;
             const float4 edges = plates[index / 4U].sample(smooth, uv);
             return edges[index % 4U];
         };
@@ -162,7 +161,7 @@ inline auto table_layer(const metal::texture2d<float, metal::access::read> inks,
         const float film = metal::max(0.0F, 1.0F + squeezed + press.mottle.amount * mottled + press.streaks.amount * streaked);
         const float reached = 1.0F - share_below(press.starvation, height, stock.tooth_size, texel);
         const float ghost = press.ghost > 0.0F ? press.ghost * inked(edge_at(point + float2(press.ghost_offset))).x : 0.0F;
-        return index < process.count ? mark.x * film_share(plate.ink, film) * reached + ghost : 0.0F;
+        return index < process.count ? mark.x * film_share(dark[index], film) * reached + ghost : 0.0F;
     };
     written(output, {float4(impressed(0U), impressed(1U), impressed(2U), impressed(3U)),
                         metal::is_null_texture(output[1]) ? float4(0.0F) : float4(impressed(4U), impressed(5U), impressed(6U), impressed(7U))},

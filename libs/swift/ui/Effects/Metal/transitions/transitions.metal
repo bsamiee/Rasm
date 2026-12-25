@@ -42,10 +42,13 @@ struct Layer_picture {
 struct Image_picture {
     metal::texture2d<half> image;
     metal_pixel_encoding pixels;
+    float4 surround;
+    float2 scale;
 
     auto stored(const float2 uv) const -> half4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        return metal::is_null_texture(image) ? half4(0.0H) : image.sample(linear, uv);
+        const float2 at = metal::fma(metal::saturate(uv) - 0.5F, scale, float2(0.5F));
+        return metal::is_null_texture(image) ? half4(0.0H) : metal::all(at == metal::saturate(at)) ? image.sample(linear, at) : half4(display_encoded(surround, pixels));
     }
 
     auto operator()(const float2 uv, const metal::float2x2 = metal::float2x2(0.0F)) const -> float4 { return display_decoded(float4(stored(uv)), pixels); }
@@ -81,18 +84,23 @@ template <typename Transition, Layer_image Kind, typename... Image>
     const half4 gray,
     const half4 red,
     const Image... images) {
-    const metal::array<metal::texture2d<half>, 2> image{{metal::texture2d<half>(), images...}};
-    const metal::texture2d<half> given = image[Kind == Layer_image::none ? 0U : 1U];
-    const metal::texture2d<half> none{};
-    const metal_pixel_encoding pixels{swiftui_display_encoding(gray, red), metal_pixel_alpha_premultiplied};
     const float pixel = swiftui_pixel_width(position);
-    const Layer_pair pictures{{layer, bounds, pixels}, {Kind == Layer_image::second ? given : none, pixels}, {values, uint(count), uint2(grid)}, Kind == Layer_image::mask ? given : none, pixel};
     const float2 extent = metal::max(bounds.zw, float2(pixel));
     const float2 uv = (position - bounds.xy) / extent;
-    const device Transition& settings = *reinterpret_cast<const device Transition*>(record);
-    const auto endpoint = [&](const bool incoming) { return float4(incoming ? pictures.second.stored(uv) : layer.sample(position)); };
     const auto shown = [&] {
-        return half4(pair_transition(settings.frame.progress, endpoint, [&] { return display_encoded(transitioned(settings.frame, settings, Transition_location{uv, extent, float2(pixel)}, pictures), pixels); }));
+        const device Transition& settings = *static_cast<const device Transition*>(record);
+        const metal::array<metal::texture2d<half>, 2> image{{metal::texture2d<half>(), images...}};
+        const auto given = [&](const Layer_image wanted) { return image[Kind == wanted ? 1U : 0U]; };
+        const metal_pixel_encoding pixels{swiftui_display_encoding(gray, red), metal_pixel_alpha_premultiplied};
+        const metal::texture2d<half> second = given(Layer_image::second);
+        const Layer_pair pictures{{layer, bounds, pixels},
+            {second, pixels, settings.frame.surround, fitted_scale(settings.frame.fit, extent, float2(texture_extent(second)))},
+            {values, uint(count), uint2(grid)},
+            given(Layer_image::mask),
+            pixel};
+        const auto endpoint = [&](const bool incoming) { return float4(incoming ? pictures.second.stored(uv) : layer.sample(position)); };
+        const auto between = [&] { return display_encoded(transitioned(settings.frame, settings, Transition_location{uv, extent, float2(pixel)}, pictures), pixels); };
+        return half4(pair_transition(settings.frame.progress, endpoint, between));
     };
     return record == nullptr || size < int(sizeof(Transition)) ? layer.sample(position) : metal::all(uv == metal::saturate(uv)) ? shown() : half4(0.0H);
 }

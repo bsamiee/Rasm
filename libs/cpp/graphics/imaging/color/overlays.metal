@@ -60,7 +60,8 @@ auto inked(const float4 color, const metal_table_texture ink, const float opacit
     const bool inside = center >= parameters.boundary;
     const auto outlined = [&] {
         const float reach = metal::max(0.5F * parameters.line_width, 1.0F);
-        const float slope = metal::length(central_difference(covered, point, reach)) / (2.0F * reach);
+        const auto rise = [&](const float2 offset) { return metal::max(metal::abs(covered(point + offset) - center), metal::abs(covered(point - offset) - center)); };
+        const float slope = metal::length(float2(rise(float2(reach, 0.0F)), rise(float2(0.0F, reach)))) / reach;
         return slope > 0.0F ? field_stroke(center - parameters.boundary, parameters.line_width * slope, slope) : 0.0F;
     };
     const float4 base = inside ? color : dimmed(color, parameters);

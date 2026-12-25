@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable, Mapping
 from enum import IntEnum
-from functools import cached_property, partial
+from functools import cached_property, partial, reduce
 from itertools import chain, groupby
 from keyword import iskeyword
 from pathlib import Path
@@ -25,9 +25,13 @@ type Plane = NDArray[numpy.float32]
 
 
 class Image(Case, frozen=True, eq=False):
-    """One lane of an image, repeating every `scale` meters or stretched once over the domain at 0."""
+    """An image repeating every `scale` meters, or stretched once over the domain at 0.
 
-    image: numpy.ndarray
+    `lane` 0 to 3 reads that channel, 4 gives each lane of the control a channel of its own and 5
+    reads the Rec.709 luminance.
+    """
+
+    image: Plane
     lane: int = 0
     scale: float = 0.0
     offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -47,7 +51,7 @@ class Noise(Case, frozen=True):
 
 
 class Property(Case, frozen=True):
-    """One lane of a property the surface below already holds."""
+    """One lane of the surface property numbered `property`, as the material below left it."""
 
     property: int
     lane: int = 0
@@ -64,7 +68,7 @@ class Cavity(Case, frozen=True):
 
 
 class Curvature(Case, frozen=True):
-    """Convexity in 1/m of the finished relief at the size of `radius` meters, the smallest curvature in lane 1."""
+    """Convexity in 1/m of the finished relief at the size of `radius` meters, the largest in lane 0 and the smallest in lane 1."""
 
     radius: float
     least: float
@@ -73,7 +77,7 @@ class Curvature(Case, frozen=True):
 
 
 class Varying(msgspec.Struct, frozen=True):
-    """A control running from `least` to `most` as its field does, held in place of the control's value."""
+    """A control that runs from `least` to `most` with its field, held in place of the control's value."""
 
     least: float | tuple[float, ...]
     most: float | tuple[float, ...]
@@ -111,14 +115,29 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def annotation(self) -> object:
-        """Type of the control: a named choice, or a bounded value or tuple of them that a field may replace."""
-        if self.cases:
-            return IntEnum("".join(map(str.capitalize, words(self.path))), [(case.name, case.value) for case in self.cases])
-        number = float if numpy.dtype(self.scalar).kind == "f" else int
-        low, high = (None if bound is None else number(bound) for bound in (None if self.least is None else min(0.0, self.least), None if self.most is None else max(0.0, self.most)))
-        bounded = Annotated[number, msgspec.Meta(ge=low, le=high)]
+        """Type of the control: a named choice, or a bounded value or tuple of them, either of which a field may replace."""
+        number = type(self.number(0))
+        least, most = (None if bound is None else reach(0, self.number(bound)) for reach, bound in ((min, self.least), (max, self.most)))
+        kind = IntEnum("".join(map(str.capitalize, words(self.path))), [(case.name, case.value) for case in self.cases]) if self.cases else Annotated[number, msgspec.Meta(ge=least, le=most)]
         described = msgspec.Meta(description=self.meaning, extra={"unit": self.code, "usual": (self.usual_least, self.usual_most)})
-        return Annotated[(bounded if self.lanes == 1 else tuple[(bounded,) * self.lanes]) | Varying, described]
+        return Annotated[(kind if self.lanes == 1 else tuple[(kind,) * self.lanes]) | Varying, described]
+
+    def number(self, value: float, /) -> float:
+        """Returns the shortest number the shader's scalar type stores as it stores `value`, so 1.1 for the nearest single."""
+        stored = numpy.dtype(self.scalar).type(value)
+        return (float if stored.dtype.kind == "f" else int)(str(stored))
+
+    def stated(self, lanes: tuple[float, ...], /) -> object:
+        """Returns the control's value over its lanes, a lone one as it is."""
+        return tuple(map(self.number, lanes)) if self.lanes > 1 else self.number(lanes[0])
+
+    def held(self, record: msgspec.Struct, /) -> object:
+        """Returns the value or `Varying` a record of the stage holds for the control."""
+
+        def entered(within: object, step: str | int, /) -> object:
+            return within[step] if isinstance(within, tuple) and isinstance(step, int) else getattr(within, str(step))
+
+        return reduce(entered, self.steps, record)
 
 
 class Preset(msgspec.Struct, frozen=True):
@@ -138,14 +157,17 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     @cached_property
     def record(self) -> type[msgspec.Struct]:
-        """Frozen record of the controls, nested as the shader nests them, each field typed with its limits, unit and meaning."""
+        """Frozen record of the controls, nested as the shader nests them, each field typed with its limits, unit and meaning and 0 where left out."""
 
-        def typed(name: str, fields: Mapping[str | int, object], /) -> object:
-            members = [(str(field), kind) for field, kind in fields.items()]
+        def typed(name: str, fields: Mapping[str | int, tuple[object, object]], /) -> tuple[object, object]:
+            if 0 in fields:
+                kinds, zeros = zip(*fields.values(), strict=True)
+                return tuple[kinds], zeros
             title = "".join(map(str.capitalize, words(name)))
-            return tuple[tuple(fields.values())] if 0 in fields else msgspec.defstruct(title, members, frozen=True, kw_only=True, forbid_unknown_fields=True, module=__name__)
+            made = msgspec.defstruct(title, [(str(field), *held) for field, held in fields.items()], frozen=True, kw_only=True, forbid_unknown_fields=True, module=__name__)
+            return made, made()
 
-        return _folded(((control.steps, control.annotation) for control in self.controls), typed, self.name)
+        return _folded(((control.steps, (control.annotation, control.stated((0,) * control.lanes))) for control in self.controls), typed, self.name)[0]
 
     @cached_property
     def presets(self) -> Mapping[str, msgspec.Struct]:
@@ -154,11 +176,10 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         def joined(_: str, fields: Mapping[str | int, object], /) -> object:
             return tuple(fields.values()) if 0 in fields else fields
 
-        def stated(preset: Preset, control: Control, /) -> object:
-            lanes = preset.values.get(control.path, (0,) * control.lanes)
-            return lanes if control.lanes > 1 else lanes[0]
-
-        return {preset.name: msgspec.convert(_folded(((control.steps, stated(preset, control)) for control in self.controls), joined), self.record) for preset in self.settings}
+        return {
+            preset.name: msgspec.convert(_folded(((control.steps, control.stated(preset.values.get(control.path, (0,) * control.lanes))) for control in self.controls), joined), self.record)
+            for preset in self.settings
+        }
 
 
 # --- [PROPERTIES]
@@ -217,13 +238,13 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     @classmethod
     def read(cls, paths: Iterable[Path], /) -> Outcome[Self]:
-        """Decodes the listings of a shader library and of libraries whose stages join it."""
+        """Decodes the listing of a shader library and those of libraries whose stages join it."""
 
         def merged(listings: tuple[Self, ...], /) -> Self:
             return msgspec.structs.replace(listings[0], formations=tuple(chain.from_iterable(listing.formations for listing in listings)))
 
         def decoded(path: Path, /) -> Outcome[Self]:
-            return catch(catch(lambda: msgspec.json.decode(path.read_bytes(), type=cls), exception=OSError), exception=msgspec.DecodeError)().map_error(partial(Fault.of, Reason.UNREADABLE, path))
+            return catch(Path.read_bytes, exception=OSError)(path).bind(catch(msgspec.json.Decoder(cls).decode, exception=msgspec.DecodeError)).map_error(partial(Fault.of, Reason.UNREADABLE, path))
 
         return accumulated(map(decoded, paths)).map(merged)
 

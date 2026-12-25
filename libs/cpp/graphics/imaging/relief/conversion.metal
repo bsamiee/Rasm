@@ -39,7 +39,7 @@ struct Block_rise {
     static auto of(const metal::texture2d<float, metal::access::read> rises, const int2 block) -> Block_rise {
         const auto [corner, right] = clamped_pair<2, 1>(rises, 2 * block);
         const auto [below, opposite] = clamped_pair<2, 1>(rises, 2 * block, int2(0, 1));
-        const float2 paired(2 * block + 1 < int2(texture_extent(rises)));
+        const float2 paired = float2(2 * block + 1 < int2(texture_extent(rises)));
         const float2 far(below.x, right.y);
         return {0.5F * paired * (corner.xy + far), 0.5F * (opposite.xy + float2(right.x, below.y)), 0.5F * paired.x * paired.y * metal::dot(far - corner.xy, float2(1.0F))};
     }

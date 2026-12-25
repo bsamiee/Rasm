@@ -12,7 +12,16 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { vector_none = ~0U };
+enum : uint32_t {
+    vector_none = ~0U,
+    vector_pixel_steps = 1U << 11U,
+    vector_shape_limit = 1U << 20U,
+    vector_curve_limit = 1U << 24U,
+    vector_mask_limit = 1U << 8U,
+    vector_dash_limit = 1U << 6U,
+    vector_grid_limit = 1U << 12U,
+    vector_tile_segment_limit = 1U << 16U
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,18 +61,18 @@ typedef struct vector_width {
 } vector_width;
 
 typedef struct vector_stroke {
-    float width;
-    float offset;
-    float miter_limit;
-    float start_taper;
-    float end_taper;
-    float bristle_width;
-    float bristle_length;
-    float dash_phase;
+    float width MEANING("Lengths of a stroke are units of the path or pixels, as its space says");
+    float offset MEANING("Distance of the stroke's middle from the path, positive on its left");
+    float miter_limit PARAMETER(parameter_unit_one, 1.0F, 1000.0F, "Longest miter as a multiple of the width, a bevel beyond it");
+    float start_taper MEANING("Length over which the width grows from 0 at the start");
+    float end_taper MEANING("Length over which the width falls to 0 at the end");
+    float bristle_width MEANING("Width of one bristle of a brushed cap");
+    float bristle_length MEANING("Longest reach of a bristle past the end");
+    float dash_phase MEANING("Length into the pattern at which the path starts");
     uint32_t first_dash;
-    uint32_t dash_count;
+    uint32_t dash_count MEANING("Lengths drawn and left out in turn, at most vector_dash_limit, 0 for a solid stroke");
     uint32_t first_width;
-    uint32_t width_count;
+    uint32_t width_count MEANING("Entries of the width profile, ascending in position, 0 for an even width");
     vector_cap start_cap;
     vector_cap end_cap;
     vector_join join;
@@ -81,7 +90,7 @@ typedef struct vector_shape {
     uint32_t curve_count;
     uint32_t stroke;
     uint32_t paint;
-    uint32_t mask MEANING("Earlier shape whose area and paint opacity this one shows through, itself masked by its own");
+    uint32_t mask MEANING("Earlier shape whose area and paint opacity this one shows through, itself masked by its own, at most vector_mask_limit deep");
     uint32_t over MEANING("Shape painted above this one in the same pixels, as a stroke over its fill");
     vector_fill_rule fill_rule;
     uint16_t blend_mode;
@@ -96,7 +105,7 @@ typedef struct vector_view {
     uint32_t tile_size;
     uint32_t shape_count;
     uint32_t segment_capacity MEANING("Segments the buffer holds, 0 while they are counted");
-    float tolerance;
+    float tolerance MEANING("Pixels an arc may leave its curve by, at least one step of the grid of vector_pixel_steps outline ends sit on");
     float dither;
     metal_display_encoding encoding;
 } vector_view;
@@ -118,6 +127,8 @@ typedef struct vector_placement {
     vector_tile_range shown;
     uint32_t first_tile;
     uint32_t preceding_curves;
+    uint32_t mask_depth MEANING("Masks this shape shows through, vector_none where one is no earlier shape");
+    uint32_t reserved;
 } vector_placement;
 
 typedef struct vector_tile {
@@ -147,6 +158,8 @@ typedef struct vector_storage {
     uint32_t curves;
     uint32_t tiles;
     uint32_t references;
+    uint32_t mask_depth;
+    uint32_t dash_count;
 } vector_storage;
 
 static_assert(sizeof(vector_curve) == 32U && alignof(vector_curve) == 4U);
@@ -161,13 +174,13 @@ static_assert(sizeof(vector_view) == 84U && alignof(vector_view) == 4U);
 static_assert(__builtin_offsetof(vector_view, background) == 36U && __builtin_offsetof(vector_view, width) == 52U && __builtin_offsetof(vector_view, tolerance) == 72U);
 static_assert(sizeof(vector_distance_request) == 8U && alignof(vector_distance_request) == 4U);
 static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 8U);
-static_assert(sizeof(vector_placement) == 40U && alignof(vector_placement) == 8U);
+static_assert(sizeof(vector_placement) == 48U && alignof(vector_placement) == 8U);
 static_assert(__builtin_offsetof(vector_placement, shown) == 16U && __builtin_offsetof(vector_placement, first_tile) == 32U);
 static_assert(sizeof(vector_tile) == 12U && alignof(vector_tile) == 4U);
 static_assert(sizeof(vector_tile_bin) == 8U && alignof(vector_tile_bin) == 4U);
 static_assert(sizeof(vector_tile_reference) == 8U && alignof(vector_tile_reference) == 4U);
 static_assert(sizeof(vector_segment) == 28U && alignof(vector_segment) == 4U);
-static_assert(sizeof(vector_storage) == 12U && alignof(vector_storage) == 4U);
+static_assert(sizeof(vector_storage) == 20U && alignof(vector_storage) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -265,17 +278,27 @@ static inline vector_tile_range vector_outline_tiles(const vector_view view, con
     return vector_tiles_between(first, seen ? last : first);
 }
 
+static inline bool vector_drawable(const vector_view view, const vector_storage storage) {
+    return view.tile_size != 0U && view.shape_count <= vector_shape_limit && storage.curves <= vector_curve_limit && storage.mask_depth <= vector_mask_limit && storage.dash_count <= vector_dash_limit
+           && simd_reduce_max(vector_tile_grid(view)) <= vector_grid_limit;
+}
+
 static inline vector_storage vector_arrange(const vector_view view, const vector_shape* const shapes, const vector_stroke* const strokes, vector_placement* const placements) {
-    vector_storage storage = {0U, 1U, 0U};
+    vector_storage storage = {0U, 1U, 0U, 0U, 0U};
     for (uint32_t index = 0U; index < view.shape_count; ++index) {
         const vector_shape shape = shapes[index];
         const vector_tile_range outline = vector_outline_tiles(view, shape, strokes);
         const vector_tile_range topped = shape.over != vector_none ? vector_tiles_joined(outline, vector_outline_tiles(view, shapes[shape.over], strokes)) : outline;
         const vector_tile_range shown = shape.mask < index ? vector_tiles_shared(topped, placements[shape.mask].shown) : topped;
-        const vector_placement placement = {outline, shown, storage.tiles, storage.curves};
-        const vector_storage next = {
-            storage.curves + shape.curve_count, storage.tiles + outline.extent.x * outline.extent.y, storage.references + (shape.drawn != 0U ? shown.extent.x * shown.extent.y : 0U)
-        };
+        const uint32_t nested = shape.mask < index ? placements[shape.mask].mask_depth : vector_none;
+        const uint32_t mask_depth = shape.mask == vector_none ? 0U : nested == vector_none ? vector_none : nested + 1U;
+        const uint32_t dash_count = shape.stroke != vector_none ? strokes[shape.stroke].dash_count : 0U;
+        const vector_placement placement = {outline, shown, storage.tiles, storage.curves, mask_depth, 0U};
+        const vector_storage next = {storage.curves + shape.curve_count,
+            storage.tiles + outline.extent.x * outline.extent.y,
+            storage.references + (shape.drawn != 0U ? shown.extent.x * shown.extent.y : 0U),
+            storage.mask_depth > mask_depth ? storage.mask_depth : mask_depth,
+            storage.dash_count > dash_count ? storage.dash_count : dash_count};
         placements[index] = placement;
         storage = next;
     }

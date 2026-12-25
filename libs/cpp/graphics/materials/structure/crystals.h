@@ -32,6 +32,7 @@ typedef struct material_crystals {
     float domain PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of a patch whose crystals share their enrichment and their fabric, 0 for one patch") USUAL(0.01F, 0.1F);
     float clustering PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the enrichment between patches");
     float swing PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of the fabric from patch to patch");
+    float merging PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth over which two crystals show through each other where they meet") USUAL(0.0F, 0.0003F);
     uint32_t count PARAMETER(parameter_unit_one, 1, 8, "Phases in use, in order of their generation");
     uint32_t confluent PARAMETER(parameter_unit_one, 0, 1, "Last generation growing until its crystals meet at 1, or stopping at its size at 0");
     uint32_t seed MEANING("Draw of the block");
@@ -192,20 +193,20 @@ inline auto Crystal_nucleus::front(const float3 local, const float width) const 
         const float2 beside = metal::copysign(1.0F, metal::dot(p.xy, float2(-arm.y, arm.x))) * float2(-arm.y, arm.x);
         const float2 folded(metal::dot(p.xy, arm), metal::dot(p.xy, beside));
         const auto branched = [&] {
-            const float2 turn = bearing(math_tau / arms);
-            const float2 root(1.0F, -turn.x / turn.y);
+            const float2 fork = bearing(math_tau / arms);
+            const float2 root(1.0F, -fork.x / fork.y);
             const float level = metal::dot(folded, root) / branching;
             const float gap = level - metal::rint(level);
             const float seen = noise_visibility(width / branching);
-            const float slowness = lag * turn.y;
-            return float3(float2(1.0F, (1.0F - turn.x) / turn.y) + metal::copysign(seen * slowness, gap) * root, slowness * branching * (metal::mix(0.25F, metal::abs(gap), seen) - metal::copysign(seen, gap) * level));
+            const float slowness = lag * fork.y;
+            return float3(float2(1.0F, (1.0F - fork.x) / fork.y) + metal::copysign(seen * slowness, gap) * root, slowness * branching * (metal::mix(0.25F, metal::abs(gap), seen) - metal::copysign(seen, gap) * level));
         };
         const float3 rate = branching > 0.0F ? branched() : float3(1.0F, lag, 0.0F);
         return float3(rate.x * arm + rate.y * beside, metal::dot(rate.xy, folded) + rate.z);
     };
     const auto compact = [&] {
-        const float radius = metal::length(p.xy);
-        return float3(p.xy / metal::max(radius, FLT_MIN), radius);
+        const float span = metal::length(p.xy);
+        return float3(p.xy / metal::max(span, FLT_MIN), span);
     };
     const float3 plan = arms > 0.0F ? starred() : compact();
     const float rounded = metal::length(float2(plan.z, p.z));
@@ -230,10 +231,10 @@ static inline auto bred(const material_crystals crystals, const uint first, cons
     constexpr float order = float(Rank) + 1.0F;
     constexpr float chamfered = Rank == 3 ? 20.0F / 3.0F : 4.0F;
     const uint generation = crystals.phases[first].generation;
-    const uint most = counted(crystals.count, material_crystal_phases);
+    const uint most = Steps<material_crystal_phases>(crystals.count).count;
     const Crystal_brood none{metal::float4x4(0.0F), metal::float4x4(0.0F), metal::float4x4(0.0F), metal::float4x4(0.0F), float3(0.0F), 0.0F, 0.0F, 0.0F, INFINITY, first, first, branch(crystals.seed, generation), crystals.seed, false};
-    const auto joined = [&](const uint index, const Crystal_brood held) {
-        const material_crystal_phase phase = crystals.phases[index];
+    const auto joined = [&](const uint sibling, const Crystal_brood held) {
+        const material_crystal_phase phase = crystals.phases[held.last];
         const float2 valley = arm_valley(phase);
         const float plan = phase.arms > 0.0F ? phase.arms * valley.y / valley.x : M_PI_F;
         const float unit = metal::mix(metal::powr(plan * unit_ball<Rank> / M_PI_F, -power), metal::powr(chamfered, -power), phase.faceting);
@@ -242,7 +243,7 @@ static inline auto bred(const material_crystals crystals, const uint first, cons
         const float reach = 1.0F / metal::mix(phase.arms > 0.0F ? metal::min(1.0F, valley.x) : 1.0F, M_SQRT1_2_F, phase.faceting);
         const float grown = phase.nucleation > 0.0F ? (1.0F - metal::powr(1.0F - phase.nucleation, order)) / (order * phase.nucleation) : 1.0F;
         const float volume = unit_ball<Rank> * metal::powr(0.5F * phase.size, float(Rank)) * grown * metal::exp(0.5F * float(Rank * Rank) * phase.spread * phase.spread);
-        const float4 lane = float4(uint4(0U, 1U, 2U, 3U) == index - first);
+        const float4 lane = float4(uint4(0U, 1U, 2U, 3U) == sibling);
         return Crystal_brood{held.growth + Dual<4>::outer(float4(radius, phase.spread, phase.nucleation, phase.affinity), lane),
             held.shape + Dual<4>::outer(float4(phase.aspect, phase.faceting, phase.alignment), lane),
             held.outline + Dual<4>::outer(float4(phase.arms, phase.lag, phase.branching, phase.raggedness * phase.size), lane),
@@ -250,9 +251,9 @@ static inline auto bred(const material_crystals crystals, const uint first, cons
             held.patch, held.cell, held.covering,
             metal::max(held.longest, radius * reach * metal::exp(phase.spread * standard_reach)),
             metal::min(held.finest, phase.size),
-            held.first, index + 1U, held.field, held.seed, held.confluent};
+            held.first, held.last + 1U, held.field, held.seed, held.confluent};
     };
-    const Crystal_brood kin = fold(first, metal::min(most, first + uint(material_crystal_siblings)), 1U, none, joined, [&](const Crystal_brood held) { return crystals.phases[held.last].generation == generation; });
+    const Crystal_brood kin = fold(Steps<material_crystal_siblings>(most - first), none, joined, [&](const Crystal_brood held) { return crystals.phases[held.last].generation == generation; });
     const metal::float4x4 totals = metal::transpose(kin.extent);
     const float2 share_number(metal::dot(totals[0], float4(1.0F)), metal::dot(totals[1], float4(1.0F)));
     const bool confluent = kin.last == most && crystals.confluent != 0U;
@@ -318,9 +319,9 @@ static inline auto contested(const Crystal_brood brood, const Lattice_point at, 
     const float3 flat(1.0F, 1.0F, float(Rank == 3));
     const float3 near = metal::select(float3(-1.0F), float3(1.0F), at.local.xyz > 0.5F);
     const Growth_front never{horizon, float3(0.0F)};
-    return fold(0U, 1U << uint(2 * Rank), 1U, Crystal_contest{{never, never}, {float3(0.0F), float3(0.0F)}}, [&](const uint index, const Crystal_contest best) {
-        const float3 step = float3((index >> axes) & 1U) * flat;
-        const float3 ring = float3((index >> (axes + uint(Rank))) & 1U) * flat;
+    return fold(Steps<1U << uint(2 * Rank)>(), Crystal_contest{{never, never}, {float3(0.0F), float3(0.0F)}}, [&](const uint index, const Crystal_contest best) {
+        const float3 step = float3((uint3(index) >> axes) & 1U) * flat;
+        const float3 ring = float3((uint3(index) >> (axes + uint(Rank))) & 1U) * flat;
         const float3 corner = near * (step + ring * (2.0F * step - 1.0F));
         const float3 gap = metal::max(metal::max(corner - at.local.xyz, at.local.xyz - corner - 1.0F), 0.0F) * flat;
         const auto raced = [&] {
@@ -336,6 +337,7 @@ static inline auto contested(const Crystal_brood brood, const Lattice_point at, 
 template <int Rank, typename State, typename Visit>
 static inline auto grown(const material_crystals crystals, const Surface_location at, const Crystal_setting setting, const State ground, const Visit visit) -> State {
     constexpr float outline_exponent = 0.75F;
+    constexpr uint outline_octaves = 5U;
     constexpr uint crowds = 4U;
 
     struct Progress {
@@ -354,15 +356,15 @@ static inline auto grown(const material_crystals crystals, const Surface_locatio
     const auto generation = [&](const uint, const Progress before) {
         const Crystal_brood brood = bred<Rank>(crystals, before.next, before.left);
         const float resolved = 1.0F - metal::smoothstep(0.35F, 1.0F, pixel / brood.finest);
-        const float horizon = brood.confluent ? FLT_MAX : 1.0F + 2.0F * pixel / brood.finest;
+        const float horizon = brood.confluent ? FLT_MAX : 1.0F + 2.0F * (pixel + crystals.merging) / brood.finest;
         const Lattice_point lattice = lattice_split(Noise_point(at.point * float3(1.0F, 1.0F, float(Rank == 3)) / brood.cell));
         const Growth_front never{horizon, float3(0.0F)};
-        const auto raced = [&] { return contested<Rank>(brood, lattice, wander(at.point, brood.finest, outline_exponent, 1.0F, 0.5F * pixel, branch(brood.field, 1U)), setting, horizon, pixel); };
+        const auto raced = [&] { return contested<Rank>(brood, lattice, wander<outline_octaves>(at.point, brood.finest, outline_exponent, 1.0F, pixel, branch(brood.field, 1U)), setting, horizon, pixel); };
         const Crystal_contest won = resolved > 0.0F ? raced() : Crystal_contest{{never, never}, {float3(0.0F), float3(0.0F)}};
         const Dual<3> outline = brood.confluent ? Dual<3>(-FLT_MAX) : (won.fronts[0] - Growth_front{1.0F, float3(0.0F)}).distance();
         const Dual<3> meeting = won.fronts[1].time < horizon ? (won.fronts[0] - won.fronts[1]).distance() : Dual<3>(-FLT_MAX);
-        const Dual<2> covered = won.fronts[0].time < horizon ? coverage(along(outline, at)) * (before.open * resolved) : Dual<2>(0.0F);
-        const Dual<2> nearer = coverage(along(meeting, at));
+        const Dual<2> covered = won.fronts[0].time < horizon ? coverage(along(outline, at), crystals.merging) * (before.open * resolved) : Dual<2>(0.0F);
+        const Dual<2> nearer = coverage(along(meeting, at), crystals.merging);
 
         const auto distinct = [&](const uint slot) {
             const uint rank = slot & 1U;
@@ -393,14 +395,16 @@ static inline auto grown(const material_crystals crystals, const Surface_locatio
             const float4 shares = metal::transpose(brood.extent)[0];
             const float4 richer = shares * metal::exp(metal::transpose(brood.growth)[3] * setting.enrichment.value);
             const float mean = metal::min(1.0F, brood.covering * richer[kind] / metal::dot(brood.confluent ? richer : shares, float4(1.0F)));
-            const float size = brood.extent[kind].z;
+            const float size = brood.extent[int(kind)].z;
             const float population = metal::max(1.0F, cell * cell / (size * size));
             const float part = metal::saturate(mean + metal::sqrt(mean * (1.0F - mean) / population) * standard_draw(draw.x));
             return Sample{{metal::float3x3(1.0F), float3(0.0F), Dual<3>(0.5F), Dual<3>(-0.5F * size), draw, 0.0F, 0.0F, population, brood.first + kind, key}, Dual<2>(before.open * (1.0F - resolved) * part)};
         };
 
         const uint until = crowds + (resolved < 1.0F ? brood.last - brood.first : 0U);
-        const Progress settled = fold(resolved > 0.0F ? 0U : crowds, until, 1U, before, [&](const uint slot, const Progress held) {
+        const uint start = resolved > 0.0F ? 0U : crowds;
+        const Progress settled = fold(Steps<crowds + uint(material_crystal_siblings)>(until - start), before, [&](const uint round, const Progress held) {
+            const uint slot = start + round;
             const Sample found = slot < crowds ? distinct(slot) : crowded(slot);
             const bool closing = brood.confluent && slot >= crowds && slot + 1U == until;
             const Dual<2> weight = closing ? Dual<2>(held.open) : min(found.weight, held.open);
@@ -410,8 +414,8 @@ static inline auto grown(const material_crystals crystals, const Surface_locatio
         return Progress{settled.state, brood.confluent ? 0.0F : settled.open, before.left * (1.0F - brood.covering), brood.last};
     };
 
-    const uint count = counted(crystals.count, material_crystal_phases);
-    return fold(0U, count, 1U, Progress{ground, 1.0F, 1.0F, 0U}, generation, [&](const Progress held) { return held.next < count && held.open > 0.0F; }).state;
+    const Steps<material_crystal_phases> phases(crystals.count);
+    return fold(phases, Progress{ground, 1.0F, 1.0F, 0U}, generation, [&](const Progress held) { return held.next < phases.count && held.open > 0.0F; }).state;
 }
 
 // --- [INTERIOR]

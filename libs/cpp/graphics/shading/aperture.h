@@ -13,6 +13,8 @@ typedef struct metal_iris_parameters {
     float circumradius;
 } metal_iris_parameters;
 
+enum { iris_most_blades = 256 };
+
 static_assert(sizeof(metal_iris_parameters) == 24U && alignof(metal_iris_parameters) == 4U);
 
 #ifdef __METAL_VERSION__
@@ -253,7 +255,7 @@ static inline auto iris_integral(const metal_iris_parameters iris, const T radiu
             return range.y > range.x ? Sweep{end, held.mass + sector_mass()} : Sweep{mark, held.mass};
         };
         const uint intervals = 8U + (split ? 2U * (uint(metal::max(3, iris.blades)) + 1U) : 0U);
-        return fold(0U, intervals, 1U, Sweep{0.0F, T(0.0F)}, sweep, [](const Sweep held) { return held.start < math_tau; }).mass / (6.0F * iris.squeeze);
+        return fold(Steps<8U + 2U * (iris_most_blades + 1U)>(intervals), Sweep{0.0F, T(0.0F)}, sweep, [](const Sweep held) { return held.start < math_tau; }).mass / (6.0F * iris.squeeze);
     };
     const auto partial_mass = [&] { return ramp == 0.0F && boundary.sector == 0.0F ? circle() : integral(); };
     const T partial = area > 0.0F && metal::any(!(empty || full)) ? metal::clamp(partial_mass(), T(0.0F), T(area)) : T(0.0F);
@@ -263,7 +265,7 @@ static inline auto iris_integral(const metal_iris_parameters iris, const T radiu
 template <typename T>
 static inline auto iris_mass(const metal_iris_parameters iris, const T radius, const float ramp, const float4 box, const metal_table_texture rule) -> T {
     return iris_integral(iris, radius, ramp, box, [&](const auto& term) __attribute__((always_inline)) {
-        return fold(0U, rule.get_width(), 1U, T(0.0F), [&](const uint node, const T sum) { return sum + term(rule.read(uint2(node, 0U)).xy); });
+        return fold(Steps<64U>(rule.get_width()), T(0.0F), [&](const uint node, const T sum) { return sum + term(rule.read(uint2(node, 0U)).xy); });
     });
 }
 

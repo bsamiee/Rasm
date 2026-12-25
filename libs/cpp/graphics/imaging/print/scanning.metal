@@ -40,7 +40,7 @@
     const float blur = scan.focus * height;
     const auto defocused = [&] {
         constexpr uint taps = 24U;
-        const float4 sum = fold(0U, taps, 1U, float4(0.0F), [&](const uint tap, const float4 held) {
+        const float4 sum = fold(Steps<taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
             return held + exposed(blur * metal::sqrt((float(tap) + 0.5F) / float(taps)) * bearing(math_golden_angle * float(tap)));
         });
         return sum / float(taps);
@@ -83,17 +83,17 @@
         const float light = metal::sqrt(metal::max(rec709_luma(seen.rgb), 0.0F));
         return metal::mix(copier.open_lid, 1.0F - metal::saturate(seen.a > 0.0F ? light / metal::sqrt(seen.a) : 1.0F), seen.a);
     };
-    const auto spread = [&](const float sigma, const uint taps) {
+    const auto spread = [&](const float sigma, const auto taps) {
         const auto gathered = [&] {
-            return fold(0U, taps, 1U, 0.0F, [&](const uint tap, const float held) {
-                const float radius = sigma * metal::sqrt(-2.0F * metal::log(1.0F - (float(tap) + 0.5F) / float(taps)));
+            return fold(taps, 0.0F, [&](const uint tap, const float held) {
+                const float radius = sigma * metal::sqrt(-2.0F * metal::log(1.0F - (float(tap) + 0.5F) / float(taps.count)));
                 return held + darkness(radius * bearing(math_golden_angle * float(tap)));
-            }) / float(taps);
+            }) / float(taps.count);
         };
         return sigma > 0.5F * texel ? gathered() : darkness(float2(0.0F));
     };
-    const float near = spread(copier.blur, 12U);
-    const float charge = near - (copier.starvation > 0.0F ? copier.starvation * near * spread(copier.starvation_reach, 48U) : 0.0F);
+    const float near = spread(copier.blur, Steps<12U>());
+    const float charge = near - (copier.starvation > 0.0F ? copier.starvation * near * spread(copier.starvation_reach, Steps<48U>()) : 0.0F);
     const float clumps = gradient_noise(point / copier.grain_size, branch(field, 1U)) / noise_deviation * noise_visibility(texel / copier.grain_size);
     const float faded = copier.supply + copier.fading.amount * varied(copier.fading, point, texel, branch(field, 2U));
     const float toner = metal::saturate(0.5F + copier.contrast * (charge * faded - copier.exposure + copier.grain * clumps * metal::smoothstep(0.0F, copier.exposure, near)));

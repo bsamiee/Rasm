@@ -12,7 +12,10 @@ def decoded: gsub("\\\\(?<a>3[45]\\d)\\\\(?<b>2\\d\\d)\\\\(?<c>2\\d\\d)"; [((.a 
 
 def literal: first(.. | objects | select(.kind == "StringLiteral") | .value | decoded);
 
-def constant: if has("value") then .value | if test("inf"; "i") then null else tonumber end elif .opcode? == "-" then .inner[0] | constant | if . == null then null else -. end else .inner[0] | constant end;
+def constant: if .kind == "ConstantExpr" and (.inner[0].kind | IN("FloatingLiteral", "UnaryOperator", "ParenExpr")) then .inner[0] | constant
+    elif has("value") then .value | if test("inf"; "i") then null else tonumber end
+    elif .opcode? == "-" then .inner[0] | constant | if . == null then null else -. end
+    else .inner[0] | constant end;
 
 def annotations($count): [.inner[]? | select(.kind == "AnnotateAttr") | .inner | select(length == $count)] | first;
 

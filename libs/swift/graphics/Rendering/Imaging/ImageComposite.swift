@@ -76,7 +76,7 @@ public struct ImageComposite: Sendable {
 
     private func record(ground: (any MTLTexture)?) throws(RenderingError) -> ImageRecord {
         let blending = space.parameters(mode, luminance: luminance)
-        let pivots = blending.space == .display || blending.space == .signal || blending.grey > 0
+        let pivots = blending.space == .display || blending.space == .signal || (blending.grey > 0 && blending.grey.isFinite)
         try RenderingError.require((0...1).contains(opacity) && masks.count <= Int(CompositedLimit.masks.rawValue), .parameters)
         try RenderingError.require(blending.white > 0 && blending.white.isFinite && pivots && (blending.space != .logarithmic || blending.latitude > 1), .parameters)
         let settings = CompositedParameters(

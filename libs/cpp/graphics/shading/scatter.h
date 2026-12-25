@@ -8,13 +8,12 @@
 #ifdef __METAL_VERSION__
 #include "aperture.h"
 #include "gradient_noise.h"
-#include "projections.h"
 #include "random/sequences.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { metal_scatter_levels = 32, metal_scatter_layers = 16, metal_scatter_cells = 64, metal_cluster_knots = 16 };
+enum { metal_scatter_levels = 32, metal_scatter_layers = 16, metal_scatter_strata = (metal_scatter_levels + 1) * metal_scatter_layers, metal_scatter_cells = 64, metal_cluster_knots = 16 };
 
 typedef struct metal_attitude_parameters {
     packed_float3 turn MEANING("Heading in the plane, tilt out of it and spin about the element's own axis, in radians");
@@ -38,7 +37,7 @@ typedef struct metal_scatter_parameters {
     packed_float2 travel MEANING("Distance the field has moved");
     packed_float2 fall MEANING("Distance a constant acceleration carries an element over its life");
     float spacing PARAMETER("field", 0.0F, __FLT_MAX__, "Distance between cells of the finest level");
-    float separation PARAMETER("field", 0.0F, __FLT_MAX__, "Least distance between two elements of a level");
+    float separation PARAMETER("field", 0.0F, __FLT_MAX__, "Least distance between two elements of a level. At the spacing they stand still in the middle of their cells, counted from the origin");
     float evenness PARAMETER("1", 0.0F, 1.0F, "Share of chance taken out of which cells hold an element");
     float attraction PARAMETER("field", -__FLT_MAX__, __FLT_MAX__, "Farthest an element moves toward the attractor, or away from it when negative");
     float alignment PARAMETER("1", 0.0F, 1.0F, "Share of the stream's direction an element's heading takes");
@@ -120,16 +119,16 @@ struct Scatter_band {
 
     template <typename T, typename Step>
     [[gnu::always_inline]] auto walked(const T initial, const Step step) const -> T {
-        const auto along_span = [](const int2 span) { return Steps<metal_scatter_cells>(span.x <= span.y ? uint(span.y) - uint(span.x) + 1U : 0U); };
+        const auto length = [](const int2 span) { return span.x <= span.y ? uint(span.y) - uint(span.x) + 1U : 0U; };
         const auto column = [&](const uint along, const T row) __attribute__((always_inline)) {
             const int major = cells.x + int(along);
             const int2 span = rows(major);
-            return fold(along_span(span), row, [&](const uint index, const T held) __attribute__((always_inline)) {
+            return fold(Steps<metal_scatter_cells>(length(span)), row, [&](const uint index, const T held) __attribute__((always_inline)) {
                 const int2 cell(major, span.x + int(index));
                 return step(held, major_x ? cell : cell.yx);
             });
         };
-        return fold(along_span(lattice.share > 0.0F && cells.z <= cells.w ? cells.xy : int2(0, -1)), initial, column);
+        return fold(Steps<metal_scatter_cells>(lattice.share > 0.0F && cells.z <= cells.w ? length(cells.xy) : 0U), initial, column);
     }
 };
 
@@ -234,9 +233,9 @@ static inline auto scatter_layers(const metal_scatter_parameters scatter) -> uin
 
 static inline auto scatter_start(const metal_scatter_parameters scatter) -> int { return scatter.flying != 0U && metal::fract(scatter.zoom) > 0.0F ? -1 : 0; }
 
-static inline auto scatter_strata(const metal_scatter_parameters scatter) -> Steps<(metal_scatter_levels + 1) * metal_scatter_layers> {
+static inline auto scatter_strata(const metal_scatter_parameters scatter) -> uint {
     const bool held = scatter.levels > 0U && scatter.spacing > 0.0F && varying_maximum(scatter.density) > 0.0F;
-    return Steps<(metal_scatter_levels + 1) * metal_scatter_layers>(held ? (scatter_levels(scatter) - uint(scatter_start(scatter))) * scatter_layers(scatter) : 0U);
+    return held ? (scatter_levels(scatter) - uint(scatter_start(scatter))) * scatter_layers(scatter) : 0U;
 }
 
 static inline auto scatter_margin(const metal_scatter_parameters scatter) -> float {
@@ -255,7 +254,7 @@ static inline auto scatter_margin(const metal_scatter_parameters scatter) -> flo
     const float scale = behind > 0 ? metal::powr(scatter.recession, -float(behind)) : 1.0F;
     const float cell = scatter.spacing * metal::fast::exp2(depth) * scale;
     const int layer = as_type<int>(uint(level) - wrap_hash_cell<uint>(metal::floor(zoom)) + (uint(behind) << 16U));
-    const float2 shift = unit_draws(int4(layer, 0, 0, 0), branch(seeded(scatter.seed), 0U)).xy;
+    const float2 shift = scatter.separation < scatter.spacing ? unit_draws(int4(layer, 0, 0, 0), branch(seeded(scatter.seed), 0U)).xy : float2(0.0F);
     const Noise_point travel = Noise_point(float2(scatter.travel)) * (metal::fast::exp2(scatter.parallax * depth) * scale / cell);
     const Lattice_point point = lattice_translated(lattice_split(travel), float4(-shift, 0.0F, 0.0F));
     const float share = level < 0 ? phase : level + 1 == strata + start ? 1.0F - phase : 1.0F;
@@ -325,6 +324,11 @@ struct Facing {
     auto local(const float2 offset) const -> float2 {
         const float3 lifted(offset, -metal::dot(offset, lean) * metal::length(axis.xy) / metal::copysign(squeeze, axis.z));
         return rotated(float4(-attitude.xyz, attitude.w), lifted).xy;
+    }
+
+    template <typename Distance>
+    auto steepness(const Distance distance, const float2 offset, const float pixel) const -> float {
+        return upright() ? 1.0F : metal::max(metal::length(central_difference(distance, offset, 0.5F * pixel)) / pixel, 1.0F);
     }
 };
 
@@ -488,7 +492,7 @@ template <typename Reach>
 template <typename T, typename Read, typename Plan, typename Paint, typename Near = Scatter_everywhere>
 [[gnu::always_inline]] static inline auto scatter_swept(
     const Scatter_population drawn, const float2 at, const float finest, const Read read, const T initial, const Plan planned, const Paint paint, const Near near = {}) -> T {
-    return fold(scatter_strata(drawn.scatter), initial, [&](const uint stratum, const T held) __attribute__((always_inline)) {
+    return fold(Steps<metal_scatter_strata>(scatter_strata(drawn.scatter)), initial, [&](const uint stratum, const T held) __attribute__((always_inline)) {
         return scatter_band_fold(drawn, planned(scatter_lattice(drawn.scatter, scatter_start(drawn.scatter) + int(stratum))), at, finest, read, held, paint, near);
     });
 }
@@ -647,7 +651,7 @@ template <typename T, typename Reach, typename Read, typename Paint, typename Av
         };
         return scatter_fold(population.clusters, view.at, [&](const float radius, const float, const Scatter_lattice) { return rim * radius + margin; }, 0.0F, read, held, members);
     };
-    const T open = fold(scatter_strata(field.scatter), initial, spread);
+    const T open = fold(Steps<metal_scatter_strata>(scatter_strata(field.scatter)), initial, spread);
     return field.scatter.levels > 0U && varying_maximum(population.clusters.density) > 0.0F ? clustered(open) : open;
 }
 

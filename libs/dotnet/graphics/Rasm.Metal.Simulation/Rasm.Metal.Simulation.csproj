@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Version>0.1.0</Version>
+        <Description>Fluids, fire, smoke, waves, and particles solved on Metal in physical units</Description>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <_NativeLibrary>rasm-simulation</_NativeLibrary>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Packages">
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="Meziantou.Polyfill" />
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+        <PackageReference Include="NodaTime" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../Rasm.Metal/Rasm.Metal.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Native Library">
+        <NativeLibrary Include="$(_NativeLibrary)" />
+        <InterfaceHeader Include="$(NativeIncludeRoot)graphics/effects/simulation/simulation.h" />
+        <BindingHeader
+            Include="$(NativeIncludeRoot)graphics/scheduling/pace.h;$(NativeIncludeRoot)graphics/effects/environment/fire.h;$(NativeIncludeRoot)graphics/effects/simulation/*.h"
+            LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="Rasm.Imaging.Shading" />
+        <EmbeddedResource Include="$(NativeOutputRoot)xcode/$(_NativeLibrary)/$(_NativeLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
+    </ItemGroup>
+</Project>

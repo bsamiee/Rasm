@@ -10,9 +10,9 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <initializer_list>
 #include <memory>
-#include <new>
 #include <ranges>
 #include <span>
 #include <string>
@@ -21,25 +21,32 @@
 
 #include "graphics/effects/simulation/simulation.h"
 #include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/transients.hpp"
 
 #pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct simulation_error {
+    simulation_status status;
     std::string message;
 };
 
 struct simulation_library {
     std::shared_ptr<graphics::scheduling::Machine> machine;
+    id<MTL4CommandQueue> queue;
     scheduling_pace pace;
+
+    auto device() const -> id<MTLDevice> { return machine->device(); }
+
+    auto schedule() const -> graphics::scheduling::Schedule { return {*machine, queue, pace}; }
 };
 
 namespace graphics::simulation {
 
 struct Rule {
     bool holds;
-    const char* reason;
+    std::string reason;
 };
 
 struct Volume {
@@ -76,13 +83,14 @@ inline auto valid(std::initializer_list<Rule> rules) -> scheduling::Outcome<> {
 
 template <std::invocable Operation>
 auto reported(const simulation_error* _Nullable* _Nullable error, Operation operation) noexcept -> simulation_status {
-    constexpr std::array statuses{
-        simulation_status_failed, simulation_status_invalid, simulation_status_missing, simulation_status_unsupported, simulation_status_out_of_memory, simulation_status_endless
-    };
-    static_assert(statuses.size() == std::to_underlying(scheduling::Cause::endless) + 1U);
-    auto outcome = scheduling::contain(std::move(operation));
-    std::ranges::for_each(viewed(error, 1U), [&](const simulation_error* _Nullable& slot) { slot = outcome ? nullptr : new (std::nothrow) simulation_error{.message = std::move(outcome.error().message)}; });
-    return outcome ? simulation_status_done : statuses[std::to_underlying(outcome.error().cause)];
+    constexpr std::array statuses{simulation_status_done,
+        simulation_status_failed,
+        simulation_status_invalid,
+        simulation_status_missing,
+        simulation_status_unsupported,
+        simulation_status_out_of_memory,
+        simulation_status_endless};
+    return scheduling::answered(error, scheduling::contain(std::move(operation)), statuses);
 }
 
 // --- [GRIDS]
@@ -122,13 +130,6 @@ inline auto resolved(const simulation_domain& domain, float cell) -> MTLSize {
 
 // --- [MEMORY]
 
-inline auto fits(id<MTLDevice> device, std::size_t length) -> bool { return device.currentAllocatedSize + length <= device.recommendedMaxWorkingSetSize; }
-
-inline auto buffer(id<MTLDevice> device, std::size_t length, MTLResourceOptions options) -> scheduling::Outcome<id<MTLBuffer>> {
-    const bool roomy = length <= device.maxBufferLength && fits(device, length);
-    return scheduling::required(roomy ? [device newBufferWithLength:length options:options] : nil, nil, "a buffer of this size does not fit in memory", scheduling::Cause::out_of_memory);
-}
-
 inline auto volume(id<MTLDevice> device, const Volume& wanted) -> scheduling::Outcome<id<MTLTexture>> {
     MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor new];
     descriptor.textureType = MTLTextureType3D;
@@ -138,23 +139,29 @@ inline auto volume(id<MTLDevice> device, const Volume& wanted) -> scheduling::Ou
     descriptor.depth = wanted.cells.depth;
     descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
     descriptor.storageMode = MTLStorageModePrivate;
-    return valid({{std::max({wanted.cells.width, wanted.cells.height, wanted.cells.depth}) <= simulation_most_side, "a grid takes at most 2,048 cells along an axis"}}).and_then([&] {
-        const bool roomy = fits(device, [device heapTextureSizeAndAlignWithDescriptor:descriptor].size);
-        return scheduling::required(roomy ? [device newTextureWithDescriptor:descriptor] : nil, nil, "a grid of this size does not fit in memory", scheduling::Cause::out_of_memory);
+    const auto longest = std::max({wanted.cells.width, wanted.cells.height, wanted.cells.depth});
+    return valid({{longest <= simulation_most_side, std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}}).and_then([&] {
+        const bool roomy = device.currentAllocatedSize + [device heapTextureSizeAndAlignWithDescriptor:descriptor].size <= device.recommendedMaxWorkingSetSize;
+        return scheduling::required<id<MTLTexture>>(roomy ? [device newTextureWithDescriptor:descriptor] : nil, nil, "a grid of this size does not fit in memory", scheduling::Cause::out_of_memory);
     });
 }
 
 template <std::size_t Count>
 auto volumes(id<MTLDevice> device, const std::array<Volume, Count>& wanted) -> scheduling::Outcome<std::array<id<MTLTexture>, Count>> {
     std::array<id<MTLTexture>, Count> made{};
-    return scheduling::each(std::views::indices(Count), [&](std::size_t at) { return volume(device, wanted[at]).transform([&](id<MTLTexture> texture) { made[at] = texture; }); }).transform([&] { return made; });
+    const auto filled = [&](std::size_t at) { return volume(device, wanted[at]).transform([&](id<MTLTexture> texture) { made[at] = texture; }); };
+    return scheduling::each(std::views::indices(Count), filled).transform([&] { return made; });
 }
 
 // --- [SHAPES]
 
 template <typename Record>
-auto shapes(std::span<const Record> records) -> scheduling::Outcome<Shapes> {
-    const auto field = [](const simulation_shape& shape) static { return shape.kind != simulation_shape_kind_solid ? borrowed<id<MTLTexture>>(std::bit_cast<void*>(shape.field.handle)) : nil; };
+auto shapes(const Record* _Nullable first, std::size_t count) -> scheduling::Outcome<Shapes> {
+    constexpr std::size_t most = std::same_as<Record, fluid_source> ? fluid_most_sources : fluid_most_obstacles;
+    const auto records = viewed(first, std::min(count, most));
+    const auto field = [](const simulation_shape& shape) static -> id<MTLTexture> _Nullable {
+        return shape.kind != simulation_shape_kind_solid ? borrowed<id<MTLTexture>>(std::bit_cast<void*>(shape.field.handle)) : nil;
+    };
     const auto stated = [&](const Record& record) {
         return record.shape.kind == simulation_shape_kind_solid || (record.shape.kind <= simulation_shape_kind_coverage && field(record.shape).textureType == MTLTextureType3D);
     };
@@ -162,10 +169,13 @@ auto shapes(std::span<const Record> records) -> scheduling::Outcome<Shapes> {
         record.shape.field.handle = std::bit_cast<std::uint64_t>(field(record.shape).gpuResourceID);
         return record;
     };
-    return valid({{std::ranges::all_of(records, stated), "a shape of a stored field holds a volume texture"}}).transform([&] {
+    return valid({
+                     {count <= most, std::format("a call takes at most {} sources and {} obstacles", +fluid_most_sources, +fluid_most_obstacles)},
+                     {std::ranges::all_of(records, stated), "a shape of a stored field holds a volume texture"},
+                 }).transform([&] {
         const auto encoded = records | std::views::transform(placed) | std::ranges::to<std::vector>();
-        auto fields = records | std::views::transform([&](const Record& record) { return field(record.shape); }) | std::views::filter([](id<MTLTexture> _Nullable held) static { return held != nil; })
-                      | std::ranges::to<std::vector<id<MTLAllocation>>>();
+        auto fields = records | std::views::transform([&](const Record& record) { return field(record.shape); })
+                      | std::views::filter([](id<MTLTexture> _Nullable held) static { return held != nil; }) | std::ranges::to<std::vector<id<MTLAllocation>>>();
         return Shapes{.records = std::as_bytes(std::span{encoded}) | std::ranges::to<std::vector>(), .fields = std::move(fields), .count = static_cast<std::uint32_t>(records.size())};
     });
 }
@@ -180,7 +190,8 @@ inline auto walled(const simulation_domain& domain, const Shapes& obstacles, id<
         .grid = extent(faces),
         .textures = {faces, walls},
         .arguments = {{0U, scheduling::bytes(fluid_step{.domain = domain, .obstacles = obstacles.count})}, {1U, obstacles.records}},
-        .reached = obstacles.fields
+        .reached = obstacles.fields,
+        .weight = static_cast<double>(obstacles.count)
     };
 }
 

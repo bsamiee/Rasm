@@ -1,3 +1,5 @@
+#include <magic_enum/magic_enum.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,12 +22,6 @@
 using test::appearance::Reference_library;
 
 namespace {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr std::array<std::string_view, std::tuple_size_v<test::appearance::Differences>> measures{
-    "color", "gloss", "contrast", "sheen", "edges", "direction", "relief", "form", "agreement", "repetition", "independence"
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -68,11 +64,12 @@ auto remeasure(const std::filesystem::path& file, const std::filesystem::path& r
         });
 }
 
-auto print_sheet(const std::filesystem::path& file, std::span<const std::filesystem::path> shaders, std::string_view filter) -> std::expected<void, std::string> {
+auto print_sheet(const std::filesystem::path& file, std::string_view filter, std::span<const std::filesystem::path> beside) -> std::expected<void, std::string> {
     const auto described = [](const test::metal::Compute_error& error) static { return error.detail; };
     return test::appearance::read_references(file).and_then([&](const Reference_library& references) {
-        return test::material::Bakery::open(shaders).transform_error(described).transform([&](const test::material::Bakery& bakery) {
-            print_row("", std::views::concat(std::array<std::string_view, 1>{"all"}, measures, std::array<std::string_view, 2>{"gloss=color", "height=color"}));
+        return test::material::Bakery::open(beside).transform_error(described).transform([&](const test::material::Bakery& bakery) {
+            print_row(
+                "", std::views::concat(std::array<std::string_view, 1>{"all"}, magic_enum::enum_names<test::appearance::Measure>(), std::array<std::string_view, 2>{"gloss=color", "height=color"}));
             const auto show = [&](const std::string& name) {
                 const auto made = bakery.chain(name).and_then([&](const std::vector<test::material::Formed>& chain) { return bakery.appearance(chain); });
                 const auto cells = [&] {
@@ -88,7 +85,7 @@ auto print_sheet(const std::filesystem::path& file, std::span<const std::filesys
             const auto presets = bakery.stages() | std::views::filter([](const material_stage& stage) static {
                 return stage.surfaces == 1U;
             }) | std::views::transform([](const material_stage& stage) static {
-                return test::material::presets_of(stage)
+                return test::material::viewed(stage.presets, stage.preset_count)
                        | std::views::transform([&](const material_preset& preset) { return std::format("{}/{}", stage.name, preset.name); })
                        | std::ranges::to<std::vector>();
             }) | std::views::join | std::ranges::to<std::vector>();
@@ -108,8 +105,8 @@ auto main(int count, char** words) -> int {
 #pragma clang unsafe_buffer_usage end
     const auto given = std::span{arguments};
     const auto outcome = given.size() == 2U && std::filesystem::is_directory(given[1]) ? remeasure(given[0], given[1])
-                         : given.size() >= 3U ? print_sheet(given[0], given.subspan(1U, given.size() - 2U), given.back().native())
-                                              : std::unexpected{std::string{"sheet <references.json> <folder of materials> | sheet <references.json> <metallib>... <preset filter>"}};
+                         : given.size() >= 2U ? print_sheet(given[0], given[1].native(), given.subspan(2U))
+                                              : std::unexpected{std::string{"sheet <references.json> <folder of materials> | sheet <references.json> <preset filter> [<metallib>...]"}};
     outcome ? void() : std::println(stderr, "{}", outcome.error());
     return outcome ? 0 : 1;
 }

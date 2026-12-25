@@ -1,4 +1,5 @@
 @unsafe @preconcurrency internal import Metal
+internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -41,7 +42,7 @@ struct ReflectedArguments: Sendable {
         textures = active.lazy.filter { $0.type == .texture }.map { $0.index + Self.textureCount($0 as? any MTLTextureBinding) }.max() ?? 0
         samplers = (active.lazy.filter { binding in binding.type == .sampler }.map(\.index).max() ?? -1) + 1
         bindings = try active.map { binding throws(RenderingError) in
-            switch arguments[binding] ?? shared[binding] {
+            switch arguments[binding] ?? shared[binding] ?? Self.implied(by: binding) {
             case let argument?: try Self.bind(argument, to: binding, stages: stages, device: device)
             case nil: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
             }
@@ -83,6 +84,10 @@ struct ReflectedArguments: Sendable {
             }
             return try graph.argumentTable(buffers: bufferValues, textures: textureValues, samplers: samplerValues)
         }
+    }
+
+    private static func implied(by binding: any MTLBinding) -> Pass.Argument? {
+        binding.type == .buffer && binding.index == Int(grid_origin_slot) ? .value(SIMD3<UInt32>.zero) : nil
     }
 
     private static func bind(_ argument: Pass.Argument, to binding: any MTLBinding, stages: MTLStages, device: any MTLDevice) throws(RenderingError) -> Binding {

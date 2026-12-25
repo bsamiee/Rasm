@@ -4,9 +4,13 @@
 #include "bake.h"
 #include "texel.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { material_field_lane_each = 4, material_field_lane_luminance = 5 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_scalar : uint32_t { material_scalar_float, material_scalar_uint, material_scalar_int, material_scalar_short, material_scalar_byte } material_scalar;
+typedef enum material_scalar : uint32_t { material_scalar_float32, material_scalar_uint32, material_scalar_int32, material_scalar_uint16, material_scalar_uint8 } material_scalar;
 
 typedef enum material_field_kind : uint32_t {
     material_field_kind_image,
@@ -24,7 +28,7 @@ typedef struct material_field {
 #endif
     material_field_kind kind;
     material_property property;
-    uint32_t lane;
+    uint32_t lane MEANING("Channel read, 0 to 3. In an image, 4 gives each lane of the control its own channel and 5 reads the Rec.709 luminance of the first 3");
     float radius;
     float scale;
     packed_float3 offset;

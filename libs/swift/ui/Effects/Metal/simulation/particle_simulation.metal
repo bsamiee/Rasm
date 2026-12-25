@@ -32,15 +32,15 @@ static inline auto particle_spawn_offset(const float2 draw, const shader_particl
     return shape == shader_particle_emitter_box ? 2.0F * draw - 1.0F : reach * bearing(math_tau * draw.x);
 }
 
-static inline auto particle_flocking(const float4 motion, const device float4* const neighbors, const device uint* const offsets, const constant shader_particle_flock& flock) -> float2 {
-    const Cells cells{{.reach = flock.cell_size, .cells = {flock.grid.x, flock.grid.y, 1U}}};
+static inline auto particle_flocking(const float4 motion, const device float4* const neighbors, const device uint* const offsets, const constant shader_particle_flock& flock, const uint draw) -> float2 {
+    const Neighbor_cells cells{{.reach = flock.cell_size, .cells = {flock.grid.x, flock.grid.y, 1U}}};
     const auto pull = [&](const float4 other) {
         const float2 delta = other.xy - motion.xy;
         const float squared = metal::length_squared(delta);
         return squared < flock.radius * flock.radius ? float4(flock.alignment * (other.zw - motion.zw) + (flock.cohesion - flock.separation / metal::max(squared, 1.0F)) * delta, 1.0F, 0.0F)
                                                      : float4(0.0F);
     };
-    const float4 total = cells.around(offsets, float3(motion.xy, 0.0F), float4(0.0F), [&](const uint index, const float4 sum) { return sum + pull(neighbors[index]); });
+    const float4 total = cells.around(offsets, float3(motion.xy, 0.0F), draw, float4(0.0F), [&](const uint index, const float share, const float4 sum) { return sum + share * pull(neighbors[index]); });
     return total.xy / metal::max(total.z - 1.0F, 1.0F);
 }
 
@@ -99,7 +99,7 @@ static inline auto particle_tumble_quad(const float2 local, const float3 angles)
         const float2 p = state.position_velocity.xy;
         const float2 radial = p - uniforms.bounds.xy;
         const float2 curl = is_function_constant_defined(particle_curls) && particle_curls ? forces.curl_strength * particle_curl(p, forces.curl_scale, uniforms.seed) : float2(0.0F);
-        const float2 company = is_function_constant_defined(particle_flocks) && particle_flocks ? particle_flocking(state.position_velocity, neighbors, offsets, flock) : float2(0.0F);
+        const float2 company = is_function_constant_defined(particle_flocks) && particle_flocks ? particle_flocking(state.position_velocity, neighbors, offsets, flock, pcg(uint3(id, uniforms.frame_seed, uniforms.seed)).x) : float2(0.0F);
         const float2 force = uniforms.gravity + curl + forces.vortex * float2(-radial.y, radial.x) + company;
         const float2 velocity = (state.position_velocity.zw + force * dt) * uniforms.damping;
         return float4(p + 0.5F * (state.position_velocity.zw + velocity) * dt, velocity);

@@ -1,9 +1,8 @@
-"""Procedural textures with native settings and animated inputs."""
+"""Nodes stated as records of native settings and inputs, each input a number or an expression."""
 
-from collections.abc import Callable
-import math
-from types import MemberDescriptorType
-from typing import Annotated, ClassVar
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Annotated, ClassVar, Final, Self
 
 import bpy
 from expression import Error, Ok
@@ -12,84 +11,110 @@ import numpy
 from numpy.typing import ArrayLike, NDArray
 
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import RnaPath
-from rasm.datablocks.rna.values import Value
-from rasm.nodes.expressions.terms import Expr, Scalar, Term, xyz
+from rasm.nodes.expressions.terms import Expr, Input, Scalar, Term, xyz
 from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.stock import StockInput
+from rasm.nodes.interfaces.stock import resolve_stocks, StockInput
 from rasm.records.faults import Fault, Outcome, Reason
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+OUTPUTS: Final[Mapping[str | int, type[bpy.types.NodeSocket]]] = MappingProxyType({
+    "Color": bpy.types.NodeSocketColor,
+    **dict.fromkeys(("Hit Normal", "Hit Position", "Normal", "Position"), bpy.types.NodeSocketVector),
+})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Texture = Noise | Voronoi | Wave | Magic | Gabor | WhiteNoise
+type Number = Input[float] | None
+type Direction = Input[tuple[float, float, float]] | None
 
 
 class NodeSettings(msgspec.Struct, frozen=True, kw_only=True):
-    """One stock node's stated values: fields its RNA declares are its members holding host identifiers, every other field the input socket its display name names."""
+    """One stock node's stated values: fields its RNA declares are its members holding host identifiers, every other field the input its display name names, left at the node's own value while None."""
 
     kind: ClassVar[type[bpy.types.Node]]
     coordinates: ClassVar[tuple[str, ...]] = ("Vector", "W")
+    result: ClassVar[str | int] = 0
 
     @classmethod
     def options(cls, member: str, /) -> tuple[str, ...]:
-        """Derives the valid enum identifiers of RNA property `member` directly from `kind.bl_rna`."""
-        return enum_options(cls.kind, member)
+        """Valid identifiers of an enumeration the node declares."""
+        prop = cls.kind.bl_rna.properties.get(member)
+        return tuple(item.identifier for item in prop.enum_items) if isinstance(prop, bpy.types.EnumProperty) else ()
 
     @property
     def sockets(self) -> tuple[Socket, ...]:
-        """Group sockets of every input field at its value by field name, each declared as the stock node declares its input."""
+        """Group sockets of every input field by field name, each declared as the stock node declares its input."""
         rna = self.kind.bl_rna.properties
         return tuple(
-            Socket(key=field, kind=StockInput(node=self.kind, input=bpy.path.display_name(field)), default_value=value) for field, value in msgspec.structs.asdict(self).items() if field not in rna
+            Socket(key=field, kind=StockInput(node=self.kind, input=bpy.path.display_name(field)), default_value=None if isinstance(value, msgspec.Struct) else value)
+            for field, value in msgspec.structs.asdict(self).items()
+            if field not in rna
         )
 
-    def node(
-        self, *operands: Term, socket: str | int = 0, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, linked: Callable[[MemberDescriptorType, Value], Term] | None = None
-    ) -> Expr:
-        """Builds the node over its coordinate sockets and every field, the reconciler leaving sockets the members disable unlinked."""
+    def settled(self) -> Outcome[Self]:
+        """Returns the record with every input left to the node at the value Blender gives it."""
+        silent = {socket.key: kind for socket in self.sockets if getattr(self, socket.key) is None and isinstance(kind := socket.kind, StockInput)}
+        return resolve_stocks(silent.values()).map(lambda specs: msgspec.structs.replace(self, **{field: specs[stock].default_value for field, stock in silent.items()}))
+
+    def node(self, *operands: Term, socket: str | int | None = None, socket_type: type[bpy.types.NodeSocket] | None = None) -> Expr:
+        """Builds the node over its coordinates and stated fields, the reconciler leaving sockets the members disable unlinked."""
         rna = self.kind.bl_rna.properties
-        fields: dict[str, Value] = msgspec.structs.asdict(self)
-        members = dict[str | RnaPath, Value]((field, value) for field, value in fields.items() if field in rna)
-        inputs = ((bpy.path.display_name(field), value if linked is None else linked(getattr(type(self), field), value)) for field, value in fields.items() if field not in rna)
-        return Expr(kind=self.kind, inputs=(*zip(self.coordinates, operands), *inputs), members=members, socket=socket, socket_type=socket_type)
+        stated = {field: value for field, value in msgspec.structs.asdict(self).items() if value is not None}
+        read = self.result if socket is None else socket
+        return Expr(
+            kind=self.kind,
+            inputs=(*zip(self.coordinates, operands), *((bpy.path.display_name(field), value) for field, value in stated.items() if field not in rna)),
+            members={field: value for field, value in stated.items() if field in rna},
+            socket=read,
+            socket_type=socket_type or OUTPUTS.get(read, bpy.types.NodeSocketFloat),
+        )
+
+
+# --- [TEXTURES]
 
 
 class Noise(NodeSettings, frozen=True, kw_only=True):
     """Noise Texture node: distorted fractal Perlin noise."""
 
     kind = bpy.types.ShaderNodeTexNoise
-    noise_dimensions: Annotated[str, Descriptor(root=bpy.types.ShaderNodeTexNoise, prop=bpy.types.ShaderNodeTexNoise.bl_rna.properties["noise_dimensions"])] = "3D"
-    noise_type: Annotated[str, Descriptor(root=bpy.types.ShaderNodeTexNoise, prop=bpy.types.ShaderNodeTexNoise.bl_rna.properties["noise_type"])] = "FBM"
+    noise_dimensions: Annotated[str, Descriptor.of(kind, ("noise_dimensions",), bpy.types.EnumProperty)] = "3D"
+    noise_type: Annotated[str, Descriptor.of(kind, ("noise_type",), bpy.types.EnumProperty)] = "FBM"
     normalize: bool = True
-    scale: float = 5.0
-    detail: float = 2.0
-    roughness: float = 0.5
-    lacunarity: float = 2.0
-    offset: float = 0.0
-    gain: float = 1.0
-    distortion: float = 0.0
+    scale: Number = None
+    detail: Number = None
+    roughness: Number = None
+    lacunarity: Number = None
+    offset: Number = None
+    gain: Number = None
+    distortion: Number = None
 
 
 class Voronoi(NodeSettings, frozen=True, kw_only=True):
     """Voronoi Texture node: fractal cellular distances, colors, and feature points."""
 
     kind = bpy.types.ShaderNodeTexVoronoi
-    voronoi_dimensions: Annotated[str, Descriptor(root=bpy.types.ShaderNodeTexVoronoi, prop=bpy.types.ShaderNodeTexVoronoi.bl_rna.properties["voronoi_dimensions"])] = "3D"
-    feature: Annotated[str, Descriptor(root=bpy.types.ShaderNodeTexVoronoi, prop=bpy.types.ShaderNodeTexVoronoi.bl_rna.properties["feature"])] = "F1"
-    distance: Annotated[str, Descriptor(root=bpy.types.ShaderNodeTexVoronoi, prop=bpy.types.ShaderNodeTexVoronoi.bl_rna.properties["distance"])] = "EUCLIDEAN"
+    voronoi_dimensions: Annotated[str, Descriptor.of(kind, ("voronoi_dimensions",), bpy.types.EnumProperty)] = "3D"
+    feature: Annotated[str, Descriptor.of(kind, ("feature",), bpy.types.EnumProperty)] = "F1"
+    distance: Annotated[str, Descriptor.of(kind, ("distance",), bpy.types.EnumProperty)] = "EUCLIDEAN"
     normalize: bool = False
-    scale: float = 5.0
-    detail: float = 0.0
-    roughness: float = 0.5
-    lacunarity: float = 2.0
-    smoothness: float = 1.0
-    exponent: float = 0.5
-    randomness: float = 1.0
+    scale: Number = None
+    detail: Number = None
+    roughness: Number = None
+    lacunarity: Number = None
+    smoothness: Number = None
+    exponent: Number = None
+    randomness: Number = None
 
     def color_bounds(self) -> Outcome[tuple[float, float]]:
         """Returns [0, 1] for finite CPU Geometry Nodes colors in 1D with zero detail or roughness in F1, F2, or Smooth F1 with nonpositive smoothing."""
-        bounded = self.voronoi_dimensions == "1D" and (self.detail == 0.0 or self.roughness == 0.0) and (self.feature in {"F1", "F2"} or (self.feature == "SMOOTH_F1" and self.smoothness <= 0.0))
-        return Ok((0.0, 1.0)) if bounded else Error(Fault.of(Reason.OUTSIDE, type(self), self, member="finite output bounds"))
+
+        def bounded(held: Self) -> bool:
+            sharp = held.feature in {"F1", "F2"} or (held.feature == "SMOOTH_F1" and isinstance(held.smoothness, float) and held.smoothness <= 0.0)
+            return held.voronoi_dimensions == "1D" and 0.0 in {held.detail, held.roughness} and sharp
+
+        return self.settled().filter_with(bounded, lambda _: Fault.of(Reason.OUTSIDE, type(self), self, member="finite output bounds")).map(lambda _: (0.0, 1.0))
 
 
 class Wave(NodeSettings, frozen=True, kw_only=True):
@@ -97,16 +122,17 @@ class Wave(NodeSettings, frozen=True, kw_only=True):
 
     kind = bpy.types.ShaderNodeTexWave
     coordinates = ("Vector",)
-    wave_type: Annotated[str, Descriptor(root=bpy.types.ShaderNodeTexWave, prop=bpy.types.ShaderNodeTexWave.bl_rna.properties["wave_type"])] = "BANDS"
-    bands_direction: Annotated[str, Descriptor(root=bpy.types.ShaderNodeTexWave, prop=bpy.types.ShaderNodeTexWave.bl_rna.properties["bands_direction"])] = "X"
-    rings_direction: Annotated[str, Descriptor(root=bpy.types.ShaderNodeTexWave, prop=bpy.types.ShaderNodeTexWave.bl_rna.properties["rings_direction"])] = "X"
-    wave_profile: Annotated[str, Descriptor(root=bpy.types.ShaderNodeTexWave, prop=bpy.types.ShaderNodeTexWave.bl_rna.properties["wave_profile"])] = "SIN"
-    scale: float = 5.0
-    distortion: float = 0.0
-    detail: float = 2.0
-    detail_scale: float = 1.0
-    detail_roughness: float = 0.5
-    phase_offset: float = 0.0
+    result = "Factor"
+    wave_type: Annotated[str, Descriptor.of(kind, ("wave_type",), bpy.types.EnumProperty)] = "BANDS"
+    bands_direction: Annotated[str, Descriptor.of(kind, ("bands_direction",), bpy.types.EnumProperty)] = "X"
+    rings_direction: Annotated[str, Descriptor.of(kind, ("rings_direction",), bpy.types.EnumProperty)] = "X"
+    wave_profile: Annotated[str, Descriptor.of(kind, ("wave_profile",), bpy.types.EnumProperty)] = "SIN"
+    scale: Number = None
+    distortion: Number = None
+    detail: Number = None
+    detail_scale: Number = None
+    detail_roughness: Number = None
+    phase_offset: Number = None
 
 
 class Magic(NodeSettings, frozen=True, kw_only=True):
@@ -114,29 +140,70 @@ class Magic(NodeSettings, frozen=True, kw_only=True):
 
     kind = bpy.types.ShaderNodeTexMagic
     coordinates = ("Vector",)
-    turbulence_depth: int = 2
-    scale: float = 5.0
-    distortion: float = 1.0
+    result = "Factor"
+    turbulence_depth: int | None = None
+    scale: Number = None
+    distortion: Number = None
 
 
 class Gabor(NodeSettings, frozen=True, kw_only=True):
-    """Generate a Gabor texture from sparse oscillations with a shared frequency and orientation."""
+    """Gabor Texture node: sparse oscillations sharing a frequency and an orientation, read as `Value`, `Phase` or `Intensity`."""
 
     kind = bpy.types.ShaderNodeTexGabor
     coordinates = ("Vector",)
-    gabor_type: Annotated[str, Descriptor(root=bpy.types.ShaderNodeTexGabor, prop=bpy.types.ShaderNodeTexGabor.bl_rna.properties["gabor_type"])] = "2D"
-    scale: float = 5.0
-    frequency: float = 2.0
-    anisotropy: float = 1.0
-    orientation_2d: float = math.pi / 4.0
-    orientation_3d: tuple[float, float, float] = (math.sqrt(2.0), math.sqrt(2.0), 0.0)
+    gabor_type: Annotated[str, Descriptor.of(kind, ("gabor_type",), bpy.types.EnumProperty)] = "2D"
+    scale: Number = None
+    frequency: Number = None
+    anisotropy: Number = None
+    orientation_2d: Number = None
+    orientation_3d: Direction = None
 
 
 class WhiteNoise(NodeSettings, frozen=True, kw_only=True):
     """White Noise Texture node: a uniform value and color hashed from the coordinates themselves."""
 
     kind = bpy.types.ShaderNodeTexWhiteNoise
-    noise_dimensions: Annotated[str, Descriptor(root=bpy.types.ShaderNodeTexWhiteNoise, prop=bpy.types.ShaderNodeTexWhiteNoise.bl_rna.properties["noise_dimensions"])] = "3D"
+    noise_dimensions: Annotated[str, Descriptor.of(kind, ("noise_dimensions",), bpy.types.EnumProperty)] = "3D"
+
+
+# --- [SURROUNDINGS]
+
+
+class AmbientOcclusion(NodeSettings, frozen=True, kw_only=True):
+    """Ambient Occlusion node: openness to the sky within a distance, or thickness when it looks inside. Fully open while Cycles displaces the mesh."""
+
+    kind = bpy.types.ShaderNodeAmbientOcclusion
+    coordinates = ()
+    result = "AO"
+    samples: int | None = None
+    inside: bool = False
+    only_local: bool = False
+    distance: Number = None
+    normal: Direction = None
+
+
+class Bevel(NodeSettings, frozen=True, kw_only=True):
+    """Bevel node: the normal of edges rounded to a radius. Unchanged while Cycles displaces the mesh."""
+
+    kind = bpy.types.ShaderNodeBevel
+    coordinates = ()
+    result = "Normal"
+    samples: int | None = None
+    radius: Number = None
+    normal: Direction = None
+
+
+class Raycast(NodeSettings, frozen=True, kw_only=True):
+    """Raycast node from a position along a direction, read as `Is Hit`, `Self Hit`, `Hit Distance`, `Hit Position` or `Hit Normal`. No hit while Cycles displaces the mesh."""
+
+    kind = bpy.types.ShaderNodeRaycast
+    coordinates = ("Position", "Direction")
+    result = "Is Hit"
+    only_local: bool = False
+    length: Number = None
+
+
+# --- [RANGES]
 
 
 class MapRange(NodeSettings, frozen=True, kw_only=True):
@@ -144,13 +211,13 @@ class MapRange(NodeSettings, frozen=True, kw_only=True):
 
     kind = bpy.types.ShaderNodeMapRange
     coordinates = ("Value",)
-    interpolation_type: Annotated[str, Descriptor(root=bpy.types.ShaderNodeMapRange, prop=bpy.types.ShaderNodeMapRange.bl_rna.properties["interpolation_type"])] = "LINEAR"
+    interpolation_type: Annotated[str, Descriptor.of(kind, ("interpolation_type",), bpy.types.EnumProperty)] = "LINEAR"
     clamp: bool = True
-    from_min: float = 0.0
-    from_max: float = 1.0
-    to_min: float = 0.0
-    to_max: float = 1.0
-    steps: float = 4.0
+    from_min: Number = None
+    from_max: Number = None
+    to_min: Number = None
+    to_max: Number = None
+    steps: Number = None
 
     @numpy.errstate(over="raise", invalid="raise", under="ignore")
     def bounds(self) -> Outcome[tuple[float, float]]:
@@ -177,21 +244,17 @@ class MapRange(NodeSettings, frozen=True, kw_only=True):
             low, high = span
             return Ok((float(low), float(high)))
 
-        try:
-            targets = numpy.asarray((self.to_min, self.to_max), dtype=numpy.float32)
+        def enclosed(held: Self) -> Outcome[tuple[float, float]]:
+            targets = numpy.asarray((held.to_min, held.to_max), dtype=numpy.float32)
             return bounded(targets) if numpy.isfinite(targets).all() else Error(Fault.of(Reason.OUTSIDE, type(self), self, member="finite binary32 targets"))
 
+        try:
+            return self.settled().bind(enclosed)
         except FloatingPointError as error:
             return Error(Fault.of(Reason.FAILED, self, error))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def enum_options(kind: type[bpy.types.Node], member: str, /) -> tuple[str, ...]:
-    """Derives valid enum identifiers for RNA property `member` directly from `kind.bl_rna`."""
-    prop = kind.bl_rna.properties.get(member)
-    return tuple(item.identifier for item in prop.enum_items) if isinstance(prop, bpy.types.EnumProperty) else ()
 
 
 def dimensions(texture: Texture, /) -> int:
@@ -203,27 +266,12 @@ def dimensions(texture: Texture, /) -> int:
             return 3
 
 
-def evolving(
-    texture: Texture,
-    point: Expr,
-    time: Scalar,
-    /,
-    *,
-    socket: str | int = 0,
-    socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat,
-    linked: Callable[[MemberDescriptorType, Value], Term] | None = None,
-) -> Expr:
+def evolving(texture: Texture, point: Expr, time: Scalar, /, *, socket: str | int | None = None, socket_type: type[bpy.types.NodeSocket] | None = None) -> Expr:
     """Builds a texture node at a point evolving over time by its dimensions."""
-    match dimensions(texture):
-        case 1:
-            coordinates: tuple[Term, ...] = (point, point["X"])
-        case 3:
-            coordinates = (point + xyz(z=time), time)
-        case _:
-            coordinates = (point, time)
-    return texture.node(*coordinates, socket=socket, socket_type=socket_type, linked=linked)
+    coordinates: Mapping[int, tuple[Term, ...]] = {1: (point, point["X"]), 3: (point + xyz(z=time), time)}
+    return texture.node(*coordinates.get(dimensions(texture), (point, time)), socket=socket, socket_type=socket_type)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Gabor", "Magic", "MapRange", "NodeSettings", "Noise", "Texture", "Voronoi", "Wave", "WhiteNoise", "dimensions", "enum_options", "evolving"]
+__all__ = ["AmbientOcclusion", "Bevel", "Gabor", "Magic", "MapRange", "NodeSettings", "Noise", "Raycast", "Texture", "Voronoi", "Wave", "WhiteNoise", "dimensions", "evolving"]

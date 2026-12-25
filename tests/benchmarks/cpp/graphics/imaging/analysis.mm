@@ -18,6 +18,7 @@
 #include "surfaces.hpp"
 
 extern "C" {
+#include "graphics/imaging/analysis/scopes.h"
 #include "graphics/imaging/analysis/statistics.h"
 }
 
@@ -66,35 +67,6 @@ auto palette_labels(const test::metal::Compute_harness& harness, const benchmark
     });
 }
 
-auto minimum(const test::metal::Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, test::metal::Compute_error> {
-    const auto extent = extent_of(state);
-    constexpr std::uint32_t quads = 4U;
-    constexpr auto shift = static_cast<std::size_t>(std::countr_zero(2U * quads));
-    const auto bits = static_cast<std::size_t>(std::bit_width(std::max({extent.width, extent.height, 1U}) - 1U));
-    const auto depth = std::max(1UZ, (bits + shift - 1U) / shift);
-    const auto levels = std::views::iota(1UZ, depth + 1U) | std::views::transform([extent](std::size_t level) { return reduced(extent, level * shift); }) | std::ranges::to<std::vector>();
-    const auto intermediates = std::ranges::fold_left(levels | std::views::transform(&Extent::pixels), 0UZ, std::plus{});
-    return lift(
-        [&](id<MTLBuffer> settings, id<MTLTexture> first, id<MTLTexture> second, const std::vector<id<MTLTexture>>& pyramid) {
-            const auto frame = [&](id<MTLTexture> source) {
-                return std::views::zip_transform(
-                           [&](Extent level, id<MTLTexture> input, id<MTLTexture> output) -> test::metal::Step {
-                               return kernel({.entry = "image_minimum", .buffers = {{.buffer = settings}}}, level, output, {input});
-                           },
-                           levels,
-                           std::views::concat(std::views::single(source), pyramid),
-                           pyramid)
-                       | std::ranges::to<std::vector>();
-            };
-            const auto bytes = (extent.pixels() + intermediates * 2U - levels.back().pixels()) * sizeof(float);
-            return workload_of(extent, pyramid.back(), bytes, 1U, std::array{first, second}, frame);
-        },
-        harness.upload(std::views::single(quads)),
-        r32_plane_of(harness, extent, 0U, 1.0F),
-        r32_plane_of(harness, extent, 1U, 1.25F),
-        test::metal::collected(levels | std::views::transform([&](Extent level) { return plane_of(harness, level, MTLPixelFormatR32Float); })));
-}
-
 auto tile_tones(const test::metal::Compute_harness& harness, const benchmark::State& state, float low, float high) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     constexpr Extent tiles{.width = 16U, .height = 16U};
     const Tile_tones_parameters parameters{.luminance = rec709_luminance, .columns = tiles.width, .rows = tiles.height, .low = low, .high = high};
@@ -118,7 +90,6 @@ auto register_analysis(const std::expected<std::shared_ptr<Bench_context>, std::
     register_workload(context, "imaging/analysis/histogram/flat", std::bind_back(histogram, Content::flat));
     register_workload(context, "imaging/analysis/texture_digest", texture_digest);
     register_workload(context, "imaging/analysis/palette_labels", palette_labels, Parameter{.name = "clusters", .values = cluster_counts});
-    register_workload(context, "imaging/analysis/minimum", minimum);
     register_workload(context, "imaging/analysis/tile_tones/exact", std::bind_back(tile_tones, 0.0F, 1.0F));
     register_workload(context, "imaging/analysis/tile_tones/quantile", std::bind_back(tile_tones, 0.05F, 0.95F));
 }

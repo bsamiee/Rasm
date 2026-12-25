@@ -46,18 +46,19 @@ template <typename Transition>
     const device shader_sand_transition& settings [[buffer(0)]],
     device metal::atomic_uint* const grains [[buffer(1)]],
     const uint2 cell [[thread_position_in_grid]]) {
-    constexpr float widest = 64.0F;
+    constexpr uint widest = 64U;
     const float2 extent = textures.extent();
     const Picture_pair pictures = textures.pictures(settings.frame, software());
     const auto field = Grain_field<Picture_pair>::of(settings, extent, pictures);
     const Grain grain = field.grain(cell);
     const int2 first = int2(metal::ceil(grain.place - 0.5F * settings.grain - 0.5F));
-    const uint span = uint(metal::min(metal::ceil(settings.grain), widest));
-    each(0U, grain.flying ? span * span : 0U, 1U, [&](const uint index) {
+    const uint span = Steps<widest>(metal::ceil(settings.grain)).count;
+    each(Steps<widest * widest>(grain.flying ? span * span : 0U), [&](const uint index) {
         const int2 pixel = first + int2(uint2(index % span, index / span));
         const bool covered = span < 3U || metal::distance_squared(float2(pixel) + 0.5F, grain.place) <= 0.25F * settings.grain * settings.grain;
         const bool inside = metal::all(pixel >= 0) && metal::all(pixel < int2(extent));
-        return covered && inside ? void(metal::atomic_fetch_min_explicit(&grains[uint(pixel.y) * uint(extent.x) + uint(pixel.x)], field.key(cell, grain.draw.w), metal::memory_order_relaxed)) : void();
+        const auto claimed = [&] { metal::atomic_fetch_min_explicit(&grains[uint(pixel.y) * uint(extent.x) + uint(pixel.x)], field.key(cell, grain.draw.w), metal::memory_order_relaxed); };
+        return covered && inside ? claimed() : void();
     });
 }
 

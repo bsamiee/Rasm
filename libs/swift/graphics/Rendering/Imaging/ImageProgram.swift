@@ -49,7 +49,7 @@ public struct ImageColorProgram: Sendable {
         let accesses = inputs.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
         pipeline = linked.pipeline
         reads = inputs
-        buffers = [.buffer(records, accesses: accesses), ImageGPU.origin] + linked.calls
+        buffers = [.buffer(records, accesses: accesses), nil] + linked.calls
     }
 
     private static func convertingAlpha(in steps: [ImageColorStep], from input: Alpha, to output: Alpha) -> [ImageColorStep] {

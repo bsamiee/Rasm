@@ -5,13 +5,14 @@
 #include "graphics/effects/image_pair.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
+#include "graphics/shading/microfacet.h"
 #include "graphics/shading/projections.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Pictures>
 static inline auto dissolved(const Pictures pictures, const float2 first, const float2 second, const float share) -> float4 {
-    return share <= 0.0F ? pictures.first(first) : share >= 1.0F ? pictures.second(second) : metal::mix(pictures.first(first), pictures.second(second), share);
+    return shading::mixed(share, [&] { return pictures.first(first); }, [&] { return pictures.second(second); });
 }
 
 static inline auto framed(const float2 uv, const float2 extent) -> float {
@@ -47,7 +48,7 @@ inline auto shader_camera_transition::operator()(const Transition_location at, c
     };
     const metal::float2x4 first = seen(at.progress, 1.0F - share, false);
     const metal::float2x4 second = seen(at.progress - 1.0F, share, true);
-    const float2 weights = float2(1.0F - share, share) * float2(first[1].x, second[1].x) + FLT_EPSILON * float2(first[1].x, second[1].x);
+    const float2 weights = (float2(1.0F - share, share) + FLT_EPSILON) * float2(first[1].x, second[1].x);
     const float covered = metal::saturate(first[1].x + second[1].x);
     const float4 image = (first[0] * weights.x + second[0] * weights.y) * safe_div(covered, weights.x + weights.y) + (1.0F - covered) * frame.surround;
     const float veiled = veil.a * middle;
@@ -62,11 +63,15 @@ inline auto shader_container_transition::operator()(const Transition_location at
     const float2 extent = metal::max(rectangle.zw * at.extent, at.pixel);
     const float2 local = (at.uv - rectangle.xy) * at.extent;
     const float distance = sdf_continuous_squircle(local - 0.5F * extent, 0.5F * extent, metal::mix(from_radius, to_radius, at.progress));
-    const float coverage = sdf_aa_fill(distance, at.pixel.x);
+    const float filled = field_coverage(distance, at.pixel.x);
     const float4 shade = premultiply(shadow, shadow_feather > 0.0F ? sdf_analytic_shadow(distance, shadow_feather) : 0.0F);
     const float2 widths = extent / at.extent;
     const float2 uv = 0.5F + (metal::saturate(local / extent) - 0.5F) * widths / metal::max(widths.x, widths.y);
-    return coverage > 0.0F ? blend_normal_premul(shade, dissolved(pictures, uv, uv, crossing(at.progress, dissolve)) * coverage) : shade;
+    const auto shown = [&] {
+        const float4 picture = dissolved(pictures, uv, uv, crossing(at.progress, dissolve));
+        return blend_normal_premul(shade * picture.a, picture * filled);
+    };
+    return filled > 0.0F || shade.a > 0.0F ? shown() : float4(0.0F);
 }
 
 // --- [GENIE]
@@ -91,10 +96,9 @@ inline auto shader_morph_transition::operator()(const Transition_location at, co
     const auto trusted = [&] {
         const float distance = metal::max(metal::length(forward), metal::length(backward));
         const float2 reach = metal::max(metal::abs(forward), metal::abs(backward));
-        const float2 inset = metal::saturate(safe_div(metal::min(at.uv, 1.0F - at.uv), reach, float2(1.0F)));
         const float error = metal::length(forward + pictures.returning(at.uv + forward).xy) + metal::length(backward + pictures.map(at.uv + backward).xy);
         const float agreement = metal::isfinite(error) ? 1.0F - metal::smoothstep(consistency, 2.0F * consistency, error) : 0.0F;
-        return metal::saturate(strength * pictures.trust(at.uv)) * agreement * metal::min(inset.x, inset.y) * (1.0F - metal::smoothstep(0.5F * longest, longest, distance));
+        return metal::saturate(strength * pictures.trust(at.uv)) * agreement * clearance(at.uv, reach) * (1.0F - metal::smoothstep(0.5F * longest, longest, distance));
     };
     const float trust = present(float4(forward, backward)) ? trusted() : 0.0F;
     const float4 moved = trust > 0.0F ? dissolved(pictures, at.uv - forward * at.progress, at.uv - backward * (1.0F - at.progress), at.progress) : float4(0.0F);
@@ -106,21 +110,22 @@ inline auto shader_morph_transition::operator()(const Transition_location at, co
 template <typename Pictures>
 inline auto shader_parallax_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     const float2 shift = bearing(angle) * distance / at.extent;
-    const uint depths = metal::clamp(steps, 1U, uint(shader_transition_limit_steps));
+    constexpr uint most = shader_transition_limit_steps;
+    const uint depths = metal::clamp(steps, 1U, most);
     const float step = 1.0F / float(depths);
     const auto met = [&](const float phase, const bool incoming) {
         const auto displaced = [&](const float depth) { return at.uv + shift * phase * (1.0F - depth); };
         const auto marched = [&](const uint index, const float4 held) {
             const float depth = metal::min(1.0F, float(index) * step);
             const float2 place = displaced(depth);
-            const float stored = metal::all(place == metal::saturate(place)) ? (incoming ? pictures.returning(place) : pictures.map(place)).x : -1.0F;
+            const float stored = metal::all(place == metal::saturate(place)) ? pictures.depth(place, incoming) : -1.0F;
             const bool valid = stored >= 0.0F && stored <= 1.0F;
             const float gap = valid ? stored - depth : 0.0F;
             const bool hit = valid && gap <= 0.0F && gap >= -2.0F * step;
             const float back = held.w > 0.0F && hit ? step * gap / (held.w - gap) : 0.0F;
             return hit ? float4(displaced(depth + back), 1.0F, gap) : float4(at.uv, 0.0F, gap);
         };
-        return fold(0U, depths + 1U, 1U, float4(at.uv, 0.0F, 0.0F), marched, [](const float4 held) { return held.z == 0.0F; }).xyz;
+        return fold(Steps<most + 1U>(depths + 1U), float4(at.uv, 0.0F, 0.0F), marched, [](const float4 held) { return held.z == 0.0F; }).xyz;
     };
     const float3 first = met(at.progress, false);
     const float3 second = met(at.progress - 1.0F, true);

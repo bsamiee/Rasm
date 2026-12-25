@@ -12,6 +12,10 @@
 #include "bezier.h"
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum : uint32_t { vector_stop_limit = 1U << 10U, vector_patch_limit = 1U << 12U, vector_mesh_point_limit = 2U * (vector_patch_limit + 1U) };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum vector_paint_kind : uint16_t {
@@ -33,8 +37,8 @@ typedef struct vector_paint {
     float focus_radius PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the circle at position 0");
     float sweep PARAMETER(parameter_unit_one, 0x1p-20F, 1.0F, "Share of a turn a conic gradient takes from position 0 to 1");
     float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mesh colors linear between points at 0, with continuous slopes at 1");
-    uint32_t first MEANING("First stop or mesh point");
-    uint32_t count MEANING("Stops or mesh points. Without any the paint is clear");
+    uint32_t first MEANING("First stop or mesh point. Paints sharing them share their interpolation");
+    uint32_t count MEANING("Stops, at most vector_stop_limit, or points of at most vector_patch_limit mesh patches. Without any the paint is clear");
     uint32_t columns MEANING("Mesh points in each row");
     metal_wrap_mode_code across MEANING("Beyond positions 0 and 1, a mesh, or the sides of an image");
     metal_wrap_mode_code down MEANING("Beyond the top and bottom of an image");
@@ -119,9 +123,9 @@ struct Bicubic_patch {
 
     auto at(const float2 uv) const -> float2 { return surface(weights(uv.x), weights(uv.y)); }
 
-    auto hull() const -> metal::float2x2 {
-        return fold(Steps<16U>(), metal::float2x2(float2(INFINITY), float2(-INFINITY)), [&](const uint index, const metal::float2x2 box) {
-            return metal::float2x2(metal::min(box[0], points[index]), metal::max(box[1], points[index]));
+    auto hull() const -> float4 {
+        return fold(Steps<16U>(), float4(float2(INFINITY), float2(-INFINITY)), [&](const uint index, const float4 box) {
+            return float4(metal::min(box.xy, points[index]), metal::max(box.zw, points[index]));
         });
     }
 
@@ -164,21 +168,21 @@ struct Image_level {
 // --- [RAMPS]
 
 static inline auto ramp_mean(const Paint_blend blend, const vector_paint paint, const device vector_stop* const stops, const float2 range) -> float4 {
-    constexpr uint most_pieces = 1024U;
+    const uint count = metal::min(paint.count, uint(vector_stop_limit));
     const float span = range.y - range.x;
     const auto position = [&](const uint index) { return stops[paint.first + index].position; };
-    const auto color = [&](const uint index) { return blend.entered(float4(stops[paint.first + index].color)); };
-    const auto outside = [&](const uint index) { return paint.count == 0U || paint.across == metal_wrap_mode_code_black ? float4(0.0F) : color(index); };
-    const uint lowest = partition_point(0U, paint.count, [&](const uint index) { return position(index) <= range.x; });
-    const uint highest = partition_point(lowest, paint.count, [&](const uint index) { return position(index) < range.y; });
-    return fold(Steps<most_pieces>(highest - lowest + 1U), float4(0.0F), [&](const uint step, const float4 sum) {
+    const auto color = [&](const uint index) { return float4(stops[paint.first + index].color); };
+    const auto outside = [&](const uint index) { return count == 0U || paint.across == metal_wrap_mode_code_black ? float4(0.0F) : color(index); };
+    const uint lowest = partition_point(0U, count, [&](const uint index) { return position(index) <= range.x; });
+    const uint highest = partition_point(lowest, count, [&](const uint index) { return position(index) < range.y; });
+    return fold(Steps<vector_stop_limit + 1U>(highest - lowest + 1U), float4(0.0F), [&](const uint step, const float4 sum) {
         const uint piece = lowest + step;
         const float start = piece == 0U ? -INFINITY : position(piece - 1U);
-        const float end = piece == paint.count ? INFINITY : position(piece);
+        const float end = piece == count ? INFINITY : position(piece);
         const float2 part = metal::clamp(range, start, end);
         const float share = span > 0.0F ? (part.y - part.x) / span : 1.0F;
         const auto mixed = [&] { return blend.between(color(piece - 1U), color(piece), metal::saturate((0.5F * (part.x + part.y) - start) / (end - start))); };
-        return share > 0.0F ? sum + share * (piece == 0U ? outside(0U) : piece == paint.count ? outside(piece - 1U) : mixed()) : sum;
+        return share > 0.0F ? sum + share * (piece == 0U ? outside(0U) : piece == count ? outside(piece - 1U) : mixed()) : sum;
     });
 }
 
@@ -245,6 +249,8 @@ static inline auto gradient_color(const Paint_blend blend, const vector_paint pa
 
 // --- [MESHES]
 
+static inline auto mesh_patches(const vector_paint paint) -> uint2 { return metal::subsat(uint2(paint.columns, paint.count / metal::max(paint.columns, 1U)), uint2(1U)); }
+
 static inline auto mesh_patch(const vector_paint paint, const device vector_mesh_point* const points, const uint2 cell) -> Bicubic_patch {
     const auto point = [&](const uint column, const uint row) -> const device vector_mesh_point& { return points[paint.first + (cell.y + row) * paint.columns + cell.x + column]; };
     const auto position = [&](const uint column, const uint row) { return float2(point(column, row).position); };
@@ -279,23 +285,21 @@ static inline auto patch_hit(const Bicubic_patch patch, const uint2 cell, const 
 }
 
 template <typename Place>
-static inline auto mesh_color(const Paint_blend blend, const vector_paint paint, const device vector_mesh_point* const points, const float2 pixel, const Place place) -> float4 {
-    constexpr uint most_patches = 4096U;
+static inline auto mesh_color(const vector_paint paint, const device vector_mesh_point* const points, const device packed_float4* const hulls, const float2 pixel, const Place place) -> float4 {
     const float2 target = place(pixel);
     const float reach = metal::max(metal::length_squared(place(pixel + float2(1.0F, 0.0F)) - target), metal::length_squared(place(pixel + float2(0.0F, 1.0F)) - target));
     const float closeness = 0x1p-12F * reach;
-    const uint2 patches = metal::subsat(uint2(paint.columns, paint.count / metal::max(paint.columns, 1U)), uint2(1U));
-    const Steps<most_patches> searched(patches.x * patches.y);
-    const auto hit = fold(searched, Patch_hit{float2(0.0F), uint2(0U), INFINITY}, [&](const uint step, const Patch_hit held) {
-        const uint index = searched.count - 1U - step;
+    const uint2 patches = mesh_patches(paint);
+    const uint count = metal::min(patches.x * patches.y, uint(vector_patch_limit));
+    const auto hit = fold(Steps<vector_patch_limit>(count), Patch_hit{float2(0.0F), uint2(0U), INFINITY}, [&](const uint step, const Patch_hit held) {
+        const uint index = count - 1U - step;
         const uint2 cell(index % patches.x, index / patches.x);
-        const Bicubic_patch patch = mesh_patch(paint, points, cell);
-        const metal::float2x2 hull = patch.hull();
+        const float4 hull = float4(hulls[paint.first + cell.y * paint.columns + cell.x]);
         const auto nearer = [&] {
-            const Patch_hit found = patch_hit(patch, cell, target, closeness);
+            const Patch_hit found = patch_hit(mesh_patch(paint, points, cell), cell, target, closeness);
             return found.squared < held.squared ? found : held;
         };
-        return metal::length_squared(metal::max(metal::max(hull[0] - target, target - hull[1]), 0.0F)) < held.squared ? nearer() : held;
+        return metal::length_squared(metal::max(metal::max(hull.xy - target, target - hull.zw), 0.0F)) < held.squared ? nearer() : held;
     }, [&](const Patch_hit held) { return held.squared > closeness; });
     const auto weights = [&](const float t) {
         const float4 cubic = 0.5F * float4(((2.0F - t) * t - 1.0F) * t, (3.0F * t - 5.0F) * t * t + 2.0F, ((4.0F - 3.0F * t) * t + 1.0F) * t, (t - 1.0F) * t * t);
@@ -308,11 +312,11 @@ static inline auto mesh_color(const Paint_blend blend, const vector_paint paint,
             const uint2 tap(index % 4U, index / 4U);
             const float weight = across[tap.x] * down[tap.y];
             const uint2 at = metal::min(metal::subsat(hit.cell + tap, uint2(1U)), patches);
-            return weight != 0.0F ? sum + weight * blend.entered(float4(points[paint.first + at.y * paint.columns + at.x].color)) : sum;
+            return weight != 0.0F ? sum + weight * float4(points[paint.first + at.y * paint.columns + at.x].color) : sum;
         });
     };
     const float covered = paint.across == metal_wrap_mode_code_black && hit.squared > closeness ? metal::saturate(1.0F - metal::sqrt(hit.squared / reach)) : 1.0F;
-    return searched.count > 0U && covered > 0.0F ? covered * mixed() : float4(0.0F);
+    return count > 0U && covered > 0.0F ? covered * mixed() : float4(0.0F);
 }
 
 // --- [IMAGES]
@@ -341,6 +345,7 @@ template <typename Place>
 static inline auto paint_color(const vector_paint paint,
     const device vector_stop* const stops,
     const device vector_mesh_point* const points,
+    const device packed_float4* const hulls,
     const metal_display_encoding encoding,
     const float dither,
     const float2 pixel,
@@ -365,7 +370,7 @@ static inline auto paint_color(const vector_paint paint,
     case vector_paint_kind_conic:
         return graded(gradient_color(blend, paint, stops, pixel, place));
     case vector_paint_kind_mesh:
-        return graded(mesh_color(blend, paint, points, pixel, place));
+        return graded(mesh_color(paint, points, hulls, pixel, place));
     case vector_paint_kind_image:
         return image_color(paint, pixel, place) * tint;
     }

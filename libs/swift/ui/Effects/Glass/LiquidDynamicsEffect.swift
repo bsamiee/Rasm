@@ -113,7 +113,7 @@ public enum LiquidDynamicsEffect: DrawnEffect {
                 reach: GlassEffect.reach(max(deep * (radius + 4 * scatter.size.value * side), siteReach)))
         case .volumetricJelly(
             let thickness, let squash, let absorption, let tint, let tintOpacity, let specular, let wavelength, let swell, let drift, let edge, let footprint, let lighting, let glass):
-            let tint = context.resolveColor(tint, fallback: \.accent, opacity: min(max(tintOpacity, 0), 1))
+            let tint = EffectContext.convertLinearDisplayP3(context.resolveColor(tint, fallback: \.accent, opacity: min(max(tintOpacity, 0), 1)), to: .extendedLinearSRGB)
             let depth = Float(max(thickness, 0)) * quality
             let density = Float(max(0, absorption)) * tint.w
             let clear = SIMD3(exp(-(1 - min(max(tint.x, 0), 1)) * density * depth), exp(-(1 - min(max(tint.y, 0), 1)) * density * depth), exp(-(1 - min(max(tint.z, 0), 1)) * density * depth))

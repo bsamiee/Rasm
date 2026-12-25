@@ -154,9 +154,11 @@ template <typename Parameters, typename Read>
     return lattice_sampled(color, parameters, parameters.interpolation == lut_interpolation_code_tetrahedral, [&](const int3 at) { return read(uint(at.x + size * (at.y + size * at.z))); });
 }
 
-template <typename Parameters>
-static inline auto table_mixed(const float3 color, const Parameters parameters, const float3 mapped, const float excess) -> float3 {
-    const float3 looked = mapped * excess;
+template <typename Parameters, typename Sampled>
+[[gnu::always_inline]] static inline auto table_applied(const float3 color, const Parameters parameters, const Sampled sampled) -> float3 {
+    const float3 ratio = color / metal::max(float3(parameters.domain_maximum), FLT_MIN);
+    const float excess = parameters.extended != 0U ? metal::max(metal::max3(ratio.r, ratio.g, ratio.b), 1.0F) : 1.0F;
+    const float3 looked = excess * sampled(excess > 1.0F ? color / excess : color);
     const auto parted = [&] {
         const float2 light(metal::dot(color, rec709_luma_weights), metal::dot(looked, rec709_luma_weights));
         const float level = metal::mix(light.y, light.x, parameters.kept_tone);
@@ -164,14 +166,6 @@ static inline auto table_mixed(const float3 color, const Parameters parameters, 
         return light.x > 0.0F && light.y > 0.0F ? level * tint : metal::mix(looked, color, metal::max(parameters.kept_tone, parameters.kept_color));
     };
     return parameters.kept_tone != 0.0F || parameters.kept_color != 0.0F ? parted() : looked;
-}
-
-template <typename Parameters, typename Sampled>
-[[gnu::always_inline]] static inline auto table_applied(const float3 color, const Parameters parameters, const Sampled sampled) -> float3 {
-    const float3 most = float3(parameters.domain_maximum);
-    const float3 ratio = color / metal::max(most, FLT_MIN);
-    const float excess = parameters.extended != 0U ? metal::max(metal::max3(ratio.r, ratio.g, ratio.b), 1.0F) : 1.0F;
-    return table_mixed(color, parameters, sampled(excess > 1.0F ? color / excess : color), excess);
 }
 
 [[gnu::always_inline, gnu::flatten]] inline auto cube_applied(const float3 color, const Cube_parameters parameters) -> float3 {

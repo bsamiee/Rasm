@@ -25,7 +25,7 @@ cmake_path(RELATIVE_PATH oidn_rpath BASE_DIRECTORY "${CMAKE_INSTALL_FULL_LIBDIR}
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(${PROJECT_NAME} SHARED denoiser.mm metalfx.mm)
+add_library(${PROJECT_NAME} SHARED denoiser.mm illumination.mm metalfx.mm)
 target_sources(
     ${PROJECT_NAME}
     PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES denoiser.h
@@ -34,7 +34,7 @@ target_sources(
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE ${oidn_api})
 target_link_options(${PROJECT_NAME} PRIVATE "LINKER:-exported_symbol,_metal_*")
-target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
+target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX MetalPerformanceShaders)
 set_target_properties(${PROJECT_NAME} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH @loader_path)
 if(NOT oidn_rpath STREQUAL ".")
     set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY INSTALL_RPATH "@loader_path/${oidn_rpath}")

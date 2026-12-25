@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/imaging/media/emulsions.h"
 #include "graphics/imaging/media/film_stocks.h"
 #include "graphics/shading/optics.h"
@@ -41,7 +41,7 @@ struct Film_chain {
 
     template <typename Weight>
     static auto summed(const Weight weight) {
-        return fold(0U, film_wavelengths, 1U, decltype(weight(0.0F))(0.0F), [&](const uint row, const auto sum) { return sum + weight(daylight_grid.x + daylight_grid.y * float(row)); });
+        return fold(Steps<film_wavelengths>(), decltype(weight(0.0F))(0.0F), [&](const uint row, const auto sum) { return sum + weight(daylight_grid.x + daylight_grid.y * float(row)); });
     }
 
     static auto seen(const float wavelength) -> float3 {
@@ -80,15 +80,16 @@ struct Film_chain {
         return metal::log10(summed([&](const float at) { return positive.sensitivity(at) * (bulb(at) * negative.transmission(dye, at)); }));
     }
 
-    auto card(const float stops) const -> float3 { return lit(negative(metal::log10(exposing() * float3(gray_card) * metal::exp2(stops) + flash()))); }
 
     auto printing(const float3 dye) const -> float3 {
         constexpr float reach = 1.5F;
+        const float3 middle = exposing() * float3(gray_card);
+        const auto card = [&](const float stops) { return lit(negative(metal::log10(middle * metal::exp2(stops) + flash()))); };
         const float3 pivot = metal::mix(lit(negative(float3(negative.stock->middle_exposure))), card(0.0F), settings.timing);
         const float3 aim = positive.inverse(float3(1.0F));
         const float3 darker = card(-reach) - pivot;
         const float3 lighter = card(reach) - pivot;
-        const auto gray = [&](const float3 light) { return positive.inverse(float3(metal::dot(positive(aim + light), float3(1.0F / 3.0F)))); };
+        const auto gray = [&](const float3 light) { return positive.inverse(positive.mean(positive(aim + light))); };
         const float3 grade = metal::mix(float3(1.0F), (gray(darker) - gray(lighter)) / (darker - lighter), settings.tracking);
         return grade * (lit(dye) - pivot) + aim + float3(settings.printer_points) * (decades_per_stop / points_per_stop);
     }
@@ -113,24 +114,9 @@ struct Film_chain {
 
     // --- [DEVELOPMENT]
 
-    auto tracked(const float3 dye) const -> float3 { return printed() ? dye : metal::mix(dye, float3(metal::dot(dye, float3(1.0F / 3.0F))), settings.tracking); }
-
-    auto inhibition(const Film_curve film) const -> metal::float3x3 {
-        const constant Film_layer* const layers = film.stock->layers;
-        return film.development.inhibition * metal::float3x3(float3(layers[0].inhibition), float3(layers[1].inhibition), float3(layers[2].inhibition));
-    }
-
-    auto formed(const float target) const -> float3 {
-        constexpr uint halvings = 24U;
-        constexpr float reach = 2.0F;
-        const metal::float3x3 lost = inhibition(negative);
-        const metal::float2x3 found = fold(0U, halvings, 1U, metal::float2x3(float3(target - reach), float3(target + reach)), [&](const uint, const metal::float2x3 range) {
-            const float3 middle = 0.5F * (range[0] + range[1]);
-            const auto left = [&](const int layer) { return middle[layer] - (lost * negative(float3(middle[layer])))[layer]; };
-            const bool3 below = layered(left) < target;
-            return metal::float2x3(metal::select(range[0], middle, below), metal::select(middle, range[1], below));
-        });
-        return negative(0.5F * (found[0] + found[1]));
+    auto developed(const Film_curve film, const float exposure, const bool compensated) const -> float3 {
+        const float3 dye = compensated ? film.compensated(exposure) : film(float3(exposure));
+        return compensated && !printed() ? metal::mix(dye, film.used() * film.mean(dye), settings.tracking) : dye;
     }
 
     // --- [TABLE]
@@ -139,39 +125,40 @@ struct Film_chain {
         const constant Film_stock& stock = *film.stock;
         const Film_crystals crystals = Film_crystals::of(film);
         const auto held = [&](const auto member) { return layered([&](const int layer) { return stock.layers[layer].*member; }); };
-        return at == 0U ? float4(film.span(), crystals.cloud_density, crystals.size_spread)
-            : at == 1U  ? float4(crystals.ceiling, 0.0F)
-            : at < 5U   ? float4(crystals.mass[int(at - 2U)], 0.0F)
-            : at == 5U  ? float4(crystals.fog, 0.0F)
-            : at < 9U   ? float4(inhibition(film)[int(at - 6U)], 0.0F)
-            : at == 9U  ? float4(held(&Film_layer::scatter), 0.0F)
-            : at == 10U ? float4(float3(stock.inhibitor_reach), 0.0F)
-            : at == 11U ? float4(float3(settings.lens), 0.0F)
-            : at == 12U ? float4(held(&Film_layer::halation) * metal::exp10(-2.0F * backing * stock.antihalation), stock.base)
-                        : float4(held(&Film_layer::depth), stock.base_index);
+        return at < film_stage_entry_ceiling    ? float4(film.span(), crystals.cloud_density, crystals.size_spread)
+            : at < film_stage_entry_crystals    ? float4(crystals.ceiling, 0.0F)
+            : at < film_stage_entry_fog         ? float4(crystals.mass[int(at - film_stage_entry_crystals)], 0.0F)
+            : at < film_stage_entry_inhibition  ? float4(crystals.fog, 0.0F)
+            : at < film_stage_entry_spread      ? float4(film.inhibition()[int(at - film_stage_entry_inhibition)], 0.0F)
+            : at < film_stage_entry_halation    ? float4(at == film_stage_entry_spread + film_spread_code_light ? held(&Film_layer::scatter)
+                                                          : float3(at == film_stage_entry_spread + film_spread_code_inhibitor ? stock.inhibitor_reach : settings.lens), 0.0F)
+            : at < film_stage_entry_depth       ? float4(held(&Film_layer::halation) * metal::exp10(-2.0F * backing * stock.antihalation), stock.base)
+                                                : float4(held(&Film_layer::depth), stock.base_index);
     }
 
     auto entry(const uint at) const -> float4 {
-        const uint place = at - film_first_stage;
-        return at < 3U                       ? float4(exposing()[int(at)], 0.0F)
-            : at == 3U                       ? float4(float3(flash()), 0.0F)
-            : at < 7U                        ? float4(showing()[int(at - 4U)], 0.0F)
-            : at == 7U                       ? float4(settings.flare / (1.0F + settings.flare), 1.0F / (1.0F + settings.flare), float(printed()), 0.0F)
-            : place < film_stage_entries     ? stage(negative, settings.backing, place)
-            : place < 2U * film_stage_entries ? stage(positive, 1.0F, place - film_stage_entries)
-                                             : float4(0.0F);
+        const uint place = at - film_entry_stages;
+        return at < film_entry_flash              ? float4(exposing()[int(at)], 0.0F)
+            : at < film_entry_showing             ? float4(float3(flash()), 0.0F)
+            : at < film_entry_flare               ? float4(showing()[int(at - film_entry_showing)], 0.0F)
+            : at < film_entry_stages              ? float4(float2(settings.flare, 1.0F) / (1.0F + settings.flare), float(printed()), 0.0F)
+            : place < film_stage_entry_count      ? stage(negative, settings.backing, place)
+            : place < 2U * film_stage_entry_count ? stage(positive, 1.0F, place - film_stage_entry_count)
+                                                  : float4(0.0F);
+    }
+
+    auto curve(const uint2 at) const -> float4 {
+        const Film_curve film = at.y / 2U == film_stage_code_camera ? negative : positive;
+        const float2 span = film.span();
+        return float4(developed(film, metal::mix(span.x, span.y, float(at.x) / float(film_curve_width - 1U)), at.y % 2U != 0U), 0.0F);
     }
 
     auto operator()(const uint2 at) const -> float4 {
-        const float share = float(at.x) / float(FILM_TABLE_WIDTH - 1);
-        const auto swept = [&](const Film_curve film) { return metal::mix(film.span().x, film.span().y, share); };
-        const auto dye = [&](const uint first) { return film_lattice(at - uint2(0U, first)); };
-        return at.y == 0U              ? float4(negative(float3(swept(negative))), 0.0F)
-            : at.y == 1U               ? float4(tracked(formed(swept(negative))), 0.0F)
-            : at.y == 2U               ? float4(positive(float3(swept(positive))), 0.0F)
-            : at.y == 3U               ? entry(at.x)
-            : at.y < 4U + FILM_LATTICE ? float4(printing(negative.ceiling() * dye(4U)), 0.0F)
-                                       : float4(metal::log10(shown(shown_film().ceiling() * dye(4U + FILM_LATTICE))), 0.0F);
+        const uint row = at.y - film_curve_rows;
+        const float3 filled = film_lattice(uint2(at.x, row % FILM_LATTICE));
+        return at.y < film_curve_rows ? at.x < film_curve_width ? curve(at) : at.y == film_curve_rows - 1U ? entry(at.x - film_curve_width) : float4(0.0F)
+            : row < FILM_LATTICE      ? float4(printing(negative.ceiling() * filled), 0.0F)
+                                      : float4(metal::log10(shown(shown_film().ceiling() * filled)), 0.0F);
     }
 };
 
@@ -212,7 +199,8 @@ static inline auto along_line(const metal::texture2d<float, metal::access::read>
 
 [[kernel]] void film_reduction(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> finer [[texture(1)]]) {
     const uint2 at = grid_position();
-    const auto [a, b, c, d] = clamped_pair<2, 2>(finer, int2(2U * at));
+    const auto [a, b] = clamped_pair<2, 1>(finer, int2(2U * at));
+    const auto [c, d] = clamped_pair<2, 1>(finer, int2(2U * at), int2(0, 1));
     output.write(0.25F * (a + b + c + d), at);
 }
 
@@ -228,7 +216,7 @@ static inline auto along_line(const metal::texture2d<float, metal::access::read>
         float4 light;
         float2 heading;
     };
-    const Returning sum = fold(0U, rays, 1U, Returning{0.0F, float2(1.0F, 0.0F)}, [&](const uint ray, const Returning held) {
+    const Returning sum = fold(Steps<rays>(), Returning{0.0F, float2(1.0F, 0.0F)}, [&](const uint ray, const Returning held) {
         const float squared = (float(ray) + 0.5F) / float(rays);
         const float radius = 2.0F * base.x * metal::sqrt(squared / (1.0F - squared));
         const float share = dielectric_fresnel(metal::sqrt(1.0F - squared), 1.0F, base.y);

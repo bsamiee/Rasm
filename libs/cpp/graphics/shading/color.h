@@ -105,26 +105,21 @@ static inline auto bright_light(const float3 color, const float threshold, const
 
 // --- [CHROMATICITIES]
 
-static inline constexpr auto tristimulus(const float2 chromaticity) -> float3 { return float3(chromaticity.x, chromaticity.y, 1.0F - chromaticity.x - chromaticity.y) / chromaticity.y; }
+static inline auto tristimulus(const float2 chromaticity) -> float3 { return float3(chromaticity, 1.0F - chromaticity.x - chromaticity.y) / chromaticity.y; }
 
-static inline constexpr auto primary_amounts(const float3 red, const float3 green, const float3 blue, const float3 target) -> float3 {
-    const auto volume = [](const float3 a, const float3 b, const float3 c) {
-        const float3 parts = a * (b.yzx * c.zxy - b.zxy * c.yzx);
-        return parts.x + parts.y + parts.z;
-    };
-    return float3(volume(target, green, blue), volume(target, blue, red), volume(target, red, green)) / volume(red, green, blue);
+static inline auto primary_amounts(const metal::float3x3 primaries, const float3 target) -> float3 {
+    const metal::float3x3 facing(metal::cross(primaries[1], primaries[2]), metal::cross(primaries[2], primaries[0]), metal::cross(primaries[0], primaries[1]));
+    return target * facing / metal::dot(primaries[0], facing[0]);
 }
 
-static inline constexpr auto srgb_of(const float2 chromaticity) -> float3 {
-    const float3 red = tristimulus(float2(0.64F, 0.33F));
-    const float3 green = tristimulus(float2(0.3F, 0.6F));
-    const float3 blue = tristimulus(float2(0.15F, 0.06F));
-    return primary_amounts(red, green, blue, tristimulus(chromaticity)) / primary_amounts(red, green, blue, tristimulus(float2(0.3127F, 0.329F)));
+static inline auto primary_basis(const float2 red, const float2 green, const float2 blue, const float2 white) -> metal::float3x3 {
+    const metal::float3x3 pure(tristimulus(red), tristimulus(green), tristimulus(blue));
+    const float3 share = primary_amounts(pure, tristimulus(white));
+    return metal::float3x3(pure[0] * share.x, pure[1] * share.y, pure[2] * share.z);
 }
 
-static inline constexpr auto primaries_to_srgb(const float2 red, const float2 green, const float2 blue, const float2 white) -> metal::float3x3 {
-    const float3 share = primary_amounts(srgb_of(red), srgb_of(green), srgb_of(blue), srgb_of(white));
-    return metal::float3x3(srgb_of(red) * share.x, srgb_of(green) * share.y, srgb_of(blue) * share.z);
+static inline auto xyz_to_srgb(const float3 xyz) -> float3 {
+    return primary_amounts(primary_basis(float2(0.64F, 0.33F), float2(0.3F, 0.6F), float2(0.15F, 0.06F), float2(0.3127F, 0.329F)), xyz);
 }
 
 // --- [TRANSFER]

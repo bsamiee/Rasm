@@ -3,6 +3,9 @@
 #include "medium.h"
 #include "parameter.h"
 #include "primitives.h"
+#ifdef __METAL_VERSION__
+#include "projections.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -17,7 +20,7 @@ extern "C" {
 typedef struct metal_march_parameters {
     uint32_t samples PARAMETER("1", 1, metal_march_most_samples, "Steps along a ray. Fewer add noise that averages out over frames") USUAL(8, 128);
     uint32_t octaves PARAMETER("1", 0, metal_march_most_octaves, "Stages over which scattered light spreads. 0 keeps single scattering alone") USUAL(2, 5);
-    float growth PARAMETER("1", 0.001F, 1000.0F, "Length of the last step over the first. 1 keeps steps even") USUAL(1.0F, 50.0F);
+    float growth PARAMETER("1", 0.125F, 8.0F, "Exponent of distance over steps. 1 keeps steps even, 2 lengthens each by the same amount") USUAL(1.0F, 3.0F);
     float cutoff PARAMETER("1", 0.0F, 1.0F, "Transmittance below which a ray stops") USUAL(0.0F, 0.01F);
 } metal_march_parameters;
 
@@ -51,6 +54,18 @@ static_assert(sizeof(metal_local_light) == 48U && __builtin_offsetof(metal_local
 #ifdef __METAL_VERSION__
 namespace shading {
 
+template <typename T>
+static inline auto survival_integral(const T depth, const T transmission) -> T {
+    const T shallow = metal::fma(depth, metal::fma(depth, T(1.0F / 6.0F), T(-0.5F)), T(1.0F));
+    const T thick = (T(1.0F) - transmission) / metal::max(depth, T(FLT_MIN));
+    return metal::select(thick, shallow, depth < T(0.01F));
+}
+
+template <typename T>
+static inline auto survival_integral(const T depth) -> T {
+    return survival_integral(depth, T(metal::exp(-depth)));
+}
+
 struct Ray_interval {
     float first;
     float last;
@@ -61,6 +76,7 @@ struct Ray_interval {
 struct Ray_path {
     Ray_interval near;
     Ray_interval far{0.0F, 0.0F};
+    float focus = 0.0F;
 
     auto length() const -> float { return near.length() + far.length(); }
 
@@ -75,7 +91,7 @@ struct Segment {
     float3 transmission;
     float draw;
 
-    auto attenuated() const -> float3;
+    auto attenuated() const -> float3 { return width * survival_integral(depth, transmission); }
 };
 
 struct Transported {
@@ -99,6 +115,30 @@ struct Optical_depths {
     float3 beyond = float3(0.0F);
     float inclination = 1.0F;
     float visible = 1.0F;
+
+    auto means() const -> float2 { return float2(channel_mean(toward), channel_mean(beyond)); }
+};
+
+struct Daylight {
+    metal_distant_light sun;
+    metal_dome_light dome;
+    float3 up;
+};
+
+struct Sight {
+    Ray ray;
+    float projection;
+
+    static auto through(const metal_camera_parameters camera, const float2 pixel) -> Sight {
+        const metal::float4x4 placed = transform(camera.view_to_world);
+        const Ray view = ::ray(camera.lens, window_of(camera.lens), pixel);
+        return {{(placed * float4(view.origin, 1.0F)).xyz, metal::normalize((placed * float4(view.direction, 0.0F)).xyz)}, view_depth(camera.lens, metal::normalize(view.direction))};
+    }
+
+    auto reach(const metal::texture2d<float, metal::access::read> depth, const uint2 pixel, const float farthest) const -> float {
+        const float surface = metal::is_null_texture(depth) ? INFINITY : depth.read(pixel).r;
+        return projection > 0.0F && surface_depth(surface) ? metal::min(surface / projection, farthest) : farthest;
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -127,31 +167,13 @@ static inline auto box_interval(const float3 origin, const float3 direction, con
 
 // --- [SPACING]
 
-static inline auto step_edge(const float share, const float growth) -> float {
-    const float rate = metal::log(growth);
-    return metal::abs(rate) > metal::sqrt(FLT_EPSILON) ? (metal::exp(share * rate) - 1.0F) / (growth - 1.0F) : share;
-}
-
-static inline auto step_share(const float edge, const float growth) -> float {
-    const float rate = metal::log(growth);
-    return metal::abs(rate) > metal::sqrt(FLT_EPSILON) ? metal::log(metal::fma(edge, growth - 1.0F, 1.0F)) / rate : edge;
+static inline auto step_edge(const float share, const float growth, const float focus = 0.0F) -> float {
+    const float away = share - focus;
+    const float side = metal::max(away < 0.0F ? focus : 1.0F - focus, FLT_MIN);
+    return focus + metal::copysign(side * metal::powr(metal::abs(away) / side, growth), away);
 }
 
 // --- [ATTENUATION]
-
-template <typename T>
-static inline auto survival_integral(const T depth, const T transmission) -> T {
-    const T shallow = metal::fma(depth, metal::fma(depth, T(1.0F / 6.0F), T(-0.5F)), T(1.0F));
-    const T thick = (T(1.0F) - transmission) / metal::max(depth, T(FLT_MIN));
-    return metal::select(thick, shallow, depth < T(0.01F));
-}
-
-template <typename T>
-static inline auto survival_integral(const T depth) -> T {
-    return survival_integral(depth, T(metal::exp(-depth)));
-}
-
-inline auto Segment::attenuated() const -> float3 { return width * survival_integral(depth, transmission); }
 
 static inline auto absorbed_moments(const float depth) -> float2 {
     constexpr float shallowest = 0.05F;
@@ -315,13 +337,21 @@ static inline auto combined(const Sources... sources) {
     return [=](const Medium medium, const Segment segment) { return (... + sources(medium, segment)); };
 }
 
+template <typename Phase, typename Light, typename Sunward, typename Skyward>
+static inline auto daylit(const Ray view, const Phase phase, const uint octaves, const Light light, const Sunward sunward, const Skyward skyward) {
+    return [=](const Medium medium, const Segment segment) {
+        const Daylight here = light(view.origin + view.direction * segment.place);
+        return combined(distant_scattering(here.sun, phase, octaves, view.origin, view.direction, sunward), dome_scattering(here.dome, here.up, phase, view.origin, view.direction, skyward))(medium, segment);
+    };
+}
+
 // --- [MARCHING]
 
 template <typename State, typename Step, typename... Continue>
 static inline auto marched(const Ray_path path, const uint samples, const float growth, const float offset, const State initial, const Step step, const Continue... continuing) -> State {
     const float length = path.length();
     const Steps<metal_march_most_samples> steps(length > 0.0F ? samples : 0U);
-    const auto edge = [&](const uint index) { return length * step_edge(float(index) / float(steps.count), growth); };
+    const auto edge = [&](const uint index) { return length * step_edge(float(index) / float(steps.count), growth, path.focus); };
     const auto taken = [&](const uint index, const State held) {
         const float start = edge(index);
         const float width = edge(index + 1U) - start;
@@ -354,6 +384,32 @@ static inline auto transported(const Ray_path path, const metal_march_parameters
     };
     const auto continuing = [&](const Transported held) { return metal::max3(held.transmission.x, held.transmission.y, held.transmission.z) > march.cutoff; };
     return marched(path, march.samples, march.growth, draws.x, Transported::clear(), advance, continuing);
+}
+
+// --- [FIELDS]
+
+template <typename Field>
+static inline auto shadowing(const Field field, const uint samples, const float growth, const float offset, const bool through) {
+    return [=](const float3 point, const float3 toward, const float distance) {
+        const auto depth = [&](const float3 heading, const float farthest) {
+            return optical_depth(field.path(point, heading, farthest), samples, growth, offset, [&](const float place, const float width) { return field(point + heading * place, width); });
+        };
+        return Optical_depths{depth(toward, distance), through ? depth(-toward, INFINITY) : float3(0.0F)};
+    };
+}
+
+template <typename Field>
+static inline auto stored_shadow(const Field field, const metal::texture3d<float> depths, const float3 extinction, const uint first) {
+    return [=, share = safe_div(extinction, float3(channel_mean(extinction)))](const float3 point, const float3, const float) {
+        constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        const float4 held = depths.sample(bounded, field.across(point), metal::level(0.0F));
+        return Optical_depths{held[first] * share, held[first + 1U] * share};
+    };
+}
+
+template <typename Field, typename Source, typename... Record>
+static inline auto seen(const Field field, const Ray view, const float farthest, const metal_march_parameters march, const float2 draws, const Source source, const Record... record) -> Transported {
+    return transported(field.path(view.origin, view.direction, farthest), march, draws, [&](const float place, const float width) { return field(view.origin + view.direction * place, width); }, source, record...);
 }
 
 }

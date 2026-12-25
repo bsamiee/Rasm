@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <numbers>
 #include <ranges>
 #include <vector>
@@ -23,7 +24,7 @@ namespace imaging {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Heights return from the normals they shaded on a tile of any size", "[gpu][relief]") {
+TEST_CASE("Heights return from the normals they shaded on a tile of any size, and relaxation holds them", "[gpu][relief]") {
     const auto [width, height] = GENERATE(table<std::size_t, std::size_t>({{64U, 64U}, {61U, 45U}}));
     with_image(width, height, [&](const Image& image) {
         constexpr double pitch = 0.002;
@@ -38,7 +39,7 @@ TEST_CASE("Heights return from the normals they shaded on a tile of any size", "
         const auto normals = passes.target();
         const auto heights = image.plane(width, height, [&](std::size_t x, std::size_t y) { return std::array{static_cast<float>(signal(x, y)), 0.0F, 0.0F, 1.0F}; });
         std::vector rises{passes.target()};
-        std::vector steps{step("height_normals", image.extent, {{.index = 0U, .texture = normals}, {.index = 1U, .texture = heights}}, metric),
+        std::vector steps{step("height_normals", image.extent, {{.index = 0U, .texture = normals}, {.index = 1U, .texture = heights}, {.index = 2U, .texture = passes.target()}}, metric),
             step("relief_rises", image.extent, {{.index = 0U, .texture = rises.front()}, {.index = 1U, .texture = normals}}, metric)};
         while (rises.back().width * rises.back().height > 1U) {
             const auto extent = MTLSizeMake((rises.back().width + 1U) / 2U, (rises.back().height + 1U) / 2U, 1U);
@@ -46,15 +47,25 @@ TEST_CASE("Heights return from the normals they shaded on a tile of any size", "
             steps.push_back(step("relief_rises_reduced", extent, {{.index = 0U, .texture = reduced}, {.index = 1U, .texture = rises.back()}}));
             rises.push_back(reduced);
         }
-        const auto recovered = std::ranges::fold_left(rises | std::views::reverse, id<MTLTexture>{nil}, [&](id<MTLTexture> coarse, id<MTLTexture> rise) {
+        const auto solved = std::ranges::fold_left(rises | std::views::reverse, image.solid({}), [&](id<MTLTexture> coarse, id<MTLTexture> rise) {
             const auto extent = MTLSizeMake(rise.width, rise.height, 1U);
             const auto made = passes.target(extent);
             steps.push_back(step("relief_heights", extent, {{.index = 0U, .texture = made}, {.index = 1U, .texture = rise}, {.index = 2U, .texture = coarse}}));
             return made;
         });
-        const auto observed = image.read(recovered, steps);
+        const auto relaxation = image.uniform(Relief_relaxation{.domain = domain, .relaxation = 0.8F});
+        const auto relaxed = std::ranges::fold_left(std::views::iota(0, 8), solved, [&](id<MTLTexture> held, int) {
+            const auto made = passes.target();
+            steps.push_back(step("relief_relaxation",
+                image.extent,
+                {{.index = 0U, .texture = made}, {.index = 1U, .texture = rises.front()}, {.index = 2U, .texture = held}},
+                {{.index = 0U, .buffer = relaxation}}));
+            return made;
+        });
+        const auto observed = image.read(relaxed, steps);
         const auto mean = std::ranges::fold_left(observed, 0.0, [](double sum, const auto& texel) static { return sum + double{texel[0]}; }) / static_cast<double>(observed.size());
-        const auto worst = std::ranges::max(std::views::indices(observed.size()) | std::views::transform([&](std::size_t at) { return std::abs(observed[at][0] - mean - signal(at % width, at / width)); }));
+        const auto missed = std::views::transform([&](std::size_t at) { return std::abs(observed[at][0] - mean - signal(at % width, at / width)); });
+        const auto worst = std::ranges::max(std::views::indices(observed.size()) | missed);
         CAPTURE(width, height, worst);
         CHECK(worst < 0.04 * 0.003);
     });
@@ -65,7 +76,7 @@ TEST_CASE("Normals report the slope variance a coarser texel hides", "[gpu][reli
         constexpr auto side = 16UZ;
         const Relief_passes passes{image};
         const auto ridged = image.plane(side, side, [](std::size_t x, std::size_t) static { return std::array{(x / 2U) % 2U == 0U ? 0.0F : 0.5F, 0.0F, 0.0F, 1.0F}; });
-        const Height_normals settings{.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic};
+        const Relief_domain settings{.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic};
         const auto normals = passes.target();
         const auto moments = passes.target();
         const std::array steps{step("height_normals",
@@ -82,13 +93,13 @@ TEST_CASE("Normals report the slope variance a coarser texel hides", "[gpu][reli
     });
 }
 
-TEST_CASE("One reduction holds the range, mean, variance and histogram of an uneven field", "[gpu][relief]") {
+TEST_CASE("Reductions in one step or two hold the range, mean, variance and histogram of an uneven field, holes left out", "[gpu][relief]") {
     constexpr auto width = 13UZ;
     constexpr auto height = 7UZ;
-    const auto split = GENERATE(1U, 3U);
+    const auto [split, hole] = GENERATE(table<std::size_t, std::size_t>({{1U, 5U}, {3U, width * height}}));
     with_image(1U, 1U, [&](const Image& image) {
         constexpr double base = 1000.0;
-        const auto signal = [](std::size_t at) static { return base + (0.125 * static_cast<double>((at * 37U) % 91U)); };
+        const auto signal = [&](std::size_t at) { return at == hole ? std::numeric_limits<double>::quiet_NaN() : base + (0.125 * static_cast<double>((at * 37U) % 91U)); };
         const Relief_passes passes{image};
         const auto field = image.plane(width, height, [&](std::size_t x, std::size_t y) { return std::array{0.0F, static_cast<float>(signal((y * width) + x)), 0.0F, 1.0F}; });
         const auto middle = passes.target(MTLSizeMake(split, split, 1U));
@@ -106,12 +117,12 @@ TEST_CASE("One reduction holds the range, mean, variance and histogram of an une
                 {{.index = 0U, .texture = field}, {.index = 1U, .texture = whole}},
                 {{.index = 0U, .buffer = level}, {.index = 2U, .buffer = bins}, {.index = 3U, .buffer = image.uniform(count)}})};
         const auto observed = image.read(whole, steps).front();
-        const auto samples = std::views::indices(width * height) | std::views::transform(signal) | std::ranges::to<std::vector>();
+        const auto samples = std::views::indices(width * height) | std::views::filter([&](std::size_t at) { return at != hole; }) | std::views::transform(signal) | std::ranges::to<std::vector>();
         const auto size = static_cast<double>(samples.size());
         const double mean = std::ranges::fold_left(samples, 0.0, std::plus{}) / size;
         const double variance = std::ranges::fold_left(samples, 0.0, [&](double sum, double sample) { return sum + ((sample - mean) * (sample - mean)); }) / size;
         const auto [low, high] = std::ranges::minmax(samples);
-        CAPTURE(split);
+        CAPTURE(split, hole);
         CHECK_THAT(observed, Catch::Matchers::RangeEquals(std::array{mean, low, high, variance}, test::Tolerance{.absolute = 2e-3}));
         const auto expected = std::ranges::fold_left(samples, std::array<std::uint32_t, count>{}, [&](auto held, double sample) {
             ++held[std::min(static_cast<std::size_t>((sample - low) / (high - low) * count), std::size_t{count - 1U})];

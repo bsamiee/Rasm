@@ -35,7 +35,12 @@ module ImagingLayout {
     // --- [FILTERS]
 
     header "filters/cleaning.h"
+    header "filters/convolution.h"
+    header "filters/distance_transform.h"
+    header "filters/edges.h"
+    header "filters/kuwahara.h"
     header "filters/morphology.h"
+    header "filters/outlines.h"
     header "filters/neural_network.h"
 
     // --- [FINISHING]
@@ -48,6 +53,15 @@ module ImagingLayout {
     header "finish/reprojection.h"
     header "finish/restoration.h"
     header "finish/visibility.h"
+
+    // --- [LENS]
+
+    header "lens/bloom.h"
+    header "lens/defocus.h"
+    header "lens/flares.h"
+    header "lens/lens.h"
+    header "lens/point_spread.h"
+    header "lens/vignetting.h"
 
     // --- [MEDIA]
 
@@ -63,17 +77,7 @@ module ImagingLayout {
 
     // --- [OPTICS]
 
-    header "optics/bloom.h"
-    header "optics/bokeh.h"
-    header "optics/convolution.h"
-    header "optics/diffraction.h"
-    header "optics/edges.h"
-    header "optics/flares.h"
-    header "optics/kuwahara.h"
-    header "optics/outlines.h"
     header "optics/tone.h"
-    header "optics/vignette.h"
-    header "optics/warping.h"
 
     // --- [PIXEL_FORMATS]
 
@@ -103,6 +107,11 @@ module ImagingLayout {
     header "relief/regions.h"
     header "relief/transport.h"
     header "relief/weathering.h"
+
+    // --- [WARPING]
+
+    header "warping/coordinate_maps.h"
+    header "warping/displacements.h"
 
     // --- [EXPORTS] ---------------------------------------------------------------------
 

@@ -18,11 +18,11 @@ internal static class Contours {
                 ImagingReason.Range, (lines.Width, lines.Threshold, lines.Floor, lines.WidthByStrength)))
             from line in target.Scope.Image(ColorKernels.Lit(lines.Line))
             from under in lines.Underlay.Match(Some: target.Read, None: () => target.Scope.Image(ColorKernels.Lit(lines.Under)))
-            from seeds in target.Scratch
-            from marked in target.Scope.Dispatch(new Edge_seeds { threshold = lines.Threshold }, seeds, [target.Source])
+            from seeds in target.Scope.Scratch(target.Extent, format: MPSImageFeatureChannelFormat.Unorm16)
+            from marked in target.Scope.Dispatch(new Flood_seeds { threshold = lines.Threshold, first = 0b0111 }, seeds, [target.Source])
             from labels in Flood(target, seeds, 0.5f * lines.Width.Magnitude + 0.5f)
             from strength in lines.Strength.Traverse(target.Scope.Image).As()
-            from drawn in target.Dispatch(Parameters.Of(bind => lines.Parameters(lines.Width.Parameters(plane => bind(plane)))).Called(KernelPrograms.Named(lines)),
+            from drawn in target.Dispatch(Parameters.Of(bind => lines.Parameters(lines.Width.Parameters(plane => bind(plane)))).Called(lines),
                 [labels, strength.IfNone(target.Source), line, under])
             select drawn).Bracket();
 
@@ -57,8 +57,8 @@ internal static class Contours {
            from claims in target.Scratch
            from claimed in target.Scope.Dispatch(new Outline_claim { first = state.IsNone.Flag }, claims, [marks, state.Map(static previous => previous.Claims).IfNone(marks)])
            from freed in IO.lift(marks.Free)
-           from seeds in target.Scratch
-           from seeded in target.Scope.Dispatch("outline_seeds", seeds, [claims])
+           from seeds in target.Scope.Scratch(target.Extent, format: MPSImageFeatureChannelFormat.Unorm16)
+           from seeded in target.Scope.Dispatch(new Flood_seeds { first = 0b0001, second = 0b0010 }, seeds, [claims])
            let reach = stroke.Width.Taper.IsSome
                ? float.PositiveInfinity
                : 0.5f * (1f + float.Abs(stroke.Alignment)) * stroke.Width.Pixels.Magnitude + stroke.Wobble + 1f
@@ -75,7 +75,7 @@ internal static class Contours {
                            wobble = stroke.Wobble, breaks = stroke.Breaks, spacing = stroke.Spacing, seed = stroke.Seed,
                        },
                        static (parameters, world) => parameters with { meters = (float)world.Meters, camera = world.Camera.Parameters() }))
-                       .Called(KernelPrograms.Named(outlines)), write,
+                       .Called(outlines), write,
                    [read, claims, light, taper.IfNone(light), state.Match(Some: static previous => previous.Layer, None: () => light)]))
            from replaced in IO.lift(() => state.Iter(static previous => { _ = previous.Claims.Free(); _ = previous.Layer.Free(); }))
            select Some((claims, layer));
@@ -85,12 +85,12 @@ internal static class Contours {
         => from marked in target.Scratch
            let first = prior.IsNone.Flag
            let parameters = marks switch {
-               ContourMarks.Identity ids => Parameters.Of(new Outlines_identity_parameters { first = first }).Called(KernelPrograms.Named(outlines, ids)),
+               ContourMarks.Identity ids => Parameters.Of(new Outlines_identity_parameters { first = first }).Called(outlines, ids),
                ContourMarks.Silhouette silhouette => Parameters.Of(new Outlines_silhouette_parameters {
                    first = first, step_squared = (float)(silhouette.Step * silhouette.Step), orthographic = (silhouette.Lens is Projection.Orthographic).Flag,
-               }).Called(KernelPrograms.Named(outlines, silhouette)) with { WorkUnits = 9L },
+               }).Called(outlines, silhouette, taps: 9L),
                ContourMarks.Crease crease => Parameters.Of(new Outlines_crease_parameters { first = first, cosine = (float)double.Cos(crease.Angle) })
-                   .Called(KernelPrograms.Named(outlines, crease)),
+                   .Called(outlines, crease),
            }
            from drawn in target.Scope.Dispatch(parameters, marked, [guide, depth, prior.Match(Some: static image => image, None: () => depth)])
            from freed in IO.lift(() => prior.Iter(static image => image.Free()))

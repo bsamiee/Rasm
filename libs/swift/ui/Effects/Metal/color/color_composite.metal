@@ -7,7 +7,7 @@
 #include "graphics/imaging/color/luts.h"
 #include "graphics/imaging/color/tone.h"
 #include "graphics/imaging/media/emulsions.h"
-#include "graphics/imaging/optics/vignette.h"
+#include "graphics/imaging/lens/vignetting.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
@@ -291,11 +291,11 @@ struct Vignette {
         const float2 center = at.bounds.xy + at.extent() * float2(record.center);
         const float radius = metal::fast::length(at.half_size());
         const float2 offset = (at.position - center) * float2(1.0F, record.roundness) / radius;
-        const float pull = vignette_natural(float3(offset, 1.0F), record.reach) * record.strength;
+        const float pull = record.strength * (1.0F - relative_illumination(1.0F, record.reach * metal::length_squared(offset)));
         const float4 light = at.linear(at.color);
         const float4 tint = at.straight(0U);
         const float3 target = display_decoded(tint.rgb, at.encoding);
-        return at.shown(vignette_pull(light, float4(target, pull * tint.a), record.highlights));
+        return at.shown(vignetted(light, target, pull * tint.a, record.highlights));
     }
 };
 

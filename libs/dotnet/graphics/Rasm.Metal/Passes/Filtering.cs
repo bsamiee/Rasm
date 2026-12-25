@@ -71,7 +71,7 @@ internal static class Filtering {
                     && sharpen.Onset >= 0f && sharpen.Ceiling >= sharpen.Onset && float.IsFinite(sharpen.Ceiling), ImagingReason.Range, sharpen))
                 .Bind(_ => target.Dispatch(Parameters.Of(new Adaptive_sharpen_parameters {
                     luminance = sharpen.Working.Luminance, amount = sharpen.Amount, radius = sharpen.Radius, onset = sharpen.Onset, ceiling = sharpen.Ceiling,
-                }).Called(KernelPrograms.Named(sharpen)) with { WorkUnits = 9L }, [target.Source]))),
+                }).Called(sharpen, taps: 9L), [target.Source]))),
             ImageFilter.Dilate dilate => Pass(target =>
                 (from probe in IO.lift(Odd(dilate))
                  from kernel in use(() => new MPSImageDilate(target.Scope.Encoder.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values))
@@ -89,6 +89,7 @@ internal static class Filtering {
             ImageFilter.RowMinimum => Pass(static target => target.Scope.Encode(MPSImageEdgeMode.Zero, static device => new MPSImageReduceRowMin(device), target.Source, target.Destination),
                 static source => PixelExtent.Validated(2, source.Height)),
             ImageFilter.Film film => Pass(target => Films.Photographed(target, film)),
+            ImageFilter.FilmGate gate => Pass(target => Films.Gated(target, gate)),
             ImageFilter.NormalScores scores => Pass(target => Sorting.Score(target.Scope, scores, target.Extent, target.Source, target.Destination)),
             ImageFilter.Bloom bloom => Pass(target => {
                 return IO.lift(Fault.Unless(
@@ -240,7 +241,7 @@ internal static class Filtering {
         => IO.lift(Fault.Unless(kernel.Width > 0 && kernel.Height > 0 && (long)kernel.Width * kernel.Height == kernel.Weights.Length,
                 ImagingReason.Miscounted, (kernel.Width, kernel.Height, kernel.Weights.Length)))
             .Bind(_ => target.Scope.Dispatch(
-                Parameters.Of(Window(kernel)).Called("convolution_tiled") with { WorkUnits = kernel.Weights.Length, Vertical = kernel is { Width: 1, Height: > 1 } },
+                Parameters.Of(Window(kernel)).Called("convolution") with { WorkUnits = kernel.Weights.Length, Vertical = kernel is { Width: 1, Height: > 1 } },
                 target.Destination, [target.Source], inlineWeights: kernel.Weights.AsMemory()));
 
     private static Fin<(int Width, int Height, float[] Values)> Odd(ImageFilter.Dilate dilation)
@@ -300,7 +301,7 @@ internal static class Filtering {
                                           [previous.Means, previous.Squares], additionalDestinations: [squares])
                                       select (Means: (MPSImage)means, Squares: (MPSImage)squares))
             .Bind(moments => target.Dispatch(
-                Parameters.Of(new Kuwahara_quadrants_parameters { reach = reach, finish = Finish(quadrants.Finish) }).Called(KernelPrograms.Named(quadrants)),
+                Parameters.Of(new Kuwahara_quadrants_parameters { reach = reach, finish = Finish(quadrants.Finish) }).Called(quadrants),
                 [moments.Means, moments.Squares, target.Source])).Bracket();
     }
 
@@ -312,7 +313,7 @@ internal static class Filtering {
                 from tensor in target.Scope.Scratch(reduced.Extent)
                 from structure in target.Scope.Scratch(reduced.Extent)
                 from multiplied in target.Scope.Dispatch(
-                    Parameters.Of(s_structureWindow).Called("convolution_tensor_tiled") with { WorkUnits = s_structure.Length },
+                    Parameters.Of(s_structureWindow).Called("convolution_tensor") with { WorkUnits = s_structure.Length },
                     tensor, [reduced.Image], inlineWeights: s_structure)
                 let uniformity = sectors.Uniformity * ratio
                 from smoothed in Blur(new Target(target.Scope, tensor, structure, reduced.Extent), uniformity, uniformity, WrapMode.Clamp)
@@ -321,7 +322,7 @@ internal static class Filtering {
                 from filtered in target.Scope.Dispatch(
                     Parameters.Of(bind => new Kuwahara_sectors_parameters {
                         radius = radius.Parameters(plane => bind(plane)), sharpness = sectors.Sharpness, eccentricity = sectors.Eccentricity,
-                    }).Called(KernelPrograms.Named(sectors)) with { WorkUnits = side * (side + 1L) / 2L }, paint, [reduced.Image, structure])
+                    }).Called(sectors, taps: side * (side + 1L) / 2L), paint, [reduced.Image, structure])
                 from resolved in target.Dispatch(
                     Parameters.Of(new Brush_resolve_parameters {
                         finish = Finish(sectors.Finish), impasto = sectors.Impasto,
@@ -349,7 +350,7 @@ internal static class Filtering {
            from responded in target.Scope.Dispatch(
                Parameters.Of(new Convolution_edges {
                    window = Window(first), count = (uint)edge.Kernels.Count, response = new Edge_response_parameters { strongest = edge.Strongest.Flag, gain = edge.Gain },
-               }).Called("convolution_edges_tiled") with { WorkUnits = weights.Length }, target.Destination, [target.Source], inlineWeights: weights)
+               }).Called("convolution_edges") with { WorkUnits = weights.Length }, target.Destination, [target.Source], inlineWeights: weights)
            select responded;
 
     private static IO<Unit> Guide(Target target, ImageFilter.Guided guided) {

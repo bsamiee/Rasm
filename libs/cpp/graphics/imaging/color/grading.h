@@ -95,7 +95,7 @@ typedef struct Ink_change {
 } Ink_change;
 
 typedef struct Selective_color_parameters {
-    metal_table_texture families MEANING("One texel for each hue family, its ink change, and in the second row its center in turns, ascending from 0");
+    metal_table_texture families MEANING("One texel for each hue family, its ink change, and in the second row its center in turns, ascending, where 0 is magenta and 1/6 is red");
     uint32_t count MEANING("Hue families, 0 to change neutrals alone");
     Ink_change whites;
     Ink_change neutrals;
@@ -368,19 +368,6 @@ inline auto hue_weight_applied(const float3 color, const Hue_weight_parameters p
     return parameters.isolated != 0U ? metal::mix(float3(hsy.z), color, weight) : weight > 0.0F ? adjusted() : color;
 }
 
-template <typename Center>
-static inline auto hue_families(const float hue, const uint count, const Center center) {
-    struct Neighbors {
-        uint2 index;
-        float share;
-    };
-    const uint above = partition_point(0U, count, [&](const uint family) { return center(family) <= hue; });
-    const uint2 near((above + count - 1U) % count, above % count);
-    const float span = center(near.y) - center(near.x) + float(near.y <= near.x);
-    const float place = hue - center(near.x) + float(above == 0U);
-    return Neighbors{near, metal::smoothstep(0.0F, 1.0F, place / span)};
-}
-
 inline auto selective_color_applied(const float3 color, const Selective_color_parameters parameters) -> float3 {
     const float3 light = metal::max(color, 0.0F);
     const float high = metal::max3(light.r, light.g, light.b);
@@ -391,8 +378,14 @@ inline auto selective_color_applied(const float3 color, const Selective_color_pa
     const float2 ends = metal::smoothstep(0.0F, 1.0F, float2(stops, -stops));
     const float3 neutral = metal::mix(metal::mix(density(parameters.neutrals), density(parameters.whites), ends.x), density(parameters.blacks), ends.y);
     const auto hued = [&] {
-        const auto family = hue_families(hexcone_hue(light), parameters.count, [&](const uint index) { return parameters.families.read(uint2(index, 1U)).r; });
-        const float4 change = metal::mix(parameters.families.read(uint2(family.index.x, 0U)), parameters.families.read(uint2(family.index.y, 0U)), family.share);
+        const float hue = hexcone_hue(light);
+        const uint count = metal::min(parameters.count, parameters.families.get_width());
+        const auto center = [&](const uint family) { return parameters.families.read(uint2(family, 1U)).r; };
+        const uint above = partition_point(0U, count, [&](const uint family) { return center(family) <= hue; });
+        const uint2 near((above + count - 1U) % count, above % count);
+        const float place = hue - center(near.x) + float(above == 0U);
+        const float span = center(near.y) - center(near.x) + float(near.y <= near.x);
+        const float4 change = metal::mix(parameters.families.read(uint2(near.x, 0U)), parameters.families.read(uint2(near.y, 0U)), metal::smoothstep(0.0F, 1.0F, place / span));
         return change.rgb + change.a;
     };
     const float3 ink = metal::mix(neutral, parameters.count > 0U && purity > 0.0F ? hued() : neutral, purity);

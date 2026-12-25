@@ -146,7 +146,7 @@ internal static unsafe class Denoiser {
                     (false, _) => Transfer.Staged(scope, destination.Texture, extent),
                 }
                 from initialized in sharesFormat ? IO.pure(unit) : IO.lift(() => scope.Stream.Transfer(
-                    color.Texture, destination.Texture, None, None, scope.Encoder.Pipelines)).Bind(static transfer => transfer)
+                    color.Texture, destination.Texture, None, None)).Bind(static transfer => transfer)
                 from copied in scope.Stream.Blit(blit => (Seq(main, output) + albedo.ToSeq() + normal.ToSeq()).Distinct()
                     .Filter(static transfer => transfer.RequiresCopy)
                     .Iter(copy => blit.CopyFromTexture(copy.Texture, 0, 0, default, size, copy.Buffer, copy.Offset, copy.RowBytes, 0)))

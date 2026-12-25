@@ -14,18 +14,20 @@ Tags:
     - { Name: Peak_key, SwiftName: PeakKey }
     - { Name: Level_key, SwiftName: LevelKey }
     - { Name: Geometry_key, SwiftName: GeometryKey }
+    - { Name: Sort_metric, SwiftName: SpanMetric, EnumKind: CFClosedEnum }
     - { Name: Spans_parameters, SwiftName: SpanParameters }
-    - { Name: Row_sort_stage, SwiftName: RowSortStage }
+    - { Name: Radix_pass, SwiftName: RadixPass }
     - { Name: Reduction, SwiftName: StatisticReduction, EnumKind: CFClosedEnum }
-    - { Name: Chromatic_weight_code, SwiftName: ChromaticWeightCode, EnumKind: CFClosedEnum }
     - { Name: Sample_region, SwiftName: SampleRegion }
     - { Name: Luminance_samples, SwiftName: LuminanceSamples }
     - { Name: Color_samples, SwiftName: ColorSamples }
-    - { Name: Reach_samples, SwiftName: ReachSamples }
-    - { Name: Chromatic_chroma_samples, SwiftName: ChromaticChromaSamples }
-    - { Name: Chromatic_band_parameters, SwiftName: ChromaticBandParameters }
+    - Name: Chromatic_band
+      SwiftName: ChromaticBand
+      Fields:
+          - { Name: luminance_power, SwiftName: luminancePower }
+          - { Name: chroma_power, SwiftName: chromaPower }
     - { Name: Tile_tones_parameters, SwiftName: TileTonesParameters }
-    - { Name: Statistic_texel, SwiftName: StatisticTexel }
+    - { Name: Reduced_value, SwiftName: ReducedValue }
     - { Name: Metering_samples, SwiftName: MeteringSamples }
     - { Name: Clipping_samples, SwiftName: ClippingSamples }
     - { Name: Lighting_levels, SwiftName: LightingLevels }
@@ -38,14 +40,10 @@ Tags:
           - { Name: bins_per_stop, SwiftName: binsPerStop }
           - { Name: linear_span, SwiftName: linearSpan }
     - { Name: Waveform_parameters, SwiftName: WaveformParameters }
-    - Name: Vectorscope_parameters
-      SwiftName: VectorscopeParameters
+    - Name: Plane_scope
+      SwiftName: PlaneScope
       Fields:
-          - { Name: to_ypbpr, SwiftName: toYPbPr }
-    - Name: Chromaticity_parameters
-      SwiftName: ChromaticityParameters
-      Fields:
-          - { Name: to_xyz, SwiftName: toXYZ }
+          - { Name: to_plane, SwiftName: toPlane }
     - Name: Chart_patches
       SwiftName: ChartPatchParameters
       Fields:
@@ -273,7 +271,29 @@ Tags:
     - { Name: film_mark_code, SwiftName: FilmMarkShape, EnumKind: CFClosedEnum }
     - { Name: film_place_code, SwiftName: FilmMarkPlace, EnumKind: CFClosedEnum }
     - { Name: Film_parameters, SwiftName: FilmParameters }
-    - { Name: Film_development, SwiftName: FilmDevelopment }
+    - { Name: Film_band, SwiftName: FilmBand }
+    - Name: Film_characteristic
+      SwiftName: FilmCharacteristic
+      Fields:
+          - { Name: toe_width, SwiftName: toeWidth }
+          - { Name: shoulder_width, SwiftName: shoulderWidth }
+    - Name: Film_layer
+      SwiftName: FilmLayer
+      Fields:
+          - { Name: push_contrast, SwiftName: pushContrast }
+    - Name: Film_stock
+      SwiftName: MeasuredFilm
+      Fields:
+          - { Name: middle_exposure, SwiftName: middleExposure }
+          - { Name: size_spread, SwiftName: sizeSpread }
+          - { Name: cloud_density, SwiftName: cloudDensity }
+          - { Name: inhibitor_reach, SwiftName: inhibitorReach }
+          - { Name: push_speed, SwiftName: pushSpeed }
+          - { Name: base_index, SwiftName: baseIndex }
+    - Name: Film_development
+      SwiftName: FilmDevelopment
+      Fields:
+          - { Name: retained_silver, SwiftName: retainedSilver }
     - Name: Film_tables
       SwiftName: FilmProcess
       Fields:
@@ -413,9 +433,9 @@ Tags:
     - { Name: Video_color_system, SwiftName: VideoColorSystem, EnumKind: CFClosedEnum }
     - { Name: Video_wiring, SwiftName: VideoWiring, EnumKind: CFClosedEnum }
     - { Name: Video_carrier, SwiftName: VideoCarrier }
-    - { Name: Video_timing, SwiftName: VideoTiming }
     - { Name: Video_raster, SwiftName: VideoRaster }
     - { Name: Video_band, SwiftName: VideoBand }
+    - { Name: Video_standard, SwiftName: VideoStandard }
     - Name: Video_channel
       SwiftName: VideoChannel
       Fields:
@@ -436,7 +456,6 @@ Tags:
       Fields:
           - { Name: emphasis_time, SwiftName: emphasisTime }
           - { Name: carrier_noise, SwiftName: carrierNoise }
-          - { Name: luma_noise, SwiftName: lumaNoise }
           - { Name: chroma_noise, SwiftName: chromaNoise }
           - { Name: hue_noise, SwiftName: hueNoise }
           - { Name: dropout_length, SwiftName: dropoutLength }
@@ -456,35 +475,43 @@ Tags:
     - { Name: Bloom_downsample, SwiftName: BloomDownsampleParameters }
     - { Name: Bloom_merge, SwiftName: BloomMergeParameters }
     - { Name: Ghost_copies, SwiftName: GhostCopyParameters }
-    - Name: Spread_veiling_parameters
-      SwiftName: VeilingSpreadParameters
+    - { Name: Lens, SwiftName: Lens }
+    - Name: Lens_focus
+      SwiftName: LensFocus
+      Fields:
+          - { Name: focal_length, SwiftName: focalLength }
+          - { Name: f_number, SwiftName: fNumber }
+          - { Name: sensor_height, SwiftName: sensorHeight }
+    - Name: Lens_pupil
+      SwiftName: LensPupil
+      Fields:
+          - { Name: axial_color, SwiftName: axialColor }
+    - { Name: Lens_face, SwiftName: LensFace }
+    - { Name: Lens_ghosts, SwiftName: LensGhosts }
+    - Name: Eye_spread
+      SwiftName: EyeSpread
       Fields:
           - { Name: degrees_per_pixel, SwiftName: degreesPerPixel }
+    - { Name: Defocus_spread, SwiftName: DefocusSpread }
+    - { Name: Diffraction_spread, SwiftName: DiffractionSpread }
     - { Name: Bright_pass_parameters, SwiftName: BrightPassParameters }
-    - Name: Bokeh_depth_parameters
-      SwiftName: BokehDepthParameters
-      Fields:
-          - { Name: radius_scale, SwiftName: radiusScale }
-          - { Name: focus_distance, SwiftName: focusDistance }
-          - { Name: focus_distance_residual, SwiftName: focusDistanceResidual }
-    - Name: metal_bokeh_gather_parameters
-      SwiftName: BokehGatherParameters
+    - { Name: Defocus_radius, SwiftName: DefocusRadius }
+    - Name: Defocus_gather
+      SwiftName: DefocusGather
       Fields:
           - { Name: channel_scale, SwiftName: channelScale }
-          - { Name: cat_eye, SwiftName: catEye }
-    - { Name: metal_spread_bokeh_parameters, SwiftName: BokehSpreadParameters }
     - Name: Convolution
       Fields:
           - { Name: origin_x, SwiftName: originX }
           - { Name: origin_y, SwiftName: originY }
     - { Name: Convolution_edges, SwiftName: ConvolutionEdgeParameters }
     - { Name: Adaptive_sharpen_parameters, SwiftName: AdaptiveSharpenParameters }
-    - { Name: Diffraction_iris_parameters, SwiftName: IrisDiffractionParameters }
-    - { Name: Diffraction_lines, SwiftName: DiffractionLineParameters }
+    - { Name: Fourier_tiles, SwiftName: FourierTiles }
     - { Name: Spectral_gain, SwiftName: SpectralGain }
     - { Name: Edge_source_luma_parameters, SwiftName: EdgeLumaParameters }
     - { Name: Edge_fold, SwiftName: EdgeFoldParameters }
-    - { Name: Edge_seeds, SwiftName: EdgeSeedParameters }
+    - { Name: Coherent_lines, SwiftName: CoherentLineParameters }
+    - { Name: Flood_seeds, SwiftName: FloodSeedParameters }
     - { Name: Edge_response_parameters, SwiftName: EdgeResponseParameters }
     - Name: Lines_parameters
       SwiftName: LineParameters
@@ -547,6 +574,7 @@ Tags:
           - { Name: has_taper, SwiftName: hasTaper }
           - { Name: has_world, SwiftName: hasWorldWidth }
     - { Name: Extremum, SwiftName: ExtremumParameters }
+    - { Name: Neural_pass, SwiftName: NeuralPassParameters }
     - Name: Foreground_estimate
       SwiftName: ForegroundParameters
       Fields:
@@ -565,8 +593,8 @@ Tags:
       Fields:
           - { Name: step_squared, SwiftName: stepSquared }
     - { Name: Equalization, SwiftName: EqualizationParameters }
-    - { Name: Pull_illumination_parameters, SwiftName: PullIlluminationParameters }
-    - { Name: Pull_coverage_parameters, SwiftName: PullCoverageParameters }
+    - { Name: Lens_vignette, SwiftName: LensVignette }
+    - { Name: Shape_vignette, SwiftName: ShapeVignette }
     - { Name: Coordinate_map_code, SwiftName: CoordinateMapKind, EnumKind: CFClosedEnum }
     - { Name: Displacement_code, SwiftName: DisplacementKind, EnumKind: CFClosedEnum }
     - { Name: Warped_parameters, SwiftName: WarpParameters }
@@ -594,6 +622,9 @@ Tags:
     - { Name: Wave_parameters, SwiftName: WaveParameters }
     - { Name: Turbulence_parameters, SwiftName: TurbulenceParameters }
     - { Name: Kaleidoscope_parameters, SwiftName: KaleidoscopeParameters }
+    - { Name: Pole, SwiftName: Pole }
+    - { Name: Poles, SwiftName: Poles }
+    - { Name: Grid_map_parameters, SwiftName: GridMapParameters }
     - { Name: St_map_parameters, SwiftName: STMapParameters }
 
     # --- [PIXEL_FORMATS]
@@ -743,7 +774,8 @@ Tags:
     - { Name: Relief_profile, SwiftName: ReliefProfile }
     - { Name: Region_rule, SwiftName: RegionRule }
     - { Name: Region_piece, SwiftName: RegionPiece }
-    - { Name: Region_moments, SwiftName: RegionMoments }
+    - { Name: Region_tally, SwiftName: RegionTally }
+    - { Name: Region_link, SwiftName: RegionLink }
     - Name: Region
       SwiftName: ReliefRegion
       Fields:
@@ -772,12 +804,12 @@ Enumerators:
     - { Name: reduction_mean, SwiftName: mean }
     - { Name: reduction_minimum, SwiftName: minimum }
     - { Name: reduction_maximum, SwiftName: maximum }
-    - { Name: chromatic_weight_code_uniform, SwiftName: uniform }
-    - { Name: chromatic_weight_code_powered, SwiftName: powered }
-    - { Name: chromatic_weight_code_linear_luma, SwiftName: linearLuma }
     - { Name: sky_profile_threads, SwiftName: SkyProfile.threadCount }
     - { Name: sky_coarse_stride, SwiftName: SkyProfile.coarseStride }
-    - { Name: image_row_sort_threads, SwiftName: RowSortStage.threadCount }
+    - { Name: sort_row_texels, SwiftName: SpanParameters.rowLimit }
+    - { Name: sort_metric_hue, SwiftName: hue }
+    - { Name: sort_metric_saturation, SwiftName: saturation }
+    - { Name: sort_metric_luma, SwiftName: luma }
 
     # --- [COLOR]
 
@@ -789,6 +821,7 @@ Enumerators:
     - { Name: channel_source_code_source_green, SwiftName: sourceGreen }
     - { Name: channel_source_code_source_blue, SwiftName: sourceBlue }
     - { Name: channel_source_code_source_alpha, SwiftName: sourceAlpha }
+    - { Name: composited_limit_masks, SwiftName: masks }
     - { Name: mask_operation_code_add, SwiftName: add }
     - { Name: mask_operation_code_subtract, SwiftName: subtract }
     - { Name: mask_operation_code_multiply, SwiftName: multiply }
@@ -855,11 +888,18 @@ Enumerators:
     - { Name: coordinate_map_code_displacement, SwiftName: displacement }
     - { Name: coordinate_map_code_polar, SwiftName: polar }
     - { Name: coordinate_map_code_shaken, SwiftName: shaken }
+    - { Name: coordinate_map_code_grid, SwiftName: grid }
     - { Name: displacement_code_twirl, SwiftName: twirl }
     - { Name: displacement_code_bulge, SwiftName: bulge }
     - { Name: displacement_code_wave, SwiftName: wave }
     - { Name: displacement_code_turbulence, SwiftName: turbulence }
     - { Name: displacement_code_kaleidoscope, SwiftName: kaleidoscope }
+    - { Name: displacement_code_poles, SwiftName: poles }
+    - { Name: flare_face_limit, SwiftName: LensGhosts.maximumFaces }
+    - { Name: flare_reflection_columns, SwiftName: LensGhosts.columns }
+    - { Name: fourier_tile_side, SwiftName: FourierTiles.side }
+    - { Name: fourier_samples_per_lane, SwiftName: FourierTiles.samplesPerLane }
+    - { Name: fourier_lines_per_group, SwiftName: FourierTiles.linesPerGroup }
     - { Name: feature_inputs, SwiftName: Convolution.featureInputs }
     - { Name: feature_width, SwiftName: Convolution.featureWidth }
     - { Name: feature_height, SwiftName: Convolution.featureHeight }
@@ -890,9 +930,9 @@ Enumerators:
 
 # --- [FUNCTIONS] ------------------------------------------------------------------------
     - { Name: film_stock_code_none, SwiftName: none }
-    - { Name: film_stock_code_vision3_500t, SwiftName: vision3500t }
-    - { Name: film_stock_code_vision3_250d, SwiftName: vision3250d }
-    - { Name: film_stock_code_ektachrome_100d, SwiftName: ektachrome100d }
+    - { Name: film_stock_code_vision3_500t, SwiftName: vision3Tungsten500 }
+    - { Name: film_stock_code_vision3_250d, SwiftName: vision3Daylight250 }
+    - { Name: film_stock_code_ektachrome_100d, SwiftName: ektachrome100 }
     - { Name: film_stock_code_portra_400, SwiftName: portra400 }
     - { Name: film_stock_code_ektar_100, SwiftName: ektar100 }
     - { Name: film_stock_code_tri_x_400, SwiftName: triX400 }
@@ -916,6 +956,18 @@ Globals:
 
     # --- [MEDIA]
 
+    - { Name: film_marks_dust, SwiftName: FilmMarks.dust }
+    - { Name: film_marks_lint, SwiftName: FilmMarks.lint }
+    - { Name: film_marks_gate_hair, SwiftName: FilmMarks.gateHair }
+    - { Name: film_marks_scratches, SwiftName: FilmMarks.scratches }
+    - { Name: film_marks_abrasion, SwiftName: FilmMarks.abrasion }
+    - { Name: film_marks_cinch, SwiftName: FilmMarks.cinch }
+    - { Name: film_marks_chips, SwiftName: FilmMarks.chips }
+    - { Name: film_marks_mold, SwiftName: FilmMarks.mold }
+    - { Name: film_marks_water, SwiftName: FilmMarks.water }
+    - { Name: film_marks_tear, SwiftName: FilmMarks.tear }
+    - { Name: film_marks_splice, SwiftName: FilmMarks.splice }
+    - { Name: film_marks_tape, SwiftName: FilmMarks.tape }
     - { Name: display_view_front, SwiftName: DisplayView.front }
     - { Name: display_primaries_rec709, SwiftName: DisplayPrimaries.rec709 }
     - { Name: display_primaries_p3, SwiftName: DisplayPrimaries.p3 }
@@ -959,19 +1011,21 @@ Globals:
     - { Name: display_panel_game_boy, SwiftName: DisplayPanel.gameBoy }
     - { Name: display_panel_calculator, SwiftName: DisplayPanel.calculator }
     - { Name: display_panel_carta, SwiftName: DisplayPanel.carta }
-    - { Name: video_timing_525, SwiftName: VideoTiming.lines525 }
-    - { Name: video_timing_625, SwiftName: VideoTiming.lines625 }
+    - { Name: video_raster_525, SwiftName: VideoRaster.lines525 }
+    - { Name: video_raster_262, SwiftName: VideoRaster.lines262 }
+    - { Name: video_raster_625, SwiftName: VideoRaster.lines625 }
     - { Name: video_carrier_ntsc, SwiftName: VideoCarrier.ntsc }
-    - { Name: video_raster_ntsc, SwiftName: VideoRaster.ntsc }
-    - { Name: video_raster_ntsc_progressive, SwiftName: VideoRaster.ntscProgressive }
-    - { Name: video_raster_nes, SwiftName: VideoRaster.nes }
-    - { Name: video_raster_pal, SwiftName: VideoRaster.pal }
-    - { Name: video_raster_pal_m, SwiftName: VideoRaster.palM }
-    - { Name: video_raster_pal_n, SwiftName: VideoRaster.palN }
-    - { Name: video_raster_secam, SwiftName: VideoRaster.secam }
     - { Name: video_band_ntsc, SwiftName: VideoBand.ntsc }
     - { Name: video_band_pal, SwiftName: VideoBand.pal }
+    - { Name: video_band_pal_narrow, SwiftName: VideoBand.palNarrow }
     - { Name: video_band_secam, SwiftName: VideoBand.secam }
+    - { Name: video_standard_ntsc, SwiftName: VideoStandard.ntsc }
+    - { Name: video_standard_ntsc_progressive, SwiftName: VideoStandard.ntscProgressive }
+    - { Name: video_standard_nes, SwiftName: VideoStandard.nes }
+    - { Name: video_standard_pal, SwiftName: VideoStandard.pal }
+    - { Name: video_standard_pal_m, SwiftName: VideoStandard.palM }
+    - { Name: video_standard_pal_n, SwiftName: VideoStandard.palN }
+    - { Name: video_standard_secam, SwiftName: VideoStandard.secam }
     - { Name: video_channel_cable, SwiftName: VideoChannel.cable }
     - { Name: video_channel_antenna, SwiftName: VideoChannel.antenna }
     - { Name: video_channel_fringe, SwiftName: VideoChannel.fringe }
@@ -1004,15 +1058,3 @@ Functions:
     - { Name: pixel_transfer_footprint, SwiftName: 'PixelTransfer.init(block:extent:rowStride:imageStride:)' }
     - { Name: pixel_texture_maximum_width, SwiftName: 'PixelBlock.maximumTextureWidth(on:type:)' }
     - { Name: pixel_transfer_maximum_row_blocks, SwiftName: 'PixelBlock.maximumRowBlocks(on:type:self:)' }
-    - { Name: film_marks_dust, SwiftName: FilmMarks.dust }
-    - { Name: film_marks_lint, SwiftName: FilmMarks.lint }
-    - { Name: film_marks_gate_hair, SwiftName: FilmMarks.gateHair }
-    - { Name: film_marks_scratches, SwiftName: FilmMarks.scratches }
-    - { Name: film_marks_abrasion, SwiftName: FilmMarks.abrasion }
-    - { Name: film_marks_cinch, SwiftName: FilmMarks.cinch }
-    - { Name: film_marks_chips, SwiftName: FilmMarks.chips }
-    - { Name: film_marks_mold, SwiftName: FilmMarks.mold }
-    - { Name: film_marks_water, SwiftName: FilmMarks.water }
-    - { Name: film_marks_tear, SwiftName: FilmMarks.tear }
-    - { Name: film_marks_splice, SwiftName: FilmMarks.splice }
-    - { Name: film_marks_tape, SwiftName: FilmMarks.tape }

@@ -37,7 +37,6 @@ target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
 target_metallib(
     ${PROJECT_NAME}
     INTERFACE materials.h
-    DIGEST "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.digest"
     SOURCES ${kernels} ${relief}
     INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging-shaders
 )

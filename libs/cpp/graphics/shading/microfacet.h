@@ -90,6 +90,11 @@ struct Microfacets {
 
     auto scaled(const float factor) const -> Microfacets { return Microfacets{variance * factor}.widened(smoothest_variance); }
 
+    auto leaned(const float cosine) const -> float {
+        const float away = 1.0F - cosine;
+        return metal::sqrt(metal::fma(cosine, cosine, coat_blur * alpha() * away * away));
+    }
+
     auto visible() const -> Visible_facets { return Visible_facets::at(alpha()); }
 
     auto visible(const float cosine) const -> Visible_facets { return Visible_facets::at(cosine, alpha()); }
@@ -179,10 +184,7 @@ static inline auto strayed_energy(const float index, const float alpha) -> float
     return index >= 1.0F ? rational(mean_strayed_entering, float3(0.0F, alpha, 1.0F / index)) : rational(mean_strayed_leaving, float3(0.0F, alpha, index));
 }
 
-static inline auto coat_trapped_energy(const float index, const float alpha_beneath, const float alpha, const float cosine) -> float {
-    const float away = 1.0F - cosine;
-    return 1.0F - rational(coat_freed, float3(metal::sqrt(metal::fma(cosine, cosine, coat_blur * alpha * away * away)), alpha_beneath, 1.0F / index));
-}
+static inline auto coat_trapped_energy(const float index, const float alpha_beneath, const float leaned) -> float { return 1.0F - rational(coat_freed, float3(leaned, alpha_beneath, 1.0F / index)); }
 
 static inline auto coat_trapped_energy(const float index, const float alpha_beneath) -> float { return rational(mean_coat_trapped, float3(0.0F, alpha_beneath, 1.0F / index)); }
 

@@ -46,12 +46,12 @@ public struct ShardTransition: Equatable, Sendable {
                         "fracture_step", buffers: [.buffer(moved), .buffer(poses), record, .buffer(shards), .value(UInt32.zero)],
                         grid: .threads(MTLSize(width: TransitionLimit.shards.count, height: 1, depth: 1))),
                     EffectLibrary.pass("fracture_tiles", buffers: [.buffer(listed), .buffer(moved), record, .buffer(shards), .value(extent)], grid: .threads(tiles)),
-                    EffectLibrary.pass(
-                        "transition_shatter", textures: [output, source, destination, nil, nil, nil], buffers: [record, .buffer(shards), .buffer(moved), .buffer(listed)],
-                        constants: [0: .bool(!device.supports32BitFloatFiltering)])
+                    transitionPass("shatter", from: [source, destination, nil, nil, nil], into: output, buffers: [record, .buffer(shards), .buffer(moved), .buffer(listed)])
                 ], into: &graph)
         }
     }
+
+    private static let crackPace: Float = 0.4
 
     public let count: Int
     public let impact: UnitPoint
@@ -107,17 +107,17 @@ public struct ShardTransition: Equatable, Sendable {
 
     private func record(frame: TransitionFrame, side: Float, context: EffectContext) -> ShatterTransition {
         let positive = { (value: Float) in value.isFinite ? max(0, value) : 0 }
-        let resolved = context.resolveLinearSRGB(edge)
         let lamp = MaterialLighting.Light.key.record(in: context)
-        let fades = transitionProgress(fade.lowerBound)...max(transitionProgress(fade.lowerBound), transitionProgress(fade.upperBound))
         var record = ShatterTransition()
         record.frame = frame
         record.light = TransitionLight(direction: lamp.direction, color: lamp.color * positive(glint), ambient: transitionProgress(CGFloat(ambient)), roughness: 0.2, ior: 1.5, shadow: 0)
-        record.edge = resolved
+        record.edge = context.resolveLinearSRGB(edge)
+        record.impact = SIMD2(transitionProgress(impact.x), transitionProgress(impact.y))
+        record.rupture = Self.crackPace * simd_length(simd_max(record.impact, 1 - record.impact))
         record.side = side
         record.bevel = positive(Float(rimWidth))
         record.gravity = 2 * positive(Float(gravity))
-        record.clearing = 1 - fades.lowerBound
+        record.clearing = 1 - transitionProgress(fade.lowerBound)
         record.reveal = transitionProgress(reveal)
         record.steps = 1
         return record
@@ -135,7 +135,7 @@ public struct ShardTransition: Equatable, Sendable {
             let travel = site - center
             let distance = hypot(travel.x, travel.y)
             let velocity = SIMD2<Float>(travel / max(0.025, distance) * (0.48 + 0.78 * Double(draws[index].z))) + SIMD2<Float>(0, -0.56)
-            let delay = Float(min(0.55, distance * 0.40 + 0.04 * Double(draws[index].w)))
+            let delay = Float(min(0.55, distance * Double(Self.crackPace) + 0.04 * Double(draws[index].w)))
             let corners = TransitionLimit.corners.count
             return stride(from: 1, to: max(polygon.count - 1, 1), by: corners - 2).map { start in
                 let outline = polygon.prefix(1) + polygon.dropFirst(start).prefix(corners - 1)

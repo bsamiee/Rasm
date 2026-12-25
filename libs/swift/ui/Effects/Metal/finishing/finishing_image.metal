@@ -76,7 +76,7 @@ template <typename Depth>
     const float speed = metal::length_squared(held.xy);
     const uint winner = metal::simd_min(speed == metal::simd_max(speed) ? lane : UINT_MAX);
     const float4 chosen = metal::simd_shuffle(held, ushort(winner));
-    each(0U, uint(metal::simd_is_first()), 1U, [&](const uint) { output.write(shading::flow_camera_peak(reprojection::Depth_field<Depth>{texture, record.depth}, id, record.motion.tile, chosen), id); });
+    each(Steps<1U>(uint(metal::simd_is_first())), [&](const uint) { output.write(shading::flow_camera_peak(reprojection::Depth_field<Depth>{texture, record.depth}, id, record.motion.tile, chosen), id); });
 }
 
 INSTANTIATE_KERNEL("camera_motion_maximum", camera_motion_maximum, metal::texture2d<float>);

@@ -2,6 +2,7 @@
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/sampling.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,13 +51,11 @@ auto mask_coverage(const device uchar* const first, const uint count, const floa
     }).coverage;
 }
 
-auto layer_at(const Composited_parameters parameters, const metal::texture2d<float, metal::access::read> layer, const int2 position) -> Light_layer {
-    constexpr metal::sampler empty(metal::coord::pixel, metal::address::clamp_to_zero);
-    constexpr metal::sampler clear(metal::coord::pixel, metal::address::clamp_to_border, metal::border_color::opaque_white);
-    const float4 stored = layer.read(empty, position);
-    return metal::is_null_texture(parameters.transmission)
-               ? packed_layer(stored)
-               : transmitting_layer(stored.rgb, parameters.transmission.read(clear, position).rgb, stored.a, float3(parameters.blending.luminance));
+auto layer_at(const Composited_parameters parameters, const metal::texture2d<float, metal::access::read> layer, const uint2 position) -> Light_layer {
+    const auto read = [&](const metal_table_texture image, const float4 beyond) { return metal::all(position < texture_extent(image)) ? image.read(position) : beyond; };
+    const float4 stored = read(layer, float4(0.0F));
+    const auto tinted = [&] { return transmitting_layer(stored.rgb, read(parameters.transmission, float4(1.0F)).rgb, stored.a, float3(parameters.blending.luminance)); };
+    return metal::is_null_texture(parameters.transmission) ? packed_layer(stored) : tinted();
 }
 
 }
@@ -72,5 +71,5 @@ auto layer_at(const Composited_parameters parameters, const metal::texture2d<flo
     const uint2 position = uint2(at.xy);
     const float4 under = metal::is_null_texture(parameters.ground) ? held : parameters.ground.read(position);
     const float share = parameters.opacity * mask_coverage(step_after<Composited_parameters>(steps), parameters.masks, under, at.xy / float2(extent));
-    return composite(parameters.blending, parameters.alpha, under, layer_at(parameters, layer, int2(position)), share, [&] { return dissolve_threshold(position, parameters.seed); });
+    return composite(parameters.blending, parameters.alpha, under, layer_at(parameters, layer, position), share, [&] { return dissolve_threshold(position, parameters.seed); });
 }

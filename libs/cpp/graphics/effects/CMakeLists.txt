@@ -3,7 +3,6 @@ project(rasm-effects-layouts VERSION 0.1.0 DESCRIPTION "Dual C23/MSL effect layo
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 set(package_dependencies rasm-imaging-shaders rasm-shading)
-file(GLOB materials CONFIGURE_DEPENDS "materials/*.h")
 file(GLOB_RECURSE kernels CONFIGURE_DEPENDS "*.metal")
 
 # --- [TARGETS] --------------------------------------------------------------------------
@@ -51,7 +50,7 @@ target_sources(
         FILE_SET msl_headers
             TYPE HEADERS
             BASE_DIRS ../..
-            FILES image_pair.h lighting.h surface.h transitions/cloth.h transitions/matter.h transitions/motion.h transitions/orders.h transitions/planes.h viewport_operations.h ${materials}
+            FILES image_pair.h transitions/cloth.h transitions/matter.h transitions/motion.h transitions/orders.h transitions/planes.h viewport_operations.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap EffectsLayout.apinotes
 )
 target_link_libraries(rasm-effects-layouts INTERFACE ${package_dependencies})

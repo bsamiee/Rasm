@@ -1,5 +1,7 @@
 #include "graphics/materials/materials.h"
 
+#include <simd/geometry.h>
+
 #include <bit>
 #include <cmath>
 
@@ -10,6 +12,7 @@
 
 using graphics::materials::answered;
 using graphics::materials::borrowed;
+using graphics::materials::file_at;
 using graphics::materials::scalar_size;
 using graphics::materials::viewed;
 using graphics::scheduling::aligned;
@@ -480,19 +483,19 @@ auto within(const material_library& library, const material_node& node, std::siz
     const auto refused = [&](const std::string& reason) { return failure(Cause::invalid, std::string{node.stage} + ": " + reason); };
     const auto incomplete = [&](const material_varying& control) {
         const auto& field = control.field;
-        const bool aligned = control.scalar <= material_scalar_int && control.lanes > 0U && control.lanes <= lane_count && control.offset % sizeof(float) == 0U && control.offset + control.lanes * sizeof(float) <= record.size();
+        const bool aligned = control.scalar <= material_scalar_int32 && control.lanes > 0U && control.lanes <= lane_count && control.offset % sizeof(float) == 0U && control.offset + control.lanes * sizeof(float) <= record.size();
         const bool stated = field.kind == material_field_kind_image      ? field.image != nullptr
                             : field.kind == material_field_kind_noise    ? field.scale > 0.0F && field.octaves > 0U
                             : field.kind == material_field_kind_property ? library.lanes(field.property) > 0U
                                                                          : field.kind <= material_field_kind_curvature && field.radius > 0.0F;
-        return !aligned || !stated || field.lane >= lane_count;
+        return !aligned || !stated || field.lane > (field.kind == material_field_kind_image ? std::uint32_t{material_field_lane_luminance} : lane_count - 1U);
     };
     const auto outside = [&](const material_parameter& parameter) {
         const auto size = scalar_size(parameter.scalar);
         const auto held = [&](std::size_t lane) {
             std::array<std::byte, sizeof(float)> word{};
             std::ranges::copy(record.subspan(parameter.offset + lane * size, size), word.begin());
-            return parameter.scalar == material_scalar_float ? std::bit_cast<float>(word) : parameter.scalar == material_scalar_int ? static_cast<float>(std::bit_cast<std::int32_t>(word)) : static_cast<float>(std::bit_cast<std::uint32_t>(word));
+            return parameter.scalar == material_scalar_float32 ? std::bit_cast<float>(word) : parameter.scalar == material_scalar_int32 ? static_cast<float>(std::bit_cast<std::int32_t>(word)) : static_cast<float>(std::bit_cast<std::uint32_t>(word));
         };
         const auto limited = [&](float value) { return value >= parameter.least && value <= parameter.most; };
         const auto named = [&](float value) { return parameter.case_count == 0U || std::ranges::contains(viewed(parameter.cases, parameter.case_count), value, [](const material_case& known) static { return static_cast<float>(known.value); }); };
@@ -561,7 +564,7 @@ auto material_library_open(uint64_t interface_digest,
         const auto* const kept = archive;
         return interface_digest != material_interface_digest()
                    ? failure(Cause::unsupported, "the caller was built against another version of materials.h")
-                   : graphics::scheduling::Pipelines::open(gpu, kept != nullptr ? [NSURL fileURLWithPath:@(kept)] : nil).and_then(graphics::scheduling::Machine::open).and_then(opened);
+                   : graphics::scheduling::Pipelines::open(gpu, kept != nullptr ? file_at(kept) : nil).and_then(graphics::scheduling::Machine::open).and_then(opened);
     }));
 }
 
@@ -633,7 +636,7 @@ auto material_program_sample(material_program* program, const packed_float3* poi
             return baked(*program, bake, footprint).transform([&] {
                 [output getBytes:held.data() bytesPerRow:row fromRegion:whole mipmapLevel:0U];
 #pragma clang unsafe_buffer_usage begin
-                std::ranges::transform(held | std::views::take(count), values, [](simd_float4 value) static { return packed_float4{value}; });
+                std::ranges::copy(std::as_bytes(std::span{held}.first(count)), static_cast<std::byte*>(static_cast<void*>(values)));
 #pragma clang unsafe_buffer_usage end
             });
         };

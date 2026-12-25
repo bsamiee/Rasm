@@ -9,7 +9,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { fire_spectrum_temperatures = 512, fire_line_count = 4 };
+enum { fire_spectrum_temperatures = 512, fire_line_count = 4, fire_most_shadow_samples = 256, fire_most_emitters = 32768, fire_most_light_block = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -35,14 +35,14 @@ typedef struct fire_layer {
     packed_float3 up MEANING("Direction against gravity, unit length");
     fire_medium medium;
     metal_march_parameters march;
-    metal_distant_light sun;
-    metal_dome_light dome;
+    metal_distant_light sun MEANING("Light of the sun, in lux");
+    metal_dome_light dome MEANING("Light of the sky, in cd/m2");
     metal_camera_parameters camera;
     metal_seed_parameters seed;
     float ambient_temperature PARAMETER("K", 1.0F, 1000.0F, "Temperature of the air");
     float refractivity PARAMETER("1", 0.0F, 0.01F, "Refractive index of the air above 1, which bends light where air is hot") USUAL(0.00027F, 0.0003F);
     float reach PARAMETER("m", 0.0F, __FLT_MAX__, "Farthest distance drawn");
-    uint32_t shadow_samples PARAMETER("1", 1, 256, "Steps toward each light") USUAL(3, 32);
+    uint32_t shadow_samples PARAMETER("1", 0, fire_most_shadow_samples, "Steps toward each light. 0 casts no shadow") USUAL(3, 32);
     float shadow_growth PARAMETER("1", 0.0F, INFINITY, "Length of the last step toward a light over the first") USUAL(1.0F, 50.0F);
     uint32_t frame MEANING("Index that moves every sample, so frames average");
 } fire_layer;
@@ -54,48 +54,7 @@ static_assert(__builtin_offsetof(fire_layer, medium) == 60U && __builtin_offseto
 
 #ifdef __METAL_VERSION__
 
-namespace shading {
-
-static inline auto standard_observer(const float wavelength) -> float3 {
-    const auto lobe = [&](const float center, const float below, const float above) {
-        const float offset = (wavelength - center) / (wavelength < center ? below : above);
-        return metal::exp(-0.5F * offset * offset);
-    };
-    return float3(1.056F * lobe(599.8F, 37.9F, 31.0F) + 0.362F * lobe(442.0F, 16.0F, 26.7F) - 0.065F * lobe(501.1F, 20.4F, 26.2F),
-        0.821F * lobe(568.8F, 46.9F, 40.5F) + 0.286F * lobe(530.9F, 16.3F, 31.1F),
-        1.217F * lobe(437.0F, 11.8F, 36.0F) + 0.681F * lobe(459.0F, 26.0F, 13.8F));
-}
-
-static inline auto photometric_rgb(const float3 xyz) -> float3 {
-    constexpr float luminous_efficacy = 683.0F;
-    return luminous_efficacy * float3(metal::dot(xyz, float3(3.2404542F, -1.5371385F, -0.4985314F)), metal::dot(xyz, float3(-0.969266F, 1.8760108F, 0.041556F)), metal::dot(xyz, float3(0.0556434F, -0.2040259F, 1.0572252F)));
-}
-
-static inline auto blackbody_radiance(const float wavelength, const float temperature) -> float {
-    constexpr float first = 1.1910429e20F;
-    constexpr float second = 1.4387769e7F;
-    const float exponent = second / (wavelength * temperature);
-    const float fifth = wavelength * wavelength * wavelength * wavelength * wavelength;
-    return exponent < 80.0F ? first / fifth / (metal::exp(exponent) - 1.0F) : 0.0F;
-}
-
-template <typename Power>
-static inline auto photometric(const Power power) -> float3 {
-    constexpr float first = 380.0F;
-    constexpr float last = 780.0F;
-    constexpr uint samples = 200U;
-    constexpr float width = (last - first) / float(samples);
-    return photometric_rgb(fold(0U, samples, 1U, float3(0.0F), [&](const uint index, const float3 held) {
-        const float wavelength = first + (float(index) + 0.5F) * width;
-        return held + width * power(wavelength) * standard_observer(wavelength);
-    }));
-}
-
-}
-
 struct Fire {
-    static constexpr constant float reference_wavelength = 550.0F;
-
     fire_layer layer;
     Grid_field quantity;
     Grid_field reaction;
@@ -105,7 +64,7 @@ struct Fire {
 
     auto across(const float3 point) const -> float3 { return (point - float3(layer.origin)) / size(); }
 
-    auto extinction() const -> float3 { return float3(layer.medium.tint) * layer.medium.extinction * metal::powr(reference_wavelength * 1e-9F / shading::primary_wavelengths, float3(layer.medium.exponent)); }
+    auto extinction() const -> float3 { return float3(layer.medium.tint) * layer.medium.extinction * metal::powr(550e-9F / shading::primary_wavelengths, float3(layer.medium.exponent)); }
 
     auto glow(const float temperature) const -> float3 {
         const float place = metal::saturate(temperature / layer.medium.hottest) * float(fire_spectrum_temperatures - 1);
@@ -129,7 +88,7 @@ struct Fire {
 
     auto depth(const float3 point, const float3 toward, const float distance, const uint samples, const float offset) const -> float3 {
         const shading::Ray_interval held = inside(point, toward);
-        const shading::Ray_path path{{held.first, metal::min(held.last, distance)}, {0.0F, 0.0F}};
+        const shading::Ray_path path{{held.first, metal::min(held.last, distance)}};
         return shading::optical_depth(path, samples, layer.shadow_growth, offset, [&](const float travelled, const float) { return (*this)(point + toward * travelled); });
     }
 };

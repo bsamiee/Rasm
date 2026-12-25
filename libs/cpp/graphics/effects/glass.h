@@ -118,6 +118,13 @@ typedef struct shader_jelly {
     float footprint;
 } shader_jelly;
 
+typedef struct shader_liquid_surface {
+    shader_glass glass;
+    float cell MEANING("Pixels a cell of the density grid covers");
+    float rest_density MEANING("Mass of a cell full of liquid");
+    float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that mass at which a surface forms");
+} shader_liquid_surface;
+
 typedef struct shader_caustics {
     simd_float4 across;
     simd_float4 down;
@@ -133,6 +140,7 @@ static_assert(sizeof(shader_organic_glass) == 200U && alignof(shader_organic_gla
 static_assert(sizeof(shader_liquid_drops) == 272U && alignof(shader_liquid_drops) == 16U);
 static_assert(sizeof(shader_glass_drops) == 688U && alignof(shader_glass_drops) == 16U);
 static_assert(sizeof(shader_jelly) == 204U && alignof(shader_jelly) == 4U);
+static_assert(sizeof(shader_liquid_surface) == 188U && alignof(shader_liquid_surface) == 4U);
 static_assert(sizeof(shader_caustics) == 80U && alignof(shader_caustics) == 16U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -185,7 +193,7 @@ struct Glass {
         const float3 ambient = shading::studio_radiance(held.room.studio, float3(normal.x, normal.z, -normal.y), 1.0F);
         const float cloud = optical_coverage(held.scattering * path);
         const float4 body = blend_normal_premul(behind * float4(absorbed * passed, 1.0F), premultiply(float4(tint * ambient, 1.0F), cloud));
-        const float line = sdf_aa_stroke(form.distance + 0.5F * held.rim, held.rim, pixel);
+        const float line = field_stroke(form.distance + 0.5F * held.rim, held.rim, pixel);
         const float away = metal::saturate(-metal::dot(form.slope, float2(held.room.bearing)));
         const float4 tinted = blend_normal_premul(body, inks[shader_glass_ink_tint]);
         const float4 recessed = blend_normal_premul(tinted, inks[shader_glass_ink_recess] * (held.recess * line * away));
@@ -215,7 +223,7 @@ static inline auto beveled(const Field_contour contour, const float bezel, const
     const float2 low = inner.normal.xy / inner.normal.z;
     const float2 high = outer.normal.xy / outer.normal.z;
     const Lens_surface mean{safe_normalize(float3(0.5F * (low + high), 1.0F)), 0.5F * (inner.height + outer.height)};
-    return {contour.distance, contour.slope, mean, metal::length_squared(high - low) / 12.0F, sdf_aa_fill(contour.distance, metal::max(feather, pixel))};
+    return {contour.distance, contour.slope, mean, metal::length_squared(high - low) / 12.0F, field_coverage(contour.distance, metal::max(feather, pixel))};
 }
 
 // --- [RIBS]

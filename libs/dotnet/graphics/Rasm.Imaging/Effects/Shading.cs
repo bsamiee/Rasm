@@ -10,8 +10,8 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Shading : ProceduralField {
-    public sealed record Occlusion(Camera Camera, PixelPass PositionMap, Option<PixelPass> NormalMap, PixelPass Input, AmbientOcclusion Settings) : Shading;
-    public sealed record Shadow(Camera Camera, PixelPass PositionMap, Option<PixelPass> NormalMap, PixelPass Input, Vector3 Sun, SunShadow Settings) : Shading;
+    public sealed record Occlusion(Camera Camera, PixelPass PositionMap, Option<PixelPass> NormalMap, PixelPass Input, AmbientOcclusion Settings, uint Period) : Shading;
+    public sealed record Shadow(Camera Camera, PixelPass PositionMap, Option<PixelPass> NormalMap, PixelPass Input, Vector3 Sun, SunShadow Settings, uint Period) : Shading;
 }
 
 [Description("Darkens places where visible surfaces meet")]
@@ -27,6 +27,7 @@ public sealed record AmbientOcclusion([property: Range(0f, 4f)] float Strength =
     [Range(1, 16)] public int Slices { get; init; } = 3;
     [Range(1, 32)] public int Steps { get; init; } = 8;
     public int Seed { get; init; }
+    public EffectClock Clock { get; init; } = EffectClock.Default;
 
     [Description("World-space spread of the filter")]
     public UnitsNet.Length Smoothing { get; init; } = UnitsNet.Length.FromMeters(0.35m);
@@ -36,7 +37,7 @@ public sealed record AmbientOcclusion([property: Range(0f, 4f)] float Strength =
 
     bool IEffect<AmbientOcclusion>.Idle => Strength is 0f;
 
-    public EffectNeeds Needs => new() { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] };
+    public EffectNeeds Needs => new EffectNeeds { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] } + Clock.Reseeding;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from valid in Fault.Unless(float.IsFinite((float)Radius.Meters) && Radius > UnitsNet.Length.Zero
@@ -45,7 +46,7 @@ public sealed record AmbientOcclusion([property: Range(0f, 4f)] float Strength =
                && Strength is >= 0f and <= 4f && Slices is >= 1 and <= 16 && Steps is >= 1 and <= 32
                && NormalPower is >= 0f and <= 64f && FilterStride is >= 1 and <= 8, ImagingReason.Range, this)
            from surface in context.Surface
-           select Some(context.Picture(new Shading.Occlusion(surface.Camera, surface.Positions, context.Guide(GuideRole.Normal), input, this)));
+           select Some(context.Picture(new Shading.Occlusion(surface.Camera, surface.Positions, context.Guide(GuideRole.Normal), input, this, Clock.At(context).Period)));
 }
 
 [Description("Adds sun shadows from surfaces visible in the render")]
@@ -79,10 +80,11 @@ public sealed record SunShadow([property: Range(0f, 1f)] float Strength = 0.65f)
     [Range(1, 128)] public int Steps { get; init; } = 24;
     [Range(1, 16)] public int Samples { get; init; } = 3;
     public int Seed { get; init; }
+    public EffectClock Clock { get; init; } = EffectClock.Default;
 
     bool IEffect<SunShadow>.Idle => Strength is 0f;
 
-    public EffectNeeds Needs => new() { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] };
+    public EffectNeeds Needs => new EffectNeeds { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] } + Clock.Reseeding;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (Direction || context.Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3())))
@@ -96,5 +98,5 @@ public sealed record SunShadow([property: Range(0f, 1f)] float Strength = 0.65f)
                && Softness is { Near: >= 0f and <= 1f, Far: >= 0f and <= 1f } && Fade is >= 0f and <= 1f && Grazing is >= 0f and <= 1f
                && Strength is >= 0f and <= 1f && Steps is >= 1 and <= 128 && Samples is >= 1 and <= 16, ImagingReason.Range, this)
            from surface in context.Surface
-           select context.Picture(new Shading.Shadow(surface.Camera, surface.Positions, context.Guide(GuideRole.Normal), input, direction, this));
+           select context.Picture(new Shading.Shadow(surface.Camera, surface.Positions, context.Guide(GuideRole.Normal), input, direction, this, Clock.At(context).Period));
 }

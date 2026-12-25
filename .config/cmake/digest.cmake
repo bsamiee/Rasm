@@ -1,12 +1,28 @@
-# --- [ENTRY_POINTS] ---------------------------------------------------------------------
+# --- [HEADERS] --------------------------------------------------------------------------
 
 file(REAL_PATH "${interface_root}" root)
+find_program(clang clang REQUIRED)
+list(TRANSFORM interface_headers PREPEND "-include;" OUTPUT_VARIABLE included)
+execute_process(
+    COMMAND "${clang}" -MM -MG -MT interface -x c -std=c2y -ffreestanding -I "${root}" ${included} /dev/null
+    OUTPUT_VARIABLE rule
+    COMMAND_ERROR_IS_FATAL ANY
+)
+string(REGEX REPLACE "^interface:|\\\\\n" " " rule "${rule}")
+separate_arguments(reached UNIX_COMMAND "${rule}")
+list(FILTER reached INCLUDE REGEX "^/")
 set(headers "")
-foreach(header IN LISTS interface_headers)
+foreach(header IN LISTS reached)
     file(REAL_PATH "${header}" header)
-    list(APPEND headers "${header}")
+    cmake_path(IS_PREFIX root "${header}" owned)
+    if(owned)
+        list(APPEND headers "${header}")
+    endif()
 endforeach()
+list(REMOVE_DUPLICATES headers)
 list(SORT headers)
+
+# --- [DIGEST] ---------------------------------------------------------------------------
 
 set(manifest "")
 foreach(header IN LISTS headers)
@@ -29,10 +45,18 @@ endforeach()
 string(SHA256 digest "${manifest}")
 string(SUBSTRING "${digest}" 0 16 digest)
 
+# --- [OUTPUT] ---------------------------------------------------------------------------
+
 foreach(output content IN ZIP_LISTS interface_output interface_content)
     string(REPLACE "\\n" "\n" content "${content}")
     file(CONFIGURE OUTPUT "${output}" CONTENT "${content}\n" @ONLY)
 endforeach()
+if(DEFINED interface_depfile)
+    list(GET interface_output 0 output)
+    list(TRANSFORM headers REPLACE " " "\\\\ ")
+    list(JOIN headers " " dependencies)
+    file(WRITE "${interface_depfile}" "${output}: ${dependencies}\n")
+endif()
 if(NOT DEFINED interface_output)
     execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "${digest}" COMMAND_ERROR_IS_FATAL ANY)
 endif()

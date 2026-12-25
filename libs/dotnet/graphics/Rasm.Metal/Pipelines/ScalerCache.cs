@@ -344,7 +344,7 @@ internal static class Upscaling {
                 response = (float)pass.Settings.Response.TotalSeconds, clip = pass.Settings.Clip, certainty = pass.Settings.Certainty,
                 separation = pass.Settings.Separation, turn = (float)pass.Settings.Turn.Radians,
             }).Called("history_accumulate", 32L)
-            from accumulated in kernel.Encode(scope.Stream, IO.lift(() => scope.Encoder.Pipelines.Kernel(kernel.Library, kernel.Function)), frames.Next[0],
+            from accumulated in kernel.Encode(scope.Stream, frames.Next[0],
                 [.. frames.Next.Tail.Map(Some), Some(source), Some(motion), Some(depth), normal, .. frames.Prior.Map(Some)])
             from recorded in IO.lift(() => held.Value.Recorded(scope.Stream.RootCommandBuffer))
             from mean in IO.lift(frames.Turned).Bind(scope.Wrap)

@@ -1,3 +1,0 @@
-module OpenPBR [system] {
-    textual header "bsdf.h"
-}

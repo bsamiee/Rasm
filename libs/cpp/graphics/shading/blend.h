@@ -145,7 +145,7 @@ struct Light_laws {
 
     auto screen(const float3 backdrop, const float3 source) const -> float3 { return rooted(squared(backdrop) + squared(source)); }
 
-    auto exposed(const float3 backdrop, const float3 gain) const -> float3 { return 0.5F * rooted(gain * gain * squared(2.0F * backdrop)); }
+    auto exposed(const float3 backdrop, const float3 gain) const -> float3 { return 0.5F * rooted(transmitted(gain * gain, squared(2.0F * backdrop))); }
 
     auto hard_light(const float3 backdrop, const float3 source) const -> float3 {
         const float3 dim = grey / metal::max(source, grey);
@@ -207,8 +207,6 @@ struct Light_layer {
 // --- [LAYERS]
 
 static inline auto packed_layer(const float4 premultiplied) -> Light_layer { return {premultiplied.rgb, float4(1.0F - premultiplied.a), premultiplied.a}; }
-
-static inline auto light_layer(const float3 emission) -> Light_layer { return {emission, float4(1.0F), 0.0F}; }
 
 static inline auto transmitting_layer(const float3 emission, const float3 transmission, const float coverage, const float3 luminance) -> Light_layer {
     return {emission, float4(transmission, metal::dot(transmission, luminance)), coverage};

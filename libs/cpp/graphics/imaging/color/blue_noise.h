@@ -14,7 +14,7 @@ typedef enum Noise_mask_domain_code : uint32_t {
     noise_mask_domain_code_sphere
 } Noise_mask_domain_code;
 
-typedef enum Noise_mask_limit : uint32_t { noise_mask_limit_texels = 1U << 18U, noise_mask_limit_visits = 1U << 22U, noise_mask_limit_steps = 64U } Noise_mask_limit;
+typedef enum Noise_mask_limit : uint32_t { noise_mask_limit_texels = 1U << 16U, noise_mask_limit_visits = 1U << 20U, noise_mask_limit_steps = 64U } Noise_mask_limit;
 
 typedef struct Noise_mask_parameters {
     Noise_mask_domain_code domain;

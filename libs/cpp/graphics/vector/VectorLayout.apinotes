@@ -64,11 +64,16 @@ Tags:
       Fields:
           - { Name: first_tile, SwiftName: firstTile }
           - { Name: preceding_curves, SwiftName: precedingCurves }
+          - { Name: mask_depth, SwiftName: maskDepth }
     - { Name: vector_tile, SwiftName: VectorTile }
     - { Name: vector_tile_bin, SwiftName: VectorTileBin }
     - { Name: vector_tile_reference, SwiftName: VectorTileReference }
     - { Name: vector_segment, SwiftName: VectorTileSegment }
-    - { Name: vector_storage, SwiftName: VectorStorage }
+    - Name: vector_storage
+      SwiftName: VectorStorage
+      Fields:
+          - { Name: mask_depth, SwiftName: maskDepth }
+          - { Name: dash_count, SwiftName: dashCount }
     - Name: vector_paint
       SwiftName: VectorPaintRecord
       Fields:
@@ -105,6 +110,7 @@ Enumerators:
     # --- [REFERENCES]
 
     - { Name: vector_none, SwiftName: VectorShape.absentIndex }
+    - { Name: vector_pixel_steps, SwiftName: VectorView.pixelSteps }
 
 # --- [FUNCTIONS] ------------------------------------------------------------------------
 

@@ -1025,7 +1025,7 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                         const auto formats = render.colors | std::views::transform([](const Render_attachment& color) { return color.texture.pixelFormat; }) | std::ranges::to<std::vector>();
                         const auto draws = render.draws | std::views::transform([&](const Render_draw& draw) -> std::expected<Compiled_draw, Compute_error> {
                             return require(valid_bindings(held.device, draw.vertex_buffers, draw.vertex_textures) && valid_bindings(held.device, draw.fragment_buffers, draw.fragment_textures)
-                                               && draw.vertex_count > 0U && draw.instance_count > 0U && draw.targets.size() <= formats.size(),
+                                               && !std::ranges::contains(draw.indirect_resources, nil) && draw.vertex_count > 0U && draw.instance_count > 0U && draw.targets.size() <= formats.size(),
                                 Compute_failure::binding,
                                 std::format("{} + {} requires valid stage bindings and draw counts", draw.vertex_entry, draw.fragment_entry))
                                 .and_then([&] {

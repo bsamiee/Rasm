@@ -334,14 +334,14 @@ template <typename Emit>
     const auto bristled = [&] {
         constexpr uint most_bristles = 256U;
         const bool brushed = cap == vector_cap_brushed;
-        const Steps<most_bristles> bristles(brushed ? metal::max(metal::round(metal::length(across) / stroke.bristle_width), 1.0F) : 1.0F);
+        const uint bristles = Steps<most_bristles>(brushed ? metal::max(metal::round(metal::length(across) / stroke.bristle_width), 1.0F) : 1.0F).count;
         const float2 tuft = stroke.bristle_length * safe_normalize(outward);
-        const auto edge = [&](const uint index) { return index == bristles.count ? to : metal::mix(from, to, float(index) / float(bristles.count)); };
+        const auto edge = [&](const uint index) { return index == bristles ? to : metal::mix(from, to, float(index) / float(bristles)); };
         const auto tip = [&](const uint index) {
             const float draw = unit_draws(pcg(uint3(seed, index, 0U))).x;
             return brushed ? draw * draw * tuft : cap == vector_cap_square ? outward : float2(0.0F);
         };
-        const float2 reached = fold(bristles, from, [&](const uint index, const float2 held) {
+        const float2 reached = fold(Steps<most_bristles>(bristles), from, [&](const uint index, const float2 held) {
             const float2 out = tip(index);
             const float2 next = edge(index + 1U) + out;
             line(held, edge(index) + out);
@@ -505,7 +505,7 @@ struct Outline_source {
     auto neighbor(const vector_contour contour, const uint index, const bool ahead) const -> uint {
         const uint own = index - contour.first_curve;
         const uint others = contour.closed != 0U ? contour.curve_count : ahead ? contour.curve_count - own - 1U : own;
-        return fold(0U, others, 1U, uint(vector_none), [&](const uint step, const uint) {
+        return fold(Steps<vector_curve_limit>(others), uint(vector_none), [&](const uint step, const uint) {
             const uint at = contour.first_curve + (ahead ? own + step + 1U : own + contour.curve_count - step - 1U) % contour.curve_count;
             return cubic_curve(curves[at]).extended() ? at : uint(vector_none);
         }, [](const uint found) { return found == vector_none; });
@@ -534,7 +534,6 @@ static inline auto stroke_outline(const Outline_source source,
     const Region region,
     const float tolerance,
     const Emit emit) -> void {
-    constexpr uint most_entries = 64U;
     constexpr uint most_dashes = 4096U;
     const vector_station station = source.stations[index];
     const vector_contour contour = source.contours[station.contour];
@@ -557,10 +556,10 @@ static inline auto stroke_outline(const Outline_source source,
         const float whole = unit * contour.length;
         const float before = unit * station.distance;
         const float after = last ? whole : unit * source.stations[next].distance;
-        const uint entries = metal::min(stroke.dash_count, most_entries);
+        const uint entries = metal::min(stroke.dash_count, uint(vector_dash_limit));
         const uint pairs = (entries & 1U) != 0U ? entries : entries / 2U;
         const auto entry = [&](const uint at) { return metal::max(source.dashes[stroke.first_dash + at % entries], 0.0F); };
-        const auto until = [&](const uint limit) { return fold(Steps<2U * most_entries>(limit), 0.0F, [&](const uint at, const float sum) { return sum + entry(at); }); };
+        const auto until = [&](const uint limit) { return fold(Steps<2U * vector_dash_limit>(limit), 0.0F, [&](const uint at, const float sum) { return sum + entry(at); }); };
         const float period = until(2U * pairs);
         const bool dashed = period > 0.0F;
         const float2 tapers = metal::max(float2(stroke.start_taper, stroke.end_taper), 0.0F);
@@ -603,7 +602,7 @@ static inline auto stroke_outline(const Outline_source source,
         };
         const auto covered = [&](const float at, const auto within) {
             const float cycle = cycle_at(float2(at)).x;
-            return fold(Steps<2U * most_entries>(2U * pairs), false, [&](const uint slot, const bool held) { return held || within(dash(cycle - float(slot / pairs), slot % pairs)); });
+            return fold(Steps<2U * vector_dash_limit>(2U * pairs), false, [&](const uint slot, const bool held) { return held || within(dash(cycle - float(slot / pairs), slot % pairs)); });
         };
         const bool wraps = broken && contour.closed != 0U && covered(0.0F, [](const float2 span) { return span.x <= 0.0F && span.y > 0.0F; })
                            && covered(whole, [&](const float2 span) { return span.x < whole && span.y >= whole; });

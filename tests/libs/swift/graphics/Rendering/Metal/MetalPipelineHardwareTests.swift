@@ -56,7 +56,7 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
             VectorView.self, at: 0, fields: [\.transform, \.background, \.width, \.height, \.tileSize, \.shapeCount, \.segmentCapacity, \.tolerance, \.dither, \.encoding])
         try vectorResolve.expectBuffer(
             VectorShape.self, at: 1, fields: [\.transform, \.bounds, \.firstCurve, \.curveCount, \.stroke, \.paint, \.mask, \.over, \.fillRule, \.blendMode, \.drawn])
-        try vectorResolve.expectBuffer(VectorPlacement.self, at: 2, fields: [\.outline, \.shown, \.firstTile, \.precedingCurves])
+        try vectorResolve.expectBuffer(VectorPlacement.self, at: 2, fields: [\.outline, \.shown, \.firstTile, \.precedingCurves, \.maskDepth, \.reserved])
         try vectorResolve.expectBuffer(VectorTile.self, at: 3, fields: [\.backdrop, \.first, \.count])
         try vectorResolve.expectBuffer(VectorTileSegment.self, at: 4, fields: [\.start, \.control, \.end, \.crossing])
         try vectorResolve.expectBuffer(VectorTileBin.self, at: 5, fields: [\.offset, \.count])

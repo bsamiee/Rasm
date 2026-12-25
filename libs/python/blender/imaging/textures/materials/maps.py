@@ -1,7 +1,8 @@
 """Baked surface properties over a raster, extended past their charts and exchanged as OpenEXR."""
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from itertools import chain
 import math
 from pathlib import Path
 from types import MappingProxyType
@@ -20,6 +21,7 @@ from rasm.textures.materials.listing import Channel, Listing, Plane
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+COVERAGE: Final = "coverage"
 _UNIFORM: Final = "material:texel"
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -41,9 +43,9 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         return {name: values for name, values in self.values.items() if values.shape[:2] != (1, 1)}
 
     @classmethod
-    def of(cls, listing: Listing, values: Mapping[str, Plane], /) -> Self:
-        """Keeps one texel of every property that is the same everywhere."""
-        return cls(listing, {name: plane[:1, :1].copy() if (plane == plane[0, 0]).all() else plane for name, plane in values.items()})
+    def of(cls, listing: Listing, values: Iterable[tuple[str, Plane]], /) -> Self:
+        """Takes planes one after the other and keeps one texel of every property that is the same everywhere."""
+        return cls(listing, {name: plane[:1, :1].copy() if (plane == plane[0, 0]).all() else plane for name, plane in values})
 
     @classmethod
     def read(cls, path: Path, listing: Listing, /) -> Outcome[Self]:
@@ -67,7 +69,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
                 .bind(stated)
             )
             planes = file.display_planes(tuple((layer.part, layer.qualified(lane)) for lane in _lanes(listing.channels[name])) for name, layer in layers)
-            held = combined(lambda whole, read: cls.of(listing, whole | dict(zip((name for name, _ in layers), read, strict=True))), uniform, planes)
+            held = combined(lambda whole, read: cls.of(listing, chain(whole.items(), zip((name for name, _ in layers), read, strict=True))), uniform, planes)
             return Error(Fault.of(Reason.UNMET, path, repeated, member="one layer for each property")) if repeated else held
 
         return Multilayer.read(path).bind(decoded)
@@ -82,8 +84,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
 
     def extended(self, texels: float = math.inf, /, *, periodic: tuple[bool, bool] = (False, False)) -> Self:
         """Extends covered texels by distance, with optional row and column wrapping, leaving coverage as baked."""
-        coverage = "coverage"
-        covered = self[coverage][..., 0] > 0.0
+        covered = self[COVERAGE][..., 0] > 0.0
         if texels <= 0 or covered.all() or not covered.any():
             return self
         padding = tuple(min(size // 2, math.ceil(texels)) if wrap and math.isfinite(texels) else size // 2 * wrap for size, wrap in zip(covered.shape, periodic, strict=True))
@@ -94,7 +95,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             numpy.where(within, (indices[window] - pad) % size, own)
             for indices, pad, size, own in zip(nearest, padding, covered.shape, numpy.indices(covered.shape, dtype=nearest.dtype, sparse=True), strict=True)
         )
-        return msgspec.structs.replace(self, values={**self.values, **{name: values[rows, columns] for name, values in self.varying.items() if name != coverage}})
+        return msgspec.structs.replace(self, values={**self.values, **{name: values[rows, columns] for name, values in self.varying.items() if name != COVERAGE}})
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -106,4 +107,4 @@ def _lanes(channel: Channel, /) -> tuple[str, ...]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["MaterialMaps"]
+__all__ = ["COVERAGE", "MaterialMaps"]

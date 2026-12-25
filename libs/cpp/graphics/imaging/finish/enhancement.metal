@@ -1,7 +1,9 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/finish/enhancement.h"
+#include "graphics/shading/fields.h"
 #include "graphics/shading/grid.h"
+#include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -52,8 +54,8 @@ auto air_toward(const metal::texture2d<float, metal::access::sample> measured, c
         return metal::float3x4(color, color * level, float4(level, level * level, 0.0F, 0.0F));
     };
     const auto averaged = [&] {
-        return enhancement::footprint(
-            position, extent, source, guidance, metal::float3x4(0.0F), [&](const metal::float3x4 sum, const uint2 at, const uint2 guided, const float area) { return sum + moments(at, guided) * area; });
+        const auto gathered = [&](const metal::float3x4 sum, const uint2 at, const uint2 guided, const float area) { return sum + moments(at, guided) * area; };
+        return enhancement::footprint(position, extent, source, guidance, metal::float3x4(0.0F), gathered);
     };
     each(Steps<1U>(uint(position.y < parameters.rows)), [&](const uint) {
         const metal::float3x4 mean = metal::all(source == extent && guidance == extent) ? moments(position, position) : averaged();

@@ -4,7 +4,6 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color.h"
-#include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
 #endif
 

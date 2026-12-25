@@ -2,6 +2,7 @@
 
 #include <bitset>
 #include <compare>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/records.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -57,6 +59,8 @@ struct Pipeline {
     id<MTLComputePipelineState> state;
     std::bitset<buffer_slots> written_buffers{};
     std::bitset<texture_slots> written_textures{};
+    std::array<std::size_t, buffer_slots> elements{};
+    std::array<const Layout* _Nullable, buffer_slots> agreed{};
     bool reads_origin{};
     Cost direct{};
     Cost indirect{};
@@ -64,7 +68,7 @@ struct Pipeline {
 
 class Pipelines {
 public:
-    static auto open(id<MTLDevice> device, NSURL* _Nullable archive = nil) -> Outcome<std::unique_ptr<Pipelines>>;
+    static auto open(id<MTLDevice> device, std::filesystem::path archives = {}) -> Outcome<std::unique_ptr<Pipelines>>;
 
     auto device() const -> id<MTLDevice> { return compiler_.device; }
 
@@ -77,22 +81,29 @@ public:
     auto function(const std::string& name, const std::vector<Constant>& constants = {}, const std::string& entry = {}) const -> Outcome<MTL4FunctionDescriptor*>;
     auto known(const Kernel& kernel) -> std::optional<Pipeline&>;
     auto find(const Kernel& kernel) -> Outcome<Pipeline*>;
+    auto prepare(std::span<const Kernel> kernels) -> Outcome<>;
     auto save() -> Outcome<>;
 
 private:
-    Pipelines(id<MTL4Compiler> compiler, MTL4CompilerTaskOptions* options, NSURL* _Nullable archive)
-        : compiler_{compiler}, options_{options}, archive_{archive} {}
+    Pipelines(id<MTL4Compiler> compiler, MTL4CompilerTaskOptions* options, std::filesystem::path archives)
+        : compiler_{compiler}, options_{options}, archives_{std::move(archives)} {}
 
-    auto compiled(const Kernel& kernel) const -> Outcome<Pipeline>;
+    auto described(const Kernel& kernel) const -> Outcome<MTL4ComputePipelineDescriptor*>;
+    auto archived(MTL4ComputePipelineDescriptor* descriptor) const -> id<MTLComputePipelineState> _Nullable;
 
     id<MTL4Compiler> compiler_;
     MTL4CompilerTaskOptions* options_;
-    NSURL* _Nullable archive_;
+    std::filesystem::path archives_;
+    std::string unique_{text(NSProcessInfo.processInfo.globallyUniqueString)};
     std::vector<id<MTLLibrary>> libraries_{};
     std::map<Kernel, Pipeline> held_{};
-    std::size_t saved_{};
+    std::size_t unsaved_{};
     mutable std::mutex lock_{};
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto laid_out(const Kernel& kernel, Pipeline& pipeline, std::size_t slot, const Layout* _Nullable layout, std::optional<std::size_t> length = {}) -> Outcome<>;
 
 }
 

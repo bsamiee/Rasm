@@ -4,7 +4,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { pressure_bottom_cells = 1024 };
+enum { pressure_bottom_cells = 1024, pressure_most_sweeps = 64, pressure_longest_line = 1024 };
 
 typedef enum pressure_constant : uint32_t {
     pressure_constant_blank,
@@ -24,8 +24,8 @@ typedef struct pressure_sweep {
 
 typedef struct pressure_bottom_solve {
     simulation_domain domain;
-    uint32_t sweeps;
-    float relaxation;
+    uint32_t sweeps PARAMETER("1", 1, pressure_most_sweeps, "Times every cell relaxes");
+    float relaxation PARAMETER("1", 0.0F, 2.0F, "Share of the change each relaxation takes") USUAL(1.0F, 1.9F);
 } pressure_bottom_solve;
 
 static_assert(sizeof(pressure_sweep) == 40U && alignof(pressure_sweep) == 4U);

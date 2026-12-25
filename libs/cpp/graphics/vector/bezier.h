@@ -124,17 +124,20 @@ struct Quadratic_arc {
             };
             const float2 turns = discriminant > 0.0F && coefficients.x > 0.0F ? inflections() : float2(0.0F);
             const auto minimum = [&](const float2 held, const float2 range) {
+                const auto stepped = [&](const uint, const float4 root) {
+                    const float t = root.z;
+                    const auto place = sample(t);
+                    const float value = metal::dot(place.position, place.tangent);
+                    const float rate = metal::fma(2.0F, metal::length_squared(place.tangent), metal::dot(place.position, bend));
+                    const float2 span = value < 0.0F ? float2(t, root.y) : float2(root.x, t);
+                    const float newton = t - value / rate;
+                    const float next = newton >= span.x && newton <= span.y ? newton : 0.5F * (span.x + span.y);
+                    return float4(span, next, metal::abs(next - t));
+                };
                 const auto solved = [&] {
-                    const uint2 span = as_type<uint2>(metal::select(float2(0.0F), range, range > 0.0F));
-                    const float center = metal::mix(range.x, range.y, 0.5F);
-                    const auto middle = sample(center);
-                    const float rate = metal::fma(2.0F, metal::length_squared(middle.tangent), metal::dot(middle.position, bend));
-                    const float guess = rate > 0.0F ? metal::clamp(center - metal::dot(middle.position, middle.tangent) / rate, range.x, range.y) : center;
-                    const uint pivot = as_type<uint>(guess > 0.0F ? guess : 0.0F);
-                    const float trial = slope(guess);
-                    const uint2 bracket = trial < 0.0F ? uint2(pivot, span.y) : uint2(span.x, pivot);
-                    const uint root = trial == 0.0F ? pivot : partition_point(bracket.x, bracket.y, [&](const uint t) { return slope(as_type<float>(t)) < 0.0F; });
-                    return nearer(nearer(held, as_type<float>(metal::max(bracket.x, root - uint(root > 0U)))), as_type<float>(root));
+                    constexpr float settled = 0x1p-20F;
+                    const float4 begun(range, 0.5F * (range.x + range.y), 1.0F);
+                    return nearer(held, fold(Steps<12U>(), begun, stepped, [](const float4 root) { return root.w > settled; }).z);
                 };
                 return range.x < range.y && slope(range.x) < 0.0F && slope(range.y) > 0.0F ? solved() : held;
             };
@@ -147,13 +150,13 @@ struct Quadratic_arc {
     }
 
     template <uint Most, typename Arc>
-    [[gnu::always_inline]] static auto signed_distance(const Steps<Most> arcs, const float2 point, const float reach, const Arc arc_at) -> float {
+    [[gnu::always_inline]] static auto signed_distance(const Steps<Most> steps, const float2 point, const float reach, const Arc arc_at) -> float {
         struct Nearest {
             float squared;
             int winding;
         };
 
-        const auto nearest = fold(arcs, Nearest{reach * reach, 0}, [&](const uint index, const Nearest held) __attribute__((always_inline)) {
+        const auto nearest = fold(steps, Nearest{reach * reach, 0}, [&](const uint index, const Nearest held) __attribute__((always_inline)) {
             const Quadratic_arc arc = arc_at(index);
             const float2 low = metal::min3(arc.start, arc.control, arc.end) - point;
             const float2 high = metal::max3(arc.start, arc.control, arc.end) - point;

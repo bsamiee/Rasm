@@ -10,6 +10,10 @@
 #include "graphics/shading/visibility.h"
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { relight_most_lights = 256 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Depth_relight {
@@ -18,7 +22,7 @@ typedef struct Depth_relight {
     float shadow_bias;
     float roughness;
     float prior_illumination;
-    uint32_t lights;
+    uint32_t lights PARAMETER("1", 0, relight_most_lights, "Lamps bound");
     uint32_t has_normals;
     uint32_t has_albedo;
     uint32_t reserved;
@@ -180,8 +184,8 @@ static inline auto relight(const float4 original,
             constexpr float measured_smoothness = 0.14F;
             constexpr float drawn_smoothness = 0.05F;
             const float roughness = metal::max(record.roughness, depth.metric() ? measured_smoothness : drawn_smoothness);
-            const auto reflectance = shading::viewed(shading::Base{dielectric_surface(base, roughness), shading::basis(normal)}, facing_view, normal);
-            const float3 illumination = fold(0U, record.lights, 1U, float3(0.0F), [&](const uint index, const float3 sum) { return sum + frame.lit(reflectance, light_at(index)); });
+            const auto reflectance = shading::viewed(shading::Base{dielectric_surface(base, roughness), shading::basis(normal)}, facing_view);
+            const float3 illumination = fold(Steps<relight_most_lights>(record.lights), float3(0.0F), [&](const uint index, const float3 sum) { return sum + frame.lit(reflectance, light_at(index)); });
             const float discontinuity = depth.metric() ? nearest : metal::max(metal::max(west.z, east.z), metal::max(north.z, south.z));
             const float edge = 1.0F - metal::smoothstep((depth.metric() ? 0.65F : 0.5F) * limit, limit, discontinuity);
             return float4(original.rgb + edge * original.a * illumination, original.a);

@@ -105,6 +105,15 @@ static inline auto clamped_pair(const metal::texture2d<T, metal::access::read> t
     return texture.template block_read<Columns, Rows>(edge, at, offset);
 }
 
+template <typename T>
+static inline auto clamped_window(const metal::texture2d<T, metal::access::read> texture, const int2 at, const metal::vec<T, 4> center) -> metal::array<metal::vec<T, 4>, 9> {
+    const auto [nw, n] = clamped_pair<2, 1>(texture, at, int2(-1, -1));
+    const auto [ne, e] = clamped_pair<1, 2>(texture, at, int2(1, -1));
+    const auto [s, se] = clamped_pair<2, 1>(texture, at, int2(0, 1));
+    const auto [w, sw] = clamped_pair<1, 2>(texture, at, int2(-1, 0));
+    return {{nw, n, ne, w, center, e, sw, s, se}};
+}
+
 static inline auto sampled_normal(const metal::texture2d<float, metal::access::read> normals, const uint2 at, const bool available) -> float3 {
     const float3 normal = available ? normals.read(at).xyz : float3(0.0F);
     return present(normal) ? safe_normalize(normal, 1e-6F) : float3(0.0F);
@@ -127,10 +136,13 @@ static inline auto area_average(const metal::texture2d<float, metal::access::rea
     const float2 high = low + extent;
     const int2 first = int2(metal::floor(low));
     const uint2 count = uint2(int2(metal::ceil(high)) - first);
-    return fold(Steps<widest * widest>(count.x * count.y), float4(0.0F), [&](const uint index, const float4 held) {
-        const int2 at = first + int2(int(index % count.x), int(index / count.x));
-        const float2 overlap = metal::max(metal::min(high, float2(at + 1)) - metal::max(low, float2(at)), 0.0F) / extent;
-        return held + overlap.x * overlap.y * image.read(border, at);
+    const uint pairs = (count.x + 1U) / 2U;
+    return fold(Steps<widest * widest / 2U>(pairs * count.y), float4(0.0F), [&](const uint index, const float4 held) {
+        const int2 at = first + int2(int(2U * (index % pairs)), int(index / pairs));
+        const float3 texels = float3(int3(at, at.x + 1));
+        const float3 shares = metal::max(metal::min(high.xyx, texels + 1.0F) - metal::max(low.xyx, texels), 0.0F) / extent.xyx;
+        const auto read = image.block_read<2, 1>(border, at);
+        return held + shares.y * (shares.x * read.value<0, 0>() + shares.z * read.value<1, 0>());
     });
 }
 

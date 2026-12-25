@@ -277,7 +277,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     ),
     (
         library(
-            "Effects", "libs/swift/ui/Effects", ["Color", "Concurrency", "EffectsLayout", "ImagingLayout", "Interface", "OpenPBR", "Rendering", "ShadingLayout", "Algorithms", "ConcurrencyExtras"],
+            "Effects", "libs/swift/ui/Effects", ["Color", "Concurrency", "EffectsLayout", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "Algorithms", "ConcurrencyExtras"],
             exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), Suite(["Interface", "Rendering"], metal: ["EffectsLayout", "Rendering", "ShadingLayout"])
     ),
     (
@@ -297,7 +297,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 let layouts: [Target] = [
     .systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects"),
     .target(
-        name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging", exclude: ["analysis", "atmosphere", "color", "filters", "finish", "optics", "present", "procedural", "relief"], publicHeadersPath: ".",
+        name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging", sources: ["pixel_format.m"], publicHeadersPath: ".",
         cSettings: cSettings), .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"), .systemLibrary(name: "SchedulingLayout", path: "libs/cpp/graphics/scheduling"), .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"), .systemLibrary(name: "VectorLayout", path: "libs/cpp/graphics/vector")
 ]
 
@@ -327,7 +327,7 @@ let internalTargets: [Target] = [
             .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("CoreServices"), .linkedFramework("IOKit"), .linkedFramework("QuartzCore"),
             .linkedFramework("CoreGraphics"),
             .unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"] + ["SkyLight", "TCC", "MultitouchSupport", "WindowManagement"].flatMap { ["-Xlinker", "-weak_framework", "-Xlinker", $0] })
-        ]), .systemLibrary(name: "OpenPBR", path: "libs/swift/graphics/OpenPBR", pkgConfig: "openpbr-bsdf"), .systemLibrary(name: "OverlayLayout", path: "libs/swift/macos/OverlayLayout"),
+        ]), .systemLibrary(name: "OverlayLayout", path: "libs/swift/macos/OverlayLayout"),
 
     // --- [TEST_SUPPORT]
 

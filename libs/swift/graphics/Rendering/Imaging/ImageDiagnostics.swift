@@ -8,13 +8,12 @@ public import ShadingLayout
 public enum ImageSampling: Sendable {
     case luminance(LuminanceSamples)
     case color(ColorSamples)
-    case reach(ReachSamples, reference: any MTLTexture)
-    case chromaticChroma(ChromaticChromaSamples)
-    case chromaticBand(ChromaticBandParameters)
+    case difference(ColorSamples, reference: any MTLTexture)
+    case chromaticBand(ChromaticBand)
     case tileTones(TileTonesParameters)
     case clipping(ClippingSamples)
     case meter(MeteringSamples, bounds: any MTLTexture)
-    case statistic(StatisticTexel)
+    case statistic(ReducedValue)
     case ranks
     case paletteLabels(means: any MTLTexture)
     case lightingLevels(LightingLevels)
@@ -42,7 +41,7 @@ public enum ImageSampling: Sendable {
         let (aligned, sampled): ([any MTLTexture], [any MTLTexture]) =
             switch self {
             case .statistic, .chart, .tileTones, .skyProfile, .skyCoarse: ([], [source])
-            case .reach(_, let reference): ([source, reference], [])
+            case .difference(_, let reference): ([source, reference], [])
             case .lightingGradients(_, let across, let down): ([source, across, down], [])
             case .lightingBand(_, let levels, let ranks): ([source, levels], [ranks])
             case .skySweep(_, let reached): ([source, reached], [])
@@ -59,10 +58,9 @@ public enum ImageSampling: Sendable {
         switch self {
         case .luminance(let record): return ImageGPU.kernel("luminance_samples", into: target, reading: [source], buffers: [.value(record)])
         case .color(let record): return ImageGPU.kernel("color_samples", into: target, reading: [source], buffers: [.value(record)])
-        case .reach(let record, let reference): return ImageGPU.kernel("reach_samples", into: target, reading: [source, reference], buffers: [.value(record)])
-        case .chromaticChroma(let record): return ImageGPU.kernel("chromatic_chroma", into: target, reading: [source], buffers: [.value(record)])
+        case .difference(let record, let reference): return ImageGPU.kernel("difference_samples", into: target, reading: [source, reference], buffers: [.value(record)])
         case .chromaticBand(let record):
-            try RenderingError.require(record.a.isFinite && record.b.isFinite && record.c.isFinite, .parameters)
+            try RenderingError.require([record.gain, record.luminancePower, record.chromaPower, record.offset].allSatisfy(\.isFinite), .parameters)
             return ImageGPU.kernel("chromatic_band", into: target, reading: [source], buffers: [.value(record)])
         case .tileTones(let record):
             try RenderingError.require(
@@ -76,11 +74,11 @@ public enum ImageSampling: Sendable {
             return ImageGPU.kernel("metering_samples", into: target, reading: [source, bounds], buffers: [.value(record)])
         case .statistic(let record):
             try RenderingError.require(source.width >= 2 && target.width == 1 && target.height == 1, .parameters)
-            return ImageGPU.kernel("statistic_texel", into: target, reading: [source], buffers: [.value(record)])
+            return ImageGPU.kernel("reduced_value", into: target, reading: [source], buffers: [.value(record)])
         case .ranks: return ImageGPU.kernel("normal_scores", into: target, reading: [source])
         case .paletteLabels(let means):
             try RenderingError.require(target.pixelFormat == .rgba32Float, .pixelFormat(.rgba32Float))
-            return ImageGPU.kernel("palette_labels", into: target, reading: [source, means], buffers: [nil, ImageGPU.origin])
+            return ImageGPU.kernel("palette_labels", into: target, reading: [source, means])
         case .lightingLevels(let record): return ImageGPU.kernel("lighting_levels", into: target, reading: [source], buffers: [.value(record)])
         case .lightingGradients(let record, let across, let down): return ImageGPU.kernel("lighting_gradients", into: target, reading: [source, across, down], buffers: [.value(record)])
         case .lightingBand(let record, let levels, let ranks):
@@ -92,28 +90,28 @@ public enum ImageSampling: Sendable {
             return ImageGPU.kernel("sky_profile", into: target, reading: [source], buffers: [.value(record)], grid: grid)
         case .skyKey(let profile):
             try RenderingError.require(profile.width >= 4 && profile.height >= 1, .parameters)
-            return ImageGPU.kernel("sky_key", into: target, reading: [source, profile], buffers: [nil, ImageGPU.origin])
-        case .skyCoarse: return ImageGPU.kernel("sky_coarse", into: target, reading: [source], buffers: [nil, ImageGPU.origin])
+            return ImageGPU.kernel("sky_key", into: target, reading: [source, profile])
+        case .skyCoarse: return ImageGPU.kernel("sky_coarse", into: target, reading: [source])
         case .skySweep(let record, let reached):
             try RenderingError.require(record.axis < 4 && (0...1).contains(record.retention), .parameters)
             let extent = record.axis < 2 ? MTLSize(width: 1, height: target.height, depth: 1) : MTLSize(width: target.width, height: 1, depth: 1)
-            return ImageGPU.kernel("sky_sweep", into: target, reading: [source, reached], buffers: [.value(record), ImageGPU.origin], grid: .threads(extent))
-        case .skyMatte(let key, let reached): return ImageGPU.kernel("sky_matte", into: target, reading: [source, key, reached], buffers: [nil, ImageGPU.origin])
-        case .skyRefine(let matte): return ImageGPU.kernel("sky_refine", into: target, reading: [source, matte], buffers: [nil, ImageGPU.origin])
+            return ImageGPU.kernel("sky_sweep", into: target, reading: [source, reached], buffers: [.value(record)], grid: .threads(extent))
+        case .skyMatte(let key, let reached): return ImageGPU.kernel("sky_matte", into: target, reading: [source, key, reached])
+        case .skyRefine(let matte): return ImageGPU.kernel("sky_refine", into: target, reading: [source, matte])
         case .peakKey(let record, let finest, let fine, let coarse, let coarsest, let brightest):
             try RenderingError.require(record.stops.isFinite && record.within.isFinite && record.within >= 0, .parameters)
-            return ImageGPU.kernel("peak_key", into: target, reading: [source, finest, fine, coarse, coarsest, brightest], buffers: [.value(record), ImageGPU.origin])
+            return ImageGPU.kernel("peak_key", into: target, reading: [source, finest, fine, coarse, coarsest, brightest], buffers: [.value(record)])
         case .levelKey(let record):
             try RenderingError.require(record.softness.isFinite && record.softness >= 0, .parameters)
-            return ImageGPU.kernel("level_key", into: target, reading: [source], buffers: [.value(record), ImageGPU.origin])
+            return ImageGPU.kernel("level_key", into: target, reading: [source], buffers: [.value(record)])
         case .geometryKey(let record, let depth):
             try RenderingError.require(record.low.isFinite && record.high.isFinite, .parameters)
-            return ImageGPU.kernel("geometry_key", into: target, reading: [source, depth ?? source], buffers: [.value(record), ImageGPU.origin])
+            return ImageGPU.kernel("geometry_key", into: target, reading: [source, depth ?? source], buffers: [.value(record)])
         case .chart(let record):
             try RenderingError.require(
                 target.height == 1 && record.columns > 0 && target.width.isMultiple(of: Int(record.columns)) && record.tapsAcross > 0 && record.tapsDown > 0 && record.sides.x > 0
                     && record.sides.y > 0, .parameters)
-            return ImageGPU.kernel("chart_patches", into: target, reading: [source], buffers: [.value(record), ImageGPU.origin])
+            return ImageGPU.kernel("chart_patches", into: target, reading: [source], buffers: [.value(record)])
         case .sortKeys(let record): return ImageGPU.kernel("spans", into: target, reading: [source], buffers: [.value(record)])
         }
     }
@@ -121,16 +119,14 @@ public enum ImageSampling: Sendable {
 
 public enum ImageScope: Sendable {
     case waveform(WaveformParameters)
-    case vectorscope(VectorscopeParameters)
-    case chromaticity(ChromaticityParameters)
+    case plane(PlaneScope)
 
     public func coordinates(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try ImageGPU.match([source], target)
         let fields: (function: String, width: Int32, height: Int32, record: Pass.Argument) =
             switch self {
             case .waveform(let settings): ("waveform", settings.width, settings.height, .value(settings))
-            case .vectorscope(let settings): ("vectorscope", settings.width, settings.height, .value(settings))
-            case .chromaticity(let settings): ("chromaticity", settings.width, settings.height, .value(settings))
+            case .plane(let settings): ("plane_scope", settings.width, settings.height, .value(settings))
             }
         try RenderingError.require(target.pixelFormat == .rgba32Float, .pixelFormat(.rgba32Float))
         try RenderingError.require(fields.width > 0 && fields.height > 0, .parameters)
@@ -159,8 +155,8 @@ public enum ImageScope: Sendable {
         let counters = try target.device.buffer(of: SIMD4<UInt32>.self, count: target.width)
         let clear = Pass.fill(counters, range: 0..<counters.length, value: 0)
         let extent = MTLSize(width: source.width, height: source.height, depth: 1)
-        let accumulate = Pass("histogram_accumulate", bindings: Pass.bindings([source], buffers: [.value(settings), ImageGPU.origin, .buffer(counters)]), library: .rendering, grid: .threads(extent))
-        let resolve = ImageGPU.kernel(resolveName, into: target, buffers: [nil, ImageGPU.origin, .buffer(counters)])
+        let accumulate = Pass("histogram_accumulate", bindings: Pass.bindings([source], buffers: [.value(settings), nil, .buffer(counters)]), library: .rendering, grid: .threads(extent))
+        let resolve = ImageGPU.kernel(resolveName, into: target, buffers: [nil, nil, .buffer(counters)])
         return [clear, accumulate, resolve]
     }
 

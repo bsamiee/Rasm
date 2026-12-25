@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../shading/numerics/bessel.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../../shading/stars.h"
@@ -38,23 +39,7 @@ static_assert(sizeof(Star_drawing) == 776U && alignof(Star_drawing) == 8U);
 
 static inline auto sinc(const float turn) -> float { return metal::abs(turn) < metal::sqrt(FLT_EPSILON) ? 1.0F : metal::sin(turn) / turn; }
 
-static inline auto disc_transform(const float turn) -> float {
-    const float at = metal::abs(turn);
-    const auto near = [&] {
-        const float y = at * at;
-        const float above = 72362614232.0F + y * (-7895059235.0F + y * (242396853.1F + y * (-2972611.439F + y * (15704.48260F - y * 30.16036606F))));
-        const float below = 144725228442.0F + y * (2300535178.0F + y * (18583304.74F + y * (99447.43394F + y * (376.9991397F + y))));
-        return above / below;
-    };
-    const auto far = [&] {
-        const float z = 8.0F / at;
-        const float y = z * z;
-        const float2 waves(1.0F + y * (0.00183105F + y * -0.00003516396496F), 0.04687499995F + y * (-0.0002002690873F + y * 0.000008449199096F));
-        const float phase = at - 0.75F * M_PI_F;
-        return metal::sqrt(M_2_PI_F / at) * (metal::cos(phase) * waves.x - z * metal::sin(phase) * waves.y) / at;
-    };
-    return 2.0F * (at < 8.0F ? near() : far());
-}
+static inline auto disc_transform(const float turn) -> float { return metal::abs(turn) < metal::sqrt(FLT_EPSILON) ? 1.0F : 2.0F * bessel(1U, turn) / turn; }
 
 struct Pupil {
     star_instrument shape;

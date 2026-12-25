@@ -299,12 +299,6 @@ static inline auto projection_point(const metal_projection_parameters lens, cons
     return traced.origin + traced.direction * (depth / view_depth(lens, traced.direction));
 }
 
-static inline auto rotated(const metal_packed_quaternion turn, const float3 vector) -> float3 {
-    const float3 axis = float4(turn).xyz;
-    const float3 twice = 2.0F * metal::cross(axis, vector);
-    return vector + turn.w * twice + metal::cross(axis, twice);
-}
-
 static inline auto reprojected(
     const metal_projection_parameters output, const Window from, const metal_projection_parameters input, const Window into, const metal_packed_quaternion turn, const float2 pixel) -> float2 {
     return located(input, into, rotated(turn, direction(output, from, pixel)));

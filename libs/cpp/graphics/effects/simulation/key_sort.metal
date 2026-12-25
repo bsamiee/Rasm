@@ -78,11 +78,10 @@ INSTANTIATE_KERNEL("descending_key_exchange_4", exchange, 4U);
         };
         return step == 0U ? uint4(selected(own.xy, own.zw, !reversed), selected(own.xy, own.zw, reversed)) : exchanged();
     };
-    const Steps<block_stages> stages(metal::max(block_stages, settings.stage + 1U) - settings.stage);
-    const uint4 ordered = fold(stages, uint4(keys[index], keys[index + 1U]), [&](const uint later, const uint4 held) {
+    const uint4 ordered = fold(Steps<block_stages>(metal::max(block_stages, settings.stage + 1U) - settings.stage), uint4(keys[index], keys[index + 1U]), [&](const uint later, const uint4 held) {
         const uint stage = settings.stage + later;
-        const Steps<block_stages> steps((later == 0U ? settings.step : stage) + 1U);
-        return fold(steps, held, [&](const uint part, const uint4 current) { return order(current, stage, steps.count - 1U - part); });
+        const uint parts = metal::min(later == 0U ? settings.step + 1U : stage + 1U, block_stages);
+        return fold(Steps<block_stages>(parts), held, [&](const uint part, const uint4 current) { return order(current, stage, parts - 1U - part); });
     });
     keys[index] = ordered.xy;
     keys[index + 1U] = ordered.zw;

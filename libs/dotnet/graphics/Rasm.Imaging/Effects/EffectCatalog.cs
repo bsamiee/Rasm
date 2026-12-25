@@ -166,6 +166,8 @@ public sealed class EffectCatalog {
             ["checkerboard", "bricks", "tile", "lattice"], static (Grid state) => state.Cell) with { Exposure = 0f },
         Registered("e7c2ca0d-f654-4980-b540-2314d6c58de2", EffectStage.Display, EffectFamily.Patterns,
             ["circle", "box", "polygon", "mask", "stamp"], static (Shapes state) => state.First.Width) with { Exposure = 0f },
+        Registered("0c9d5e47-3b1f-4d86-9a52-7e64f1b8c2ad", EffectStage.Display, EffectFamily.Patterns,
+            ["petals", "leaves", "confetti", "glitter"], static (Flakes state) => state.Elements.Density.Value) with { Exposure = 0f },
         Registered<Letterbox>("1f4355d5-07b5-417c-8ff7-4373e3efc668", EffectStage.Display, EffectFamily.Patterns, ["cinema", "bars", "crop", "aspect", "matte"]) with { Exposure = 0f },
         Registered("73de6b15-5b06-4bf7-a87a-93d6474243ec", EffectStage.Display, EffectFamily.Detail,
             ["banding", "gradient", "sky", "quantization"], static (Deband state) => state.Threshold) with { Scale = EffectScale.Fine },

@@ -35,7 +35,7 @@ public enum ImageFinish: Sendable {
                 (1...100).contains(quality) && colorCodes.contains(color.rawValue) && generations >= 0
                     && (codedSize.map { size in (1...limit).contains(size.x) && (1...limit).contains(size.y) } ?? true), .parameters)
             let record = JPEGParameters(quality: quality, color: color, generations: generations, hasCodedSize: codedSize == nil ? 0 : 1, width: codedSize?.x ?? 0, height: codedSize?.y ?? 0)
-            return ImageGPU.kernel("jpeg", into: target, reading: [image], buffers: [.value(record), ImageGPU.origin])
+            return ImageGPU.kernel("jpeg", into: target, reading: [image], buffers: [.value(record)])
         }
     }
 
@@ -146,7 +146,7 @@ public enum ImageQuantization: Sendable {
         let reads = thresholds.map { [$0] } ?? []
         try ImageGPU.requireDisjoint(reads, from: target)
         let settings = ImageGPU.attach(PaletteParameters(strength: strength, dither: .init(thresholds: .init(), weights: .init(), offset: 0, period: period, frames: 1, reserved: 0)), [(\.dither.thresholds, thresholds)])
-        return ImageGPU.kernel(function, into: target, reading: [source, entries], buffers: [.value(settings), ImageGPU.origin], indirectReads: reads)
+        return ImageGPU.kernel(function, into: target, reading: [source, entries], buffers: [.value(settings)], indirectReads: reads)
     }
 
     private static func wavefront(_ function: String, from inputs: [any MTLTexture], into target: any MTLTexture, record: Pass.Argument, diffusion: Diffusion) throws(RenderingError) -> [Pass] {

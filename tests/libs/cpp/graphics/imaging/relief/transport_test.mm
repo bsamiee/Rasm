@@ -45,7 +45,7 @@ TEST_CASE("Drift carries a load down a wall over the seam and fades it by distan
         const auto moved = passes.target();
         const std::array steps{step("relief_transport",
             image.extent,
-            {{.index = 0U, .texture = moved}, {.index = 8U, .texture = source}, {.index = 16U, .texture = image.solid({0.0F, 0.0F, 0.0F, 1.0F}, side, side)}},
+            {{.index = 0U, .texture = moved}, {.index = 8U, .texture = source}, {.index = 16U, .texture = image.solid({0.0F, 0.0F, 0.0F, 1.0F}, side, side)}, {.index = 17U, .texture = image.solid({0.0F, 1.0F, 0.0F, 1.0F}, side, side)}},
             {{.index = 0U, .buffer = image.uniform(settings)}})};
         image.each_pixel(image.read(moved, steps), [&](std::size_t x, std::size_t y, const auto& observed) {
             const auto below = (y + side - line) % side;
@@ -66,6 +66,7 @@ TEST_CASE("The higher layer shows with all its properties, and layers that meet 
         const Relief_layering settings{
             .domain = {.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp}, .offset = 20.0F * gap, .transition = 0.5F, .radius = 2.0F
         };
+        const auto open = image.solid({0.0F, 0.0F, 1.0F, 1.0F}, 8U, 8U);
         const std::array outputs{passes.target(), passes.target(), passes.target()};
         const std::array steps{step("relief_layering",
             image.extent,
@@ -75,7 +76,10 @@ TEST_CASE("The higher layer shows with all its properties, and layers that meet 
                 {.index = 9U, .texture = image.solid({1.0F, 0.0F, 0.0F, 1.0F}, 8U, 8U)},
                 {.index = 16U, .texture = cover},
                 {.index = 17U, .texture = image.solid({0.0F, 0.0F, 1.0F, 1.0F}, 8U, 8U)},
-                {.index = 25U, .texture = outputs[2]}},
+                {.index = 24U, .texture = image.solid({0.0F, 0.0F, 0.0F, 1.0F}, 8U, 8U)},
+                {.index = 25U, .texture = outputs[2]},
+                {.index = 26U, .texture = open},
+                {.index = 27U, .texture = open}},
             {{.index = 0U, .buffer = image.uniform(settings)}})};
         const auto properties = image.read(outputs[0], steps);
         const auto color = checked(image.gpu.read_texture<std::array<float, 4>>(outputs[1]));

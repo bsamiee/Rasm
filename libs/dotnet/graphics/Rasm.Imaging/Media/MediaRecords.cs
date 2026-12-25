@@ -1,9 +1,12 @@
 using System.Numerics;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CommunityToolkit.HighPerformance;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Imaging.Media;
 
@@ -19,14 +22,12 @@ internal sealed class RowConverter<TRows, TRow> : JsonConverter<TRows> where TRo
 
 public partial struct Display_layout {
     [JsonConverter(typeof(RowConverter<_apertures_e__FixedBuffer, Display_aperture>))]
-    public partial struct _apertures_e__FixedBuffer : IEquatable<_apertures_e__FixedBuffer> {
-        public static implicit operator _apertures_e__FixedBuffer(ReadOnlySpan<Display_aperture> openings) => MediaRecords.Held<_apertures_e__FixedBuffer, Display_aperture>(openings);
+    public partial struct _apertures_e__FixedBuffer {
+        public static implicit operator _apertures_e__FixedBuffer(ReadOnlySpan<Display_aperture> rows) => MediaRecords.Held<_apertures_e__FixedBuffer, Display_aperture>(rows);
 
-        public static implicit operator _apertures_e__FixedBuffer(Display_aperture[] openings) => openings.AsSpan();
+        public static implicit operator _apertures_e__FixedBuffer(Display_aperture[] rows) => rows.AsSpan();
 
-        public readonly bool Equals(_apertures_e__FixedBuffer other) => MediaRecords.Bytes(in this).SequenceEqual(MediaRecords.Bytes(in other));
-
-        public readonly override bool Equals(object? obj) => obj is _apertures_e__FixedBuffer other && Equals(other);
+        public readonly override bool Equals(object? obj) => MediaRecords.Same(in this, obj);
 
         public readonly override int GetHashCode() => MediaRecords.Bytes(in this).GetDjb2HashCode();
     }
@@ -34,14 +35,12 @@ public partial struct Display_layout {
 
 public partial struct Print_process {
     [JsonConverter(typeof(RowConverter<_plates_e__FixedBuffer, Print_plate>))]
-    public partial struct _plates_e__FixedBuffer : IEquatable<_plates_e__FixedBuffer> {
-        public static implicit operator _plates_e__FixedBuffer(ReadOnlySpan<Print_plate> plates) => MediaRecords.Held<_plates_e__FixedBuffer, Print_plate>(plates);
+    public partial struct _plates_e__FixedBuffer {
+        public static implicit operator _plates_e__FixedBuffer(ReadOnlySpan<Print_plate> rows) => MediaRecords.Held<_plates_e__FixedBuffer, Print_plate>(rows);
 
-        public static implicit operator _plates_e__FixedBuffer(Print_plate[] plates) => plates.AsSpan();
+        public static implicit operator _plates_e__FixedBuffer(Print_plate[] rows) => rows.AsSpan();
 
-        public readonly bool Equals(_plates_e__FixedBuffer other) => MediaRecords.Bytes(in this).SequenceEqual(MediaRecords.Bytes(in other));
-
-        public readonly override bool Equals(object? obj) => obj is _plates_e__FixedBuffer other && Equals(other);
+        public readonly override bool Equals(object? obj) => MediaRecords.Same(in this, obj);
 
         public readonly override int GetHashCode() => MediaRecords.Bytes(in this).GetDjb2HashCode();
     }
@@ -49,14 +48,12 @@ public partial struct Print_process {
 
 public partial struct Paper_sheet {
     [JsonConverter(typeof(RowConverter<_folds_e__FixedBuffer, Paper_fold>))]
-    public partial struct _folds_e__FixedBuffer : IEquatable<_folds_e__FixedBuffer> {
-        public static implicit operator _folds_e__FixedBuffer(ReadOnlySpan<Paper_fold> folds) => MediaRecords.Held<_folds_e__FixedBuffer, Paper_fold>(folds);
+    public partial struct _folds_e__FixedBuffer {
+        public static implicit operator _folds_e__FixedBuffer(ReadOnlySpan<Paper_fold> rows) => MediaRecords.Held<_folds_e__FixedBuffer, Paper_fold>(rows);
 
-        public static implicit operator _folds_e__FixedBuffer(Paper_fold[] folds) => folds.AsSpan();
+        public static implicit operator _folds_e__FixedBuffer(Paper_fold[] rows) => rows.AsSpan();
 
-        public readonly bool Equals(_folds_e__FixedBuffer other) => MediaRecords.Bytes(in this).SequenceEqual(MediaRecords.Bytes(in other));
-
-        public readonly override bool Equals(object? obj) => obj is _folds_e__FixedBuffer other && Equals(other);
+        public readonly override bool Equals(object? obj) => MediaRecords.Same(in this, obj);
 
         public readonly override int GetHashCode() => MediaRecords.Bytes(in this).GetDjb2HashCode();
     }
@@ -92,19 +89,32 @@ public static class MediaRecords {
         return held;
     }
 
+    internal static bool Same<TRows>(in TRows held, object? other) where TRows : unmanaged => other is TRows rows && Bytes(in held).SequenceEqual(Bytes(in rows));
+
     internal static ReadOnlySpan<byte> Bytes<TRows>(in TRows held) where TRows : unmanaged => MemoryMarshal.AsBytes(new ReadOnlySpan<TRows>(in held));
+
+    // --- [LOOKS]
+
+    internal static Seq<EffectLook<TEffect>> Looks<TEffect, TRecord>(Func<TRecord, TEffect> opened) where TEffect : class, IEffect<TEffect> where TRecord : unmanaged
+        => toSeq(typeof(MediaTypes).GetFields(BindingFlags.Public | BindingFlags.Static))
+            .Choose(static field => field.GetValue(null) is TRecord preset ? Some((Key: field.Name[(typeof(TRecord).Name.Length + 1)..], Preset: preset)) : None)
+            .Map(preset => new EffectLook<TEffect>(preset.Key, opened(preset.Preset)) { Caption = StateShape.Worded(preset.Key) })
+            .Filter(static look => look.State != TEffect.Default)
+            .Strict();
 
     // --- [VIDEO]
 
-    extension(Video_raster raster) {
+    extension(Video_path path) {
         public Fin<PixelExtent> Samples {
             get {
                 const double perCycle = 4d;
-                return PixelExtent.Validated(int.CreateSaturating(double.Ceiling(perCycle * raster.cycles / raster.cycle_lines * raster.picture / raster.line)), int.CreateSaturating(raster.active));
+                (Video_raster raster, Video_carrier carrier) = (path.standard.raster, path.standard.carrier);
+                return PixelExtent.Validated(int.CreateSaturating(double.Ceiling(perCycle * carrier.cycles / carrier.run * raster.picture / raster.line)), int.CreateSaturating(raster.active));
             }
         }
 
-        public uint Frame(double seconds) => unchecked((uint)(long)double.Floor(seconds / ((double)raster.line * raster.lines)));
+        public Video_path After(NodaTime.Duration time)
+            => path with { frame = unchecked(path.frame + (uint)(long)double.Floor(time.TotalSeconds / ((double)path.standard.raster.line * path.standard.raster.lines))) };
     }
 
     // --- [DISPLAYS]

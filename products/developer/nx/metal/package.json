@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-metal",
     "version": "0.1.0",
-    "description": "Standalone Nx plugin inferring Metal static analysis and AIR recursion checks",
+    "description": "Standalone Nx plugin inferring Metal static analysis and AIR recursion and instruction limit checks",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -10,6 +10,9 @@
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",

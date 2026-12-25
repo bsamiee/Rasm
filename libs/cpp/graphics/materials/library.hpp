@@ -63,7 +63,12 @@ auto viewed(const Item* _Nullable first, std::size_t length) -> std::span<const 
 #pragma clang unsafe_buffer_usage end
 }
 
-constexpr auto scalar_size(material_scalar scalar) -> std::size_t { return scalar == material_scalar_byte ? sizeof(std::uint8_t) : scalar == material_scalar_short ? sizeof(std::uint16_t) : sizeof(float); }
+constexpr auto scalar_size(material_scalar scalar) -> std::size_t { return scalar == material_scalar_uint8 ? sizeof(std::uint8_t) : scalar == material_scalar_uint16 ? sizeof(std::uint16_t) : sizeof(float); }
+
+inline auto file_at(const std::string& path) -> NSURL* {
+    NSString* const located = @(path.c_str());
+    return [NSURL fileURLWithPath:located];
+}
 
 inline auto borrowed(void* _Nullable texture) -> id<MTLTexture> _Nullable { return (__bridge id<MTLTexture>)texture; }
 

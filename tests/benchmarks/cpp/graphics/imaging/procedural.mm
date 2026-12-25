@@ -355,8 +355,9 @@ auto particle_layer_workload(const Compute_harness& harness, const benchmark::St
     constexpr std::uint32_t band = 64U;
     const Extent candidates{.width = lattice_candidates, .height = 1U + ((extent.height - 1U) / band)};
     const Extent field_extent{.width = lattice_candidates, .height = 5U * candidates.height};
-    const Extent sorted{.width = std::bit_ceil(lattice_candidates), .height = candidates.height};
-    const auto stages = sort_network_of(lattice_candidates);
+    static_assert(lattice_candidates <= sort_row_texels);
+    constexpr std::uint32_t network = std::max(2U, std::bit_ceil(lattice_candidates));
+    constexpr std::int32_t descending = -1;
     const auto lattice_entries = lattices | std::views::transform(&Lattice::entries) | std::views::join | std::ranges::to<std::vector>();
     const auto layer = [](std::uint32_t frame) {
         return Particle_layer{
@@ -432,35 +433,38 @@ auto particle_layer_workload(const Compute_harness& harness, const benchmark::St
     return lift(
         [&](id<MTLBuffer> first,
             id<MTLBuffer> second,
-            id<MTLBuffer> network,
+            id<MTLBuffer> channel,
             id<MTLTexture> lattice,
             id<MTLTexture> colors,
             id<MTLTexture> shutter,
             id<MTLTexture> aperture_rule,
             id<MTLTexture> field,
-            id<MTLTexture> even,
-            id<MTLTexture> odd,
+            id<MTLTexture> motes,
             id<MTLTexture> output) {
-            const std::array pair{even, odd};
-            const auto order = row_sort_passes(sorted, network, stages.size(), field, pair);
-            const auto motes = pair[(order.size() - 1U) % pair.size()];
+            const auto order = kernel({.entry = "sort_rows",
+                                          .threadgroup_memory = {{.index = 0, .length = network * sizeof(std::uint64_t)}},
+                                          .threadgroup = MTLSizeMake(std::min(network / 2U, 256U), 1U, 1U),
+                                          .threadgroups = MTLSizeMake(1U, candidates.height, 1U)},
+                candidates,
+                motes,
+                {field, field},
+                {channel});
             const auto frame = [&](id<MTLBuffer> record) {
                 const auto placed = kernel({.entry = "dust_field"}, candidates, field, {lattice}, {record});
                 const auto drawn = kernel({.entry = "particle_layer"}, extent, output, {motes, colors, field, shutter, aperture_rule}, {record});
-                return std::views::concat(std::views::single(placed), order, std::views::single(drawn)) | std::ranges::to<std::vector<Step>>();
+                return std::vector<Step>{placed, order, drawn};
             };
             return workload_of(extent, output, extent.pixels() * texel_bytes, samples, std::array{first, second}, frame);
         },
         harness.upload(std::views::single(Dust_field{.particles = layer(0U), .width = extent.width, .height = extent.height})),
         harness.upload(std::views::single(Dust_field{.particles = layer(1U), .width = extent.width, .height = extent.height})),
-        harness.upload(stages),
+        harness.upload(std::views::single(descending)),
         texels_of(harness, MTLSizeMake(lattice_entries.size(), 1U, 1U), lattice_entries),
         ramp_of(harness, 24U, 0U),
         shutter_of(harness, samples),
         texels_of(harness, MTLSizeMake(quadrature.size(), 1U, 1U), quadrature),
         plane_of(harness, field_extent, MTLPixelFormatRGBA32Float),
-        plane_of(harness, sorted, MTLPixelFormatRGBA32Float),
-        plane_of(harness, sorted, MTLPixelFormatRGBA32Float),
+        plane_of(harness, candidates, MTLPixelFormatRGBA32Float),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 

@@ -22,6 +22,26 @@ struct Strewn_level {
     float seen;
 };
 
+struct Disc_moments {
+    metal::float2x2 pixel;
+    float2 first;
+    float2 rate;
+    float area;
+    float second;
+
+    auto operator+(const Disc_moments b) const -> Disc_moments { return {pixel, first + b.first, rate + b.rate, area + b.area, second + b.second}; }
+
+    auto across(const float2 slope) const -> float2 { return slope * pixel; }
+
+    auto spread() const -> float { return 0.5F * (metal::length_squared(pixel[0]) + metal::length_squared(pixel[1])); }
+
+    auto covered() const -> Dual<2> { return {area, across(rate), metal::float2x2(0.0F), area * (1.0F - area)}; }
+
+    auto bowl() const -> Dual<2> {
+        return {area - second, across(-2.0F * first), metal::float2x2(0.0F), 0.0F, 4.0F * metal::max(second - metal::length_squared(first), 0.0F) * spread()};
+    }
+};
+
 template <int L>
 struct Strewn {
     Dual_vector<L, 2> local;
@@ -31,6 +51,63 @@ struct Strewn {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [DISCS]
+
+static inline auto disc_moments(const float2 at, const float2 dx, const float2 dy) -> Disc_moments {
+    constexpr float thinnest = 0x1p-6F;
+    const metal::float2x2 pixel(dx, dy);
+    const float handed = metal::copysign(1.0F, metal::determinant(pixel));
+    const bool wide = metal::length_squared(dx) >= metal::length_squared(dy);
+    const float2 longer = wide ? dx : dy;
+    const float thin = thinnest * metal::length_squared(longer) - metal::abs(metal::determinant(pixel));
+    const float2 pad = metal::max(thin, 0.0F) / metal::max(metal::length_squared(longer), FLT_MIN) * (wide ? handed : -handed) * float2(-longer.y, longer.x);
+    const metal::float2x2 sides(dx + (wide ? float2(0.0F) : pad), dy + (wide ? pad : float2(0.0F)));
+    const metal::float2x2 turned = handed > 0.0F ? sides : metal::float2x2(sides[1], sides[0]);
+    const Disc_moments none{pixel, float2(0.0F), float2(0.0F), 0.0F, 0.0F};
+    const auto corner = [&](const uint index) { return at + turned * (float2(((index + 1U) >> 1U) & 1U, (index >> 1U) & 1U) - 0.5F); };
+    const auto triangle = [&](const float2 a, const float2 b) {
+        const float doubled = wedge(a, b);
+        return Disc_moments{pixel, doubled * (a + b) / 6.0F, float2(0.0F), 0.5F * doubled, doubled * (metal::dot(a, a + b) + metal::length_squared(b)) / 12.0F};
+    };
+    const auto sector = [&](const float2 a, const float2 b) {
+        const float angle = metal::precise::atan2(wedge(a, b), metal::dot(a, b));
+        const float2 chord = safe_normalize(b) - safe_normalize(a);
+        const float2 normal(chord.y, -chord.x);
+        return Disc_moments{pixel, normal / 3.0F, -normal, 0.5F * angle, 0.25F * angle};
+    };
+    const auto walked = [&](const uint index, const Disc_moments sum) {
+        const float2 a = corner(index);
+        const float2 b = corner(index + 1U);
+        const float2 edge = b - a;
+        const float squared = metal::length_squared(edge);
+        const float middle = -metal::dot(a, edge) / squared;
+        const float miss = wedge(a, edge);
+        const float half_chord = metal::sqrt(metal::max(squared - miss * miss, 0.0F)) / squared;
+        const float first = metal::saturate(middle - half_chord);
+        const float last = metal::saturate(middle + half_chord);
+        const float2 enter = a + first * edge;
+        const float2 leave = a + last * edge;
+        const auto crossed = [&] { return (first > 0.0F ? sector(a, enter) : none) + triangle(enter, leave) + (last < 1.0F ? sector(leave, b) : none); };
+        return sum + (last > first ? crossed() : sector(a, b));
+    };
+    const float reach = 0.5F * (metal::length(turned[0]) + metal::length(turned[1]));
+    const float distance = metal::length(at);
+    const auto cut = [&] {
+        const Disc_moments sum = fold(Steps<4>(), none, walked);
+        const float scale = 1.0F / metal::determinant(turned);
+        return Disc_moments{pixel, sum.first * scale, sum.rate * scale, metal::saturate(sum.area * scale), sum.second * scale};
+    };
+    const auto whole = [&] { return Disc_moments{pixel, at, float2(0.0F), 1.0F, distance * distance + (metal::length_squared(dx) + metal::length_squared(dy)) / 12.0F}; };
+    return distance >= 1.0F + reach ? none : distance <= 1.0F - reach ? whole() : cut();
+}
+
+template <int L>
+static inline auto disc_moments(const Strewn<L> element) -> Disc_moments {
+    return disc_moments(float2(element.local[0].value, element.local[1].value), float2(element.local[0].slope.x, element.local[1].slope.x), float2(element.local[0].slope.y, element.local[1].slope.y));
+}
+
+// --- [STREWING]
 
 template <int L, typename State, typename Paint, typename Merge>
 static inline auto strewn(const Strewing law, const Surface_location at, const uint field, const State empty, const Paint paint, const Merge merged) -> State {

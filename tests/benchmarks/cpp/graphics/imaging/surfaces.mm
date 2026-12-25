@@ -25,7 +25,6 @@
 #include "metal/runner.hpp"
 
 extern "C" {
-#include "graphics/imaging/analysis/sorting.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/primitives.h"
 }
@@ -216,29 +215,6 @@ auto stitched_of(const test::metal::Compute_harness& harness, Extent extent, std
 auto table_handle(id<MTLTexture> _Nonnull texture) noexcept -> metal_table_texture { return std::bit_cast<metal_table_texture>(texture.gpuResourceID); }
 
 auto record_bytes(std::span<const std::byte> body, std::span<const std::byte> trailing) -> std::vector<std::byte> { return record_parts(body, trailing) | std::ranges::to<std::vector>(); }
-
-auto sort_network_of(std::uint32_t width) -> std::vector<Row_sort_stage> {
-    const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(width, 1U) - 1U));
-    constexpr auto capacity = static_cast<std::uint32_t>(std::countr_zero(std::uint32_t{image_row_sort_threads}));
-    const auto local = std::min(levels, capacity);
-    const Row_sort_stage first{.block = local == 0U ? 1U : 2U, .step = static_cast<std::uint32_t>(local != 0U), .last = 1U << local};
-    const auto merges = std::views::iota(local, levels) | std::views::transform([local](std::uint32_t level) {
-        const auto block = 2U << level;
-        return std::views::iota(local - 1U, level + 1U)
-               | std::views::reverse
-               | std::views::transform([block](std::uint32_t step) { return Row_sort_stage{.block = block, .step = 1U << step, .last = block}; });
-    });
-    return width == 0 ? std::vector<Row_sort_stage>{} : std::views::concat(std::views::single(first), merges | std::views::join) | std::ranges::to<std::vector<Row_sort_stage>>();
-}
-
-auto row_sort_passes(Extent sorted, id<MTLBuffer> _Nonnull network, std::size_t stages, id<MTLTexture> _Nonnull keys, std::array<id<MTLTexture>, 2> pair) -> std::vector<test::metal::Dispatch> {
-    const auto group = MTLSizeMake(std::min<std::uint32_t>(std::bit_ceil(sorted.width), image_row_sort_threads), 1U, 1U);
-    return std::views::indices(stages) | std::views::transform([&](std::size_t stage) {
-        const auto source = stage == 0U ? keys : pair[(stage - 1U) % pair.size()];
-        return kernel(
-            {.entry = "image_row_sort", .buffers = {{.index = 0, .buffer = network, .offset = stage * sizeof(Row_sort_stage)}}, .threadgroup = group}, sorted, pair[stage % pair.size()], {source});
-    }) | std::ranges::to<std::vector>();
-}
 
 auto field_program_of(std::uint32_t shapes) -> Field_program {
     const metal_field_program_parameters layout{.count = 2U * std::max(1U, shapes) - 1U, .depth = shapes > 1U ? 2U : 1U};

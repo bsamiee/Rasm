@@ -8,7 +8,7 @@ records as $records
 def cases: [.[] | .name | {name: ., value: measured}];
 def limits: annotations(4) as $limits
     | {meaning: (if $limits == null then annotations(1) as $words | if $words == null then "" else $words[0] | literal end else $limits[3] | literal end)}
-        + (if $limits == null then {unit: 0, code: "1"} else {unit: ($limits[0] | constant), code: {code: ($limits[0] | constant)}, least: ($limits[1] | constant), most: ($limits[2] | constant)} end)
+        + (if $limits == null then {unit: 0, code: "1"} else {unit: ($limits[0] | constant), code: ("parameter_unit_code(\($limits[0] | constant))" | measured), least: ($limits[1] | constant), most: ($limits[2] | constant)} end)
     | with_entries(select(.value != null));
 def controls($type; $path): ($records[$type] // error("no record \($type) for \($path)"))[]
     | held as $held
@@ -30,7 +30,7 @@ def lanes_of($place): . as $scalar | {float32: "float", uint32: "uint32_t", int3
     }],
     channels: [$enumerations.material_property // [] | .[] | (.name | ltrimstr("material_property_")) as $name | annotations(2) as $channel | annotations(3) as $exchange
         | ($exchange // [] | .[1:] | map(literal) | map(select(. != ""))) as $inputs
-        | {name: $name, property: (.name | measured), source: ($channel[0] | constant), lanes: ($channel[1] | constant), color: ($exchange != null and ($exchange[0] | constant) == 1), inputs: $inputs, exchange: ($inputs[0] // $name)} + limits
+        | {name: $name, property: (.name | measured), derived: ("\(.name) * sizeof(float) >= sizeof(material_texel)" | measured), source: ($channel[0] | constant), lanes: ($channel[1] | constant), color: ($exchange != null and ($exchange[0] | constant) == 1), inputs: $inputs, exchange: ($inputs[0] // $name)} + limits
         | .unformed = (. as $row | [range($row.lanes) | "((const float*)&unformed)[\($row.source + .)]" | measured])]
 } + (interface($records) as $interface | if $interface == [] then {} else {interface: {
     digest: $digest,

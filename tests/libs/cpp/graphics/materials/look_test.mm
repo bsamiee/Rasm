@@ -118,12 +118,10 @@ auto spoiled() -> std::vector<Worse> {
     return {
         {"browner", Measure::color, each([](std::array<float, 4> c) static { return std::array{1.12F * c[0], 0.95F * c[1], 0.72F * c[2], c[3]}; })},
         {"glossier", Measure::gloss, each([](std::array<float, 4> c) static { return std::array{c[0], c[1], c[2], 0.7F * c[3]}; })},
-        {"more contrast",
-            Measure::contrast,
-            each([](std::array<float, 4> c) static {
-                const auto stretched = [](float value, float mean) static { return std::max(0.0F, mean + 1.8F * (value - mean)); };
-                return std::array{stretched(c[0], 0.34F), stretched(c[1], 0.2F), stretched(c[2], 0.15F), c[3]};
-            })},
+        {"more contrast", Measure::contrast, each([](std::array<float, 4> c) static {
+             const auto stretched = [](float value, float mean) static { return std::max(0.0F, mean + 1.8F * (value - mean)); };
+             return std::array{stretched(c[0], 0.34F), stretched(c[1], 0.2F), stretched(c[2], 0.15F), c[3]};
+         })},
         {"one gloss everywhere", Measure::sheen, each([](std::array<float, 4> c) static { return std::array{c[0], c[1], c[2], 0.73F}; })},
         {"tinted noise",
             Measure::edges,
@@ -140,7 +138,8 @@ auto spoiled() -> std::vector<Worse> {
         {"relief beside its color",
             Measure::agreement,
             [](Window window) static {
-                return reshaped(std::move(window), [](const std::vector<float>& levels) static { return moved(levels, [](std::size_t at) static { return (at + side * side / 2U + side / 3U) % (side * side); }); });
+                return reshaped(std::move(window),
+                    [](const std::vector<float>& levels) static { return moved(levels, [](std::size_t at) static { return (at + side * side / 2U + side / 3U) % (side * side); }); });
             }},
         {"one patch repeated", Measure::repetition, [](const Window& window) static { return rearranged(window, [](std::size_t at) static { return at / side % 128U * side + at % side % 128U; }); }},
         {"gloss drawn from color", Measure::independence, each([](std::array<float, 4> c) static { return std::array{c[0], c[1], c[2], std::clamp(1.0F - 0.9F * luminance(c), 0.0F, 1.0F)}; })}

@@ -7,7 +7,6 @@ using Rasm.Imaging.Tone;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Media;
 using Rasm.Storage.Digests;
-using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Darkroom.Looks;
@@ -42,7 +41,7 @@ internal static class StandardLooks {
             }),
             Stock(Halation.Default with { Threshold = 0.94f, Radius = ShortSideLength.Create(PixelExtent.Reference.Share(11d)) }, 0.63f),
             Stock(Bloom.Default with { Threshold = 0.7f, Strength = 0.12f, Size = ShortSideLength.Create(0.09f) }),
-            Grain(1f, 1f, FilmStock.Vision3Tungsten500), Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Nostalgia)))),
+            Grain(1f, 1f, FilmStock.Vision3Tungsten500), Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Tungsten)))),
         Stack("76a155c0-e31f-dc87-1d21-43626873fc49", "Mist",
             Light(0.22f), Warmth(6400d),
             Stock(Bloom.Default with { Threshold = 0.42f, Strength = 0.15f, Size = ShortSideLength.Create(0.21f) }),
@@ -58,14 +57,7 @@ internal static class StandardLooks {
         Stack("b574fcf9-03c4-0486-9c05-645b347c0bfc", "Newsprint",
             Light(0.66f), Stock(new ContrastGrade(Amount: 1.08f, Saturation: 0f)),
             Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast))),
-            Stock(Halftone.Default with {
-                Paper = new Unicolour("#E9E1CB"),
-                KeyColor = new Unicolour("#292521"),
-                Key = Halftone.Default.Key with { Angle = Angle.FromDegrees(37d) },
-                Size = ShortSideLength.Create(PixelExtent.Reference.Share(8d)),
-                DotGain = 0.08f,
-                InkGamma = 2.25f,
-            })),
+            Stock(InkPrint.BlackNewsprint)),
         Stack("6051e65d-2f82-f7b3-2aec-13640d1667ea", "Daylight",
             Warmth(6150d), Stock(new ContrastGrade(Amount: 1.04f, Vibrance: 0.06f)), Stock(ImageFormation.Default)),
         Stack("1778962f-314e-24f4-5abf-60ec9b33fb61", "Overcast",
@@ -152,8 +144,8 @@ internal static class StandardLooks {
             },
         });
 
-    private static Effect<FilmGrain> Grain(float amount, float chroma, FilmStock? stock = null)
-        => Stock(FilmGrain.Default with { Intensity = amount, Chroma = chroma, Stock = stock ?? FilmStock.Vision3Daylight250 });
+    private static Effect<FilmGrain> Grain(float amount, float chroma, Option<FilmStock> stock = default)
+        => Stock(FilmGrain.Default with { Intensity = amount, Chroma = chroma, Stock = stock.IfNone(FilmGrain.Default.Stock) });
 
     private static ColorRamp.Smooth PrintRamp(params Seq<(float At, string Ink)> stops)
         => new(stops.Map(static stop => new Stop(new ColorValue.Fixed(new Unicolour(stop.Ink)), Fraction.Clamped(stop.At))));

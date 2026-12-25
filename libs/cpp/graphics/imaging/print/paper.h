@@ -203,7 +203,7 @@ static inline auto swell(const float2 point, const float2 size, const float angl
 
 static inline auto roughened(const float2 point, const float size, const float texel, const uint field, const float falloff = 0.8F) -> float {
     constexpr uint octaves = 7U;
-    const float4 sums = fold(0U, octaves, 1U, float4(0.0F), [&](const uint octave, const float4 held) {
+    const float4 sums = fold(Steps<octaves>(), float4(0.0F), [&](const uint octave, const float4 held) {
         const float finer = metal::exp2(float(octave));
         const float weight = metal::exp2(-falloff * float(octave));
         const float seen = noise_visibility(texel * finer / size);
@@ -218,7 +218,7 @@ template <typename Mark>
 static inline auto strewn(const float2 point, const float cell, const uint field, const Mark mark) -> float {
     const float2 at = point / cell;
     const int2 home = int2(metal::floor(at));
-    return fold(0U, 9U, 1U, 0.0F, [&](const uint index, const float held) {
+    return fold(Steps<9U>(), 0.0F, [&](const uint index, const float held) {
         const int2 owner = home + int2(int(index % 3U), int(index / 3U)) - 1;
         const float4 drawn = unit_draws(int4(owner, 0, 0), field);
         return metal::max(held, mark((at - float2(owner) - drawn.xy) * cell, drawn.zw, cell));
@@ -329,7 +329,7 @@ static inline auto spotted(const Paper_age age, const float2 point, const float 
     const float cell = age.foxing_spacing;
     const float2 at = point / cell;
     const int2 home = int2(metal::floor(at));
-    return fold(0U, 9U, 1U, 0.0F, [&](const uint index, const float held) {
+    return fold(Steps<9U>(), 0.0F, [&](const uint index, const float held) {
         const int2 owner = home + int2(int(index % 3U), int(index / 3U)) - 1;
         const float4 drawn = unit_draws(int4(owner, 0, 0), field);
         const float radius = metal::min(0.5F * age.foxing_size * metal::exp(mark_size_spread * normal_quantile(drawn.z)), 0.5F * cell);
@@ -349,8 +349,8 @@ static inline auto sheet_form(const Paper_sheet sheet, const float relaxation, c
     const float strands = roughened(point, 12.0F * tooth_size, texel, branch(field, 1U));
     const float torn_strands = fibers + strands;
     const Creased_sheet flat{Dual<2>::variable(point.x, 0), Dual<2>::variable(point.y, 1), 1.0F, 0.0F, float2(0.0F), 0.0F};
-    const Creased_sheet folded = fold(0U, metal::min(sheet.fold_count, uint(paper_limit_folds)), 1U, flat, [&](const uint index, const Creased_sheet held) { return creased(held, sheet.folds[index], relaxation, torn_strands); });
-    const Creased_sheet crushed = fold(0U, metal::min(sheet.crumple.creases, uint(paper_limit_creases)), 1U, folded, [&](const uint index, const Creased_sheet held) {
+    const Creased_sheet folded = fold(Steps<paper_limit_folds>(sheet.fold_count), flat, [&](const uint index, const Creased_sheet held) { return creased(held, sheet.folds[index], relaxation, torn_strands); });
+    const Creased_sheet crushed = fold(Steps<paper_limit_creases>(sheet.crumple.creases), folded, [&](const uint index, const Creased_sheet held) {
         return creased(held, crumpled(sheet.crumple, float2(sheet.size), index), relaxation, torn_strands);
     });
     const Dual<2> height = crushed.height + waved(sheet.swells, point, branch(field, 2U)) + waved(sheet.wrinkles, point, branch(field, 3U)) + fluted(sheet.flutes, point);

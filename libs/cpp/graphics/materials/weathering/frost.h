@@ -1,7 +1,12 @@
 #pragma once
 
-#include "../structure/fractures.h"
+#include "../../shading/pigment.h"
+#include "../structure/solids.h"
 #include "fronts.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { material_frost_orders = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,7 +20,7 @@ typedef struct material_frost {
     float reach PARAMETER(parameter_unit_one, 0.05F, 2.0F, "Longest branch over the length of the stem beyond it");
     float ratio PARAMETER(parameter_unit_one, 0.05F, 0.9F, "Spacing of each order of branches over the one before");
     float breadth PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Breadth of a branch over the distance to the next");
-    uint32_t orders PARAMETER(parameter_unit_one, 1, 4, "Orders of branches, a bare stem at 1");
+    uint32_t orders PARAMETER(parameter_unit_one, 1, material_frost_orders, "Orders of branches, a bare stem at 1");
     float rime PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face between branches under fine rime");
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Rise of a stem above the face") USUAL(0.0001F, 0.002F);
     simd_float4 color MEANING("Color of the light a crystal turns back, linear Rec.709, and the share of the light it turns back at its nucleus");
@@ -39,7 +44,19 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         uint name;
     };
 
+    const auto sublimed = [&](const float turned) {
+        const auto diffusing = [&] {
+            const float3 scattering(turned / ((1.0F - turned) * transport_share * held.surface.thickness));
+            const material_medium host = medium_in(held.surface);
+            const material_medium crystal{float3(host.absorption) + 0.5F * transport_share * scattering * absorption_ratio(color.rgb), scattering, 0.0F, ior, host.dispersion};
+            return filled(matte(held.surface, roughness), crystal, held.surface.thickness);
+        };
+        auto opaque = dielectric_surface(color.rgb, roughness);
+        opaque.ior = ior;
+        return held.surface.transmission.a > 0.0F && held.surface.thickness > 0.0F ? diffusing() : phase_mixed(held.surface, opaque, turned);
+    };
     const auto crystallized = [&] {
+        constexpr float densest = 1.0F - 0x1p-10F;
         const Front front = growth(held, hours);
         const float pixel = held.site.footprint();
         const float distance = metal::length(front.offset);
@@ -60,7 +77,8 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         const Dual<2> along = measured(heading);
         const Dual<2> across = measured(float2(-heading.y, heading.x));
         const Branch trunk{along, across, ridged(across, 0.5F * breadth * pitch * metal::saturate(1.0F - along.value / extent), 1.0F), extent, pitch, name};
-        const Branch grown = fold(1U, orders, 1U, trunk, [&](const uint order, const Branch parent) {
+        const Branch grown = fold(Steps<material_frost_orders - 1>(metal::max(orders, 1U) - 1U), trunk, [&](const uint step, const Branch parent) {
+            const uint order = step + 1U;
             const float2 lean = bearing(angle);
             const float hand = metal::copysign(1.0F, parent.across.value);
             const Dual<2> beside = parent.across * hand;
@@ -77,13 +95,12 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
             return Branch{out, offset, max(parent.ridge, ridge), longest, ratio * parent.pitch, key};
         });
         const float inside = front.covered.value;
-        const Dual<2> crest = grown.ridge * inside;
-        const float dusted = rime * inside * (0.6F + 0.4F * wander(held.site.point, 0.25F * pitch, 0.4F, 1.0F, pixel, branch(growth.seed, 9U)).shift.x);
+        const float seen = noise_visibility(pixel / pitch);
+        const float dusted = metal::saturate(rime * (0.6F + 0.4F * wander(held.site.point, 0.25F * pitch, 0.4F, 1.0F, pixel, branch(growth.seed, 9U)).shift.x));
+        const float feathered = metal::mix(0.5F * breadth, metal::smoothstep(0.0F, 0.5F, grown.ridge.value), seen);
         const Dual<2> thin = saturate(along * (1.0F / extent)) * -thinning + 1.0F;
-        const float share = color.a * thin.value * metal::saturate(1.0F - (1.0F - dusted) * (1.0F - metal::smoothstep(0.0F, 0.5F, crest.value)));
-        auto crystal = dielectric_surface(color.rgb, roughness);
-        crystal.ior = ior;
-        return held.replaced(crystal, share, held.constituent).raised(crest * thin * height);
+        const float share = inside * (1.0F - (1.0F - dusted) * (1.0F - feathered));
+        return held.replaced(sublimed(metal::min(color.a * thin.value, densest)), share, held.constituent).raised(grown.ridge * thin * (height * inside * seen));
     };
     return hours > 0.0F ? crystallized() : held;
 }

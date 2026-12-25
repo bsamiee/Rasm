@@ -5,30 +5,31 @@ project(rasm-simulation VERSION 0.1.0 DESCRIPTION "Fluid, fire, wave, and partic
 include("${CMAKE_SOURCE_DIR}/.config/cmake/metallib.cmake")
 include(GNUInstallDirs)
 
+# --- [PATHS] ----------------------------------------------------------------------------
+
+file(GLOB interface CONFIGURE_DEPENDS "*.h")
+file(GLOB private_headers CONFIGURE_DEPENDS "*.hpp")
+file(GLOB implementations CONFIGURE_DEPENDS "*.mm")
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(${PROJECT_NAME} SHARED fluids.mm neighbor_grid.mm particles.mm simulation.mm waves.mm)
+add_library(${PROJECT_NAME} SHARED ${implementations})
 target_sources(
     ${PROJECT_NAME}
-    PUBLIC
-        FILE_SET HEADERS
-            BASE_DIRS ../../..
-            FILES
-                ../../scheduling/pace.h
-                ../environment/fire.h
-                combustion.h
-                domain.h
-                fluids.h
-                neighbor_grid.h
-                particles.h
-                simulation.h
-                waves.h
-    PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../../.. FILES fluids.hpp simulation.hpp
+    PUBLIC FILE_SET HEADERS BASE_DIRS ../../.. FILES ${interface} ../environment/fire.h ../../scheduling/pace.h
+    PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../../.. FILES ${private_headers}
 )
-target_link_libraries(${PROJECT_NAME} PUBLIC rasm-effects-layouts rasm-scheduling)
+target_link_libraries(${PROJECT_NAME} PUBLIC rasm-effects-layouts PRIVATE rasm-scheduling)
 target_link_options(${PROJECT_NAME} PRIVATE "LINKER:-exported_symbol,_simulation_*")
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
-target_metallib(${PROJECT_NAME} INCLUDE_TARGETS rasm-effects-layouts)
+
+# --- [SHADERS]
+
+target_metallib(
+    ${PROJECT_NAME}
+    SOURCES combustion.metal fluids.metal neighbor_grid.metal particles.metal pressure.metal waves.metal ../environment/fire.metal
+    INCLUDE_TARGETS rasm-effects-layouts
+)
 
 # --- [INSTALL] --------------------------------------------------------------------------
 

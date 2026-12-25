@@ -2,7 +2,7 @@
 #include "effect.h"
 #include "graphics/effects/glass.h"
 #include "graphics/effects/interface.h"
-#include "graphics/imaging/optics/warping.h"
+#include "graphics/imaging/warping/displacements.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"

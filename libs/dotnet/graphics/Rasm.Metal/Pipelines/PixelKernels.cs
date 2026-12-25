@@ -66,14 +66,15 @@ internal static class PixelKernels {
                         hatch_geometry = pattern.Geometry,
                     })).Called(isolation),
             PositionalOperation.Pull pull => pull.Field switch {
-                PullField.Illumination illumination => Parameters.Of(bind => new Pull_illumination_parameters {
-                    color = bind(ColorKernels.Lit(pull.Color)), lens = illumination.Lens.Parameters(), alpha = pull.Color.Linear.W, reach = illumination.Reach, highlights = pull.Highlights,
-                }).Called(pull, illumination),
+                PullField.Illumination illumination => Parameters.Of(bind => new Lens_vignette {
+                    color = bind(ColorKernels.Lit(pull.Color)), lens = new Lens { projection = illumination.Lens.Parameters() },
+                    opacity = pull.Color.Linear.W, strength = illumination.Reach, highlights = pull.Highlights,
+                }).Called("lens_vignette"),
                 PullField.Coverage coverage =>
-                    from encoded in DistanceProgram.Encode(coverage.Field, Matrix3x2.Identity, program => Parameters.Of(bind => new Pull_coverage_parameters {
-                        color = bind(ColorKernels.Lit(pull.Color)), program = program, alpha = pull.Color.Linear.W, band = coverage.Band, highlights = pull.Highlights,
+                    from encoded in DistanceProgram.Encode(coverage.Field, Matrix3x2.Identity, program => Parameters.Of(bind => new Shape_vignette {
+                        color = bind(ColorKernels.Lit(pull.Color)), program = program, opacity = pull.Color.Linear.W, falloff = coverage.Band, highlights = pull.Highlights,
                     }))
-                    select encoded.Record.Called(pull, coverage, encoded.Instructions),
+                    select encoded.Record.Called("shape_vignette", encoded.Instructions),
             },
             PositionalOperation.Matte matte => Parameters.Of(bind => new Matte_parameters { table = bind(matte.Table) }).Called(matte),
             PositionalOperation.WorldPosition world => Parameters.Of(new World_position_parameters { camera = world.Camera.Parameters(), axes = world.Axes }).Called(world),
@@ -92,10 +93,7 @@ internal static class PixelKernels {
                         defect_crosstalk = (float)profile.Crosstalk,
                         defect_softness = (float)profile.Softness,
                     })).Called(noise),
-            PositionalOperation.PictureGrain grain => Parameters.Of(bind => new Picture_grain {
-                scan = grain.Scan.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), stock = grain.Stock.Code(), chroma = grain.Chroma,
-                grain = Films.Grain(Films.Format(grain.Pixel, film_stage_code.camera), grain.Origin, grain.Seed, new Vector3(grain.Amount)),
-            }).Called(grain),
+            PositionalOperation.PictureGrain grain => Films.Grained(grain).Called(grain),
             PositionalOperation.BrightPass bright => Parameters.Of(bright.Parameters()).Called(bright),
             PositionalOperation.PictureDamage damage => Films.Damaged(damage).Called(damage),
             PositionalOperation.FlickerGain flicker => Parameters.Of(new Flicker_gain {
@@ -112,11 +110,11 @@ internal static class PixelKernels {
                 .Called(edge, edge.Source),
             PositionalOperation.BokehDepth depth => Parameters.Of(bind => {
                 float focus = (float)depth.FocusDistance;
-                return new Bokeh_depth_parameters {
-                    focus_distance = focus, focus_distance_residual = (float)(depth.FocusDistance - focus),
-                    radius_scale = depth.Scale.Parameters(plane => bind(plane)), cap = (float)depth.Cap,
+                return new Defocus_radius {
+                    focus = new Lens_focus { distance = focus, residual = (float)(depth.FocusDistance - focus) },
+                    scale = depth.Scale.Parameters(plane => bind(plane)), limit = (float)depth.Cap,
                 };
-            }).Called(depth),
+            }).Called("defocus_radius"),
             PositionalOperation.Reciprocal reciprocal => Parameters.NoArguments.Called(reciprocal),
         };
 

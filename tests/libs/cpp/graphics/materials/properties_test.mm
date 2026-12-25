@@ -1,7 +1,6 @@
 #import <Foundation/Foundation.h>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
-
 #include <poll.h>
 #include <signal.h>
 
@@ -82,9 +81,9 @@ auto bakery() -> const Bakery& {
 }
 
 auto chained(const material_stage& stage, Formed formed) -> std::vector<Formed> {
-    auto chain = std::array{"specimen_ground/mineral", "specimen_ground/iron"} | std::views::take(stage.surfaces)
-                 | std::views::transform([](const char* name) static { return checked(bakery().chain(name)).front(); })
-                 | std::ranges::to<std::vector>();
+    auto chain = std::array{"specimen_ground/mineral", "specimen_ground/iron"} | std::views::take(stage.surfaces) | std::views::transform([](const char* name) static {
+        return checked(bakery().chain(name)).front();
+    }) | std::ranges::to<std::vector>();
     formed.before = 1U;
     formed.second = stage.surfaces == 2U ? 2U : 0U;
     chain.push_back(std::move(formed));
@@ -107,7 +106,7 @@ auto each_case(std::invocable<const Case&> auto check) -> void {
 
 auto baked(std::span<const Formed> chain, Region region) -> Baked { return checked(bakery().bake(chain, region)); }
 
-auto spent(const auto& work) -> material_usage {
+auto spent(const auto& work) -> graphics::scheduling::Usage {
     static_cast<void>(bakery().usage());
     checked(work().transform([](const auto&) static {}));
     return bakery().usage();
@@ -118,9 +117,13 @@ auto first_run_failure() -> std::string {
     NSPipe* const output = [NSPipe pipe];
     NSTask* const task = [NSTask new];
     task.executableURL = NSBundle.mainBundle.executableURL;
-    task.arguments = @[@"[first-run]"];
+    task.arguments = @[ @"[first-run]" ];
     task.standardOutput = output;
     task.standardError = output;
+    const dispatch_semaphore_t gone = dispatch_semaphore_create(0);
+    task.terminationHandler = ^(NSTask*) {
+        dispatch_semaphore_signal(gone);
+    };
     const auto heard = [&] {
         constexpr int forming_milliseconds = 120'000;
         constexpr int running_milliseconds = 10'000;
@@ -130,7 +133,7 @@ auto first_run_failure() -> std::string {
         for (bool open = true; open;) {
             pollfd waiting{.fd = output.fileHandleForReading.fileDescriptor, .events = POLLIN, .revents = 0};
             ready = poll(&waiting, 1U, said.ends_with(running) ? running_milliseconds : forming_milliseconds);
-            NSData* const data = ready > 0 ? output.fileHandleForReading.availableData : NSData.data;
+            NSData* const data = ready > 0 ? output.fileHandleForReading.availableData : [NSData data];
             said.append(static_cast<const char*>(data.bytes), data.length);
             open = ready < 0 || data.length > 0U;
         }
@@ -141,11 +144,13 @@ auto first_run_failure() -> std::string {
             return EXIT_FAILURE;
         };
         const auto ended = [&] {
-            [task waitUntilExit];
-            return task.terminationStatus;
+            return dispatch_semaphore_wait(gone, dispatch_time(DISPATCH_TIME_NOW, running_milliseconds * std::int64_t{NSEC_PER_MSEC})) == 0 ? task.terminationStatus : EXIT_FAILURE;
         };
         const int status = ready == 0 ? silenced() : ended();
-        const auto unrun = wanted | std::views::transform(&Case::name) | std::views::filter([&](const std::string& name) { return !said.contains(name + std::string{running}); }) | std::views::join_with(std::string_view{", "})
+        const auto unrun = wanted
+                           | std::views::transform(&Case::name)
+                           | std::views::filter([&](const std::string& name) { return !said.contains(name + std::string{running}); })
+                           | std::views::join_with(std::string_view{", "})
                            | std::ranges::to<std::string>();
         return status == 0 && unrun.empty() ? std::string{} : std::format("status {} after\n{}\nnot run: {}", status, last, unrun);
     };
@@ -158,30 +163,36 @@ auto first_run_failure() -> std::string {
 
 auto limits_of(const material_parameter& control) -> std::vector<std::optional<double>> {
     auto values = viewed(control.cases, control.case_count) | std::views::transform([](const material_case& choice) static { return double(choice.value); }) | std::ranges::to<std::set<double>>();
-    values.insert_range(std::array{double(control.least), double(control.usual_least), double(control.usual_most), double(control.most)} | std::views::filter([](double value) static { return std::isfinite(value); }));
+    values.insert_range(std::array{double(control.least), double(control.usual_least), double(control.usual_most), double(control.most)}
+                        | std::views::filter([](double value) static { return std::isfinite(value); }));
     return values.empty() ? std::vector{std::optional<double>{}} : values | std::ranges::to<std::vector<std::optional<double>>>();
+}
+
+auto width_of(const material_parameter& control) -> std::size_t {
+    return control.scalar == material_scalar_uint8 ? sizeof(std::uint8_t) : control.scalar == material_scalar_uint16 ? sizeof(std::uint16_t) : sizeof(float);
 }
 
 auto beyond(const material_parameter& control) -> std::vector<double> {
     constexpr double misread = 1'058'642'330.0;
-    const bool real = control.scalar == material_scalar_float;
-    const double most = std::ranges::fold_left(viewed(control.cases, control.case_count), double(control.most), [&](double, const material_case& last) { return double(last.value); });
-    const double above = real ? double(std::nextafter(control.most, INFINITY)) : most + 1.0;
-    const double below = real ? double(std::nextafter(control.least, -INFINITY)) : double(control.least) - 1.0;
-    std::vector<double> values = real ? std::vector<double>{NAN} : std::vector<double>{};
-    values.append_range(std::isfinite(most) ? real ? std::vector{above} : std::vector{above, misread} : std::vector<double>{});
-    values.append_range(std::isfinite(control.least) && (control.scalar != material_scalar_uint || below > 0.0) ? std::vector{below} : std::vector<double>{});
-    return values;
+    const bool real = control.scalar == material_scalar_float32;
+    const bool natural = !real && control.scalar != material_scalar_int32;
+    const double most = std::ranges::fold_left(viewed(control.cases, control.case_count), double(control.most), [](double held, const material_case& choice) static {
+        return std::isfinite(held) ? std::max(held, double(choice.value)) : double(choice.value);
+    });
+    const std::array wrong = real ? std::array{double(std::nextafter(control.least, -INFINITY)), double(std::nextafter(control.most, INFINITY)), double(NAN)}
+                                  : std::array{double(control.least) - 1.0, most + 1.0, std::isfinite(most) ? misread : double(INFINITY)};
+    const auto stored = [&](double value) { return real ? !std::isinf(value) : std::isfinite(value) && (!natural || (value > 0.0 && value < std::exp2(8.0 * double(width_of(control))))); };
+    return wrong | std::views::filter(stored) | std::ranges::to<std::vector>();
 }
 
 auto rewritten(std::vector<Formed> chain, const material_parameter& control, std::optional<double> value) -> std::vector<Formed> {
     using Word = std::array<std::byte, sizeof(float)>;
-    const bool real = control.scalar == material_scalar_float;
-    const std::size_t width = control.scalar == material_scalar_byte ? sizeof(std::uint8_t) : control.scalar == material_scalar_short ? sizeof(std::uint16_t) : sizeof(float);
+    const bool real = control.scalar == material_scalar_float32;
+    const std::size_t width = width_of(control);
     const auto stated = [&](double number) {
-        return real                                    ? std::bit_cast<Word>(static_cast<float>(number))
-               : control.scalar == material_scalar_int ? std::bit_cast<Word>(static_cast<std::int32_t>(number))
-                                                       : std::bit_cast<Word>(static_cast<std::uint32_t>(number));
+        return real                                      ? std::bit_cast<Word>(static_cast<float>(number))
+               : control.scalar == material_scalar_int32 ? std::bit_cast<Word>(static_cast<std::int32_t>(number))
+                                                         : std::bit_cast<Word>(static_cast<std::uint32_t>(number));
     };
     const auto turned = [&](Word held) {
         const float level = std::bit_cast<float>(held);
@@ -215,7 +226,10 @@ auto violation(const Baked& picture) -> std::string {
         const auto found = std::ranges::find_if(spots, [&](std::size_t at) { return !(value(at) >= channel.least - rounding && value(at) <= channel.most + rounding) || !std::isfinite(value(at)); });
         return found == spots.end() ? std::string{} : std::format("{} is {} beyond {} to {}; ", channel.name, value(*found), channel.least, channel.most);
     };
-    return bakery().channels() | std::views::filter([](const material_channel& channel) static { return channel.property < Baked::lanes; }) | std::views::transform(broken) | std::views::join
+    return bakery().channels()
+           | std::views::filter([](const material_channel& channel) static { return channel.property < Baked::lanes; })
+           | std::views::transform(broken)
+           | std::views::join
            | std::ranges::to<std::string>();
 }
 
@@ -223,8 +237,9 @@ auto coarsened(const Baked& picture, std::uint32_t block, auto read) -> std::vec
     const std::size_t across = picture.region.width / block;
     const std::size_t taps = std::size_t{block} * block;
     return std::views::indices(across * (picture.region.height / block)) | std::views::transform([&](std::size_t at) {
-        return std::ranges::fold_left(std::views::indices(taps), 0.0, [&](double sum, std::size_t tap) { return sum + double(read(picture, at % across * block + tap % block, at / across * block + tap / block)); })
-               / double(taps);
+        return std::ranges::fold_left(std::views::indices(taps), 0.0, [&](double sum, std::size_t tap) {
+            return sum + double(read(picture, at % across * block + tap % block, at / across * block + tap / block));
+        }) / double(taps);
     }) | std::ranges::to<std::vector>();
 }
 
@@ -275,9 +290,13 @@ TEST_CASE("no command holds the screen, whatever the material, its size or its w
     const auto tried = cases();
     const auto costs = tried | std::views::transform([&](const Case& small) { return cost(small, [&] { return bakery().bake(small.chain, first_square); }); }) | std::ranges::to<std::vector>();
     const Case& costliest = tried[static_cast<std::size_t>(std::ranges::max_element(costs) - costs.begin())];
-    CHECK(cost(costliest, [&] { return bakery().bake(costliest.chain, slab); }) > std::ranges::max(costs));
-    CHECK(cost(costliest, [&] { return bakery().bake(costliest.chain, slab, weather); }) > std::ranges::max(costs));
-    CHECK(cost(costliest, [&] { return bakery().sample(costliest.chain, std::size_t{slab.width} * slab.height); }) > std::ranges::max(costs));
+    const auto grows = [&](const auto& work) {
+        const double seconds = cost(costliest, work);
+        CHECK(seconds > std::ranges::max(costs));
+    };
+    grows([&] { return bakery().bake(costliest.chain, slab); });
+    grows([&] { return bakery().bake(costliest.chain, slab, weather); });
+    grows([&] { return bakery().sample(costliest.chain, std::size_t{slab.width} * slab.height); });
 }
 
 // --- [REFUSALS]
@@ -305,7 +324,7 @@ TEST_CASE("a listing that differs from its shader library opens none", "[materia
     };
     opens("as written", material_status_done, [](NSMutableArray<NSDictionary*>*) static {});
     opens("one control missing", material_status_invalid, [](NSMutableArray<NSDictionary*>* controls) static { [controls removeLastObject]; });
-    opens("one control the shader lacks", material_status_invalid, [](NSMutableArray<NSDictionary*>* controls) static { [controls addObject:@{ @"path" : @"absent" }]; });
+    opens("one control the shader lacks", material_status_invalid, [](NSMutableArray<NSDictionary*>* controls) static { [controls addObject:@{@"path" : @"absent"}]; });
 }
 
 TEST_CASE("every stage is listed once", "[materials]") {
@@ -345,8 +364,11 @@ TEST_CASE("a control outside its limits forms no program", "[materials]") {
 
 TEST_CASE("two threads of one library bake what one thread bakes alone", "[gpu][materials]") {
     constexpr std::size_t stages = 8U;
-    const auto tried = bakery().stages() | std::views::filter([](const material_stage& stage) static { return stage.preset_count > 0U; }) | std::views::take(stages)
-                       | std::views::transform([](const material_stage& stage) static { return cases_of(stage).front(); }) | std::ranges::to<std::vector>();
+    const auto tried = bakery().stages()
+                       | std::views::filter([](const material_stage& stage) static { return stage.preset_count > 0U; })
+                       | std::views::take(stages)
+                       | std::views::transform([](const material_stage& stage) static { return cases_of(stage).front(); })
+                       | std::ranges::to<std::vector>();
     const auto work = [&](const Bakery& from) { return tried | std::views::transform([&](const Case& each) { return from.bake(each.chain, first_square); }) | std::ranges::to<std::vector>(); };
     const auto shared = checked(Bakery::open(std::array{test::metal::companion_library()}));
     std::array<std::vector<std::expected<Baked, test::metal::Compute_error>>, 2> together;
@@ -437,7 +459,8 @@ TEST_CASE("a coarse bake is the mean of a fine one", "[gpu][materials]") {
                    | std::ranges::to<std::vector>();
         };
         const auto lobe = [](const Baked& from, std::size_t x, std::size_t y) static { return std::pow(gloss(from, x, y), 4.0F); };
-        const auto widened = std::views::zip_transform([](double own, double x, double y) static { return std::sqrt(std::sqrt(std::min(1.0, own + x + y))); }, coarsened(detail, block, lobe), steepness(0U), steepness(1U))
+        const auto widened = std::views::zip_transform(
+                                 [](double own, double x, double y) static { return std::sqrt(std::sqrt(std::min(1.0, own + x + y))); }, coarsened(detail, block, lobe), steepness(0U), steepness(1U))
                              | std::ranges::to<std::vector>();
         agrees("reflectance", coarsened(detail, block, reflectance), reflectance, 0.02);
         agrees("height", coarsened(detail, block, level), level, 0.02 * double(coarse.texel));
@@ -474,8 +497,12 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
         DYNAMIC_SECTION(stage.name) {
             const auto tried = cases_of(stage);
             REQUIRE_FALSE(tried.empty());
-            const auto picture = [&](std::size_t view, const std::vector<Formed>& chain) { return baked(chain, {.texel = texels[view / tried.size()], .width = first_square.width, .height = first_square.height}); };
-            const auto plain = std::views::indices(tried.size() * texels.size()) | std::views::transform([&](std::size_t view) { return picture(view, tried[view % tried.size()].chain); }) | std::ranges::to<std::vector>();
+            const auto picture = [&](std::size_t view, const std::vector<Formed>& chain) {
+                return baked(chain, {.texel = texels[view / tried.size()], .width = first_square.width, .height = first_square.height});
+            };
+            const auto plain = std::views::indices(tried.size() * texels.size())
+                               | std::views::transform([&](std::size_t view) { return picture(view, tried[view % tried.size()].chain); })
+                               | std::ranges::to<std::vector>();
             std::ranges::for_each(std::views::indices(plain.size()), [&](std::size_t view) {
                 CAPTURE(tried[view % tried.size()].name, plain[view].region.texel);
                 CHECK(violation(plain[view]) == "");

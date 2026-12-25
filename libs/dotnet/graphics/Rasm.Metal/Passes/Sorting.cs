@@ -140,10 +140,10 @@ internal static class Sorting {
                     from keys in scope.Scratch(extent)
                     from _ in scope.Dispatch(
                         Parameters.Of(new Spans_parameters {
-                            axis = spans.Metric.Axis, style = spans.Style.Parameters(), luminance = spans.Working.Luminance,
+                            metric = spans.Metric.Map(hue: Sort_metric.hue, saturation: Sort_metric.saturation, luma: Sort_metric.luma), style = spans.Style.Parameters(), luminance = spans.Working.Luminance,
                             low = spans.Low, high = spans.High, @descending = spans.Direction.Descending.Flag,
                             jitter = spans.Jitter, seed = new metal_seed_parameters { seed = spans.Seed },
-                        }).Called(KernelPrograms.Named(spans)),
+                        }).Called(spans),
                         keys, [input])
                     from sorted in Rows(keys)
                     select sorted).Bracket(),
@@ -166,7 +166,7 @@ internal static class Sorting {
     internal static IO<Unit> Score(CommandScope scope, ImageFilter.NormalScores scores, PixelExtent extent, MPSImage source, MPSImage destination)
         => (from ranks in scope.Scratch(extent)
             from ranked in scope.Execute(new AverageRanks(extent), [source], [ranks])
-            from mapped in scope.Dispatch(Parameters.NoArguments.Called(KernelPrograms.Named(scores)), destination, [ranks])
+            from mapped in scope.Dispatch(Parameters.NoArguments.Called(scores), destination, [ranks])
             select mapped).Bracket();
 
     private static (int Lower, int Upper) Tails(long count, Seq<float> ranks) {

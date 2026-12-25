@@ -25,6 +25,11 @@ internal static class KernelPrograms {
     internal static KernelDispatch Called(this Parameters parameters, object operation, object? variant = null, long taps = 1L)
         => parameters.Called(Named(operation, variant), taps);
 
+    internal static KernelDispatch Stitched(Seq<KernelDispatch> steps)
+        => Parameters.NoArguments.Record(steps.Map(static step => step.Parameters)).Called("color_program", steps.Sum(static step => step.WorkUnits)) with {
+            Steps = steps.Map(static step => step.Function).Strict(),
+        };
+
     private static KernelDispatch Kernel<T>(Parameters parameters, long taps) where T : unmanaged
         => new(typeof(T).Assembly, PixelKernel.DefaultEntry<T>(), parameters) { WorkUnits = taps };
 

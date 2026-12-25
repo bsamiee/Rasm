@@ -31,7 +31,7 @@ public struct VectorInk: Sendable {
 public struct VectorCoverage: Sendable {
     public let tolerance: Float
 
-    public init(tolerance: Float = 0x1p-9) { self.tolerance = tolerance }
+    public init(tolerance: Float = 0x1p-9) { self.tolerance = max(1 / Float(VectorView.pixelSteps), tolerance) }
 }
 
 extension VectorShape {
@@ -171,7 +171,7 @@ public struct VectorSceneBuffers: Sendable {
     let owner: FrameHistory
 
     var resolveBuffers: [any MTLBuffer] {
-        [paint.view, paint.shapes, outlines.placements, outlines.tiles, outlines.segments, paint.bins, paint.references, paint.paints, paint.stops, paint.meshPoints]
+        [paint.view, paint.shapes, outlines.placements, outlines.tiles, outlines.segments, paint.bins, paint.references, paint.paints, paint.stops, paint.meshPoints, paint.meshHulls]
     }
 
     public var reads: [PassResourceUsage] {
@@ -202,6 +202,7 @@ private struct VectorPaintBuffers: Sendable {
     let paints: any MTLBuffer
     let stops: any MTLBuffer
     let meshPoints: any MTLBuffer
+    let meshHulls: any MTLBuffer
     let bins: any MTLBuffer
     let references: any MTLBuffer
 }
@@ -232,6 +233,7 @@ actor VectorPreparation {
         default:
             let records = scene.records
             let storage = scene.arrangement.storage
+            try RenderingError.require(vector_drawable(scene.view, storage), .parameters)
             func pipeline(_ name: String) async throws(RenderingError) -> any MTLComputePipelineState {
                 try await library.computePipeline(functionName: name, reflection: PipelineLibrary.bindingReflection)
             }
@@ -299,6 +301,7 @@ actor VectorPreparation {
             view: try device.buffer(copying: view, label: "VectorView"), shapes: try device.buffer(copying: scene.records.shapes.span, label: "VectorShapes"),
             paints: try device.buffer(copying: paints.span, label: "VectorPaints"), stops: try device.buffer(of: VectorGradientStop.self, count: 1, label: "VectorStops"),
             meshPoints: try device.buffer(of: VectorMeshPoint.self, count: 1, label: "VectorMeshPoints"),
+            meshHulls: try device.buffer(of: SIMD4<Float>.self, count: 1, label: "VectorMeshHulls"),
             bins: try device.buffer(of: VectorTileBin.self, count: Int(grid.x) * Int(grid.y), label: "VectorTileBins"),
             references: try device.buffer(of: VectorTileReference.self, count: Int(max(scene.arrangement.storage.references, 1)), label: "VectorTileReferences"))
         let row = pipeline.requiredThreadsPerThreadgroup

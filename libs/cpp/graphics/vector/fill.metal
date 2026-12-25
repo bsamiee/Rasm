@@ -31,6 +31,7 @@ struct Vector_layers {
     const device vector_paint* paints;
     const device vector_stop* stops;
     const device vector_mesh_point* mesh;
+    const device packed_float4* hulls;
     metal::float3x3 unprojected;
 
     auto ink(const uint shape, const uint2 pixel) const -> float4 {
@@ -40,7 +41,7 @@ struct Vector_layers {
             const float3 scaled = unprojected * float3(at, 1.0F);
             return scaled.xy / scaled.z;
         };
-        return paint == vector_none ? float4(1.0F) : paint_color(paints[paint], stops, mesh, view.encoding, view.dither, shading::sample_position(pixel), scene);
+        return paint == vector_none ? float4(1.0F) : paint_color(paints[paint], stops, mesh, hulls, view.encoding, view.dither, shading::sample_position(pixel), scene);
     }
 
     template <typename State, typename Step, typename... Continue>
@@ -53,9 +54,7 @@ struct Vector_layers {
 
         const device vector_shape* const shapes = outlines.shapes;
         return fold(
-            0U,
-            outlines.view.shape_count,
-            1U,
+            Steps<vector_mask_limit>(),
             Link{state, shape, shapes[shape].mask},
             [&](const uint, const Link held) { return Link{step(held.mask, held.state), held.mask, shapes[held.mask].mask}; },
             [&](const Link held) { return held.mask < held.shape && (... && continuing(held.state)); })
@@ -110,10 +109,11 @@ auto vector_layers(constant vector_view& view,
     const device vector_segment* const segments,
     const device vector_paint* const paints,
     const device vector_stop* const stops,
-    const device vector_mesh_point* const mesh) -> Vector_layers {
+    const device vector_mesh_point* const mesh,
+    const device packed_float4* const hulls) -> Vector_layers {
     const metal::float3x3 matrix = transform(view.transform);
     const metal::float3x3 adjugate = metal::transpose(metal::float3x3(metal::cross(matrix[1], matrix[2]), metal::cross(matrix[2], matrix[0]), metal::cross(matrix[0], matrix[1])));
-    return {Shape_outlines{view, shapes, placements, tiles, segments}, paints, stops, mesh, adjugate};
+    return {Shape_outlines{view, shapes, placements, tiles, segments}, paints, stops, mesh, hulls, adjugate};
 }
 
 }
@@ -141,9 +141,10 @@ auto vector_layers(constant vector_view& view,
     const device vector_segment* const segments [[buffer(4)]],
     const device vector_paint* const paints [[buffer(7)]],
     const device vector_stop* const stops [[buffer(8)]],
-    const device vector_mesh_point* const mesh [[buffer(9)]]) -> float4 {
+    const device vector_mesh_point* const mesh [[buffer(9)]],
+    const device packed_float4* const hulls [[buffer(10)]]) -> float4 {
     const uint2 pixel = uint2(in.position.xy);
-    const auto layers = vector_layers(view, shapes, placements, tiles, segments, paints, stops, mesh);
+    const auto layers = vector_layers(view, shapes, placements, tiles, segments, paints, stops, mesh, hulls);
     return layers(backdrop, layers.outlines.reference(in.shape, pixel), pixel);
 }
 
@@ -158,13 +159,14 @@ auto vector_layers(constant vector_view& view,
     const device vector_paint* const paints [[buffer(7)]],
     const device vector_stop* const stops [[buffer(8)]],
     const device vector_mesh_point* const mesh [[buffer(9)]],
+    const device packed_float4* const hulls [[buffer(10)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     const float4 background = premultiply(float4(view.background));
-    const auto layers = vector_layers(view, shapes, placements, tiles, segments, paints, stops, mesh);
+    const auto layers = vector_layers(view, shapes, placements, tiles, segments, paints, stops, mesh, hulls);
     const auto resolved = [&] {
         const uint2 tile = pixel / view.tile_size;
         const vector_tile_bin bin = bins[size_t(tile.y) * vector_tile_grid(view).x + tile.x];
-        return fold(0U, metal::min(bin.count, view.shape_count), 1U, background, [&](const uint slot, const float4 backdrop) { return layers(backdrop, references[bin.offset + slot], pixel); });
+        return fold(Steps<vector_shape_limit>(metal::min(bin.count, view.shape_count)), background, [&](const uint slot, const float4 backdrop) { return layers(backdrop, references[bin.offset + slot], pixel); });
     };
     const bool inside = metal::all(pixel < uint2(view.width, view.height));
     metal::all(pixel < uint2(output.get_width(), output.get_height())) ? output.write(inside ? resolved() : background, pixel) : void();

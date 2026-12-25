@@ -3,7 +3,7 @@
 #include "graphics/imaging/color/blue_noise.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/hash.h"
-#include "graphics/shading/primitives.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/sampling.h"
 
@@ -15,7 +15,7 @@ struct Voids {
 
     static auto none() -> Voids { return {float4(INFINITY), uint4(~0U)}; }
 
-    auto larger(const Voids other) const -> Voids {
+    auto wider(const Voids other) const -> Voids {
         const bool4 emptier = other.crowding < crowding;
         return {metal::select(crowding, other.crowding, emptier), metal::select(sites, other.sites, emptier)};
     }
@@ -23,30 +23,26 @@ struct Voids {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel, max_total_threads_per_threadgroup(1024)]] void noise_mask_ranks(metal::texture2d<float, metal::access::read_write> state [[texture(0)]],
+[[kernel, max_total_threads_per_threadgroup(group_threads)]] void noise_mask_ranks(metal::texture2d<float, metal::access::read_write> state [[texture(0)]],
     metal::texture2d<float, metal::access::read> held [[texture(1)]],
     constant Noise_mask_parameters& parameters [[buffer(0)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint lanes [[threads_per_threadgroup]],
-    const uint group [[simdgroup_index_in_threadgroup]],
-    const uint groups [[simdgroups_per_threadgroup]]) {
-    constexpr uint most_groups = 64U;
-    constexpr float tie = FLT_EPSILON * FLT_EPSILON;
-    threadgroup Voids found[most_groups];
+    const uint wave [[simdgroup_index_in_threadgroup]],
+    const uint waves [[simdgroups_per_threadgroup]]) {
+    threadgroup Voids found[64];
+    threadgroup Voids widest;
     const uint2 stored = texture_extent(state);
     const uint3 extent(stored.x, stored.y / parameters.frames, parameters.frames);
-    const Steps<noise_mask_limit_texels> share((stored.x * stored.y + lanes - 1U - lane) / lanes);
-    const auto texel = [&](const uint step) { return uint2((lane + step * lanes) % stored.x, (lane + step * lanes) / stored.x); };
     const auto apart = [](const uint4 sites, const uint at, const uint period) {
         const uint4 direct = metal::absdiff(sites, uint4(at));
-        const float4 nearest(metal::min(direct, period - direct));
+        const float4 nearest = float4(metal::min(direct, period - direct));
         return nearest * nearest;
     };
     const auto placed = [&](const uint4 sites, const uint rank) {
         const metal::array<uint4, 3> places{{sites % stored.x, sites / stored.x % extent.y, sites / stored.x / extent.y}};
-        return fold(share, Voids::none(), [&](const uint step, const Voids low) {
-            const uint2 at = texel(step);
-            const uint index = lane + step * lanes;
+        return fold_share<noise_mask_limit_texels>(stored.x * stored.y, lane, lanes, Voids::none(), [&](const uint index, const Voids low) {
+            const uint2 at(index % stored.x, index / stored.x);
             const float4 crowding = state.read(at);
             const float4 across = apart(places[0], at.x, extent.x) + apart(places[1], at.y % extent.y, extent.y);
             const float4 later = apart(places[2], at.y / extent.y, extent.z);
@@ -54,30 +50,24 @@ struct Voids {
             const float4 added = metal::select(float4(0.0F), near, sites != ~0U && (across == 0.0F || later == 0.0F));
             const float4 next = metal::select(metal::select(crowding + added, float4(-float(rank)), sites == index), crowding, crowding < 0.0F);
             state.write(next, at);
-            return low.larger({metal::select(next, float4(INFINITY), next < 0.0F), uint4(index)});
+            return low.wider({metal::select(next, float4(INFINITY), next < 0.0F), uint4(index)});
         });
     };
-    const auto largest = [&](const Voids low) {
+    const auto across_lanes = [](const Voids low) -> Voids {
         const float4 least = metal::simd_min(low.crowding);
-        const uint4 sites = metal::simd_min(metal::select(uint4(~0U), low.sites, low.crowding == least));
-        each(0U, uint(metal::simd_is_first()), 1U, [&](const uint) { found[group] = {least, sites}; });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        const Voids best = fold(Steps<most_groups>(groups), Voids::none(), [&](const uint index, const Voids prior) { return prior.larger(found[index]); });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        return best.sites;
+        return {least, metal::simd_min(metal::select(uint4(~0U), low.sites, low.crowding == least))};
     };
-    const uint begun = fold(share, 0U, [&](const uint step, const uint) {
-        const uint2 at = texel(step);
-        return (state.write(metal::is_null_texture(held) ? tie * unit_draws(pcg(uint4(at, parameters.seed, 0U))) : held.read(at), at), step);
+    each_share<noise_mask_limit_texels>(stored.x * stored.y, lane, lanes, [&](const uint index) {
+        const uint2 at(index % stored.x, index / stored.x);
+        state.write(metal::is_null_texture(held) ? FLT_EPSILON * FLT_EPSILON * unit_draws(pcg(uint4(at, parameters.seed, 0U))) : held.read(at), at);
     });
-    static_cast<void>(begun);
     state.fence();
     const uint4 last = fold(Steps<noise_mask_limit_steps>(parameters.steps), uint4(~0U), [&](const uint step, const uint4 sites) {
         const Voids low = placed(sites, parameters.first + step);
         state.fence();
-        return largest(low);
+        return group_reduced(low, Voids::none(), &found[0], widest, wave, waves, across_lanes, [](const Voids a, const Voids b) { return a.wider(b); }).sites;
     });
-    static_cast<void>(placed(last, parameters.first + parameters.steps));
+    placed(last, parameters.first + parameters.steps);
 }
 
 [[kernel]] void noise_mask_values(metal::texture2d<float, metal::access::write> output [[texture(0)]],

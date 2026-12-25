@@ -59,10 +59,13 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
     const float2 inverse = 1.0F / float2(pixels);
     const auto share = [&](const uint at, const uint axis) { return float(metal::min((at + 1U) * cells[axis], high[axis]) - metal::max(at * cells[axis], low[axis])) * inverse[axis]; };
     const auto row = [&](const uint y, const float4 sum) __attribute__((always_inline)) {
-        const auto column = [&](const uint x, const float4 held) { return metal::fma(mean_color(input.read(uint2(x, y))), float4(share(x, 0U)), held); };
-        return sum + fold(first.x, end.x, 1U, float4(0.0F), column) * share(y, 1U);
+        const auto column = [&](const uint index, const float4 held) {
+            const uint x = first.x + index;
+            return metal::fma(mean_color(input.read(uint2(x, y))), float4(share(x, 0U)), held);
+        };
+        return sum + fold(Steps<grid_longest_side>(end.x - first.x), float4(0.0F), column) * share(y, 1U);
     };
-    output.write(fold(first.y, end.y, 1U, float4(0.0F), row), position);
+    output.write(fold(Steps<grid_longest_side>(end.y - first.y), float4(0.0F), [&](const uint index, const float4 sum) { return row(first.y + index, sum); }), position);
 }
 
 [[kernel]] void mosaic_cells(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -99,7 +102,8 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
     const float reach = voronoi.randomness == 0.0F ? 0.5F : 0.5F * (1.0F + voronoi.randomness) * metal::exp2(1.0F / voronoi.exponent);
     const float2 low = metal::max(frame.uv(site - reach), 0.0F);
     const float2 high = metal::min(frame.uv(site + reach), 1.0F);
-    const uint2 samples = uint2(metal::clamp(metal::ceil((high - low) * fine_size), 1.0F, 10.0F));
+    constexpr uint most_samples = 10U;
+    const uint2 samples = uint2(metal::clamp(metal::ceil((high - low) * fine_size), 1.0F, float(most_samples)));
     const float2 step = (high - low) / float2(samples);
     const auto read_fine = [&](const float2 uv) __attribute__((always_inline)) {
         constexpr auto wrap = metal_wrap_mode_code_clamp;
@@ -113,7 +117,7 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
         return inside ? metal::float2x4(held[0] + read_fine(uv), held[1] + 1.0F) : held;
     };
     const uint taps = metal::all(high > low) ? samples.x * samples.y : 0U;
-    const auto mean = fold(0U, taps, 1U, metal::float2x4(0.0F), sample);
+    const auto mean = fold(Steps<most_samples * most_samples>(taps), metal::float2x4(0.0F), sample);
     output.write(mean[1].x > 0.0F ? mean[0] / mean[1].x : read_fine(frame.uv(site)), position);
 }
 
@@ -206,7 +210,7 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
         const float held = ink_of(other);
         return rank + uint(other < position.x ? held <= ink : held < ink);
     };
-    output.write(float4(float2(cell), 0.0F, 1.0F), uint2(fold(0U, output.get_width(), 1U, 0U, ranked), 0U));
+    output.write(float4(float2(cell), 0.0F, 1.0F), uint2(fold(Steps<grid_longest_side>(output.get_width()), 0U, ranked), 0U));
 }
 
 [[kernel]] void glyph_alignment(

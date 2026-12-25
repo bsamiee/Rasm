@@ -4,6 +4,7 @@
 
 #include "effect.h"
 #include "graphics/effects/procedural.h"
+#include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/procedural/patterns.h"
 #include "graphics/imaging/procedural/shapes.h"
 #include "graphics/imaging/procedural/textures.h"
@@ -507,7 +508,7 @@ INSTANTIATE_KERNEL("image_multi_basis_noise_field", image_sampled_effect, Noise_
 
 [[kernel]] void alpha_outline_field(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    const metal::texture2d<short, metal::access::read> field [[texture(2)]],
+    const metal::texture2d<float, metal::access::read> field [[texture(2)]],
     const metal::texture2d<half> width_image [[texture(3)]],
     constant shader_effect_frame& frame [[buffer(0)]],
     constant shader_alpha_outline& record [[buffer(1)]],
@@ -517,8 +518,8 @@ INSTANTIATE_KERNEL("image_multi_basis_noise_field", image_sampled_effect, Noise_
     const Alpha_outline outline{record};
     const float4 center = source.read(pixel);
     const auto coverage = [&] {
-        const short4 seeds = field.read(pixel);
-        const bool inside = metal::all(int2(seeds.xy) == int2(pixel));
+        const int4 seeds = flood_sites(field.read(pixel));
+        const bool inside = metal::all(seeds.xy == int2(pixel));
         const float2 nearest = float2(inside ? seeds.zw : seeds.xy);
         const float2 delta = float2(pixel) - nearest;
         const float length = metal::fast::length(delta);

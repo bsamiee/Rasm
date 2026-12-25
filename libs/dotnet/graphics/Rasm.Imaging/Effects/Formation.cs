@@ -54,8 +54,7 @@ public closed record ToneMapping {
 
     public sealed record FilmPrint(FilmProcess Process) : ToneMapping, IDomains<FilmPrint> {
         public static Seq<DomainRule<FilmPrint>> Domains { get; } = [
-            DomainRule.Of(static (FilmPrint state) => state.Process, static state => Seq(FilmProcess.Default, FilmProcess.Nostalgia, FilmProcess.Silver, FilmProcess.Slide,
-                FilmProcess.Tungsten, FilmProcess.RemovedBacking, FilmProcess.BleachBypass, state.Process).Distinct()),
+            DomainRule.Of(static (FilmPrint state) => state.Process, static state => FilmProcess.Presets.Map(static preset => preset.Process).Add(state.Process).Distinct()),
         ];
 
         public static FilmPrint Default { get; } = new(FilmProcess.Default);
@@ -165,10 +164,7 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
     public static Seq<EffectLook<ImageFormation>> Looks { get; } = [
         .. AgXLook.Items.Select(static look => new EffectLook<ImageFormation>($"AgX {look.Key}", new ImageFormation(new ToneMapping.AgXView(look)))),
         .. FilmicLook.Items.Select(static look => new EffectLook<ImageFormation>($"Filmic {look.Key}", new ImageFormation(new ToneMapping.FilmicView(look)))),
-        new("Film Print Nostalgia", new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Nostalgia))),
-        new("Film Slide", new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Slide))),
-        new("Film Bleach Bypass", new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.BleachBypass))),
-        new("Film Print Silver", new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Silver))),
+        .. FilmProcess.Presets.Map(static preset => new EffectLook<ImageFormation>($"Film Print {StateShape.Worded(preset.Name)}", new ImageFormation(new ToneMapping.FilmPrint(preset.Process)))),
     ];
 
     public DisplayDevice Shown(DisplayDevice display) => Device.IfNone(display);

@@ -9,13 +9,17 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct metal_colorant {
+typedef struct metal_pigment {
     packed_float3 color MEANING("Color of an opaque film of this substance alone, linear Rec.709");
+    float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 2.0E+6F, "Light turned back per meter of the undiluted substance") USUAL(5.0E+3F, 1.5E+6F);
+} metal_pigment;
+
+typedef struct metal_colorant {
+    metal_pigment pigment;
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume of the substance in a volume of dry film");
-    float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 1.0E+6F, "Light turned back per meter of the undiluted substance") USUAL(5.0E+3F, 8.0E+5F);
 } metal_colorant;
 
-static_assert(sizeof(metal_colorant) == 20U && alignof(metal_colorant) == 4U);
+static_assert(sizeof(metal_pigment) == 16U && sizeof(metal_colorant) == 20U && alignof(metal_colorant) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -121,8 +125,8 @@ static inline auto layer_reflectance(const T absorption, const T scattering, con
 }
 
 inline auto Pigment::from(const metal_colorant colorant, const float binder) -> Pigment {
-    const Band_spectrum body = Band_spectrum::reflecting(float3(colorant.color)).mapped([&](const float4 seen) { return absorption_ratio(beneath(seen, binder)) * colorant.scattering; });
-    return Pigment{body, colorant.scattering} * colorant.share;
+    const Band_spectrum body = Band_spectrum::reflecting(float3(colorant.pigment.color)).mapped([&](const float4 seen) { return absorption_ratio(beneath(seen, binder)) * colorant.pigment.scattering; });
+    return Pigment{body, colorant.pigment.scattering} * colorant.share;
 }
 
 inline auto Pigment::over(const Band_spectrum ground) const -> Band_spectrum {

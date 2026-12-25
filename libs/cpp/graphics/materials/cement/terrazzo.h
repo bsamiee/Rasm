@@ -35,21 +35,21 @@ inline auto material_terrazzo::operator()(const Surface_state held) const -> Sur
         return surface;
     };
     const auto poured = [&] {
+        constexpr float persistence = 0.55F;
         const Surface_location at = between ? held.site : unit.state.stock;
-        const Dual<2> inside = ground.edge;
-        const float3 outward = (at.dx * inside.slope.x + at.dy * inside.slope.y) / (at.footprint() * at.footprint());
-        const auto wall = [&](const float3 place) { return Dual<3>(-inside.value - metal::dot(outward, place - at.point), -outward); };
-        const float cloud = mottling > 0.0F ? ruggedness(at, mottle, 0.55F, chips.packing.seed).value : 0.0F;
+        const float3 across = metal::cross(at.dx, at.dy);
+        const float3 outward = (metal::cross(at.dy, across) * ground.edge.slope.x + metal::cross(across, at.dx) * ground.edge.slope.y) / metal::length_squared(across);
+        const auto wall = [&](const float3) { return Dual<3>(-ground.edge.value, -outward); };
+        const float cloud = mottling > 0.0F ? ruggedness(at, mottle, persistence, chips.packing.seed).value : 0.0F;
         const Packed pin = air.pores(at);
-        const float open = metal::saturate(pin.share.value + metal::dot(pin.unresolved, float4(1.0F)));
-        auto paste = surfaced(binder);
-        paste.base.rgb *= metal::exp(mottling * (cloud - 0.5F * mottling));
+        const float open = pin.taken();
+        auto paste = retoned(surfaced(binder), lognormal(mottling, cloud));
         paste.roughness = metal::mix(paste.roughness, 1.0F, open);
-        const Surface_state cast = ground.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores>(polished(paste), 0U, open).raised(pin.relief - wear);
-        return chips(cast, at, exposure, level_recess(exposure.recess), wall, polished);
+        const Surface_state cast = ground.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores>(polished(paste), 0U, open).raised(pin.relief);
+        return chips(cast, at, exposure, level_recess(exposure.recess + wear), wall, polished);
     };
     const auto beside = [&] {
-        const metal_surface_properties set = between ? chips.surface({.share = 1.0F, .stock = other.stock, .grade = 0U, .element = other.element}) : surfaced(strip);
+        const metal_surface_properties set = between ? chips.surface({.share = 1.0F, .stock = other.stock, .element = other.element}) : surfaced(strip);
         return other.with<&Surface_state::surface, &Surface_state::constituent>(polished(set), 2U + uint(material_packing_grades));
     };
     const Dual<2> area = coverage(ground.edge);

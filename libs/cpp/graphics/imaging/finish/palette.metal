@@ -11,32 +11,33 @@
     constant uint& passes [[buffer(0)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint width [[threads_per_threadgroup]]) {
-    threadgroup float4 palette[32];
-    threadgroup metal::atomic_float bins[32][4];
+    constexpr uint entries = 32U;
+    threadgroup float4 palette[entries];
+    threadgroup metal::atomic_float bins[entries][4];
     const uint count = seeds.get_width();
     const uint2 extent = texture_extent(samples);
     const uint size = extent.x * extent.y;
-    each(lane, count, width, [&](const uint slot) { palette[slot] = seeds.read(uint2(slot, 0U)); });
-    each(0U, passes, 1U, [&](const uint) {
-        each(lane, count * 4U, width, [&](const uint index) { metal::atomic_store_explicit(&bins[index / 4U][index % 4U], 0.0F, metal::memory_order_relaxed); });
+    each_share<entries>(count, lane, width, [&](const uint slot) { palette[slot] = seeds.read(uint2(slot, 0U)); });
+    each(Steps<64U>(passes), [&](const uint) {
+        each_share<entries * 4U>(count * 4U, lane, width, [&](const uint index) { metal::atomic_store_explicit(&bins[index / 4U][index % 4U], 0.0F, metal::memory_order_relaxed); });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        each(lane, size, width, [&](const uint index) {
+        each_share<entries * 64U>(size, lane, width, [&](const uint index) {
             const float4 pixel = samples.read(uint2(index % extent.x, index / extent.x));
-            each(0U, uint(pixel.a > 0.0F), 1U, [&](const uint) {
+            each(Steps<1U>(uint(pixel.a > 0.0F)), [&](const uint) {
                 const uint slot = nearest_entry(count, [&](const uint at) { return metal::distance_squared(pixel.rgb, palette[at].rgb); });
                 const float4 value = float4(pixel.rgb, 1.0F) * metal::saturate(pixel.a);
-                each(0U, 4U, 1U, [&](const uint channel) { metal::atomic_fetch_add_explicit(&bins[slot][channel], value[channel], metal::memory_order_relaxed); });
+                each(Steps<4U>(), [&](const uint channel) { metal::atomic_fetch_add_explicit(&bins[slot][channel], value[channel], metal::memory_order_relaxed); });
             });
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        each(lane, count, width, [&](const uint slot) {
+        each_share<entries>(count, lane, width, [&](const uint slot) {
             const auto read = [&](const auto... channel) { return float4(metal::atomic_load_explicit(&bins[slot][channel], metal::memory_order_relaxed)...); };
             const float4 sum = read(0U, 1U, 2U, 3U);
             palette[slot] = float4(sum.a > 0.0F ? sum.rgb / sum.a : palette[slot].rgb, sum.a / float(size));
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     });
-    each(lane, count, width, [&](const uint slot) { output.write(palette[slot], uint2(slot, 0U)); });
+    each_share<entries>(count, lane, width, [&](const uint slot) { output.write(palette[slot], uint2(slot, 0U)); });
 }
 
 template <auto& Offset>

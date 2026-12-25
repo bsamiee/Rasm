@@ -12,19 +12,19 @@ constexpr metal::sampler restoration_uv(metal::coord::normalized, metal::address
 [[kernel]] void deband(const metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float> source [[texture(1)]], const constant Deband& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const auto tap = [&](const float2 point) { return source.sample(restoration_pixel, point); };
-    output.write(finishing::deband(tap, float2(pixel) + 0.5F, int2(pixel), settings), pixel);
+    output.write(finishing::deband(tap, shading::sample_position(pixel), int2(pixel), settings), pixel);
 }
 
 [[kernel]] void antialias(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float> source [[texture(1)]],
+    const metal::texture2d<float, metal::access::read> source [[texture(1)]],
     const metal::texture2d<float> protection [[texture(2)]],
     const constant Antialias& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const float2 texel = 1.0F / float2(texture_extent(output));
-    output.write(finishing::edge_antialias([&](const float2 point) { return source.sample(restoration_pixel, point); },
+    output.write(finishing::edge_antialias([&](const float2 point) { return clamped(source, int2(metal::floor(point))); },
                      [&](const float2 point) { return protection.sample(restoration_uv, point * texel).r; },
                      [&](const float3 rgb) { return metal::dot(settings.encoded != 0U ? rgb : srgb_encoded(rgb), float3(settings.luminance)); },
-                     float2(pixel) + 0.5F,
+                     shading::sample_position(pixel),
                      1.0F,
                      settings,
                      {settings.encoded != 0U}),
@@ -36,7 +36,7 @@ constexpr metal::sampler restoration_uv(metal::coord::normalized, metal::address
     const metal::texture2d<float> alternate [[texture(2)]],
     const constant Gain_encode& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
-    const float2 uv = (float2(pixel) + 0.5F) / float2(texture_extent(output));
+    const float2 uv = shading::sample_position(pixel) / float2(texture_extent(output));
     const float3 luminance = settings.luminance;
     const float4 gain = finishing::gain_encoded(standard.sample(restoration_uv, uv), alternate.sample(restoration_uv, uv), settings, [&](const float3 rgb) {
         return metal::any(luminance != 0.0F) ? float3(metal::dot(rgb, luminance)) : rgb;
@@ -49,20 +49,17 @@ constexpr metal::sampler restoration_uv(metal::coord::normalized, metal::address
     const metal::texture2d<float> gain [[texture(2)]],
     const constant Gain_decode& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
-    const float2 uv = (float2(pixel) + 0.5F) / float2(texture_extent(output));
+    const float2 uv = shading::sample_position(pixel) / float2(texture_extent(output));
     const float4 color = standard.sample(restoration_uv, uv);
-    const auto decoded = [&] {
-        const float4 sample = gain.sample(restoration_uv, uv);
-        const float3 signals = gain_channels(unpremultiply_translucent(sample).rgb, settings.channels);
-        return sample.a > 0.0F ? float4(metal::mix(color.rgb, finishing::gain_applied(color, signals, settings).rgb, metal::saturate(sample.a)), color.a) : color;
-    };
-    output.write(settings.weight > 0.0F && color.a > 0.0F ? decoded() : color, pixel);
+    const float4 stored = gain.sample(restoration_uv, uv);
+    const float4 lit = finishing::gain_applied(color, gain_channels(unpremultiply_translucent(stored).rgb, settings.channels), settings);
+    output.write(metal::mix(color, lit, metal::saturate(stored.a)), pixel);
 }
 
 [[kernel]] void light_leak(const metal::texture2d<float, metal::access::write> output [[texture(0)]], const constant Light_leak& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const float2 extent = float2(texture_extent(output));
-    const float exposure = finishing::light_leak((float2(pixel) + 0.5F) / extent, extent.x / extent.y, settings.light);
+    const float exposure = finishing::light_leak(shading::sample_position(pixel) / extent, extent.x / extent.y, settings.light);
     output.write(float4(float3(settings.color) * exposure, 1.0F), pixel);
 }
 
@@ -72,7 +69,7 @@ constexpr metal::sampler restoration_uv(metal::coord::normalized, metal::address
     const metal::texture2d<float> relief [[texture(3)]],
     const constant Engraving& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
-    const float2 point = float2(pixel) + 0.5F;
+    const float2 point = shading::sample_position(pixel);
     const float2 texel = 1.0F / float2(texture_extent(output));
     const float4 color = source.read(pixel);
     const auto printed = [&] {

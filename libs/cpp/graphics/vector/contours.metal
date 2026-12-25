@@ -10,7 +10,6 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint cell_edges = 4U;
-constexpr constant uint most_levels = 4096U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -93,15 +92,15 @@ struct Field_corners {
     const float4 values = corners.values;
     const float least = metal::min(metal::min(values.x, values.y), metal::min(values.z, values.w));
     const float most = metal::max(metal::max(values.x, values.y), metal::max(values.z, values.w));
-    const uint first = partition_point(0U, view.level_count, [&](const uint index) { return levels[index] <= least; });
-    const uint last = present(values) ? partition_point(first, view.level_count, [&](const uint index) { return levels[index] <= most; }) : first;
-    const Steps<most_levels> crossed(last - first);
-    const uint count = fold(crossed, 0U, [&](const uint index, const uint sum) { return sum + uint(metal::dot(float4(corners.falling(levels[first + index])), float4(1.0F))); });
+    const uint level_count = metal::min(view.level_count, uint(vector_level_limit));
+    const uint first = partition_point(0U, level_count, [&](const uint index) { return levels[index] <= least; });
+    const uint last = present(values) ? partition_point(first, level_count, [&](const uint index) { return levels[index] <= most; }) : first;
+    const uint count = fold(Steps<vector_level_limit>(last - first), 0U, [&](const uint index, const uint sum) { return sum + uint(metal::dot(float4(corners.falling(levels[first + index])), float4(1.0F))); });
     const uint start = reserved(used, count);
     const uint position = cell.y * grid.x + cell.x;
     const metal::float3x2 frame = transform(view.frame);
     cells[position] = {start, metal::min(count, metal::subsat(view.capacity, start))};
-    fold(Steps<cell_edges * most_levels>(cell_edges * crossed.count), start, [&](const uint slot, const uint piece) {
+    fold(Steps<cell_edges * vector_level_limit>(cell_edges * (last - first)), start, [&](const uint slot, const uint piece) {
         const uint index = first + slot / cell_edges;
         const uint entry = slot % cell_edges;
         const float level = levels[index];
@@ -124,7 +123,7 @@ struct Field_corners {
     constexpr metal::array<int2, cell_edges> steps{{int2(0, -1), int2(1, 0), int2(0, 1), int2(-1, 0)}};
     const uint exit = pieces[index].exit_edge;
     const uint own = pieces[index].cell;
-    const int2 beside = int2(own % grid.x, own / grid.x) + steps[exit];
+    const int2 beside = int2(uint2(own % grid.x, own / grid.x)) + steps[exit];
     const vector_field_cell cell = metal::all(beside >= 0) && metal::all(uint2(beside) < grid) ? cells[uint(beside.y) * grid.x + uint(beside.x)] : vector_field_cell{0U, 0U};
     const uint end = cell.first + cell.count;
     const auto rank = [](const uint level, const uint edge) { return cell_edges * level + edge; };

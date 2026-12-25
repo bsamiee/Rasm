@@ -15,7 +15,7 @@ constexpr auto shortest_buffer = 16UZ;
 
 auto described(const Shape& shape, MTLResourceOptions options) -> MTLTextureDescriptor* {
     MTLTextureDescriptor* const made = [MTLTextureDescriptor new];
-    made.textureType = shape.extent.depth > 1U ? MTLTextureType3D : shape.slices > 0U ? MTLTextureType2DArray : MTLTextureType2D;
+    made.textureType = shape.type.value_or(shape.extent.depth > 1U ? MTLTextureType3D : shape.slices > 0U ? MTLTextureType2DArray : MTLTextureType2D);
     made.pixelFormat = shape.format;
     made.width = shape.extent.width;
     made.height = shape.extent.height;
@@ -26,6 +26,8 @@ auto described(const Shape& shape, MTLResourceOptions options) -> MTLTextureDesc
     made.resourceOptions = options;
     return made;
 }
+
+auto fits(id<MTLDevice> device, std::size_t length) -> bool { return device.currentAllocatedSize + length <= device.recommendedMaxWorkingSetSize; }
 
 auto refusal(std::size_t length) -> std::string { return std::format("{} bytes do not fit in the memory of the GPU", length); }
 
@@ -69,17 +71,22 @@ auto packed(std::span<const Block> blocks) -> Packing {
 
 auto texture(id<MTLDevice> device, const Shape& shape, MTLResourceOptions options) -> Outcome<id<MTLTexture>> {
     MTLTextureDescriptor* const descriptor = described(shape, options);
-    const auto made = [device newTextureWithDescriptor:descriptor];
-    return made != nil ? Outcome<id<MTLTexture>>{made} : failure(Cause::out_of_memory, refusal([device heapTextureSizeAndAlignWithDescriptor:descriptor].size));
+    const auto length = [device heapTextureSizeAndAlignWithDescriptor:descriptor].size;
+    return required<id<MTLTexture>>(fits(device, length) ? [device newTextureWithDescriptor:descriptor] : nil, nil, refusal(length), Cause::out_of_memory);
 }
 
 auto buffer(id<MTLDevice> device, std::size_t length, MTLResourceOptions options) -> Outcome<id<MTLBuffer>> {
-    return required<id<MTLBuffer>>([device newBufferWithLength:std::max(length, shortest_buffer) options:options], nil, refusal(length), Cause::out_of_memory);
+    const bool roomy = length <= device.maxBufferLength && fits(device, length);
+    return required<id<MTLBuffer>>(roomy ? [device newBufferWithLength:std::max(length, shortest_buffer) options:options] : nil, nil, refusal(length), Cause::out_of_memory);
 }
 
 auto buffer(id<MTLDevice> device, std::span<const std::byte> contents) -> Outcome<id<MTLBuffer>> {
-    return contents.empty() ? buffer(device, shortest_buffer, MTLResourceStorageModeShared)
-                            : required<id<MTLBuffer>>([device newBufferWithBytes:contents.data() length:contents.size() options:MTLResourceStorageModeShared], nil, refusal(contents.size()), Cause::out_of_memory);
+    return buffer(device, contents.size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
+#pragma clang unsafe_buffer_usage begin
+        std::ranges::copy(contents, static_cast<std::byte*>(made.contents));
+#pragma clang unsafe_buffer_usage end
+        return made;
+    });
 }
 
 auto Transients::open(id<MTLDevice> device, std::span<const Transient> requests) -> Outcome<Transients> {
@@ -89,7 +96,7 @@ auto Transients::open(id<MTLDevice> device, std::span<const Transient> requests)
     descriptor.resourceOptions = pooled;
     descriptor.size = std::max(packing.length, shortest_buffer);
     const auto refused = refusal(packing.length);
-    return required<id<MTLHeap>>([device newHeapWithDescriptor:descriptor], nil, refused, Cause::out_of_memory).and_then([&](id<MTLHeap> heap) {
+    return required<id<MTLHeap>>(fits(device, packing.length) ? [device newHeapWithDescriptor:descriptor] : nil, nil, refused, Cause::out_of_memory).and_then([&](id<MTLHeap> heap) {
         std::vector<id<MTLResource>> resources{};
         return each(std::views::zip(requests, packing.offsets), [&](const auto& pair) {
             const auto& [request, offset] = pair;

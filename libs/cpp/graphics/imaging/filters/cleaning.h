@@ -68,14 +68,11 @@ constexpr constant metal::float3x3 opponent_to_rgb(float3(1.0F), float3(1.0F, 0.
 constexpr constant float3 opponent_variance(1.0F / 3.0F, 1.0F / 2.0F, 3.0F / 8.0F);
 
 static inline auto stabilized(const float3 light, const Noise_profile noise) -> float3 {
-    const float offset = noise.read / (noise.shot * noise.shot);
-    return 2.0F * metal::copysign(metal::sqrt(metal::abs(light) / noise.shot + offset) - metal::sqrt(offset), light);
+    return 2.0F * light / (metal::sqrt(noise.shot * metal::abs(light) + noise.read) + metal::sqrt(noise.read));
 }
 
 static inline auto restored(const float3 level, const Noise_profile noise) -> float3 {
-    const float root = metal::sqrt(noise.read) / noise.shot;
-    const float3 raised = 0.5F * metal::abs(level) + root;
-    return metal::copysign(noise.shot * (raised - root) * (raised + root), level);
+    return level * (0.25F * noise.shot * metal::abs(level) + metal::sqrt(noise.read));
 }
 
 }

@@ -70,10 +70,11 @@ static inline auto accumulated(const metal_accumulation settings, const metal::a
     const float4 mean = sums[0] / whole;
     const bool sampled = present(window[4]);
     const auto blended = [&] {
-        const float4 variance = metal::max(sums[1] / whole - mean * mean, 0.0F) + prior.variance;
+        const float4 rounding = mean * mean * (float(HALF_EPSILON) * float(HALF_EPSILON));
+        const float4 variance = metal::max(sums[1] / whole - mean * mean, rounding) + prior.variance;
         const float lag = 1.0F - remembered(settings.interval, settings.response);
-        const float drift = metal::mix(prior.drift, rec709_luma(mean.rgb) - blurred, lag);
-        const float error = metal::sqrt(rec709_luma(variance.rgb) * (sums[2].y / (whole * whole)) * lag / (2.0F - lag) + FLT_MIN);
+        const float drift = metal::fma(1.0F - lag, prior.drift, metal::sqrt(lag * (2.0F - lag)) * (rec709_luma(mean.rgb) - blurred));
+        const float error = metal::sqrt(rec709_luma(metal::fma(variance, float4(sums[2].y / (whole * whole)), rounding).rgb) + FLT_MIN);
         const float steady = 1.0F - metal::smoothstep(1.0F, 2.0F, metal::abs(drift) / metal::max(settings.certainty * error, FLT_MIN));
         const float4 offset = prior.mean - mean;
         const float kept = 1.0F / metal::max(metal::length(offset / metal::max(settings.clip * metal::sqrt(variance + FLT_MIN), FLT_MIN)), 1.0F);
@@ -84,8 +85,7 @@ static inline auto accumulated(const metal_accumulation settings, const metal::a
         const float level = rec709_luma(change.rgb);
         return History{metal::fma(change, float4(fresh), past), sampled ? 1.0F / fresh : held, drift * steady, (1.0F - fresh) * metal::fma(fresh, level * level, prior.variance)};
     };
-    const bool known = settings.half_life > 0.0F && prior.samples > 0.0F && present(blurred);
-    return !known ? History{sampled ? window[4] : mean, float(sampled), 0.0F, 0.0F} : sums[2].x > 0.0F ? blended() : prior;
+    return settings.half_life > 0.0F && prior.samples > 0.0F && present(blurred) ? sums[2].x > 0.0F ? blended() : prior : History{sampled ? window[4] : mean, float(sampled), 0.0F, 0.0F};
 }
 
 template <typename Agreement>

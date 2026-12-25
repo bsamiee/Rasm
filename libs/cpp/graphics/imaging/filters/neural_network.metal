@@ -69,7 +69,7 @@ template <typename Format, int Width, bool Weighing>
     const uint2 at = grid_position();
     const uint taps = settings.side * settings.side;
     const auto near = [&](const uint picture, const uint tap) {
-        const int2 place = int2(tap % settings.side, tap / settings.side) - int(settings.side / 2U);
+        const int2 place = int2(uint2(tap % settings.side, tap / settings.side)) - int(settings.side / 2U);
         return clamped(pictures[picture], int2(at) + place * int(settings.spacing));
     };
     const auto feature = [&](const uint index) {
@@ -85,9 +85,9 @@ template <typename Format, int Width, bool Weighing>
     const float4 center = near(0U, taps / 2U);
     const auto weighed = [&] {
         const auto score = [&](const uint tap) { return float(result[tap / 4U][tap % 4U]); };
-        const Steps<uint(Width)> window(taps);
-        const float peak = fold(window, -INFINITY, [&](const uint tap, const float held) { return metal::max(held, score(tap)); });
-        const auto sum = fold(window, metal::float2x4(0.0F), [&](const uint tap, const metal::float2x4 held) {
+        const Steps<uint(Width)> steps(taps);
+        const float peak = fold(steps, -INFINITY, [&](const uint tap, const float held) { return metal::max(held, score(tap)); });
+        const auto sum = fold(steps, metal::float2x4(0.0F), [&](const uint tap, const metal::float2x4 held) {
             const float share = metal::exp(score(tap) - peak);
             return held + metal::float2x4(share * near(0U, tap), float4(share));
         });

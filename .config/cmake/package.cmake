@@ -65,39 +65,59 @@ endfunction()
 
 # --- [INTERFACE_DIGEST]
 
-function(add_interface_digest target)
-    get_property(headers TARGET ${target} PROPERTY HEADER_SET)
+function(interface_digest target)
+    get_property(source TARGET ${target} PROPERTY SOURCE_DIR)
+    get_property(sets TARGET ${target} PROPERTY INTERFACE_HEADER_SETS)
     get_property(base TARGET ${target} PROPERTY HEADER_DIRS)
-    cmake_path(ABSOLUTE_PATH base NORMALIZE)
-    cmake_path(RELATIVE_PATH CMAKE_CURRENT_SOURCE_DIR BASE_DIRECTORY "${base}" OUTPUT_VARIABLE folder)
-    set(generated "${CMAKE_CURRENT_BINARY_DIR}/interface")
-    set(digest_header "${generated}/${folder}/interface_digest.h")
-    set(sidecar "${CMAKE_CURRENT_BINARY_DIR}/${target}.digest")
-    set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/digest.cmake")
-    string(REGEX REPLACE "^[^-]+-" "" library "${target}")
-    string(MAKE_C_IDENTIFIER "${library}_interface_digest" constant)
-    add_custom_command(
-        OUTPUT "${digest_header}" "${sidecar}"
-        COMMAND
-            "${CMAKE_COMMAND}" "-Dinterface_root=${base}" "-Dinterface_headers=${headers}" "-Dinterface_output=${digest_header};${sidecar}"
-            "-Dinterface_content=#pragma once\\n\\nconstexpr unsigned long long ${constant} = 0x@digest@\\;;@digest@" -P "${script}"
-        DEPENDS ${headers} "${script}"
-        VERBATIM
-    )
-    target_sources(${target} PUBLIC FILE_SET interface_digest TYPE HEADERS BASE_DIRS "${generated}" FILES "${digest_header}")
-    add_custom_target(${target}_digest DEPENDS "${digest_header}")
+    cmake_path(ABSOLUTE_PATH base BASE_DIRECTORY "${source}" NORMALIZE)
+    cmake_path(RELATIVE_PATH source BASE_DIRECTORY "${base}" OUTPUT_VARIABLE package)
+    set(folder "${CMAKE_BINARY_DIR}/interface/${target}")
+    set(interface_digest "${folder}/digest")
+    set(interface_layout "${folder}/layout.metal")
+    set(interface_include "${folder}/include")
+    set(interface_header "${interface_include}/${package}/interface_digest.h")
+    get_property(declared SOURCE "${interface_digest}" PROPERTY GENERATED)
+    if(NOT declared)
+        set(headers "")
+        foreach(set IN LISTS sets)
+            get_property(files TARGET ${target} PROPERTY HEADER_SET_${set})
+            list(APPEND headers ${files})
+        endforeach()
+        list(FILTER headers INCLUDE REGEX "\\.h$")
+        list(TRANSFORM headers REPLACE "^([^/].*)$" "${source}/\\1")
+        set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/digest.cmake")
+        string(REGEX REPLACE "^[^-]+-" "" name "${target}")
+        string(MAKE_C_IDENTIFIER "${name}_interface_digest" constant)
+        add_custom_command(
+            OUTPUT "${interface_digest}" "${interface_layout}" "${interface_header}"
+            COMMAND
+                "${CMAKE_COMMAND}" "-Dinterface_root=${base}" "-Dinterface_headers=${headers}" "-Dinterface_depfile=${folder}/dependencies"
+                "-Dinterface_output=${interface_digest};${interface_layout};${interface_header}"
+                "-Dinterface_content=@digest@;[[visible]] void layout_@digest@() {};#pragma once\\n\\nconstexpr unsigned long long ${constant} = 0x@digest@\\;" -P "${script}"
+            DEPENDS ${headers} "${script}"
+            DEPFILE "${folder}/dependencies"
+            VERBATIM
+        )
+    endif()
+    return(PROPAGATE interface_digest interface_layout interface_include interface_header)
+endfunction()
+
+function(add_interface_digest target)
+    interface_digest(${target})
+    target_sources(${target} PUBLIC FILE_SET interface_digest TYPE HEADERS BASE_DIRS "${interface_include}" FILES "${interface_header}")
+    add_custom_target(${target}_digest DEPENDS "${interface_header}")
     get_directory_property(members BUILDSYSTEM_TARGETS)
     foreach(member IN LISTS members)
         get_property(type TARGET ${member} PROPERTY TYPE)
         if(type STREQUAL OBJECT_LIBRARY)
-            target_include_directories(${member} PRIVATE "${generated}")
+            target_include_directories(${member} PRIVATE "${interface_include}")
             add_dependencies(${member} ${target}_digest)
         endif()
     endforeach()
     add_custom_command(
         TARGET ${target}
         POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${sidecar}" "$<TARGET_FILE:${target}>.digest"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${interface_digest}" "$<TARGET_FILE:${target}>.digest"
         VERBATIM
     )
 endfunction()

@@ -398,10 +398,13 @@ TEST_CASE("Blends of unbounded light stay finite, positive and without steps acr
         const auto source = image.plane(steps, steps, [&](NSUInteger x, NSUInteger) { return ramp(x); });
         const auto actual = composite(image, backdrop, source, mode, {.space = scene_light});
         CHECK(std::ranges::all_of(actual, [](const auto& pixel) static { return std::isfinite(pixel[0]) && pixel[0] >= 0; }));
-        const auto rises = [&](NSUInteger at, NSUInteger next) { return std::pair{double(actual[at][0]), double(actual[next][0])}; };
-        const auto smooth = [](std::pair<double, double> pair) static { return pair.second >= pair.first * (1 - 1e-5) && pair.second <= pair.first * std::exp2(2.5 / per_stop) + 1e-6; };
-        CHECK(std::ranges::all_of(std::views::indices(steps * (steps - 1)), [&](NSUInteger at) { return smooth(rises(at, at + steps)); }));
-        CHECK(std::ranges::all_of(std::views::indices(steps * steps), [&](NSUInteger at) { return at % steps == steps - 1 || smooth(rises(at, at + 1)); }));
+        const auto smooth = [&](NSUInteger at, NSUInteger next, NSUInteger step) {
+            const auto level = double(actual[at][0]);
+            const auto rise = double(actual[next][0]) - level;
+            return rise >= level * -1e-5 && rise <= level * (std::exp2(2.5 / double(per_stop)) - 1) + double(ramp(step + 1)[0]) - double(ramp(step)[0]);
+        };
+        CHECK(std::ranges::all_of(std::views::indices(steps * (steps - 1)), [&](NSUInteger at) { return smooth(at, at + steps, at / steps); }));
+        CHECK(std::ranges::all_of(std::views::indices(steps * steps), [&](NSUInteger at) { return at % steps == steps - 1 || smooth(at, at + 1, at % steps); }));
     });
 }
 
@@ -432,8 +435,8 @@ TEST_CASE("Screened light never falls below its brighter input nor exceeds the s
             {.space = scene_light});
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& pixel) {
             std::ranges::for_each(std::views::indices(3UZ), [&](std::size_t channel) {
-                const double under{levels[y][channel]};
-                const double over{levels[x][channel]};
+                const auto under = double(levels[y][channel]);
+                const auto over = double(levels[x][channel]);
                 CAPTURE(under, over);
                 CHECK(double(pixel[channel]) >= std::max(under, over) * (1 - 1e-6));
                 CHECK(double(pixel[channel]) <= (under + over) * (1 + 1e-6));
@@ -452,7 +455,7 @@ TEST_CASE("Component blends of light take luminance from the working primaries a
     const auto level = [](const auto& rgb) static { return double(rec709.x) * double(rgb[0]) + double(rec709.y) * double(rgb[1]) + double(rec709.z) * double(rgb[2]); };
     const auto actual = with_image(1, 1, [&](const Image& image) { return composite(image, image.solid(backdrop), image.solid(source), mode, {.space = scene_light}).front(); });
     CHECK_THAT(level(actual), Catch::Matchers::WithinRel(level(from_source ? source : backdrop), 1e-5));
-    CHECK(std::ranges::min(actual) >= -1e-6F);
+    CHECK(double(std::ranges::min(actual)) >= -1e-6 * level(actual));
 }
 
 TEST_CASE("A gel tints what is behind it, two gels multiply and neither lowers the light of a glow", "[gpu][color]") {

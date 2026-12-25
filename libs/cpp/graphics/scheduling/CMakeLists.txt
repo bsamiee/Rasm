@@ -2,11 +2,11 @@ project(rasm-scheduling VERSION 0.1.0 DESCRIPTION "Compute passes on Metal 4 que
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(${PROJECT_NAME} STATIC pipelines.mm schedule.mm transients.mm)
+add_library(${PROJECT_NAME} STATIC pipelines.mm records.mm schedule.mm transients.mm)
 target_sources(
     ${PROJECT_NAME}
     PUBLIC
-        FILE_SET HEADERS BASE_DIRS ../.. FILES outcome.hpp pace.h pipelines.hpp schedule.hpp transients.hpp
+        FILE_SET HEADERS BASE_DIRS ../.. FILES outcome.hpp pace.h pipelines.hpp records.hpp schedule.hpp transients.hpp
     INTERFACE
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap
 )

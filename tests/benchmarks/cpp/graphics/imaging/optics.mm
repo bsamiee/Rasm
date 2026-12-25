@@ -58,7 +58,6 @@ using test::metal::Stitched_graph;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr MTLSize tile_group{.width = 32U, .height = 8U, .depth = 1U};
-constexpr std::uint32_t minimum_side = 8U;
 constexpr float sector_uniformity = 2.0F;
 
 constexpr std::array<std::int64_t, 3> convolution_sides{3, 9, 15};
@@ -337,9 +336,12 @@ auto ghosts_workload(const Compute_harness& harness, const benchmark::State& sta
 auto bokeh_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const auto cap = static_cast<float>(state.range(2));
-    const auto shift = static_cast<std::size_t>(std::countr_zero(minimum_side));
-    const auto levels = (static_cast<std::size_t>(std::bit_width(std::max(extent.width, extent.height) - 1U)) + shift - 1U) / shift;
-    const auto minima = std::views::indices(levels) | std::views::transform([&](std::size_t at) { return reduced(extent, shift * (at + 1U)); }) | std::ranges::to<std::vector>();
+    constexpr NSUInteger slots = 13U;
+    constexpr NSUInteger side = 16U;
+    const auto last = static_cast<NSUInteger>(std::bit_width(std::max(extent.width, extent.height))) - 1U;
+    const auto held = last > 7U ? std::vector<NSUInteger>{7U, last} : std::vector<NSUInteger>{last};
+    const Extent tiles{.width = std::max(extent.width >> 6U, 1U), .height = std::max(extent.height >> 6U, 1U)};
+    const std::vector<packed_float4> pending(1UZ + tiles.pixels());
     const Bokeh_depth_parameters depth_parameters{.radius_scale = uniform_varying(cap), .focus_distance = 3.0F, .focus_distance_residual = 0.0F, .cap = cap, .pad = 0U};
     const metal_bokeh_gather_parameters gather_parameters{
         .iris = default_iris,
@@ -354,7 +356,7 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
     };
     return lift(
         [&](id<MTLBuffer> program,
-            id<MTLBuffer> quads,
+            id<MTLBuffer> scratch,
             id<MTLBuffer> gather,
             id<MTLTexture> radii,
             const std::vector<id<MTLTexture>>& nearest,
@@ -364,13 +366,18 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
             id<MTLTexture> first_depth,
             id<MTLTexture> second_depth) {
             const auto frame = [&](id<MTLTexture> source, id<MTLTexture> depth) {
-                const auto reduction = std::views::indices(levels) | std::views::transform([&](std::size_t at) {
-                    return kernel({.entry = "image_minimum"}, minima[at], nearest[at], {at == 0U ? radii : nearest[at - 1U]}, {quads});
-                });
+                test::metal::Dispatch reduction{.entry = "pyramid_minimum",
+                    .buffers = {{.index = 0, .buffer = scratch}},
+                    .textures = {{.index = slots, .texture = radii}},
+                    .threadgroup_memory = {{.index = 0, .length = (((2U * side - 1U) * (2U * side - 1U)) + (side * side) + 1U) * sizeof(packed_float4)}},
+                    .threadgroup = MTLSizeMake(side, side, 1U),
+                    .threadgroups = tiles.size()};
+                reduction.textures.append_range(
+                    std::views::zip_transform([](NSUInteger level, id<MTLTexture> texture) { return test::metal::Texture_binding{.index = level, .texture = texture}; }, held, nearest));
                 return std::views::concat(
                            std::views::single(
                                kernel({.entry = "color_program", .stitched = Stitched_graph{.function_name = "color_run", .steps = {"bokeh_depth"}}}, extent, radii, {depth}, {program})),
-                           reduction,
+                           std::views::single(reduction),
                            std::views::single(kernel({.entry = "bokeh_gather"}, extent, output, {source, radii, nearest.back()}, {gather})))
                        | std::ranges::to<std::vector<Step>>();
             };
@@ -383,10 +390,12 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
             };
         },
         harness.upload(record_bytes(depth_parameters)),
-        harness.upload(std::views::single(minimum_side / 2U)),
+        harness.upload(pending),
         harness.upload(std::views::single(gather_parameters)),
         plane_of(harness, extent, MTLPixelFormatR32Float),
-        test::metal::collected(minima | std::views::transform([&harness](Extent level) { return plane_of(harness, level, MTLPixelFormatR32Float); })),
+        test::metal::collected(held | std::views::transform([&](NSUInteger level) {
+            return plane_of(harness, Extent{.width = std::max(extent.width >> level, 1U), .height = std::max(extent.height >> level, 1U)}, MTLPixelFormatR32Float);
+        })),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
         image_of(harness, extent, 0U),
         image_of(harness, extent, 1U),

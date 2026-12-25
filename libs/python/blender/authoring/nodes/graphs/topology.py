@@ -1,7 +1,7 @@
 """Declarative nodes, links, and graph composition."""
 
 from collections import defaultdict
-from collections.abc import Hashable, Iterable, Mapping
+from collections.abc import Hashable, Iterable, Iterator, Mapping
 from functools import cached_property
 from itertools import chain, count
 from pathlib import Path
@@ -133,23 +133,21 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
         entries = (*(item for part in held for item in part.nodes.items()), *nodes)
         paired = tuple(dict.fromkeys((*(pair for part in held for pair in part.zones), *zones)))
 
-        def competing[K: Hashable, T](rows: tuple[tuple[K, T], ...], index: Mapping[K, T], member: str, /) -> Iterable[Fault]:
+        def competing[K: Hashable, T](rows: tuple[tuple[K, T], ...], member: str, /) -> Iterator[Fault]:
+            index = dict(rows)
             return (fault for key in dict.fromkeys(key for key, value in rows if value != index[key]) for fault in Fault.of(Reason.OUTSIDE, kind, key, member=member))
 
-        by_key = dict(entries)
-        zone_inputs = tuple((zone.input_key, zone.output_key) for zone in paired)
-        zone_outputs = tuple((output, entry) for entry, output in zone_inputs)
         faults = chain(
             (fault for part in held if part.kind is not kind for fault in Fault.of(Reason.OUTSIDE, kind, part.kind, member="tree kind")),
-            competing(entries, by_key, "distinct node keys"),
-            competing(zone_inputs, dict(zone_inputs), "one output per zone input"),
-            competing(zone_outputs, dict(zone_outputs), "one input per zone output"),
+            competing(entries, "distinct node keys"),
+            competing(tuple((zone.input_key, zone.output_key) for zone in paired), "one output per zone input"),
+            competing(tuple((zone.output_key, zone.input_key) for zone in paired), "one input per zone output"),
         )
         match next(faults, None):
             case None:
                 paths = {path: value for part in held for path, value in part.paths.items()} | dict(member_paths(members))
                 unique = dict.fromkeys(occurrence for part in (*(part.links for part in held), links) for occurrence in occurrences(part))
-                return Ok(cls(kind=kind, members=paths, nodes=by_key, links=tuple(link for link, _ in unique), zones=paired))
+                return Ok(cls(kind=kind, members=paths, nodes=dict(entries), links=tuple(link for link, _ in unique), zones=paired))
             case first:
                 return Error((first, *faults))
 

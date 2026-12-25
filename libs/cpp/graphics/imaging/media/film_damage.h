@@ -63,7 +63,9 @@ typedef struct Flicker_gain {
 
 typedef struct Film_gate {
     Film_format format;
-    packed_float2 frame PARAMETER(parameter_unit_micrometer, 1000.0F, 3.0E+5F, "Width and height of the opening");
+    metal_grid_origin origin MEANING("Pixel of the frame at the first pixel of the picture");
+    packed_float2 frame PARAMETER(parameter_unit_micrometer, 1000.0F, 3.0E+5F, "Width and height of the frame on the film");
+    float opening PARAMETER(parameter_unit_one, 0.5F, 1.0F, "Share of the frame the gate shows");
     float corner PARAMETER(parameter_unit_micrometer, 0.0F, 1.0E+4F, "Radius of the corners of the opening");
     float edge PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Blur of the edge of the opening");
     packed_float2 weave PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Deviation of the picture across and along the film") USUAL(0.0F, 30.0F);
@@ -77,7 +79,7 @@ typedef struct Film_gate {
 } Film_gate;
 
 static_assert(sizeof(Film_marks) == 96U && alignof(Film_marks) == 4U);
-static_assert(sizeof(Film_damage) == 80U && sizeof(Picture_damage) == 84U && sizeof(Flicker_gain) == 32U && sizeof(Film_gate) == 68U);
+static_assert(sizeof(Film_damage) == 80U && sizeof(Picture_damage) == 84U && sizeof(Flicker_gain) == 32U && sizeof(Film_gate) == 80U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -188,7 +190,7 @@ struct Film_mark {
     }
 
     auto mold(const float2 at) const -> Film_wear {
-        constexpr uint generations = 6U;
+        constexpr Steps<6U> generations;
         constexpr float trunks = 7.0F;
         constexpr float spacing = 14.0F;
         const float radius = metal::length(at);
@@ -196,7 +198,7 @@ struct Film_mark {
         const float reach = metal::max(metal::length(grew), kind.width);
         const float extent = 0.5F * size * (0.75F + 0.6F * noise(at / radius, 0.6F, 4U));
         const float turned = metal::precise::atan2(grew.y, grew.x) / math_tau + 0.5F;
-        const float web = fold(0U, generations, 1U, 0.0F, [&](const uint level, const float thickest) {
+        const float web = fold(generations, 0.0F, [&](const uint level, const float thickest) {
             const float arms = trunks * float(1U << level);
             const float place = turned * arms;
             const float4 arm = unit_draws(pcg(uint4(uint(place), level, key, 0U)));
@@ -254,22 +256,22 @@ struct Film_strip {
     auto scattered(const Film_marks kind, const float2 point, const float blur) const -> Film_wear {
         constexpr float square_centimeter = 1.0E+8F;
         constexpr float largest = 2.5F;
-        constexpr float most = 64.0F;
-        constexpr float neighbors = 3.0F;
+        constexpr uint most = 64U;
+        constexpr uint neighbors = 3U;
         const uint field = seeded(kind.seed);
         const float turned = kind.shape == film_mark_code_stroke ? metal::sin(metal::min(metal::abs(kind.angle) + largest * kind.angle_spread + 0.5F * kind.curl, M_PI_2_F)) : 1.0F;
         const float2 reach = 0.5F * kind.size * metal::exp(largest * kind.size_spread) * float2(turned, 1.0F) + 2.0F * kind.width + blur;
         const float crowd = kind.density / square_centimeter;
         const float tall = metal::ceil(2.0F * reach.y);
         const float2 cell(metal::max(2.0F * reach.x, 1.0F / (crowd * tall)), tall);
-        const float expected = metal::min(crowd * cell.x * cell.y, most);
+        const float expected = metal::min(crowd * cell.x * cell.y, float(most));
         const uint places = uint(metal::ceil(expected));
         const ulong travelled = ulong(kind.place == film_place_code_strip ? film.index : 0U) * ulong(film.pitch);
         const int row = int(travelled / ulong(tall));
         const float2 place = point + float2(0.0F, float(travelled % ulong(tall)));
         const float2 first = metal::floor((place - reach) / cell);
-        const uint2 span = uint2(metal::clamp(metal::floor((place + reach) / cell) - first + 1.0F, 1.0F, neighbors));
-        return fold(0U, span.x * span.y * places, 1U, Film_wear{0.0F, 0.0F}, [&](const uint step, const Film_wear held) {
+        const uint2 span = uint2(metal::clamp(metal::floor((place + reach) / cell) - first + 1.0F, 1.0F, float(neighbors)));
+        return fold(Steps<neighbors * neighbors * most>(span.x * span.y * places), Film_wear{0.0F, 0.0F}, [&](const uint step, const Film_wear held) {
             const uint order = step / places;
             const int2 corner = int2(first) + int2(uint2(order % span.x, order / span.x));
             const uint4 words = pcg(uint4(uint2(corner + int2(0, row)), step % places, field));
@@ -310,7 +312,7 @@ static inline auto damaged(const float4 dyes, const uint2 at, const Film_damage 
     constexpr uint most = 12U;
     const float2 point = shading::sample_position(at + uint2(film.origin.x, film.origin.y)) * film.format.pixel - 0.5F * float2(film.frame);
     const Film_strip strip{film, point};
-    const Film_wear worn = fold(0U, metal::min(film.populations, most), 1U, Film_wear{0.0F, 0.0F}, [&](const uint index, const Film_wear held) { return held + strip(marks[index]); });
+    const Film_wear worn = fold(Steps<most>(film.populations), Film_wear{0.0F, 0.0F}, [&](const uint index, const Film_wear held) { return held + strip(marks[index]); });
     const auto uneven = [&] { return 2.0F * film.unevenness * gradient_noise(Noise_point((point + float2(0.0F, float(film.index) * film.pitch)) / film.unevenness_size), seeded(film.seed)); };
     const float developed = film.unevenness > 0.0F ? 1.0F + uneven() : 1.0F;
     return float4(dyes.rgb * layers_kept(depths, worn.depth) * (1.0F - float3(film.fading)) * developed, dyes.a + worn.density);

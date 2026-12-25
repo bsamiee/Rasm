@@ -71,8 +71,8 @@ struct simulation_fluid {
     auto open(std::size_t level) const -> id<MTLTexture> _Nullable { return scene->obstacles.count > 0U ? levels[level].faces : nil; }
 
     auto change(const simulation_scene& next) -> graphics::scheduling::Outcome<>;
-    auto advance(id<MTL4CommandQueue> queue, double time) -> graphics::scheduling::Outcome<>;
-    auto draw(id<MTL4CommandQueue> queue, const fire_layer& layer, const simulation_drawing& drawing) -> graphics::scheduling::Outcome<>;
+    auto advance(double time) -> graphics::scheduling::Outcome<>;
+    auto draw(const fire_layer& layer, const simulation_drawing& drawing) -> graphics::scheduling::Outcome<>;
 
 private:
     auto state() const -> std::array<id<MTLTexture>, 4> { return {velocity, quantity, levels.front().pressure, reaction}; }

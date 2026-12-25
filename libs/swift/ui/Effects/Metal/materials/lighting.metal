@@ -6,7 +6,7 @@
 #include "graphics/effects/blur.h"
 #include "graphics/effects/coverage.h"
 #include "graphics/effects/light.h"
-#include "graphics/imaging/optics/flares.h"
+#include "graphics/imaging/lens/flares.h"
 #include "graphics/imaging/procedural/patterns.h"
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/blend.h"
@@ -36,7 +36,7 @@ static inline auto exposed(const float4 light, const shader_light_source source,
     return coverage * bright_light(light.rgb, source.threshold * light.a, source.knee * light.a);
 }
 
-static inline auto emitted(const float4 base, const float3 light) -> float4 { return light_layer(light).over(packed_layer(base)).packed(); }
+static inline auto emitted(const float4 base, const float3 light) -> float4 { return float4(base.rgb + light, base.a); }
 
 static inline auto spread_source(const Layer_site at, const shader_light_source source, const float2 position) -> float3 {
     const half4 tap = at.clamped(position);
@@ -112,9 +112,10 @@ struct Lens_flare {
         const float unit = 1.0F / side;
         const metal_noise_source_parameters streaks{1.0F, 1.0F, 0.0F, 0.0F, 0.0F, {2.0F, 0.563F, 2.0F}, 0.0F, 3, metal_noise_basis_code_perlin, {metal_fractal_code_fbm, 0.0F, 1.0F}, {}, {}, {}, {}};
         const Flare_layer lens{
+            {},
+            {{}, {}, {record.iris, record.fringe, -0.2F, 0.35F, 0.0F}},
             {{}, {}, packed_float2(record.origin * extent), 0U},
             streaks,
-            record.iris,
             {as_type<int>(record.seed), 0U, 0U},
             {as_type<int>(record.seed), 0U, 1U},
             {{packed_float2(unit, 0.0F), packed_float2(0.0F, -unit), packed_float2(-0.5F * extent.x * unit, 0.5F * extent.y * unit)}},
@@ -143,7 +144,6 @@ struct Lens_flare {
             record.ghost_variation,
             record.ghost_softness,
             record.ghosts,
-            record.fringe,
             record.bar_falloff,
             record.ghost_spacing
         };
@@ -191,66 +191,11 @@ struct Rim_light {
     auto operator()(const Layer_site at) const -> half4 {
         const half4 center = at.center();
         const auto rimmed = [&] {
-            const auto alpha = [&](const float2 offset) { return float(at.tap(offset).a); };
-            const float2 grad = -central_difference(alpha, float2(0.0F), record.width);
-            const float edge = metal::saturate(metal::fast::length(grad));
-            const float facing = metal::saturate(metal::dot(safe_normalize(grad), record.facing));
-            const float rim = metal::saturate(0.5F + 0.5F * erfinv(metal::clamp(metal::fma(edge, 1.9F, -0.95F), -0.98F, 0.98F))) * facing;
+            const float2 fall = -central_difference([&](const float2 offset) { return float(at.tap(offset).a); }, float2(0.0F), record.width);
+            const float rim = metal::saturate(metal::dot(fall, record.facing));
             return lit_surface(at.site.encoding, center, at.site.light(0U) * (rim * record.intensity));
         };
         return center.a < 1e-4H ? center : rimmed();
-    }
-};
-
-struct Layer_styles {
-    shader_layer_styles record;
-
-    auto enabled(const shader_layer_effect_flags flags) const -> bool { return (record.flags & flags) != 0U; }
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const half4 center = at.center();
-        const half inside = center.a;
-        const auto alpha = [&](const float2 offset) { return at.tap(offset).a; };
-        const auto coverage = [&](const float2 offset, const float radius) {
-            const auto tap = [&](const float2 point, const float weight) { return metal::float2x4(float4(float(at.sample(point).a) * weight), float4(weight)); };
-            return radius > 0.0F ? half(blur_disc(tap, Blur_footprint{at.site.position + offset, radius, record.taps, 1.0F / 3.0F}, at.site.pixel).x) : alpha(offset);
-        };
-        const auto layer = [&](const shader_layer_effect_flags flag, const half4 color, const float falloff, const auto amount) {
-            return enabled(flag) ? color * half(coverage_falloff(float(amount()), falloff)) : half4(0.0H);
-        };
-        const auto behind = [&] {
-            const half4 drop =
-                layer(shader_layer_effect_flags_drop_shadow, at.site.colors[0], record.drop_shadow_falloff, [&] { return coverage(-record.drop_shadow_offset, record.drop_shadow_radius); });
-            const half4 outer = layer(shader_layer_effect_flags_outer_glow, at.site.colors[2], record.outer_glow_falloff, [&] {
-                return metal::saturate(2.0H * (coverage(float2(0.0F), record.outer_glow_radius) - inside));
-            });
-            return blend_normal_premul(drop, outer);
-        };
-        const auto details = [&] {
-            const bool inset = enabled(shader_layer_effect_flags_inner_shadow) || enabled(shader_layer_effect_flags_satin);
-            const half shifted = inset ? coverage(-record.inner_shadow_offset, record.inner_shadow_radius) : 0.0H;
-            const float2 axis = record.bevel_depth * record.facing;
-            const half lighting = enabled(shader_layer_effect_flags_bevel) ? alpha(-axis) - alpha(axis) : 0.0H;
-            const half4 shadow = layer(shader_layer_effect_flags_inner_shadow, at.site.colors[1], record.inner_shadow_falloff, [&] { return 1.0H - shifted; });
-            const half4 glow = layer(shader_layer_effect_flags_inner_glow, at.site.colors[3], record.inner_glow_falloff, [&] {
-                return metal::saturate(2.0H * (inside - coverage(float2(0.0F), record.inner_glow_radius)));
-            });
-            const half4 satin = layer(shader_layer_effect_flags_satin, at.site.colors[1], record.inner_shadow_falloff, [&] {
-                return metal::abs(shifted - coverage(record.inner_shadow_offset, record.inner_shadow_radius));
-            });
-            const half4 bevel = layer(shader_layer_effect_flags_bevel, at.site.colors[lighting >= 0.0H ? 5U : 6U], record.bevel_falloff, [&] { return metal::abs(lighting); });
-            const half4 lit = blend_normal_premul(blend_normal_premul(blend_normal_premul(shadow, glow), satin), bevel);
-            return half4(lit.rgb * inside + center.rgb * (1.0H - lit.a), inside);
-        };
-        const auto outline = [&] {
-            const float2 x(record.stroke_width * (record.stroke_position == shader_stroke_position_center ? 0.5F : 1.0F), 0.0F);
-            const half4 near(alpha(x), alpha(-x), alpha(x.yx), alpha(-x.yx));
-            const half outer = metal::max(metal::max(metal::max3(near.x, near.y, near.z), near.w) - inside, 0.0H);
-            const half inner = metal::max(inside - metal::min(metal::min3(near.x, near.y, near.z), near.w), 0.0H);
-            return metal::saturate((record.stroke_position == shader_stroke_position_inside ? 0.0H : outer) + (record.stroke_position == shader_stroke_position_outside ? 0.0H : inner));
-        };
-        const half4 styled = blend_normal_premul(inside < 1.0H ? behind() : half4(0.0H), inside > 0.0H ? details() : center);
-        return blend_normal_premul(styled, layer(shader_layer_effect_flags_stroke, at.site.colors[4], 1.0F, outline));
     }
 };
 
@@ -260,14 +205,11 @@ struct Backlit_tile {
     auto operator()(const Site at) const -> half4 {
         const float2 half_size = at.half_size();
         const float radius = metal::max(record.radius, metal::min(half_size.x, half_size.y) * record.rounding);
-        const float2 point = at.centered();
-        const auto shape = [&](const float2 site) { return sdf_continuous_squircle(site, half_size * record.fill, radius); };
-        const float d = shape(point);
-        const float proximity = metal::max(d, 0.0F) / record.falloff;
-        const float glow = metal::fast::exp(-0.5F * proximity * proximity) * record.strength;
-        const float bevel = metal::saturate(0.5F + 0.5F * metal::dot(safe_normalize(central_difference(shape, point, at.pixel)), record.facing));
-        const half4 tile = at.colors[1] * half(sdf_aa_fill(d, at.pixel));
-        const half4 lit = lit_space(at.encoding, tile, at.light(0U) * (float(at.colors[0].a) * (glow + sdf_aa_stroke(d, at.pixel, at.pixel) * bevel)));
+        const auto [d, slope] = sdf_shape_contour(at.centered(), half_size * record.fill, radius, true);
+        const float glow = gaussian_weight(metal::max(d, 0.0F) * metal::max(d, 0.0F), record.falloff) * record.strength;
+        const float bevel = metal::saturate(0.5F + 0.5F * metal::dot(slope, record.facing));
+        const half4 tile = at.colors[1] * half(field_coverage(d, at.pixel));
+        const half4 lit = lit_space(at.encoding, tile, at.light(0U) * (float(at.colors[0].a) * (glow + field_stroke(d, at.pixel, at.pixel) * bevel)));
         return blend_normal_premul(lit, at.color);
     }
 };
@@ -297,19 +239,17 @@ struct Radiance {
         const float interval = record.reach / float(record.steps);
         const auto traced = [&](const float2 ray, const float) {
             return fold(
-                1U,
-                record.steps + 1U,
-                1U,
+                Steps<shader_most_radiance_steps>(record.steps),
                 float3(0.0F),
                 [&](const uint step, const float3) {
-                    const float dist = float(step) * interval;
+                    const float dist = float(step + 1U) * interval;
                     const float4 tap = float4(at.tap(ray * dist));
                     const float excess = metal::max(rec709_luma(tap.rgb) - record.threshold * tap.a, 0.0F);
                     return tap.rgb * (excess * metal::fast::exp(-record.falloff * dist));
                 },
                 [](const float3 light) { return metal::all(light == 0.0F); });
         };
-        const float count = float(record.rays);
+        const float count = float(metal::min(record.rays, uint(shader_most_radiance_rays)));
         const float3 gathered = radial_sum(float3(0.0F), pixel_bearing(at.site.position, at.site.pixel), math_tau / count, count, traced) / count;
         return lit_space(at.site.encoding, at.center(), display_decoded(gathered * record.intensity, at.site.encoding));
     }
@@ -394,7 +334,6 @@ INSTANTIATE_EFFECT("lens_flare", half4, Lens_flare<false>);
 INSTANTIATE_KERNEL("image_lens_flare", image_effect, Lens_flare<true>);
 INSTANTIATE_IMAGE_EFFECT("god_rays", SwiftUI::Layer, God_rays);
 INSTANTIATE_IMAGE_EFFECT("rim_light", SwiftUI::Layer, Rim_light);
-INSTANTIATE_EFFECT("layer_styles", SwiftUI::Layer, Layer_styles);
 INSTANTIATE_IMAGE_EFFECT("backlit_tile", half4, Backlit_tile);
 INSTANTIATE_IMAGE_EFFECT("ambient_wash", half4, Ambient_wash);
 INSTANTIATE_IMAGE_EFFECT("radiance", SwiftUI::Layer, Radiance);

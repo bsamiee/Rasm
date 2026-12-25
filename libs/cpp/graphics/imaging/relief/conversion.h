@@ -72,7 +72,8 @@ static inline auto pooled(const uint2 pixel, const uint2 target, const uint2 sou
     const auto [moments, range] = fold_footprint(pixel, target, source, Pool{float3(0.0F), float2(INFINITY, -INFINITY)}, [&](const uint2 at, const float share, const Pool held) {
         const Relief_statistics part = read(at);
         const float offset = part.mean - origin;
-        return present(offset) ? Pool{held.moments + share * float3(1.0F, offset, part.variance + offset * offset), float2(metal::min(held.range.x, part.minimum), metal::max(held.range.y, part.maximum))} : held;
+        const float3 counted = share * float3(1.0F, offset, part.variance + offset * offset);
+        return present(offset) ? Pool{held.moments + counted, float2(metal::min(held.range.x, part.minimum), metal::max(held.range.y, part.maximum))} : held;
     });
     const float2 mean = moments.yz / moments.x;
     return {origin + mean.x, range.x, range.y, metal::max(0.0F, mean.y - mean.x * mean.x)};

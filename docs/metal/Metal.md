@@ -318,7 +318,7 @@ Build the layer shader once as Metal IR, then specialize distinct pipeline descr
 
 ```bash
 xcrun -sdk macosx metal -mmacosx-version-min=27.0 kernels.metal -o kernels.metallib
-xcrun metal-tt -gpu-family metal4 -macos-version-min=27.0 \
+xcrun metal-tt -gpu-family metal4 \
     -L "$library_dir" "$pipeline_script" -o "$archive"
 ```
 

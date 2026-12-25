@@ -103,15 +103,15 @@ public struct ImageGuidedFilter: Sendable {
         func averaged(_ column: UInt32, _ tolerance: Float) -> Pass {
             ImageGPU.kernel(
                 "guided_average", into: column == 0 ? planes.1 : planes.0, reading: [column == 0 ? planes.0 : planes.1],
-                buffers: [.value(GuidedAverageParameters(radius: reach, rows: UInt32(rows), column: column, tolerance: tolerance)), ImageGPU.origin])
+                buffers: [.value(GuidedAverageParameters(radius: reach, rows: UInt32(rows), column: column, tolerance: tolerance))])
         }
         let moments = GuidedMomentsParameters(luminance: .init(x: weights.x, y: weights.y, z: weights.z), rows: UInt32(rows), channels: channels, externalGuide: guide == nil ? 0 : 1)
         let restored = GuidedReconstructionParameters(luminance: .init(x: weights.x, y: weights.y, z: weights.z), rows: UInt32(rows), channels: channels)
         return [
             ImageGPU.kernel(
-                "guided_moments", into: planes.0, reading: [source, guide ?? source], buffers: [.value(moments), ImageGPU.origin], grid: .threads(MTLSize(width: width, height: rows, depth: 1))),
+                "guided_moments", into: planes.0, reading: [source, guide ?? source], buffers: [.value(moments)], grid: .threads(MTLSize(width: width, height: rows, depth: 1))),
             averaged(0, 0), averaged(1, variance), averaged(0, 0), averaged(1, 0),
-            ImageGPU.kernel("guided_reconstruction", into: target, reading: [guide ?? source, planes.0], buffers: [.value(restored), ImageGPU.origin])
+            ImageGPU.kernel("guided_reconstruction", into: target, reading: [guide ?? source, planes.0], buffers: [.value(restored)])
         ]
     }
 }

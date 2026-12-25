@@ -1,0 +1,90 @@
+#pragma once
+
+#include "granular.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct material_soil {
+    material_bed bed;
+    material_stones stones MEANING("Stones and crumbs in the soil");
+    material_rind crust MEANING("Thin skin of settled fines, gone in places");
+    material_fractures shrinkage MEANING("Cracks through the whole layer as it dried, later ones ending on older ones at right angles, edges curling up");
+    material_fractures crazing MEANING("Cracks of a plate's own skin");
+    float seating PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of the height and tilt of a plate that came loose") USUAL(0.0F, 0.005F);
+    STAGE
+} material_soil;
+
+#ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto material_soil::operator()(const Surface_state held) const -> Surface_state {
+    const material_fractures plates = shrinkage;
+    const material_fractures skin = crazing;
+    const auto formed = [&](const Surface_state ground) { return ground >> bed >> stones >> crust; };
+    const auto crazed = [&](const Surface_state ground) { return skin.aperture > 0.0F ? fractured(skin, ground, formed) : formed(ground); };
+    const auto dried = [&] {
+        return fractured(plates, held, [&](const Surface_state plate) {
+            const Surface_state whole = crazed(plate);
+            return seating > 0.0F ? whole.raised(undulation(plate.stock, plates.spacing.x, plate.element) * seating) : whole;
+        });
+    };
+    return plates.aperture > 0.0F ? dried() : crazed(held);
+}
+
+#endif
+
+// --- [PRESETS] -------------------------------------------------------------------------
+
+#define EARTH(red, green, blue) {.color = {red, green, blue, 1.0F}, .roughness = 0.94F, .ior = 1.5F}
+#define SWELL(rise, extent) {.amplitude = rise, .reach = extent, .hurst = 0.75F, .ductility = 1.0F}
+#define CRUMB(red, green, blue) {.body = EARTH(red, green, blue), .variety = 0.16F}
+#define FISSURE(red, green, blue, deep) {.color = {red, green, blue, 1.0F}, .roughness = 0.96F, .ior = 1.5F, .relief = -deep}
+#define HAIRLINES(width, apart, block) {.filling = {.body = FISSURE(0.2F, 0.12F, 0.065F, 0.0014F), .opacity = 0.7F, .batter = 0.6F}, .walls = {.amplitude = 0.006F, .reach = 0.05F, .hurst = 0.75F, .ductility = 0.25F}, .spacing = {apart, apart, 0.0F}, .turn = 0.9F, .spread = 0.9F, .bend = 0.4F, .share = 0.8F, .aperture = width, .aperture_spread = 0.6F, .scaling = 0.7F, .sheets = 2U, .ratio = 0.6F, .taper = 0.6F, .segment = 0.05F, .branches = 1U, .branch_angle = 0.8F, .branch_length = 0.4F, .seed = block}
+
+// --- [DRIED]
+
+PRESET material_soil material_soil_dried_mud = {
+    .bed = {.body = EARTH(0.68F, 0.44F, 0.25F), .swell = SWELL(0.004F, 0.7F), .grain = 0.006F, .relief = 0.0003F, .persistence = 0.6F, .speckle = 0.03F, .mottle = 0.05F, .patch = 0.15F, .porosity = 0.9F, .seed = 1U},
+    .shrinkage = {.filling = {.body = FISSURE(0.26F, 0.155F, 0.075F, 0.018F), .margin = FISSURE(0.52F, 0.31F, 0.13F, 0.005F), .opacity = 1.0F, .margin_width = 0.008F, .margin_spread = 0.7F, .batter = 0.6F},
+        .walls = {.amplitude = 0.024F, .reach = 0.3F, .hurst = 0.75F, .ductility = 0.6F}, .spacing = {0.62F, 0.62F, 0.0F}, .turn = 0.3F, .spread = 0.6F, .bend = 0.45F, .share = 1.0F, .aperture = 0.03F, .aperture_spread = 0.25F, .scaling = 0.6F, .divisions = 6U, .division = 0.86F, .rounding = 0.05F, .curl = 0.004F, .curl_reach = 0.022F, .seed = 2U},
+    .crazing = HAIRLINES(0.0011F, 0.07F, 3U), .seating = 0.003F
+};
+PRESET material_soil material_soil_playa = {
+    .bed = {.body = EARTH(0.255F, 0.185F, 0.135F), .swell = SWELL(0.005F, 0.4F), .grain = 0.002F, .relief = 0.0003F, .persistence = 0.65F, .speckle = 0.1F, .mottle = 0.08F, .patch = 0.12F, .porosity = 0.9F, .seed = 4U},
+    .stones = {.aggregate = {.packing = {.grading = {.openings = {0.009F, 0.005F, 0.0025F, 0.0012F}, .passing = {1.0F, 0.7F, 0.45F, 0.2F}, .finest = 0.0006F}, .shape = material_particle_shape_weathered, .volume = 0.05F, .film = 0.0001F, .patch = 0.3F, .segregation = 0.4F, .seed = 5U}, .kinds = {material_particle_kind_basalt, material_particle_kind_ironstone, material_particle_kind_quartz}, .shares = {0.6F, 0.25F, 0.15F}}, .exposure = {.cut = 0.002F, .recess = 0.0006F}, .roughness = 0.8F, .dusting = 0.25F},
+    .crust = {.tint = {1.2F, 1.22F, 1.24F, 0.6F}, .thickness = 0.0007F, .reach = 0.11F, .raggedness = 0.7F, .seed = 6U},
+    .shrinkage = {.filling = {.body = FISSURE(0.13F, 0.09F, 0.06F, 0.009F), .opacity = 0.9F, .batter = 0.5F}, .walls = {.amplitude = 0.02F, .reach = 0.12F, .hurst = 0.7F, .ductility = 0.3F}, .spacing = {0.45F, 0.45F, 0.0F}, .turn = 0.4F, .spread = 0.7F, .bend = 0.5F, .share = 0.9F, .aperture = 0.005F, .aperture_spread = 0.6F, .scaling = 0.7F, .divisions = 7U, .division = 0.9F, .healing = 0.35F, .rounding = 0.04F, .curl = 0.0008F, .curl_reach = 0.012F, .seed = 7U},
+    .seating = 0.0016F
+};
+PRESET material_soil material_soil_drying_clay = {
+    .bed = {.body = EARTH(0.1F, 0.064F, 0.042F), .swell = SWELL(0.004F, 0.35F), .grain = 0.004F, .relief = 0.0003F, .persistence = 0.6F, .speckle = 0.06F, .mottle = 0.1F, .patch = 0.2F, .moisture = 0.6F, .porosity = 0.9F, .seed = 8U},
+    .crust = {.tint = {4.2F, 4.8F, 5.2F, 0.05F}, .thickness = 0.0012F, .reach = 0.07F, .raggedness = 0.45F, .seed = 9U},
+    .shrinkage = {.filling = {.body = FISSURE(0.018F, 0.012F, 0.008F, 0.01F), .opacity = 1.0F, .batter = 0.4F}, .walls = {.amplitude = 0.018F, .reach = 0.16F, .hurst = 0.7F, .ductility = 0.35F}, .spacing = {0.5F, 0.5F, 0.0F}, .turn = 0.35F, .spread = 0.6F, .bend = 0.4F, .share = 1.0F, .aperture = 0.006F, .aperture_spread = 0.4F, .scaling = 0.8F, .divisions = 7U, .division = 0.9F, .healing = 0.25F, .rounding = 0.05F, .curl = 0.0028F, .curl_reach = 0.012F, .seed = 10U},
+    .crazing = HAIRLINES(0.0006F, 0.09F, 11U), .seating = 0.0012F
+};
+
+// --- [LOOSE]
+
+PRESET material_soil material_soil_laterite = {
+    .bed = {.body = EARTH(0.2F, 0.088F, 0.048F), .swell = SWELL(0.022F, 0.6F), .grain = 0.012F, .relief = 0.0016F, .persistence = 0.62F, .speckle = 0.08F, .mottle = 0.1F, .patch = 0.4F, .porosity = 0.9F, .seed = 12U},
+    .stones = {.aggregate = {.packing = {.grading = {.openings = {0.045F, 0.02F, 0.009F, 0.004F}, .passing = {1.0F, 0.7F, 0.42F, 0.2F}, .finest = 0.002F}, .shape = material_particle_shape_weathered, .volume = 0.36F, .film = 0.0002F, .alignment = 0.3F, .patch = 0.5F, .segregation = 0.7F, .seed = 13U}, .kinds = {CRUMB(0.21F, 0.09F, 0.05F), material_particle_kind_ironstone, material_particle_kind_quartz}, .shares = {0.86F, 0.08F, 0.06F}, .fining = {0.0F, 0.0F, 0.25F}},
+        .exposure = {.recess = 0.009F, .fillet = 0.0015F}, .face = {.amplitude = 0.0012F, .reach = 0.015F, .hurst = 0.7F, .ductility = 0.6F}, .roughness = 0.92F, .dusting = 0.35F}
+};
+PRESET material_soil material_soil_loose_earth = {
+    .bed = {.body = EARTH(0.13F, 0.078F, 0.04F), .swell = SWELL(0.012F, 0.4F), .grain = 0.014F, .relief = 0.0024F, .persistence = 0.68F, .speckle = 0.14F, .mottle = 0.08F, .patch = 0.3F, .porosity = 0.95F, .seed = 14U},
+    .stones = {.aggregate = {.packing = {.grading = {.openings = {0.016F, 0.008F, 0.004F, 0.002F}, .passing = {1.0F, 0.8F, 0.5F, 0.25F}, .finest = 0.001F}, .shape = material_particle_shape_weathered, .volume = 0.5F, .film = 0.0001F, .patch = 0.2F, .segregation = 0.4F, .seed = 15U}, .kinds = {CRUMB(0.115F, 0.07F, 0.036F), CRUMB(0.2F, 0.125F, 0.06F), material_particle_kind_basalt, material_particle_kind_sandstone}, .shares = {0.6F, 0.24F, 0.1F, 0.06F}},
+        .exposure = {.recess = 0.005F, .fillet = 0.0006F}, .face = {.amplitude = 0.0007F, .reach = 0.006F, .hurst = 0.6F, .ductility = 0.5F}, .roughness = 0.94F, .dusting = 0.2F}
+};
+PRESET material_soil material_soil_trodden_clay = {
+    .bed = {.body = EARTH(0.4F, 0.32F, 0.17F), .swell = SWELL(0.02F, 0.4F), .treads = {.sole = {0.11F, 0.3F}, .lugs = {0.016F, 0.0025F}, .spacing = 0.5F, .share = 0.75F, .depth = 0.022F, .rim = 0.005F, .steepness = 1.1F, .crumbling = 0.006F, .disorder = 3.1416F, .seed = 16U}, .grain = 0.02F, .relief = 0.0022F, .persistence = 0.6F, .speckle = 0.05F, .mottle = 0.12F, .patch = 0.25F, .porosity = 0.9F, .seed = 17U},
+    .stones = {.aggregate = {.packing = {.grading = {.openings = {0.035F, 0.016F, 0.007F, 0.003F}, .passing = {1.0F, 0.75F, 0.45F, 0.2F}, .finest = 0.0015F}, .shape = material_particle_shape_weathered, .volume = 0.16F, .film = 0.0002F, .patch = 0.25F, .segregation = 0.9F, .seed = 18U}, .kinds = {CRUMB(0.4F, 0.32F, 0.17F), material_particle_kind_basalt}, .shares = {0.94F, 0.06F}},
+        .exposure = {.recess = 0.006F, .fillet = 0.001F}, .face = {.amplitude = 0.0015F, .reach = 0.012F, .hurst = 0.7F, .ductility = 0.35F}, .roughness = 0.94F, .dusting = 0.3F},
+    .crazing = HAIRLINES(0.0016F, 0.16F, 19U)
+};
+
+#undef EARTH
+#undef SWELL
+#undef CRUMB
+#undef FISSURE
+#undef HAIRLINES

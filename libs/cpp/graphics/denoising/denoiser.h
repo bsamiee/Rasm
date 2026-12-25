@@ -52,11 +52,34 @@ static_assert(alignof(metal_denoise_plane) == 8U);
 static_assert(sizeof(metal_denoise_request) == 160U);
 static_assert(alignof(metal_denoise_request) == 8U);
 
+typedef struct metal_light_layer {
+    void* _Nullable light;
+    void* _Nullable albedo;
+} metal_light_layer;
+
+typedef struct metal_illumination_request {
+    void* _Nullable commands;
+    metal_light_layer layers[2];
+    void* _Nullable depth;
+    void* _Nullable normal;
+    void* _Nullable motion;
+    void* _Nullable output;
+    float renewal;
+    uint32_t rounds;
+    uint32_t reset;
+    uint32_t reserved;
+} metal_illumination_request;
+
+static_assert(sizeof(metal_illumination_request) == 88U);
+static_assert(alignof(metal_illumination_request) == 8U);
+
 typedef enum metal_status : uint32_t { metal_status_done, metal_status_failed, metal_status_invalid, metal_status_unsupported, metal_status_out_of_memory } metal_status;
 
 typedef struct metal_error metal_error;
 
 typedef struct metal_denoiser metal_denoiser;
+
+typedef struct metal_illumination_filter metal_illumination_filter;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -74,6 +97,13 @@ typedef struct metal_denoiser metal_denoiser;
 [[gnu::nothrow]] metal_status metal_denoiser_execute(metal_denoiser* _Nullable denoiser, const metal_denoise_request* _Nullable request, const metal_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] metal_status metal_denoiser_sync(metal_denoiser* _Nullable denoiser, const metal_error* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] metal_illumination_filter* _Nullable metal_illumination_filter_create(void* _Nullable device, const metal_error* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] void metal_illumination_filter_destroy(metal_illumination_filter* _Nullable filter);
+
+[[gnu::nothrow]] metal_status metal_illumination_filter_encode(
+    metal_illumination_filter* _Nullable filter, const metal_illumination_request* _Nullable request, const metal_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void* _Nullable metal_fx_spatial_descriptor_create(const metal_error* _Nullable* _Nullable error);
 

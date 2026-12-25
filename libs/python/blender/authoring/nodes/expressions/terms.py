@@ -1,9 +1,9 @@
 """Socket expressions, arithmetic, and value shapes."""
 
 from collections.abc import Hashable, Iterable, Mapping
-from functools import cached_property
+from functools import cached_property, partialmethod
 from types import MappingProxyType
-from typing import Final, Literal, TYPE_CHECKING
+from typing import Annotated, Final, Literal, TYPE_CHECKING
 
 import bpy
 from expression import NOTHING, Option, Some
@@ -25,12 +25,18 @@ if TYPE_CHECKING:
 
 BROADCAST_OPS: Final = frozenset({"ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "POWER"})
 SCALAR_SOCKETS: Final = frozenset({bpy.types.NodeSocketFloat, bpy.types.NodeSocketInt, bpy.types.NodeSocketBool})
+TURNS: Final[Mapping[Term, str]] = MappingProxyType({None: "EULER_XYZ", (1.0, 0.0, 0.0): "X_AXIS", (0.0, 1.0, 0.0): "Y_AXIS", (0.0, 0.0, 1.0): "Z_AXIS"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Component = Literal["X", "Y", "Z", "Red", "Green", "Blue", "Alpha"]
 type Scalar = Expr | End | float
 type Term = Expr | End | Value
+
+if TYPE_CHECKING:
+    type Input[T] = T | Expr | End
+else:
+    type Input[T] = Annotated[T, "Value that codecs and panels hold, or the expression a graph reads in its place"]
 
 
 class Expr(Membered, frozen=True, kw_only=True, eq=False, dict=True):
@@ -87,65 +93,44 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False, dict=True):
             else self
         )
 
-    def __add__(self, other: Term, /) -> "Expr":
-        """Builds the sum node."""
-        return combined_op("ADD", self, other)
+    # --- [ARITHMETIC]
 
-    def __radd__(self, other: Term, /) -> "Expr":
-        """Builds the sum node of a leading term."""
-        return combined_op("ADD", other, self)
+    def _combined(self, operation: str, other: Term, /, *, reflected: bool = False) -> "Expr":
+        """Computes one operation over two terms with Math, Vector Math, or Mix, by the shape both take."""
+        a, b = (other, self) if reflected else (self, other)
+        match widest(a, b):
+            case bpy.types.NodeSocketVector if operation in BROADCAST_OPS:
+                return Expr.of(
+                    bpy.types.ShaderNodeVectorMath,
+                    *(broadcast_term(term, bpy.types.NodeSocketVector) for term in (a, b)),
+                    members={"operation": operation},
+                    socket="Vector",
+                    socket_type=bpy.types.NodeSocketVector,
+                )
+            case bpy.types.NodeSocketVector:
+                raise TypeError(f"Vector operands hold no component-wise {operation}")
+            case bpy.types.NodeSocketColor if operation in {"POWER", "FLOORED_MODULO"}:
+                raise TypeError(f"Mix nodes hold no {operation} blend")
+            case bpy.types.NodeSocketColor if operation in BROADCAST_OPS:
+                return mixed(1.0, a, b, blend=operation)
+            case _:
+                return Expr.of(bpy.types.ShaderNodeMath, a, b, socket="Value", members={"operation": operation, "use_clamp": False})
 
-    def __sub__(self, other: Term, /) -> "Expr":
-        """Builds the difference node."""
-        return combined_op("SUBTRACT", self, other)
-
-    def __rsub__(self, other: Term, /) -> "Expr":
-        """Builds the difference node from a leading term."""
-        return combined_op("SUBTRACT", other, self)
-
-    def __mul__(self, other: Term, /) -> "Expr":
-        """Builds the product node."""
-        return combined_op("MULTIPLY", self, other)
-
-    def __rmul__(self, other: Term, /) -> "Expr":
-        """Builds the product node of a leading term."""
-        return combined_op("MULTIPLY", other, self)
-
-    def __truediv__(self, other: Term, /) -> "Expr":
-        """Builds the quotient node."""
-        return combined_op("DIVIDE", self, other)
-
-    def __rtruediv__(self, other: Term, /) -> "Expr":
-        """Builds the quotient node of a leading term."""
-        return combined_op("DIVIDE", other, self)
-
-    def __pow__(self, other: Term, /) -> "Expr":
-        """Builds the power node."""
-        return combined_op("POWER", self, other)
-
-    def __rpow__(self, other: Term, /) -> "Expr":
-        """Builds the power node of a leading base."""
-        return combined_op("POWER", other, self)
-
-    def __mod__(self, other: Term, /) -> "Expr":
-        """Builds the floored modulo node."""
-        return combined_op("FLOORED_MODULO", self, other)
-
-    def __rmod__(self, other: Term, /) -> "Expr":
-        """Builds the floored modulo node of a leading term."""
-        return combined_op("FLOORED_MODULO", other, self)
-
-    def __lt__(self, other: Term, /) -> "Expr":
-        """Builds the less-than node."""
-        return combined_op("LESS_THAN", self, other)
-
-    def __gt__(self, other: Term, /) -> "Expr":
-        """Builds the greater-than node."""
-        return combined_op("GREATER_THAN", self, other)
-
-    def __neg__(self) -> "Expr":
-        """Builds the negation node."""
-        return combined_op("MULTIPLY", self, -1.0)
+    __add__ = partialmethod(_combined, "ADD")
+    __radd__ = partialmethod(_combined, "ADD", reflected=True)
+    __sub__ = partialmethod(_combined, "SUBTRACT")
+    __rsub__ = partialmethod(_combined, "SUBTRACT", reflected=True)
+    __mul__ = partialmethod(_combined, "MULTIPLY")
+    __rmul__ = partialmethod(_combined, "MULTIPLY", reflected=True)
+    __truediv__ = partialmethod(_combined, "DIVIDE")
+    __rtruediv__ = partialmethod(_combined, "DIVIDE", reflected=True)
+    __pow__ = partialmethod(_combined, "POWER")
+    __rpow__ = partialmethod(_combined, "POWER", reflected=True)
+    __mod__ = partialmethod(_combined, "FLOORED_MODULO")
+    __rmod__ = partialmethod(_combined, "FLOORED_MODULO", reflected=True)
+    __lt__ = partialmethod(_combined, "LESS_THAN")
+    __gt__ = partialmethod(_combined, "GREATER_THAN")
+    __neg__ = partialmethod(_combined, "MULTIPLY", -1.0)
 
     def __abs__(self) -> "Expr":
         """Takes the magnitude of every component."""
@@ -156,6 +141,8 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False, dict=True):
                 raise TypeError(f"{self.kind.__name__}.{self.socket} is a color, which has no absolute value")
             case _:
                 return math("ABSOLUTE", self)
+
+    # --- [OUTPUTS]
 
     def __getitem__(self, component: Component) -> "Expr":
         """Reads one vector or color component."""
@@ -221,36 +208,26 @@ def math(operation: "rna_enums.NodeMathItems", /, *operands: Term, clamp: bool =
 
 def vector(operation: "rna_enums.NodeVecMathItems", /, *operands: Term) -> Expr:
     """Builds Vector Math node of one operation over its enabled inputs in order."""
-    scalar = operation in {"DOT_PRODUCT", "DISTANCE", "LENGTH"}
+    socket, shape = ("Value", bpy.types.NodeSocketFloat) if operation in {"DOT_PRODUCT", "DISTANCE", "LENGTH"} else ("Vector", bpy.types.NodeSocketVector)
     scale = {"SCALE": 1, "REFRACT": 2}.get(operation)
-    broadcast = tuple(operand if index == scale else broadcast_term(operand, bpy.types.NodeSocketVector) for index, operand in enumerate(operands))
-    return Expr.of(
-        bpy.types.ShaderNodeVectorMath,
-        *broadcast,
-        members={"operation": operation},
-        socket="Value" if scalar else "Vector",
-        socket_type=bpy.types.NodeSocketFloat if scalar else bpy.types.NodeSocketVector,
-    )
+    broadcast = (operand if index == scale else broadcast_term(operand, bpy.types.NodeSocketVector) for index, operand in enumerate(operands))
+    return Expr.of(bpy.types.ShaderNodeVectorMath, *broadcast, members={"operation": operation}, socket=socket, socket_type=shape)
 
 
-def mixed(factor: Term, a: Term, b: Term, /, *, blend: "rna_enums.RampBlendItems" = "MIX") -> Expr:
-    """Builds Mix node of the operands' shape, `a` at factor 0 and `b` at factor 1."""
-    return typed_mix(widest(a, b), factor, a, b, blend=blend)
-
-
-def typed_mix(
-    socket_type: type[bpy.types.NodeSocket],
+def mixed(
     factor: Term,
     a: Term,
     b: Term,
+    /,
     *,
-    blend: str,
+    blend: str = "MIX",
+    socket_type: type[bpy.types.NodeSocket] | None = None,
     factor_mode: Literal["UNIFORM", "NON_UNIFORM"] | None = None,
     clamp_factor: bool | None = None,
     clamp_result: bool | None = None,
 ) -> Expr:
-    """Mix typed values with a scalar or per-component factor and optional clamping."""
-    carrier = base_socket(socket_type)
+    """Mixes `a` at factor 0 into `b` at factor 1 in the operands' shape or a stated one, a vector factor weighing each component."""
+    carrier = base_socket(socket_type or widest(a, b))
     shape = bpy.types.NodeSocketFloat if carrier in SCALAR_SOCKETS else carrier
     mode = "NON_UNIFORM" if factor_mode is None and shape is bpy.types.NodeSocketVector and widest(factor) is shape else factor_mode
     weights = broadcast_term(factor, shape) if mode == "NON_UNIFORM" else factor
@@ -258,22 +235,15 @@ def typed_mix(
     return Expr.of(bpy.types.ShaderNodeMix, weights, broadcast_term(a, shape), broadcast_term(b, shape), members={"data_type": DATA_TYPES[shape], "blend_type": blend, **settings}, socket_type=shape)
 
 
-def combined_op(operation: str, a: Term, b: Term) -> Expr:
-    """Dispatches binary arithmetic/comparison across Math, Vector Math, or Mix nodes by operand shape."""
-    shape = widest(a, b)
-    match shape:
-        case bpy.types.NodeSocketVector if operation in BROADCAST_OPS:
-            return Expr.of(
-                bpy.types.ShaderNodeVectorMath, broadcast_term(a, shape), broadcast_term(b, shape), members={"operation": operation}, socket="Vector", socket_type=bpy.types.NodeSocketVector
-            )
-        case bpy.types.NodeSocketVector:
-            raise TypeError(f"Vector operands hold no component-wise {operation}")
-        case bpy.types.NodeSocketColor if operation in {"POWER", "FLOORED_MODULO"}:
-            raise TypeError(f"Mix nodes hold no {operation} blend")
-        case bpy.types.NodeSocketColor if operation in BROADCAST_OPS:
-            return typed_mix(shape, 1.0, a, b, blend=operation)
+def clamped(value: Term, low: Scalar = 0.0, high: Scalar = 1.0, /) -> Expr:
+    """Holds every component between two limits, the unit interval unless others are given."""
+    match widest(value), low, high:
+        case bpy.types.NodeSocketVector, _, _:
+            return vector("MINIMUM", vector("MAXIMUM", value, low), high)
+        case _, 0.0, 1.0:
+            return math("ADD", value, 0.0, clamp=True)
         case _:
-            return Expr(kind=bpy.types.ShaderNodeMath, inputs=((0, a), (1, b)), members={"operation": operation, "use_clamp": False})
+            return math("MINIMUM", math("MAXIMUM", value, low), high)
 
 
 def float_to_int(value: Scalar, /, *, rounding_mode: "rna_enums.NodeFloatToIntItems" = "ROUND") -> Expr:
@@ -303,6 +273,19 @@ def rgba(red: Scalar, green: Scalar, blue: Scalar, alpha: Scalar = 1.0) -> Expr:
     """Combines RGB channels and carries opacity as a separate term for shader trees."""
     opacity = () if alpha == 1.0 else (("Alpha", alpha),)
     return Expr(kind=bpy.types.ShaderNodeCombineColor, inputs=(("Red", red), ("Green", green), ("Blue", blue), *opacity), members={"mode": "RGB"}, socket=0, socket_type=bpy.types.NodeSocketColor)
+
+
+def rotated(value: Term, turn: Term, axis: Term = None, /, *, center: Term = None, inverted: bool = False) -> Expr:
+    """Turns a vector counterclockwise by an angle about an axis, or by three XYZ Euler angles without one."""
+    mode = TURNS.get(axis, "AXIS_ANGLE")
+    given = (("Vector", value), ("Center", center), ("Axis", axis if mode == "AXIS_ANGLE" else None), ("Rotation" if mode == "EULER_XYZ" else "Angle", turn))
+    return Expr(
+        kind=bpy.types.ShaderNodeVectorRotate,
+        inputs=tuple((address, term) for address, term in given if term is not None),
+        members={"rotation_type": mode, "invert": inverted},
+        socket="Vector",
+        socket_type=bpy.types.NodeSocketVector,
+    )
 
 
 # --- [SHAPES]
@@ -352,4 +335,4 @@ def broadcast_term(term: Term, socket_type: type[bpy.types.NodeSocket]) -> Term:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Component", "Expr", "Scalar", "Term", "boolean_math", "broadcast_term", "float_to_int", "integer_math", "math", "mixed", "rgba", "typed_mix", "vector", "widest", "xyz"]
+__all__ = ["Component", "Expr", "Input", "Scalar", "Term", "boolean_math", "broadcast_term", "clamped", "float_to_int", "integer_math", "math", "mixed", "rgba", "rotated", "vector", "widest", "xyz"]

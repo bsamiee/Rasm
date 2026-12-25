@@ -33,16 +33,19 @@ auto total(const std::vector<std::array<float, 4>>& states, std::array<double, 4
     return std::ranges::fold_left(states | std::views::transform([&](const auto& state) { return std::inner_product(state.begin(), state.end(), weights.begin(), 0.0); }), 0.0, std::plus{});
 }
 
-auto weathered(const Image& image, id<MTLTexture> initial, const Relief_weathering& rates, id<MTLTexture> _Nullable hardness, int count) -> std::vector<std::array<float, 4>> {
+auto weathered(const Image& image, id<MTLTexture> initial, const Relief_weathering& rates, float hardness, int count) -> std::vector<std::array<float, 4>> {
     const Relief_passes passes{image};
     const std::array states{passes.target(), passes.target()};
     const auto shares = passes.target();
+    const auto runoff = passes.target();
+    const auto resistance = image.solid({hardness, 0.0F, 0.0F, 1.0F});
+    const auto open = image.solid({1.0F, 1.0F, 1.0F, 1.0F});
     const std::vector<test::metal::Buffer_binding> buffers{{.index = 0U, .buffer = image.uniform(rates)}};
     const auto steps = std::views::iota(0, count) | std::views::transform([&](int index) {
         const auto held = index == 0 ? initial : states[static_cast<std::size_t>(index) % 2U];
         const auto next = states[static_cast<std::size_t>(index + 1) % 2U];
         return std::array{step("weathering_shares", image.extent, {{.index = 0U, .texture = shares}, {.index = 1U, .texture = held}}, buffers),
-            step("weathering_step", image.extent, {{.index = 0U, .texture = next}, {.index = 1U, .texture = held}, {.index = 2U, .texture = shares}, {.index = 3U, .texture = hardness}}, buffers)};
+            step("weathering_step", image.extent, {{.index = 0U, .texture = next}, {.index = 1U, .texture = held}, {.index = 2U, .texture = shares}, {.index = 3U, .texture = resistance}, {.index = 4U, .texture = open}, {.index = 5U, .texture = open}, {.index = 6U, .texture = runoff}}, buffers)};
     }) | std::views::join
                        | std::ranges::to<std::vector>();
     return image.read(states[static_cast<std::size_t>(count) % 2U], steps);
@@ -77,7 +80,7 @@ TEST_CASE("Erosion moves material without making or losing any, and rain alone s
             .abrasion = 0.5F,
             .settling = 0.5F};
         const auto before = image.gpu.read_texture<std::array<float, 4>>(rolling(image));
-        const auto after = weathered(image, rolling(image), rates, nil, steps);
+        const auto after = weathered(image, rolling(image), rates, 0.0F, steps);
         const auto initial = checked(before);
         CAPTURE(static_cast<int>(wrap), tilt);
         constexpr double texels = weathered_side * weathered_side;
@@ -86,7 +89,7 @@ TEST_CASE("Erosion moves material without making or losing any, and rain alone s
         CHECK(std::ranges::all_of(after, [](const auto& state) static { return state[1] >= 0.0F && state[2] >= 0.0F && state[3] >= 0.0F; }));
         const auto lowered = std::ranges::max(std::views::zip_transform([](const auto& held, const auto& left) static { return held[0] - left[0]; }, initial, after));
         CHECK(lowered > 0.05F);
-        const auto kept = weathered(image, rolling(image), rates, image.solid({1.0F, 0.0F, 0.0F, 1.0F}, weathered_side, weathered_side), steps);
+        const auto kept = weathered(image, rolling(image), rates, 1.0F, steps);
         CHECK(std::ranges::equal(kept, initial, std::equal_to{}, [](const auto& state) static { return state[0]; }, [](const auto& state) static { return state[0]; }));
     });
 }
@@ -111,7 +114,7 @@ TEST_CASE("Loose grains slide to their angle of repose and keep their volume", "
             .abrasion = 0.0F,
             .settling = 0.0F
         };
-        const auto settled = weathered(image, pile, rates, nil, 800);
+        const auto settled = weathered(image, pile, rates, 0.0F, 800);
         const auto height = [&](std::size_t x, std::size_t y) { return settled[(y * weathered_side) + x][1]; };
         const auto steepest = std::ranges::max(std::views::cartesian_product(std::views::iota(1UZ, weathered_side), std::views::iota(0UZ, weathered_side)) | std::views::transform([&](const auto& at) {
             const auto [x, y] = at;
