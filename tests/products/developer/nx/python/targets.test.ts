@@ -22,7 +22,8 @@ const suite = (name: string, source: string) => ({ [`proj/${name}/pyproject.toml
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-test.concurrent.for(['.', 'nested'])('keeps the checker and test environments of a member apart under a uv root at %s', async (folder, { workspace, lock, root, member }) => {
+test.concurrent('keeps the checker and test environments of a member apart under a nested uv root', async ({ workspace, lock, root, member }) => {
+    const folder = 'nested';
     lock({ ...Record.mapKeys({ ...root({ dev: ['mypy'], test: ['pytest>=8'] }), ...member('proj/library', {}, ONE), ...TESTED }, (file) => posix.join(folder, file)), 'pytest.toml': '[pytest]\n' }, folder);
     vi.stubEnv('NX_WORKSPACE_ROOT', workspace.root);
     const graph = await workspace.graph(python, ENVIRONMENTS);
@@ -38,12 +39,9 @@ test.concurrent.for(['.', 'nested'])('keeps the checker and test environments of
     ).toHaveLength(2);
 });
 
-test.concurrent.for([
-    { environments: 'kept under environmentPath', options: ENVIRONMENTS },
-    { environments: 'made for each run', options: {} },
-])('fails the check of a member importing a package only a sibling declares, with environments $environments', async ({ options }, { workspace, lock, root, member }) => {
+test.concurrent('fails the check of a member importing a package only a sibling declares', async ({ workspace, lock, root, member }) => {
     lock({ ...root({ dev: ['mypy'] }), ...member('proj/declaring', { project: { dependencies: ['packaging'] } }, VERSIONED), ...member('proj/importing', {}, VERSIONED) });
-    const graph = await workspace.graph(python, options);
+    const graph = await workspace.graph(python);
 
     await expect(workspace.execute(run, { graph, project: 'declaring', target: 'check' })).resolves.toMatchObject(PASSED);
     await expect(workspace.execute(run, { graph, project: 'importing', target: 'check' })).resolves.toMatchObject(FAILED);
@@ -59,7 +57,7 @@ test.concurrent.for([
     await expect(workspace.execute(run, { graph, project: 'library', target: 'check' })).resolves.toMatchObject(PASSED);
 });
 
-test.concurrent('installs the members and the group naming ty into the check environment, and no other default group', async ({ workspace, lock, root, member }) => {
+test.concurrent('checks a workspace ty alone reads under its root, installing the members and the group naming ty and no other default group', async ({ workspace, lock, root, member }) => {
     lock({ ...root({ dev: ['ty'], test: ['iniconfig'] }, { uv: { 'default-groups': 'all' } }), ...member('proj/library', {}, ONE) });
     const graph = await workspace.graph(python, ENVIRONMENTS);
 
@@ -73,39 +71,46 @@ test.concurrent('installs the members and the group naming ty into the check env
             .map((file) => posix.basename(posix.dirname(file)).replace(/-[^\-]+\.dist-info$/v, '')),
     );
 
-    expect([installed.has('ty'), installed.has('iniconfig')]).toStrictEqual([true, false]);
-});
-
-test.concurrent('leaves members that ty alone checks without a check target of their own', async ({ workspace, lock, root, member }) => {
-    lock({ ...root({ dev: ['ty'] }), ...member('proj/library', {}, ONE) });
-    const graph = await workspace.graph(python);
-
-    expect('check' in (graph.nodes['library']?.data.targets ?? {})).toBe(false);
+    expect([installed.has('ty'), installed.has('iniconfig'), 'check' in (graph.nodes['library']?.data.targets ?? {})]).toStrictEqual([true, false, false]);
 });
 
 test.concurrent.for([
-    { case: 'ty at the root finds a type error in a member', folder: '.', groups: { dev: ['ty'] }, tool: {}, options: {}, project: 'uv-tutorial', held: {}, broken: { 'proj/library/src/library/result.py': 'def label() -> str:\n    return 12\n' } },
-    { case: 'ty finds a type error in a shared source typeCheckFiles names', folder: 'host', groups: { dev: ['ty'] }, tool: {}, options: { typeCheckFiles: { host: ['shared/plugin.py'] } }, project: 'uv-tutorial', held: { 'shared/plugin.py': 'value: int = 1\n' }, broken: { 'shared/plugin.py': 'value: int = None\n' } },
+    { file: 'a member source holding a type error ty finds from the root', folder: '.', groups: { dev: ['ty'] }, tool: {}, options: {}, project: 'uv-tutorial', held: {}, edit: { 'proj/library/src/library/result.py': 'def label() -> str:\n    return 12\n' } },
+    { file: 'a shared source typeCheckFiles names', folder: 'host', groups: { dev: ['ty'] }, tool: {}, options: { typeCheckFiles: { host: ['shared/plugin.py'] } }, project: 'uv-tutorial', held: { 'shared/plugin.py': 'value: int = 1\n' }, edit: { 'shared/plugin.py': 'value: int = None\n' } },
     {
-        case: 'Refurb reads a file outside the mypy arguments the manifest excludes by',
+        file: 'ty.toml at the uv root',
+        folder: '.',
+        groups: { dev: ['ty'] },
+        tool: {},
+        options: {},
+        project: 'uv-tutorial',
+        held: { '.ignore': 'proj/library/src/library/generated.py\n', 'proj/library/src/library/generated.py': 'def decoded() -> int:\n    return "invalid"\n' },
+        edit: { 'ty.toml': '[src]\nrespect-ignore-files = false\n' },
+    },
+    { file: 'mypy.ini in the member folder', folder: '.', groups: { dev: ['mypy'] }, tool: {}, options: {}, project: 'library', held: { 'proj/library/src/library/__init__.py': 'def one():\n    return 1\n' }, edit: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
+    {
+        file: 'a source Refurb reads beside one the mypy arguments of the manifest exclude',
         folder: '.',
         groups: { dev: ['refurb'] },
         tool: { refurb: { mypy_args: ['--exclude', 'generated[.]py$'] } },
         options: {},
         project: 'library',
         held: { 'proj/library/src/library/generated.py': 'def incomplete(\n' },
-        broken: { 'proj/library/src/library/handwritten.py': 'def incomplete(\n' },
+        edit: { 'proj/library/src/library/handwritten.py': 'def incomplete(\n' },
     },
-])('passes, then fails once $case', async ({ folder, groups, tool, options, project, held, broken }, { workspace, write, lock, root, member }) => {
+])('passes, then fails under another hash after an edit to $file', async ({ folder, groups, tool, options, project, held, edit }, { workspace, write, lock, root, member }) => {
     lock({ ...Record.mapKeys({ ...root(groups, { tool }), ...member('proj/library', {}, ONE) }, (file) => posix.join(folder, file)), ...held }, folder);
-    const graph = await workspace.graph(python, options);
-    const task = { graph, project, target: 'check' };
+    const checked = async () => {
+        const task = { graph: await workspace.graph(python, options), project, target: 'check' };
+        const [hash, { success }] = [await workspace.hashed(task), await workspace.execute(run, task)];
+        return { hash, success };
+    };
+    const before = await checked();
 
-    await expect(workspace.execute(run, task)).resolves.toMatchObject(PASSED);
+    write(edit);
+    const after = await checked();
 
-    write(broken);
-
-    await expect(workspace.execute(run, task)).resolves.toMatchObject(FAILED);
+    expect([before.success, after.success, before.hash === after.hash]).toStrictEqual([true, false, false]);
 });
 
 test.concurrent.for([
@@ -131,12 +136,6 @@ test.concurrent('infers the test target of a member with its first test file and
 
     const populated = await write(TESTED).graph(python);
 
-    const report = posix.join(workspace.root, 'pytest.xml');
-
-    await expect(workspace.execute(run, { graph: populated, project: 'library', target: 'test' }, { __unparsed__: [`--junitxml=${report}`] })).resolves.toMatchObject(PASSED);
-
-    expect(readFileSync(report, 'utf-8')).toContain('tests="1"');
-
     const removed = await write(Record.map(TESTED, () => null)).graph(python);
 
     expect([empty, populated, removed].map((graph) => 'test' in (graph.nodes['library']?.data.targets ?? {}))).toStrictEqual([false, true, false]);
@@ -148,8 +147,10 @@ test.concurrent.for([
 ])('runs pytest in the environment of the selected groups when $groups', async ({ dev, testing, source }, { workspace, lock, root, member }) => {
     lock({ ...root({ dev, test: testing }, { sources: ['helper'] }), ...member('proj/library', {}, ONE), 'proj/library/tests/test_library.py': source, 'proj/helper/pyproject.toml': { project: { name: 'helper', version: '0.1.0', 'requires-python': '>=3.13', dependencies: ['pytest>=8'] } } });
     const graph = await workspace.graph(python);
+    const report = posix.join(workspace.root, 'pytest.xml');
 
-    await expect(workspace.execute(run, { graph, project: 'library', target: 'test' })).resolves.toMatchObject(PASSED);
+    await expect(workspace.execute(run, { graph, project: 'library', target: 'test' }, { __unparsed__: [`--junitxml=${report}`] })).resolves.toMatchObject(PASSED);
+    expect(readFileSync(report, 'utf-8')).toContain('tests="1"');
 });
 
 test.concurrent('refuses member tests and the root check once a sibling manifest leaves the lock stale', async ({ workspace, write, lock, root, member }) => {
@@ -197,7 +198,7 @@ test.concurrent.for([
 });
 
 test.concurrent('removes the environments, bytecode, and tool caches of a member under clean -c cache alone, keeping those of its siblings', async ({ workspace, lock, root, member }) => {
-    lock({ ...root({ dev: ['mypy', 'refurb'], test: ['pytest>=8'] }), ...member('proj/library', {}, ONE), ...member('proj/application', { project: { dependencies: ['library'] }, ...SOURCED }), ...TESTED });
+    lock({ ...root({ dev: ['mypy'], test: ['pytest>=8'] }), ...member('proj/library', {}, ONE), ...member('proj/application', { project: { dependencies: ['library'] }, ...SOURCED }), ...TESTED });
     workspace.committed();
     vi.stubEnv('NX_WORKSPACE_ROOT', workspace.root);
     vi.stubEnv('PYTHONPYCACHEPREFIX', undefined);

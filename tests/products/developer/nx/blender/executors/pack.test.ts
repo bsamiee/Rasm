@@ -12,7 +12,6 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Context, Effect, FileSystem, Formatter, Layer, Record, Stream } from 'effect';
 import { Zip } from 'effect/encoding';
 import { HttpRouter, HttpServer, HttpStaticServer } from 'effect/http';
-import { vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,7 +45,6 @@ const lock = (workspace: Workspace, folder: string) =>
     });
 
 const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record.ReadonlyRecord<string, string> = {}) {
-    vi.stubEnv('UV_CACHE_DIR', join(workspace.root, 'cache/uv'));
     const links = yield* Effect.forEach([LINUX, MACOS, BUNDLED], (file) => {
         const [name = '', version = '', ...tags] = basename(file, '.whl').split('-');
         const metadata = `${name}-${version}.dist-info`;
