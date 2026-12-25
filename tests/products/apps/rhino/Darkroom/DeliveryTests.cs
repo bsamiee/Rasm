@@ -328,7 +328,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Assert.NotEmpty(header.Channels);
         Assert.All(header.Channels, static channel => Assert.Equal(PixelType.Float, channel.PixelType));
         HeaderAttribute pose = Assert.Single(header.Attributes, static field => string.Equals(field.Name, nameof(CameraView), StringComparison.Ordinal));
-        Assert.Equal(expected, JsonSerializer.Deserialize(pose.Data, DictionaryCodec.Info<CameraView>()));
+        Assert.Equal(expected.Cropped(new Rectangle(12, 8, 96, 64)).ThrowIfFail(), JsonSerializer.Deserialize(pose.Data, DictionaryCodec.Info<CameraView>()));
         PixelFrame coordinates = await RhinoHost.RunAsync(ImageFile.Read(map.To()));
         int middle = coordinates.Size.Height / 2;
         Assert.True(coordinates.View.Span[middle, 0].X < coordinates.View.Span[middle, coordinates.Size.Width - 1].X);
