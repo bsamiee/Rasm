@@ -171,10 +171,10 @@ internal sealed class Desktop : IDisposable {
                     .Match<string?>(
                         Some: static progress => {
                             JsonElement take = Assert.Single(progress.GetProperty("Batch").GetProperty("Takes").EnumerateArray());
-                            Assert.Equal(Scene.FrameCount - 1, take.GetProperty("Last").GetInt32());
-                            JsonElement frames = take.GetProperty("Frames");
-                            Assert.Equal(Scene.FrameCount, frames.GetArrayLength());
-                            return frames.GetRawText();
+                            JsonElement[] receipts = [.. take.GetProperty("Receipts").EnumerateArray()];
+                            Assert.Equal(Scene.FrameCount, receipts.Length);
+                            Assert.Equal(Scene.FrameCount - 1, receipts[^1].GetProperty("Number").GetInt32());
+                            return $"[{string.Join(',', receipts.Select(static receipt => receipt.GetProperty("Timing").GetRawText()))}]";
                         },
                         None: static () => null);
             }, host, cancellation).ConfigureAwait(false);
