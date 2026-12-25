@@ -172,7 +172,7 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "Color", "Concurrency", "Containers", "Denoising", "Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule",
                 "OrderedCollections", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin"]),
-        Suite(["VectorLayout"], metal: ["Encoding", "ImagingLayout", "ShadingLayout", "VectorLayout", "Tagged"])
+        Suite(["Concurrency", "VectorLayout", "Tagged"], metal: ["Encoding", "ImagingLayout", "ShadingLayout", "VectorLayout", "Tagged"])
     ),
 
     // --- [HID]
@@ -238,8 +238,8 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "WindowServer", "libs/swift/macos/WindowServer",
             [
-                "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "MacOSSPI", "Privacy", "Processes", "Rendering", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
-                "IdentifiedCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
+                "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "MacOSSPI", "Privacy", "Processes", "Rendering", "Algorithms", "AsyncAlgorithms", "CasePaths",
+                "CasePathsCore", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
             ], linker: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]), Suite(["Desktop", "AsyncAlgorithms", "CasePathsCore", "Tagged"], metal: ["Encoding", "Rendering"])
     ),
 
