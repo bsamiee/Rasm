@@ -1,6 +1,6 @@
 import { ExtensionError } from '@rasm/web-extension/errors';
 import { listen } from '@rasm/web-extension/listen';
-import { openStorage } from '@rasm/web-extension/open-storage';
+import { ExtensionStorage } from '@rasm/web-extension/storage';
 import { Array, Effect, Function, HashMap, MutableRef, Option, Queue, Record, Result, Schema, Semaphore, Stream, Struct } from 'effect';
 import type { Message } from '#/message';
 import { Rank, RankLedger } from '#/rank';
@@ -9,7 +9,7 @@ import { Rank, RankLedger } from '#/rank';
 
 const visitLock = Semaphore.makeUnsafe(1);
 const lineage = MutableRef.make(HashMap.empty<number, number>());
-const storage = openStorage('session', Schema.Struct({ visits: Schema.optionalKey(RankLedger) }));
+const storage = new ExtensionStorage({ area: 'session', schema: Schema.Struct({ visits: Schema.optionalKey(RankLedger) }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

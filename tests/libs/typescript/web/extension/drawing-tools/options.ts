@@ -1,10 +1,10 @@
 import { ExtensionAction } from '@rasm/web-extension/action';
-import { layerKeyValueStore } from '@rasm/web-extension/layer-key-value-store';
+import { ExtensionKeyValueStore } from '@rasm/web-extension/key-value-store';
 import { localize } from '@rasm/web-extension/localize';
 import { openMenu } from '@rasm/web-extension/open-menu';
-import { openPort } from '@rasm/web-extension/open-port';
-import { openStorage } from '@rasm/web-extension/open-storage';
 import { ExtensionOverlay } from '@rasm/web-extension/overlay';
+import { ExtensionPort } from '@rasm/web-extension/port';
+import { ExtensionStorage } from '@rasm/web-extension/storage';
 import { Array, Effect, Logger, Option, Queue, Schema, Stream } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
 import { Message } from '#/drawing-tools/message';
@@ -14,7 +14,7 @@ import { path } from '#/drawing-tools/overlay?script';
 
 declare global {
     interface Window {
-        readonly modules: typeof modules & { readonly ExtensionOverlay: typeof ExtensionOverlay };
+        readonly modules: typeof modules & { readonly ExtensionOverlay: typeof ExtensionOverlay; readonly ExtensionStorage: typeof ExtensionStorage };
     }
 }
 
@@ -43,9 +43,12 @@ const showDialogs = (html: string, order: readonly string[]) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const modules = { Array, Effect,
+const modules = {
+    Array,
+    Effect,
     ExtensionAction,
-    openMenu,
+    ExtensionKeyValueStore,
+    ExtensionPort,
     KeyValueStore,
     Logger,
     Message,
@@ -54,12 +57,10 @@ const modules = { Array, Effect,
     Schema,
     Stream,
     findTab,
-    layerKeyValueStore,
     localize,
-    openPort,
-    openStorage,
+    openMenu,
     showDialogs,
     drawShare,
     injectOverlay: async (url: string) => browser.scripting.executeScript({ target: { tabId: await findTab(url) }, files: [path] }),
 };
-Object.assign(globalThis, { modules: { ...modules, ExtensionOverlay } });
+Object.assign(globalThis, { modules: { ...modules, ExtensionOverlay, ExtensionStorage } });

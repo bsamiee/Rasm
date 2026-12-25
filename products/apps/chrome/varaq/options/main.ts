@@ -1,5 +1,5 @@
 import { localize } from '@rasm/web-extension/localize';
-import { openStorage } from '@rasm/web-extension/open-storage';
+import { ExtensionStorage } from '@rasm/web-extension/storage';
 import { Effect, Stream, Struct } from 'effect';
 import { Defaults } from '#/defaults';
 
@@ -8,7 +8,7 @@ import { Defaults } from '#/defaults';
 const main = Effect.gen(function* () {
     localize(document.documentElement);
     document.documentElement.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
-    const colors = openStorage('sync', Defaults.Colors);
+    const colors = new ExtensionStorage({ area: 'sync', schema: Defaults.Colors });
     const stored = yield* colors.get.pipe(Effect.orElseSucceed(() => Defaults.colors));
     Struct.keys(Defaults.colors).forEach((name) =>
         document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`).forEach((node) => {

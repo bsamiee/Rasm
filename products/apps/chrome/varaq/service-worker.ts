@@ -2,10 +2,10 @@ import { Color } from '@rasm/color/color';
 import { material } from '@rasm/color/theme/material';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { ExtensionError } from '@rasm/web-extension/errors';
-import { forwardPageZoom } from '@rasm/web-extension/forward-page-zoom';
 import { listen } from '@rasm/web-extension/listen';
-import { openPort } from '@rasm/web-extension/open-port';
-import { openStorage } from '@rasm/web-extension/open-storage';
+import { ExtensionOverlay } from '@rasm/web-extension/overlay';
+import { ExtensionPort } from '@rasm/web-extension/port';
+import { ExtensionStorage } from '@rasm/web-extension/storage';
 import { Effect, FiberHandle, Function, Option, Record, Result, Schema, Semaphore, Stream, Struct, SynchronizedRef } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Capture } from '#/capture';
@@ -26,8 +26,8 @@ const PORT_MODES: Record.ReadonlyRecord<string, typeof Message.Mode.Type> = Reco
 const BACKDROPS = [Color.of(Color.gamuts.sRGB.space, [0, 0, 0]), Color.of(Color.gamuts.sRGB.space, [1, 1, 1])] as const;
 const UNBOUNDED = { concurrency: 'unbounded', discard: true } as const;
 
-const colors = openStorage('sync', Defaults.Colors);
-const cache = openStorage('session', Schema.Struct({ material: Schema.optionalKey(Schema.String) }));
+const colors = new ExtensionStorage({ area: 'sync', schema: Defaults.Colors });
+const cache = new ExtensionStorage({ area: 'session', schema: Schema.Struct({ material: Schema.optionalKey(Schema.String) }) });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -164,7 +164,7 @@ const main = Effect.gen(function* () {
         yield* held ? injectRelease(hostTabId, key) : Effect.void;
         yield* Effect.gen(function* () {
             const rawPort = yield* Effect.try({ try: () => browser.tabs.connect(hostTabId, { name: Defaults.hostPort, frameId: 0 }), catch: ExtensionError.from({ _tag: 'Unavailable' }, Defaults.hostPort) });
-            const host = yield* openPort(rawPort, { incoming: Message.HostOut, outgoing: Message.HostIn });
+            const host = yield* ExtensionPort.open(rawPort, { incoming: Message.HostOut, outgoing: Message.HostIn });
             const channel = { send: (p: typeof Message.HostIn.Type) => Effect.ignoreCause(host.send(p)), close: host.close };
             yield* host.messages.pipe(
                 Stream.runForEach(Message.HostOut.match({ Mounted: () => Effect.void, Blurred: (m) => modifySession((i) => i.key === m.key, stepAndClose), Released: (m) => handleRelease(m.key), Dismissed: (m) => dropSession((s) => s.key === m.key) })),
@@ -186,7 +186,7 @@ const main = Effect.gen(function* () {
         Effect.ignoreCause({ log: 'Warn' }),
         Effect.forkScoped,
     );
-    yield* forwardPageZoom;
+    ExtensionOverlay.forwardPageZoom();
     yield* listen(browser.commands.onCommand, (command, tab) =>
         Record.get<string, number>(DIRECTIONS, command).pipe(
             Option.map((direction) => (tab === undefined ? stepDirect(browser.tabs.TAB_ID_NONE, direction) : invokeOverlay(tab, direction, true))),
@@ -199,7 +199,7 @@ const main = Effect.gen(function* () {
             onNone: () => Effect.void,
             onSome: Effect.fnUntraced(function* (mode: typeof Message.Mode.Type) {
                 const [thumbs, live, pushes] = yield* Effect.all([FiberHandle.make<void, never>(), FiberHandle.make<void, never>(), Semaphore.make(1)]);
-                const view = yield* openPort(rawPort, { incoming: Message.ViewOut, outgoing: Message.ViewIn });
+                const view = yield* ExtensionPort.open(rawPort, { incoming: Message.ViewOut, outgoing: Message.ViewIn });
                 const send = (p: typeof Message.ViewIn.Type): Effect.Effect<void> => Effect.ignoreCause(view.send(p));
                 const close = Effect.all([FiberHandle.clear(thumbs), FiberHandle.clear(live)], UNBOUNDED).pipe(Effect.andThen(view.close));
                 const owns = (s: Session) => Option.exists(s.view, ({ port }) => port === rawPort);

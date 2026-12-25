@@ -9,10 +9,10 @@ it.for([
     { case: 'a refused item without a default as absent', stored: { visits: 'three' }, expected: { seed: 'teal', accent: 'gold' } },
 ])('reads $case', async ({ stored, expected }, { page }) => {
     const read = await page.evaluate(async (items) => {
-        const { Effect, Schema, openStorage } = globalThis.window.modules;
+        const { Effect, Schema, ExtensionStorage } = globalThis.window.modules;
         const named = (name: string) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(name)));
         await browser.storage.sync.set<Record<string, unknown>>({ ...items, spare: 'silver' });
-        return Effect.runPromise(openStorage('sync', Schema.Struct({ seed: named('teal'), accent: named('gold'), visits: Schema.optionalKey(Schema.Record(Schema.String, Schema.Finite)) })).get);
+        return Effect.runPromise(new ExtensionStorage({ area: 'sync', schema: Schema.Struct({ seed: named('teal'), accent: named('gold'), visits: Schema.optionalKey(Schema.Record(Schema.String, Schema.Finite)) }) }).get);
     }, stored);
 
     expect(read).toStrictEqual(expected);
@@ -20,8 +20,12 @@ it.for([
 
 it('fails to read an item its schema requires, naming it', async ({ page }) => {
     const refused = await page.evaluate(() => {
-        const { Effect, Schema, openStorage } = globalThis.window.modules;
-        return openStorage('sync', Schema.Struct({ seed: Schema.NonEmptyString })).get.pipe(Effect.flip, Effect.map(({ _tag, message }) => ({ _tag, message })), Effect.runPromise);
+        const { Effect, Schema, ExtensionStorage } = globalThis.window.modules;
+        return new ExtensionStorage({ area: 'sync', schema: Schema.Struct({ seed: Schema.NonEmptyString }) }).get.pipe(
+            Effect.flip,
+            Effect.map(({ _tag, message }) => ({ _tag, message })),
+            Effect.runPromise,
+        );
     });
 
     expect(refused._tag).toBe('SchemaError');
@@ -30,8 +34,8 @@ it('fails to read an item its schema requires, naming it', async ({ page }) => {
 
 it('stores items in the JSON their schema encodes, and reads them back in its types', async ({ page }) => {
     const held = await page.evaluate(() => {
-        const { Effect, Schema, openStorage } = globalThis.window.modules;
-        const visits = openStorage('session', Schema.Struct({ last: Schema.DateTimeUtc, pages: Schema.ReadonlySet(Schema.Finite) }));
+        const { Effect, Schema, ExtensionStorage } = globalThis.window.modules;
+        const visits = new ExtensionStorage({ area: 'session', schema: Schema.Struct({ last: Schema.DateTimeUtc, pages: Schema.ReadonlySet(Schema.Finite) }) });
         return Effect.gen(function* () {
             yield* visits.set(yield* Schema.decodeEffect(Schema.Struct({ last: Schema.DateTimeUtcFromString, pages: Schema.ReadonlySet(Schema.Finite) }))({ last: '2026-12-24T09:30:00.000Z', pages: new Set([4, 2]) }));
             const { last, pages } = yield* visits.get;
@@ -44,9 +48,9 @@ it('stores items in the JSON their schema encodes, and reads them back in its ty
 
 it('writes the items it is given alone, so a default stays a default', async ({ page }) => {
     const held = await page.evaluate(() => {
-        const { Effect, Schema, openStorage } = globalThis.window.modules;
+        const { Effect, Schema, ExtensionStorage } = globalThis.window.modules;
         const named = (name: string) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(name)));
-        const colors = openStorage('sync', Schema.Struct({ seed: named('teal'), accent: named('gold') }));
+        const colors = new ExtensionStorage({ area: 'sync', schema: Schema.Struct({ seed: named('teal'), accent: named('gold') }) });
         return colors.set({ accent: 'ruby' }).pipe(Effect.andThen(Effect.promise(() => browser.storage.sync.get())), Effect.runPromise);
     });
 
@@ -58,9 +62,9 @@ it.for([
     { removed: ['ink' as const], left: { teal: 2, spare: 3 } },
 ])('removes $removed of its items, every one unless told, and no other', async ({ removed, left }, { page }) => {
     const kept = await page.evaluate(async (names) => {
-        const { Effect, Schema, openStorage } = globalThis.window.modules;
+        const { Effect, Schema, ExtensionStorage } = globalThis.window.modules;
         await browser.storage.local.set({ ink: 1, teal: 2, spare: 3 });
-        await Effect.runPromise(openStorage('local', Schema.Struct({ ink: Schema.Finite, teal: Schema.Finite })).remove(names));
+        await Effect.runPromise(new ExtensionStorage({ area: 'local', schema: Schema.Struct({ ink: Schema.Finite, teal: Schema.Finite }) }).remove(names));
         return browser.storage.local.get();
     }, removed);
 
@@ -69,10 +73,10 @@ it.for([
 
 it('streams its items after each change to one of them, deaf to other items and areas', async ({ page }) => {
     const seen = await page.evaluate(() => {
-        const { Effect, Queue, Schema, Stream, openStorage } = globalThis.window.modules;
+        const { Effect, Queue, Schema, Stream, ExtensionStorage } = globalThis.window.modules;
         return Effect.gen(function* () {
             const reads = yield* Queue.unbounded<unknown>();
-            yield* openStorage('local', Schema.Struct({ seed: Schema.optionalKey(Schema.String) })).changes.pipe(
+            yield* new ExtensionStorage({ area: 'local', schema: Schema.Struct({ seed: Schema.optionalKey(Schema.String) }) }).changes.pipe(
                 Stream.runForEach((items) => Queue.offer(reads, items)),
                 Effect.forkChild({ startImmediately: true }),
             );
@@ -88,10 +92,30 @@ it('streams its items after each change to one of them, deaf to other items and 
     expect(seen).toStrictEqual([{ seed: 'teal' }, {}]);
 });
 
+it('follows its items from those it holds, losing no change made as it starts', async ({ page }) => {
+    const seen = await page.evaluate(() => {
+        const { Effect, Schema, Stream, ExtensionStorage } = globalThis.window.modules;
+        const settings = new ExtensionStorage({ area: 'local', schema: Schema.Struct({ theme: Schema.String }) });
+        return settings.set({ theme: 'light' }).pipe(
+            Effect.andThen(
+                settings.values.pipe(
+                    Stream.tap(({ theme }) => (theme === 'light' ? settings.set({ theme: 'dark' }) : Effect.void)),
+                    Stream.take(2),
+                    Stream.runCollect,
+                ),
+            ),
+            Effect.timeout('5 seconds'),
+            Effect.runPromise,
+        );
+    });
+
+    expect(seen).toStrictEqual([{ theme: 'light' }, { theme: 'dark' }]);
+});
+
 it('answers a refusal when an item exceeds what Chrome syncs, keeping the item it held', async ({ page }) => {
     const { refused, held } = await page.evaluate(() => {
-        const { Effect, Schema, openStorage } = globalThis.window.modules;
-        const notes = openStorage('sync', Schema.Struct({ note: Schema.String }));
+        const { Effect, Schema, ExtensionStorage } = globalThis.window.modules;
+        const notes = new ExtensionStorage({ area: 'sync', schema: Schema.Struct({ note: Schema.String }) });
         return Effect.gen(function* () {
             yield* notes.set({ note: 'ink' });
             const error = yield* notes.set({ note: 'x'.repeat(browser.storage.sync.QUOTA_BYTES_PER_ITEM) }).pipe(Effect.catchTag('SchemaError', Effect.die), Effect.flip);

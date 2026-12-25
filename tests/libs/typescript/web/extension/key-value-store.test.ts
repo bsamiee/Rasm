@@ -12,7 +12,7 @@ it('stores text and bytes as a key-value store, and reads other values as missin
             yield* store.set('bytes', new Uint8Array([4, 8, 255]));
             yield* modules.Effect.promise(() => browser.storage.local.set({ number: 42 }));
             return { text: yield* store.get('text'), bytes: [...((yield* store.getUint8Array('bytes')) ?? [])], number: [yield* store.get('number')] };
-        }).pipe(modules.Effect.provide(modules.layerKeyValueStore('local')), modules.Effect.runPromise);
+        }).pipe(modules.Effect.provide(modules.ExtensionKeyValueStore.layer('local')), modules.Effect.runPromise);
     });
 
     expect(read).toStrictEqual({ text: 'ink', bytes: [4, 8, 255], number: [undefined] });
@@ -30,7 +30,7 @@ it.for([
             yield* modules.Effect.promise(() => browser.storage.local.set({ 'page/1': 'a', 'page/2': 'b', ink: 'c', page: 'd', 'old/page/1': 'e' }));
             yield* store.clearPrefix(cleared);
             return { keys: (yield* store.keys).toSorted(), size: yield* store.size };
-        }).pipe(modules.Effect.provide(modules.layerKeyValueStore('local')), modules.Effect.runPromise);
+        }).pipe(modules.Effect.provide(modules.ExtensionKeyValueStore.layer('local')), modules.Effect.runPromise);
     }, prefix);
 
     expect(kept).toStrictEqual({ keys: left, size: left.length });

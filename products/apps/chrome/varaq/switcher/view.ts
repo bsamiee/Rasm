@@ -1,6 +1,6 @@
 import { SearchMatcher } from '@rasm/search/matcher';
 import { localize } from '@rasm/web-extension/localize';
-import { openPort } from '@rasm/web-extension/open-port';
+import { ExtensionPort } from '@rasm/web-extension/port';
 import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
@@ -454,7 +454,7 @@ const Switcher = {
                 );
                 document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
                 const closed = yield* Deferred.make<void>();
-                const channel = yield* openPort(browser.runtime.connect({ name: Defaults.ports[mode] }), { incoming: Message.ViewIn, outgoing: Message.ViewOut });
+                const channel = yield* ExtensionPort.open(browser.runtime.connect({ name: Defaults.ports[mode] }), { incoming: Message.ViewIn, outgoing: Message.ViewOut });
                 const send = (payload: typeof Message.ViewOut.Type): Effect.Effect<void> => Deferred.isDone(closed).pipe(Effect.flatMap((done) => (done ? Effect.void : Effect.ignoreCause(channel.send(payload)))));
                 yield* send(Message.ViewOut.cases.Ready.make({ key }));
                 const incoming = channel.messages.pipe(

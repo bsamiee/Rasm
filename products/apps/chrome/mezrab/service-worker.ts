@@ -2,8 +2,8 @@ import iosShare from '@material-symbols/svg-400/outlined/ios_share.svg';
 import share from '@material-symbols/svg-400/outlined/share.svg';
 import shareWindows from '@material-symbols/svg-400/outlined/share_windows.svg';
 import { ExtensionError } from '@rasm/web-extension/errors';
-import { forwardPageZoom } from '@rasm/web-extension/forward-page-zoom';
 import { listen } from '@rasm/web-extension/listen';
+import { ExtensionOverlay } from '@rasm/web-extension/overlay';
 import { Effect, Function } from 'effect';
 import type messages from '#/_locales/en/messages.json';
 import { showToast } from '#/show-toast?function';
@@ -20,7 +20,7 @@ const failWith = (reason: keyof typeof BADGES) => (cause: unknown) => ({ reason,
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 Effect.gen(function* () {
-    yield* forwardPageZoom;
+    ExtensionOverlay.forwardPageZoom();
     yield* listen(browser.action.onClicked, ({ id = browser.tabs.TAB_ID_NONE, url }) =>
         Effect.gen(function* () {
             const link = yield* Effect.fromNullishOr(url).pipe(Effect.mapError(failWith('unreadable')));
