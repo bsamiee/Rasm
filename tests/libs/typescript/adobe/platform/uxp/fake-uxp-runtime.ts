@@ -14,47 +14,47 @@ const throwErrno = (cause: unknown): never => {
 
 const fakeUxpRuntime = Effect.fnUntraced(function* ({ plugin = {}, modules = {}, members = {} }: { readonly plugin?: Record.ReadonlyRecord<string, string>; readonly modules?: Record.ReadonlyRecord<string, unknown>; readonly members?: Record.ReadonlyRecord<string, unknown> } = {}) {
     const folder = yield* temporaryFolder({ 'temp/.keep': '', ...Record.mapKeys(plugin, (name) => `plugin/${name}`) });
-    const at = (path: string) => path.replace(/^plugin-temp:/v, `${folder}/temp`).replace(/^plugin:/v, `${folder}/plugin`);
+    const resolve = (path: string) => path.replace(/^plugin-temp:/v, `${folder}/temp`).replace(/^plugin:/v, `${folder}/plugin`);
     const secrets = new Map<string, Uint8Array>();
     const fs = {
         copyFile: (from: string, to: string, flags?: number) =>
             files
-                .copyFile(at(from), at(to), flags)
+                .copyFile(resolve(from), resolve(to), flags)
                 .then(() => 0)
                 .catch(throwErrno),
-        lstat: (path: string) => files.lstat(at(path)).catch(throwErrno),
+        lstat: (path: string) => files.lstat(resolve(path)).catch(throwErrno),
         mkdir: (path: string, options?: { readonly recursive?: boolean }) =>
             files
-                .mkdir(at(path), options)
-                .then(() => 0)
+                .mkdir(resolve(path), options)
+                .then((first) => (options?.recursive === true && first === undefined ? Promise.reject(Object.assign(new Error('file already exists'), { errno: -17 })) : 0))
                 .catch(throwErrno),
         readFile: (path: string) =>
             files
-                .readFile(at(path))
+                .readFile(resolve(path))
                 .then((bytes) => new Uint8Array(bytes).buffer)
                 .catch(throwErrno),
-        readdir: (path: string) => files.readdir(at(path)).catch(throwErrno),
+        readdir: (path: string) => files.readdir(resolve(path)).catch(throwErrno),
         rename: (from: string, to: string) =>
             files
-                .rename(at(from), at(to))
+                .rename(resolve(from), resolve(to))
                 .then(() => 0)
                 .catch(throwErrno),
         rmdir: (path: string) =>
             files
-                .rmdir(at(path))
+                .rmdir(resolve(path))
                 .then(() => 0)
                 .catch(throwErrno),
         unlink: (path: string) =>
             files
-                .unlink(at(path))
+                .unlink(resolve(path))
                 .then(() => 0)
                 .catch(throwErrno),
         writeFile: (path: string, data: Uint8Array, options?: { readonly flag?: string }) =>
             files
-                .writeFile(at(path), data, options)
+                .writeFile(resolve(path), data, options)
                 .then(() => data.length)
                 .catch(throwErrno),
-        open: (path: string, flag: string, mode?: number) => promisify(open)(at(path), flag, mode).catch(throwErrno),
+        open: (path: string, flag: string, mode?: number) => promisify(open)(resolve(path), flag, mode).catch(throwErrno),
         close: (descriptor: number) =>
             promisify(close)(descriptor)
                 .then(() => 0)

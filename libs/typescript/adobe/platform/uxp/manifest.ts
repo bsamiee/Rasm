@@ -1,5 +1,5 @@
 import type { IconGrid } from '@rasm/iconography/rendering/grid';
-import { Array, Effect, Result, Schema, SchemaTransformation, SemVer, Struct } from 'effect';
+import { Array, Effect, Option, Record, Schema, SchemaTransformation, SemVer, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -12,6 +12,7 @@ const hosts = {
     AI: { product: 'ILST', pluginsInfo: false, opacity: 0.65 },
 } as const;
 const themes = { lightest: 'light', light: 'light', medium: 'dark', dark: 'dark', darkest: 'dark' } as const;
+const foregrounds = { light: 0, dark: 255 } as const;
 const iconSizes = { toolbar: 23, pluginList: 24 } as const;
 const spectrum = { canvas: { width: 20, height: 20 }, padding: 1, stroke: { width: 1.5, cap: 'round', join: { _tag: 'Round' } }, subdivision: 1 / 4, style: { _tag: 'Outline' } } as const satisfies typeof IconGrid.Encoded;
 
@@ -36,7 +37,14 @@ const Icon = Schema.Struct({
 }).check(
     Schema.makeFilter(({ width, height }) => width === height || `width ${width} differs from height ${height}`),
     Schema.makeFilter(({ width, species = [] }) => {
-        const mismatches = Array.filterMap(species, (kind) => (kind === 'generic' || iconSizes[kind] === width ? Result.failVoid : Result.succeed(`${kind} takes ${iconSizes[kind]}`)));
+        const mismatches = Array.getSomes(
+            species.map((kind) =>
+                Record.get<string, number>(iconSizes, kind).pipe(
+                    Option.filter((size) => size !== width),
+                    Option.map((size) => `${kind} takes ${size}`),
+                ),
+            ),
+        );
         return Array.isReadonlyArrayEmpty(mismatches) || `species ${mismatches.join(', ')} at 1x, received ${width}`;
     }),
 );
@@ -84,14 +92,14 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
     static readonly hosts = hosts;
     static readonly themes = themes;
     static readonly iconSizes = iconSizes;
-    static readonly iconGrids = { pluginList: spectrum, toolbar: { ...spectrum, canvas: Struct.Record(['width', 'height'], iconSizes.toolbar), padding: spectrum.padding + (iconSizes.toolbar - spectrum.canvas.width) / 2 } } as const satisfies Record<keyof typeof iconSizes, typeof IconGrid.Encoded>;
+    static readonly iconGrids = { pluginList: spectrum, toolbar: { ...spectrum, canvas: Struct.Record(['width', 'height'], iconSizes.toolbar), padding: spectrum.padding + (iconSizes.toolbar - spectrum.canvas.width) / 2 } } as const satisfies Record.ReadonlyRecord<keyof typeof iconSizes, typeof IconGrid.Encoded>;
     static readonly file = 'manifest.json';
     static readonly engine = { chrome: '118' } as const;
 
     static readonly Theme = Theme;
     static readonly Json = Schema.fromJsonString(UxpManifest);
     static readonly Identity = Schema.fromJsonString(Schema.Struct({ id: UxpManifest.fields.id, host: UxpManifest.fields.host.mapFields(Struct.pick(['app'])), requiredPermissions: Permissions.mapFields(Struct.pick(['network'])).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }));
-    static readonly foregroundColor = (app: keyof typeof hosts, theme: keyof typeof themes, opacity: number = hosts[app].opacity) => `rgba(${Array.replicate(themes[theme] === 'light' ? 0 : 255, 3).join(', ')}, ${opacity})`;
+    static readonly foregroundColor = (app: keyof typeof hosts, theme: keyof typeof themes, opacity: number = hosts[app].opacity) => `rgba(${Array.replicate(foregrounds[themes[theme]], 3).join(', ')}, ${opacity})`;
     static readonly Package = Schema.fromJsonString(
         Schema.Struct({
             ...Struct.pick(UxpManifest.fields, ['id', 'name', 'version']),

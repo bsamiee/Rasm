@@ -1,19 +1,30 @@
-import { assert, it } from '@effect/vitest';
+import { assert, describe, it } from '@effect/vitest';
 import { UxpPeer } from '@rasm/uxp/peer';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const PHOTOSHOP = { url: new URL('file:///Applications/Photoshop.app/'), name: 'Photoshop' };
+const INDESIGN = new URL('file:///Applications/InDesign.app/');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.each([
-    { actual: 'Photoshop Beta', expected: false },
-    { actual: new URL('file:///Applications/Photoshop.app/'), expected: true },
-])('matches an application by its exact name or bundle URL: $actual', ({ actual, expected }) => {
-    assert.strictEqual(UxpPeer.runsIn({ url: new URL('file:///Applications/Photoshop.app/'), name: 'Photoshop' })({ application: actual }), expected);
-});
+describe(UxpPeer, () => {
+    it.each([
+        { application: new URL(PHOTOSHOP.url), expected: true },
+        { application: INDESIGN, expected: false },
+        { application: 'Photoshop', expected: true },
+        { application: 'Photoshop Beta', expected: false },
+    ])('answers $expected to a peer in $application running in Photoshop, by its whole bundle URL or name', ({ application, expected }) => {
+        assert.strictEqual(UxpPeer.runsIn(PHOTOSHOP)(UxpPeer.make({ application, plugin: 'app.fixture' })), expected);
+    });
 
-it('keys each peer apart by its application and plugin', () => {
-    const photoshop = new URL('file:///Applications/Photoshop.app/');
-    const keys = [UxpPeer.make({ application: photoshop, plugin: 'app.fixture' }), UxpPeer.make({ application: photoshop, plugin: 'app.other' }), UxpPeer.make({ application: new URL('file:///Applications/InDesign.app/'), plugin: 'app.fixture' }), UxpPeer.make({ application: 'Photoshop', plugin: 'app.fixture' })].map(
-        ({ key }) => key,
-    );
-    assert.strictEqual(new Set(keys).size, keys.length);
+    it('keys each peer apart by its application and plugin', () => {
+        const peers = [
+            { application: PHOTOSHOP.url, plugin: 'app.fixture' },
+            { application: PHOTOSHOP.url, plugin: 'app.other' },
+            { application: INDESIGN, plugin: 'app.fixture' },
+            { application: PHOTOSHOP.name, plugin: 'app.fixture' },
+        ].map((peer) => UxpPeer.make(peer).key);
+        assert.lengthOf(new Set(peers), peers.length);
+    });
 });

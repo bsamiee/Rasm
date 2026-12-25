@@ -9,7 +9,7 @@ import type uxp from 'adobe:uxp';
 import { Clock, Context, Duration, Effect, FileSystem, Layer, Logger, Path, Predicate, Schema } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import { Socket } from 'effect/socket';
-import { makeFileSystem } from '#/file-system';
+import { makeFileSystem } from '#/make-file-system';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

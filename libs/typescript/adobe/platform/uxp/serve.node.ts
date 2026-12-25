@@ -57,9 +57,9 @@ const serveUxp = Effect.fn('serveUxp')(function* (folder: string) {
     const [manifest, { port }] = yield* Effect.all([Effect.flatMap(fs.readFileString(path.join(folder, UxpManifest.file)), decodePackage), readPrefs], { concurrency: 'unbounded' });
     const hosts: ReadonlySet<string> = new Set(manifest.host.map(Struct.get('app')));
     const service = new URL(SERVICE.path, `ws://${Host.formatHostPort(Host.hostPortUnsafe(SERVICE.server, port))}`).href;
-    const unavailable = ObjectModelError.unavailable(`UXP Developer Tools at ${service}`);
+    const toolsUnavailable = ObjectModelError.unavailable(`UXP Developer Tools at ${service}`);
     const socket = yield* Effect.provide(Socket.makeWebSocket(service), Socket.layerWebSocketConstructorGlobal);
-    const [writer, pending, counter, sessions, loaders, ready] = yield* Effect.all([
+    const [writer, pendingRequests, counter, sessions, loaders, ready] = yield* Effect.all([
         socket.writer,
         Ref.make(HashMap.empty<number, { readonly client: number; readonly answer: Deferred.Deferred<typeof Reply.Type, ObjectModelError> }>()),
         Ref.make(0),
@@ -73,17 +73,17 @@ const serveUxp = Effect.fn('serveUxp')(function* (folder: string) {
     const sendPluginAction = (client: number, message: Record.ReadonlyRecord<string, Schema.Json> & { readonly action: 'load' | 'debug' | 'reload' | 'unload' }) => (requestId: number) =>
         encodeMessage({ command: 'proxy', clientId: client, requestId, message: { ...message, command: 'Plugin' } }).pipe(Effect.orDie, Effect.flatMap(writer.write));
     const fail = (matches: Predicate.Predicate<{ readonly client: number }>, error: ObjectModelError) =>
-        Ref.modify(pending, (requests) => [requests.pipe(HashMap.filter(matches), HashMap.toValues), HashMap.filter(requests, Predicate.not(matches))] as const).pipe(Effect.flatMap(Effect.forEach(({ answer }) => Deferred.fail(answer, error), { concurrency: 'unbounded', discard: true })));
-    const failAll = fail(Function.constTrue, unavailable());
+        Ref.modify(pendingRequests, (requests) => [requests.pipe(HashMap.filter(matches), HashMap.toValues), HashMap.filter(requests, Predicate.not(matches))] as const).pipe(Effect.flatMap(Effect.forEach(({ answer }) => Deferred.fail(answer, error), { concurrency: 'unbounded', discard: true })));
+    const failAll = fail(Function.constTrue, toolsUnavailable());
     const request = Effect.fnUntraced(function* (client: number, message: Parameters<typeof sendPluginAction>[1]) {
         const [requestId, answer] = yield* Effect.all([nextRequestId, Deferred.make<typeof Reply.Type, ObjectModelError>()]);
-        const reply = yield* Ref.update(pending, HashMap.set(requestId, { client, answer })).pipe(Effect.andThen(sendPluginAction(client, message)(requestId)), Effect.andThen(Deferred.await(answer)), Effect.ensuring(Ref.update(pending, HashMap.remove(requestId))));
+        const reply = yield* Ref.update(pendingRequests, HashMap.set(requestId, { client, answer })).pipe(Effect.andThen(sendPluginAction(client, message)(requestId)), Effect.andThen(Deferred.await(answer)), Effect.ensuring(Ref.update(pendingRequests, HashMap.remove(requestId))));
         return yield* Option.match(reply.error, { onNone: () => Effect.succeed(reply), onSome: ObjectModelError.refused(`Plugin/${message.action}`) });
     });
     const handleFrame = Frame.to.match({
         reply: Effect.fnUntraced(function* (frame) {
-            const waiting = HashMap.get(yield* Ref.get(pending), frame.requestId);
-            return yield* Option.match(waiting, { onNone: () => Effect.logDebug('ignored reply with no pending request').pipe(Effect.annotateLogs({ requestId: frame.requestId })), onSome: ({ answer }) => Deferred.succeed(answer, frame) });
+            const pendingRequest = HashMap.get(yield* Ref.get(pendingRequests), frame.requestId);
+            return yield* Option.match(pendingRequest, { onNone: () => Effect.logDebug('ignored reply with no pending request').pipe(Effect.annotateLogs({ requestId: frame.requestId })), onSome: ({ answer }) => Deferred.succeed(answer, frame) });
         }),
         didCompleteConnection: () => Effect.andThen(ready.open, Effect.logInfo(`connected to UXP Developer Tools at ${service}, loading ${manifest.id} into ${[...hosts].join(', ')} hosts`)),
         didAddRuntimeClient: ({ id, app }) =>
@@ -98,12 +98,12 @@ const serveUxp = Effect.fn('serveUxp')(function* (folder: string) {
         didPluginUnloaded: ({ plugin: { pluginId, hostPlugInSessionId, appInfo } }) => (pluginId === manifest.id ? sessions.pipe(Ref.update(HashMap.filter(({ id }) => id !== hostPlugInSessionId)), Effect.andThen(Effect.logInfo(`${manifest.id} unloaded from ${appInfo.appName}`))) : Effect.void),
         hostAppLog: ({ details: { level = '', message, appInfo } }) => Effect.logWithLevel(LEVELS.get(level) ?? 'Info')(message).pipe(forHost(appInfo)),
     });
-    const pull = yield* Effect.mapError(Socket.readerString(socket), unavailable);
+    const pull = yield* Effect.mapError(Socket.readerString(socket), toolsUnavailable);
     yield* Effect.addFinalizer(() => failAll.pipe(Effect.andThen(current), Effect.flatMap(Effect.forEach(([client, { id }]) => nextRequestId.pipe(Effect.flatMap(sendPluginAction(client, { action: 'unload', pluginSessionId: id })), Effect.ignore), { concurrency: 'unbounded', discard: true }))));
     const receiveFrames = pull.pipe(
         Effect.succeed,
         Stream.fromPull,
-        Stream.mapError(unavailable),
+        Stream.mapError(toolsUnavailable),
         Stream.filterMapEffect((text) =>
             decodeFrame(text).pipe(
                 Effect.tapError(() => Effect.logWarning('skipped unknown UXP Developer Tools frame').pipe(Effect.annotateLogs({ frame: text }))),

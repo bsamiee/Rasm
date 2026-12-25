@@ -33,17 +33,17 @@ const Spectrum = {
             return child;
         });
         const control = element('sp-picker', { selectedIndex: options.length > 0 ? 0 : -1 }, ...children);
-        const stated = MutableRef.make({ index: control.selectedIndex });
+        const selection = MutableRef.make({ index: control.selectedIndex });
         return {
             element: control,
             read: () => Option.map(Array.get(options, control.selectedIndex), ([, value]) => value),
-            select: (value: A) => Object.assign(control, { selectedIndex: MutableRef.setAndGet(stated, { index: options.findIndex(([, option]) => Equal.equals(option, value)) }).index }),
+            select: (value: A) => Object.assign(control, { selectedIndex: MutableRef.setAndGet(selection, { index: options.findIndex(([, option]) => Equal.equals(option, value)) }).index }),
             changes: Stream.fromEventListener(control, 'change').pipe(
                 Stream.mapAccum(
-                    () => ({ stated: MutableRef.get(stated), index: control.selectedIndex }),
-                    (seen, event) => {
-                        const latest = { stated: MutableRef.get(stated), index: control.selectedIndex };
-                        return [latest, latest.index === (latest.stated === seen.stated ? seen.index : latest.stated.index) ? [] : [event]];
+                    () => ({ selection: MutableRef.get(selection), index: control.selectedIndex }),
+                    (previous, event) => {
+                        const latest = { selection: MutableRef.get(selection), index: control.selectedIndex };
+                        return [latest, latest.index === (latest.selection === previous.selection ? previous.index : latest.selection.index) ? [] : [event]];
                     },
                 ),
             ),

@@ -70,27 +70,27 @@ const UxpPackage = {
         const isPackageFolder = (folder: string) => folder.startsWith(prefix) && Result.isSuccess(SemVer.parse(folder.slice(prefix.length)));
         const registryPrefix = `$localPlugins/${path.basename(externalFolder)}/`;
         const readExternal = fs.readDirectoryEntries(externalFolder).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<FileSystem.DirectoryEntry>())));
-        const [registries, external, legacy] = yield* Effect.all(
+        const [registries, external, legacyExtension] = yield* Effect.all(
             [
                 Effect.forEach(
                     Struct.keys(UxpManifest.hosts).filter((app) => UxpManifest.hosts[app].pluginsInfo),
                     Effect.fnUntraced(function* (app) {
                         const file = path.join(root, ...PluginsInfo.file(app));
                         const { text, plugins } = yield* readRegistry(file);
-                        const declared = Array.findFirst(host, (entry) => entry.app === app);
+                        const hostEntry = Array.findFirst(host, (entry) => entry.app === app);
                         const matches = plugins.flatMap((plugin, index) => (plugin.pluginId === id ? [{ plugin, index }] : []));
                         const [first, ...duplicates] = matches;
-                        const removed = Option.isNone(declared) ? matches.filter(({ plugin: { path: location } }) => location?.startsWith(registryPrefix) && isPackageFolder(location.slice(registryPrefix.length))) : duplicates;
-                        const remaining = removed.reduceRight((source, { index }, position) => {
+                        const removals = Option.isNone(hostEntry) ? matches.filter(({ plugin: { path: location } }) => location?.startsWith(registryPrefix) && isPackageFolder(location.slice(registryPrefix.length))) : duplicates;
+                        const prunedText = removals.reduceRight((source, { index }, position) => {
                             const edits = modify(source, ['plugins', index], undefined, {});
-                            return applyEdits(source, plugins.length - index === removed.length - position ? edits.map(({ offset, length, content }) => ({ offset, length: source.slice(offset, offset + length).trimEnd().length, content })) : edits);
+                            return applyEdits(source, plugins.length - index === removals.length - position ? edits.map(({ offset, length, content }) => ({ offset, length: source.slice(offset, offset + length).trimEnd().length, content })) : edits);
                         }, text);
-                        const updated = declared.pipe(
+                        const updatedText = hostEntry.pipe(
                             Option.map(({ minVersion }) => ({ ...first?.plugin, hostMinVersion: SemVer.format(minVersion), name: Predicate.isString(name) ? name : name.default, path: `${registryPrefix}${folderName}`, pluginId: id, status: first?.plugin.status ?? 'enabled', type: 'uxp', versionString })),
                             Option.filter((row) => !Record.toEntries(row).every(([key, value]) => Object.is(first?.plugin[key], value))),
-                            Option.match({ onNone: () => remaining, onSome: (row) => applyEdits(remaining, modify(remaining, ['plugins', first?.index ?? plugins.length], row, {})) }),
+                            Option.match({ onNone: () => prunedText, onSome: (row) => applyEdits(prunedText, modify(prunedText, ['plugins', first?.index ?? plugins.length], row, {})) }),
                         );
-                        return updated === text ? [] : [{ file, text: updated }];
+                        return updatedText === text ? [] : [{ file, text: updatedText }];
                     }),
                     { concurrency: 'unbounded' },
                 ),
@@ -107,7 +107,7 @@ const UxpPackage = {
             { concurrency: 'unbounded' },
         );
         const earlier = external.flatMap(({ name: folder, type }) => (type === 'Directory' && folder !== folderName && isPackageFolder(folder) ? [path.join(externalFolder, folder)] : []));
-        return { target, registries: registries.flat(), earlier: [...earlier, ...Option.toArray(legacy)] };
+        return { target, registries: registries.flat(), earlier: [...earlier, ...Option.toArray(legacyExtension)] };
     }),
     listInstalled: Effect.fnUntraced(function* (app: UxpManifest['host']['app']) {
         return yield* UxpManifest.hosts[app].pluginsInfo

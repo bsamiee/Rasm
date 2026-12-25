@@ -47,8 +47,8 @@ const developerTools = Effect.fnUntraced(function* () {
     const { address } = Context.get(services, HttpServer.HttpServer);
     assertTrue(NetAddress.isInetAddress(address), 'developer tools must listen on a loopback IP address');
     const [fs, { home, plugin }] = yield* Effect.all([FileSystem.FileSystem, writeInstallation(String(address.port))]);
-    const watched = FileSystem.FileSystem.of({ ...fs, watch: () => Stream.fromQueue(changes).pipe(Stream.onStart(Deferred.succeed(watching, undefined))) });
-    const fiber = yield* serveUxp(plugin).pipe(Effect.provideService(FileSystem.FileSystem, watched), Effect.provide(Logger.layer([Logger.map(Logger.formatSimple, (message) => Queue.offerUnsafe(logs, message))])), Effect.provideService(UxpPackage.Machine, { platform: 'darwin', home }), Effect.forkScoped);
+    const fileSystem = FileSystem.FileSystem.of({ ...fs, watch: () => Stream.fromQueue(changes).pipe(Stream.onStart(Deferred.succeed(watching, undefined))) });
+    const fiber = yield* serveUxp(plugin).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem), Effect.provide(Logger.layer([Logger.map(Logger.formatSimple, (message) => Queue.offerUnsafe(logs, message))])), Effect.provideService(UxpPackage.Machine, { platform: 'darwin', home }), Effect.forkScoped);
     const writer = yield* Deferred.await(socket);
     yield* Deferred.await(watching);
     const send = (frame: Schema.Json) => Schema.encodeEffect(Wire)(frame).pipe(Effect.flatMap(writer.write));
@@ -146,8 +146,8 @@ it.layer(layer, { excludeTestServices: true })('serveUxp', (suite) => {
             yield* tools.send({ command: 'reply', requestId: load.requestId, error: 'disk provider not accessible' });
             yield* tools.logged('disk provider not accessible');
             yield* tools.send({ command: 'didAddRuntimeClient', id: 24, app: PHOTOSHOP });
-            const second = yield* tools.next;
-            assert.deepStrictEqual([second.clientId, second.message], [24, { command: 'Plugin', action: 'load', params: { provider: { type: 'disk', path: tools.plugin } }, breakOnStart: false }]);
+            const nextLoad = yield* tools.next;
+            assert.deepStrictEqual([nextLoad.clientId, nextLoad.message], [24, { command: 'Plugin', action: 'load', params: { provider: { type: 'disk', path: tools.plugin } }, breakOnStart: false }]);
         }),
     );
 

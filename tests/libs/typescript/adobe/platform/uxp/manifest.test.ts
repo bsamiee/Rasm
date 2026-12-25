@@ -22,24 +22,24 @@ describe(UxpManifest, () => {
     });
 
     it.each([
-        { named: 'a name in several languages', stated: { name: { default: 'Tones', de: 'Töne' } } },
-        { named: 'no permission', stated: { requiredPermissions: undefined } },
-        { named: 'no entry point, as an add-on or a script host states none', stated: { entrypoints: undefined } },
-        { named: 'an empty list of extensions to launch', stated: { requiredPermissions: { launchProcess: { schemes: ['https'], extensions: [] } } } },
-        { named: 'a web view of local content alone', stated: { requiredPermissions: { webview: { allowLocalRendering: 'yes', enableMessageBridge: 'localOnly' } } } },
-        { named: 'a web view turned off', stated: { requiredPermissions: { webview: { allow: 'no' } } } },
-        { named: 'every CSS addition', stated: { featureFlags: { CSSNextSupport: true } } },
-        { named: 'one CSS addition', stated: { featureFlags: { CSSNextSupport: ['boxShadow'] } } },
-    ])('reads a manifest with $named, as Adobe documents it, and writes it back as it was', ({ stated }) => {
-        const written = Record.filter<string, unknown>({ ...MANIFEST, entrypoints: [], ...stated }, Predicate.isNotUndefined);
-        const read = Schema.decodeUnknownSync(UxpManifest)(written);
-        assert.deepStrictEqual<unknown>(Schema.encodeSync(UxpManifest)(read), { requiredPermissions: {}, entrypoints: [], ...written });
+        { subject: 'a name in several languages', fields: { name: { default: 'Tones', de: 'Töne' } } },
+        { subject: 'no permission', fields: { requiredPermissions: undefined } },
+        { subject: 'no entry point, as an add-on or a script host states none', fields: { entrypoints: undefined } },
+        { subject: 'an empty list of extensions to launch', fields: { requiredPermissions: { launchProcess: { schemes: ['https'], extensions: [] } } } },
+        { subject: 'a web view of local content alone', fields: { requiredPermissions: { webview: { allowLocalRendering: 'yes', enableMessageBridge: 'localOnly' } } } },
+        { subject: 'a web view turned off', fields: { requiredPermissions: { webview: { allow: 'no' } } } },
+        { subject: 'every CSS addition', fields: { featureFlags: { CSSNextSupport: true } } },
+        { subject: 'one CSS addition', fields: { featureFlags: { CSSNextSupport: ['boxShadow'] } } },
+    ])('reads a manifest with $subject, as Adobe documents it, and writes it back as it was', ({ fields }) => {
+        const input = Record.filter<string, unknown>({ ...MANIFEST, entrypoints: [], ...fields }, Predicate.isNotUndefined);
+        const manifest = Schema.decodeUnknownSync(UxpManifest)(input);
+        assert.deepStrictEqual<unknown>(Schema.encodeSync(UxpManifest)(manifest), { requiredPermissions: {}, entrypoints: [], ...input });
     });
 
     it.each([
-        { named: 'manifest 4 single host', manifestVersion: 4, host: { app: 'PS', minVersion: '26.1.0' }, expected: [['PS', '26.1.0']] },
+        { subject: 'manifest 4 single host', manifestVersion: 4, host: { app: 'PS', minVersion: '26.1.0' }, expected: [['PS', '26.1.0']] },
         {
-            named: 'manifest 5 host list',
+            subject: 'manifest 5 host list',
             manifestVersion: 5,
             host: [
                 { app: 'ID', minVersion: '20.5.1' },
@@ -50,7 +50,7 @@ describe(UxpManifest, () => {
                 ['AI', '29.2.0'],
             ],
         },
-    ])('normalizes $named for installation', ({ manifestVersion, host, expected }) => {
+    ])('normalizes $subject for installation', ({ manifestVersion, host, expected }) => {
         const manifest = Schema.decodeSync(UxpManifest.Package)(Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({ ...MANIFEST, manifestVersion, host }));
         assert.deepStrictEqual(
             manifest.host.map(({ app, minVersion }) => [app, SemVer.format(minVersion)]),
@@ -59,13 +59,13 @@ describe(UxpManifest, () => {
     });
 
     it.each([
-        { named: 'an addon under version 5', stated: { manifestVersion: 5, requiredPermissions: { enableAddon: true }, addon: { name: 'Typesetting' } }, accepted: false },
-        { named: 'an addon without its permission', stated: { manifestVersion: 6, addon: { name: 'Typesetting' } }, accepted: false },
-        { named: 'an addon whose permission is off', stated: { manifestVersion: 6, requiredPermissions: { enableAddon: false }, addon: { name: 'Typesetting' } }, accepted: false },
-        { named: 'an addon under version 6 with its permission', stated: { manifestVersion: 6, requiredPermissions: { enableAddon: true }, addon: { name: 'Typesetting' } }, accepted: true },
-        { named: 'a version with build metadata', stated: { version: '1.2.3+build.7' }, accepted: false },
-        { named: 'a prerelease host floor', stated: { host: { app: 'PS', minVersion: '26.0.0-rc.1' } }, accepted: false },
-    ])('accepts $accepted for $named', ({ stated, accepted }) => {
-        assert.strictEqual(Result.isSuccess(Schema.decodeUnknownResult(UxpManifest)({ ...MANIFEST, entrypoints: [], ...stated })), accepted);
+        { subject: 'an addon under version 5', fields: { manifestVersion: 5, requiredPermissions: { enableAddon: true }, addon: { name: 'Typesetting' } }, accepted: false },
+        { subject: 'an addon without its permission', fields: { manifestVersion: 6, addon: { name: 'Typesetting' } }, accepted: false },
+        { subject: 'an addon whose permission is off', fields: { manifestVersion: 6, requiredPermissions: { enableAddon: false }, addon: { name: 'Typesetting' } }, accepted: false },
+        { subject: 'an addon under version 6 with its permission', fields: { manifestVersion: 6, requiredPermissions: { enableAddon: true }, addon: { name: 'Typesetting' } }, accepted: true },
+        { subject: 'a version with build metadata', fields: { version: '1.2.3+build.7' }, accepted: false },
+        { subject: 'a prerelease host floor', fields: { host: { app: 'PS', minVersion: '26.0.0-rc.1' } }, accepted: false },
+    ])('accepts $accepted for $subject', ({ fields, accepted }) => {
+        assert.strictEqual(Result.isSuccess(Schema.decodeUnknownResult(UxpManifest)({ ...MANIFEST, entrypoints: [], ...fields })), accepted);
     });
 });

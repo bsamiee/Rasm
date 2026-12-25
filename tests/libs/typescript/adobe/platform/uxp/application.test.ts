@@ -1,7 +1,7 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { preserve } from '@rasm/object-model/preserve';
+import { preserveProperties } from '@rasm/object-model/preserve-properties';
 import { Specifier } from '@rasm/object-model/specifier';
 import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
@@ -20,7 +20,7 @@ const samplePng = Effect.promise(() =>
 const recordSteps = Effect.sync(() => {
     const log = MutableRef.make<readonly unknown[]>([]);
     const write = (entry: unknown) => {
-        MutableRef.update(log, (held) => [...held, entry]);
+        MutableRef.update(log, (entries) => [...entries, entry]);
     };
     return {
         write,
@@ -46,22 +46,22 @@ it.layer(layer)('UxpApplication', (suite) => {
         'answers the bytes and the size of the PNG a host writes, and deletes its file',
         Effect.fnUntraced(function* () {
             const [{ temporary }, files, png] = yield* Effect.all([fakeUxpRuntime(), FileSystem.FileSystem, samplePng]);
-            const captured = yield* UxpApplication.capture(({ nativePath }) => files.writeFile(nativePath, png)).pipe(Effect.provide(UxpHost.layer));
-            assert.deepStrictEqual(captured, { image: new Uint8Array(png), width: 5, height: 3 });
+            const capture = yield* UxpApplication.capture(({ nativePath }) => files.writeFile(nativePath, png)).pipe(Effect.provide(UxpHost.layer));
+            assert.deepStrictEqual(capture, { image: new Uint8Array(png), width: 5, height: 3 });
             assert.isEmpty(yield* Effect.promise(temporary));
         }),
     );
 
     suite.effect.each([
-        { written: 'no byte', bytes: new Uint8Array() },
-        { written: 'another format', bytes: new TextEncoder().encode('GIF89a, longer than the header of a PNG file') },
+        { content: 'no byte', bytes: new Uint8Array() },
+        { content: 'another format', bytes: new TextEncoder().encode('GIF89a, longer than the header of a PNG file') },
     ])(
-        'refuses a render of $written, and deletes its file',
+        'refuses a render of $content, and deletes its file',
         Effect.fnUntraced(function* ({ bytes }) {
             const [{ temporary }, files] = yield* Effect.all([fakeUxpRuntime(), FileSystem.FileSystem]);
-            const refused = yield* UxpApplication.capture(({ nativePath }) => files.writeFile(nativePath, bytes)).pipe(Effect.provide(UxpHost.layer), Effect.flip);
-            assert.instanceOf(refused, ObjectModelError);
-            assert.strictEqual(refused.reason._tag, 'Refused');
+            const refusal = yield* UxpApplication.capture(({ nativePath }) => files.writeFile(nativePath, bytes)).pipe(Effect.provide(UxpHost.layer), Effect.flip);
+            assert.instanceOf(refusal, ObjectModelError);
+            assert.strictEqual(refusal.reason._tag, 'Refused');
             assert.isEmpty(yield* Effect.promise(temporary));
         }),
     );
@@ -90,14 +90,14 @@ it.layer(layer)('UxpApplication', (suite) => {
         'answers the failure of a body, which the step sees as a throw',
         Effect.fnUntraced(function* () {
             const { note, entries, step, write } = yield* recordSteps;
-            const observed = (run: () => void) => {
+            const recordThrow = (run: () => void) => {
                 try {
                     step(run);
                 } catch (error) {
                     write({ threw: error });
                 }
             };
-            assert.strictEqual(yield* Effect.flip(UxpApplication.commit('Rename', observed, Effect.andThen(note('edit'), Effect.fail('locked')))), 'locked');
+            assert.strictEqual(yield* Effect.flip(UxpApplication.commit('Rename', recordThrow, Effect.andThen(note('edit'), Effect.fail('locked')))), 'locked');
             assert.deepStrictEqual(yield* entries, ['open', 'edit', 'close', { threw: 'locked' }]);
         }),
     );
@@ -105,10 +105,10 @@ it.layer(layer)('UxpApplication', (suite) => {
     suite.effect(
         'refuses a body that awaits, finalizes it inside the step, and runs nothing after its wait',
         Effect.fnUntraced(function* () {
-            const [{ note, entries, step }, loaded] = yield* Effect.all([recordSteps, Deferred.make<void>()]);
-            const refused = yield* Effect.flip(UxpApplication.commit('Rename', step, note('before').pipe(Effect.andThen(Deferred.await(loaded)), Effect.andThen(note('after')), Effect.ensuring(note('finalized')))));
-            assert.deepStrictEqual([refused.reason, refused.subject], [{ _tag: 'Invalid' }, 'Rename']);
-            yield* Deferred.succeed(loaded, undefined);
+            const [{ note, entries, step }, load] = yield* Effect.all([recordSteps, Deferred.make<void>()]);
+            const refusal = yield* Effect.flip(UxpApplication.commit('Rename', step, note('before').pipe(Effect.andThen(Deferred.await(load)), Effect.andThen(note('after')), Effect.ensuring(note('finalized')))));
+            assert.deepStrictEqual([refusal.reason, refusal.subject], [{ _tag: 'Invalid' }, 'Rename']);
+            yield* Deferred.succeed(load, undefined);
             yield* TestClock.withLive(Effect.sleep('5 millis'));
             assert.deepStrictEqual(yield* entries, ['open', 'before', 'finalized', 'close']);
         }),
@@ -125,8 +125,8 @@ it.layer(layer)('UxpApplication', (suite) => {
     ])(
         'refuses where the host $host',
         Effect.fnUntraced(function* ({ step }) {
-            const refused = yield* Effect.flip(UxpApplication.commit('Rename', step, Effect.void));
-            assert.deepStrictEqual([refused.reason, refused.subject], [{ _tag: 'Refused' }, 'Rename']);
+            const refusal = yield* Effect.flip(UxpApplication.commit('Rename', step, Effect.void));
+            assert.deepStrictEqual([refusal.reason, refusal.subject], [{ _tag: 'Refused' }, 'Rename']);
         }),
     );
 
@@ -158,17 +158,17 @@ it.layer(layer)('UxpApplication', (suite) => {
         Effect.fnUntraced(function* () {
             yield* fakeUxpRuntime();
             const host = { level: 'interactive' };
-            const [held, release] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
-            const { exclusive } = yield* Layer.build(UxpApplication.layer({ suppressDialogs: preserve(host, { level: 'silent' }) }).pipe(Layer.provide(UxpHost.layer))).pipe(Effect.map(Context.get(UxpApplication)));
+            const [acquisition, release] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
+            const { exclusive } = yield* Layer.build(UxpApplication.layer({ suppressDialogs: preserveProperties(host, { level: 'silent' }) }).pipe(Layer.provide(UxpHost.layer))).pipe(Effect.map(Context.get(UxpApplication)));
             const { note, entries } = yield* recordSteps;
-            const panel = exclusive.pipe(Effect.andThen(exclusive.pipe(Effect.scoped)), Effect.andThen(Effect.suspend(() => note(`panel ${host.level}`))), Effect.andThen(Deferred.succeed(held, undefined)), Effect.andThen(Deferred.await(release)), Effect.scoped);
-            const first = yield* Effect.forkChild(panel);
-            yield* Deferred.await(held);
-            const second = yield* exclusive.pipe(Effect.andThen(Effect.suspend(() => note(`script ${host.level}`))), Effect.scoped, Effect.forkChild);
+            const panel = exclusive.pipe(Effect.andThen(exclusive.pipe(Effect.scoped)), Effect.andThen(Effect.suspend(() => note(`panel ${host.level}`))), Effect.andThen(Deferred.succeed(acquisition, undefined)), Effect.andThen(Deferred.await(release)), Effect.scoped);
+            const panelFiber = yield* Effect.forkChild(panel);
+            yield* Deferred.await(acquisition);
+            const scriptFiber = yield* exclusive.pipe(Effect.andThen(Effect.suspend(() => note(`script ${host.level}`))), Effect.scoped, Effect.forkChild);
             yield* TestClock.withLive(Effect.sleep('5 millis'));
             assert.deepStrictEqual(yield* entries, ['panel silent']);
             yield* Deferred.succeed(release, undefined);
-            yield* Effect.all([Fiber.join(first), Fiber.join(second)]);
+            yield* Effect.all([Fiber.join(panelFiber), Fiber.join(scriptFiber)]);
             assert.deepStrictEqual([yield* entries, host.level], [['panel silent', 'script silent'], 'interactive']);
         }),
     );

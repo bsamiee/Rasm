@@ -69,11 +69,11 @@ it.layer(layer, { excludeTestServices: true })('uxpVite', (suite) => {
         'gives the plugin list and each panel, never a command, icons of both scales in every theme, black for light themes and white for dark ones, at the opacity $opacity $app draws its own with',
         Effect.fnUntraced(function* ({ app, opacity }) {
             const [{ out, text }, { join }] = yield* Effect.all([buildPlugin({ ...MANIFEST, host: { app, minVersion: '27.11.0' }, entrypoints: [COMMAND, PANEL] }, 'export {};\n'), Path.Path]);
-            const written = yield* Schema.decodeEffect(Written)(text);
-            const [command, panel] = written.entrypoints;
-            const rows = [...written.icons, ...panel.icons];
+            const writtenManifest = yield* Schema.decodeEffect(Written)(text);
+            const [command, panel] = writtenManifest.entrypoints;
+            const rows = [...writtenManifest.icons, ...panel.icons];
             assert.isFalse(Predicate.hasProperty(command, 'icons'));
-            assert.sameMembers(Array.flatMap(written.icons, Struct.get('theme')), Struct.keys(TONES));
+            assert.sameMembers(Array.flatMap(writtenManifest.icons, Struct.get('theme')), Struct.keys(TONES));
             assert.sameMembers(Array.flatMap(panel.icons, Struct.get('theme')), Struct.keys(TONES));
             const variants = Array.cartesianWith(rows, SCALES, (row, scale) => ({ file: join(out, row.path.replace(/\.png$/v, `@${scale}x.png`)), side: ADOBE[row.species[0]] * scale, tone: Array.dedupe(Array.map(row.theme, (each) => TONES[each])) }));
             const images = yield* Effect.forEach(variants, ({ file }) => Effect.promise(() => sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true })));
@@ -102,8 +102,8 @@ it.layer(layer, { excludeTestServices: true })('uxpVite', (suite) => {
         'replaces the stated network domains with the WebSocket origin of link $link, keeping them with no link, and loads $app at $loadEvent',
         Effect.fnUntraced(function* ({ app, link, domains, loadEvent }) {
             const { text } = yield* buildPlugin({ ...MANIFEST, entrypoints: [PANEL], host: { app, minVersion: '27.11.0', data: { loadEvent: 'use' } }, requiredPermissions: { network: { domains: ['https://already.test'] } } }, 'export {};\n', { link });
-            const decoded = yield* Schema.decodeEffect(UxpManifest.Json)(text);
-            assert.deepStrictEqual([decoded.requiredPermissions.network?.domains, decoded.host.data?.loadEvent, decoded.featureFlags], [domains, loadEvent, { unhandledRejection: true, uncaughtException: true }]);
+            const pluginManifest = yield* Schema.decodeEffect(UxpManifest.Json)(text);
+            assert.deepStrictEqual([pluginManifest.requiredPermissions.network?.domains, pluginManifest.host.data?.loadEvent, pluginManifest.featureFlags], [domains, loadEvent, { unhandledRejection: true, uncaughtException: true }]);
         }),
     );
 
@@ -115,33 +115,33 @@ it.layer(layer, { excludeTestServices: true })('uxpVite', (suite) => {
             const { main } = yield* Schema.decodeEffect(UxpManifest.Json)(text);
             const entrypoints = { setup: () => undefined };
             const module = { exports: {} };
-            const answered: unknown = runInNewContext(`${yield* fs.readFileString(path.join(out, main ?? ''))}\n[module.exports.ready, module.exports.decode(new Uint8Array([128]))];`, { module, exports: module.exports, require: fakeRequire({ uxp: { entrypoints } }) });
-            assert.deepStrictEqual(answered, [entrypoints, '€']);
+            const result: unknown = runInNewContext(`${yield* fs.readFileString(path.join(out, main ?? ''))}\n[module.exports.ready, module.exports.decode(new Uint8Array([128]))];`, { module, exports: module.exports, require: fakeRequire({ uxp: { entrypoints } }) });
+            assert.deepStrictEqual(result, [entrypoints, '€']);
         }),
     );
 
     suite.effect(
         'keeps the icons a manifest states, and asks no drawing for them',
         Effect.fnUntraced(function* () {
-            const listed = { ...ROW, width: 24, height: 24 };
-            const { text } = yield* buildPlugin({ ...MANIFEST, icons: [listed], entrypoints: [{ ...PANEL, id: 'undrawn', icons: [ROW] }] }, 'export {};\n');
+            const pluginIcon = { ...ROW, width: 24, height: 24 };
+            const { text } = yield* buildPlugin({ ...MANIFEST, icons: [pluginIcon], entrypoints: [{ ...PANEL, id: 'undrawn', icons: [ROW] }] }, 'export {};\n');
             const { icons, entrypoints } = yield* Schema.decodeEffect(UxpManifest.Json)(text);
-            assert.deepStrictEqual([icons, entrypoints[0]], [[listed], { ...PANEL, id: 'undrawn', icons: [ROW] }]);
+            assert.deepStrictEqual([icons, entrypoints[0]], [[pluginIcon], { ...PANEL, id: 'undrawn', icons: [ROW] }]);
         }),
     );
 
     suite.effect.each([
-        { encodings: undefined, answered: 'no such encoding' },
-        { encodings: 'full', answered: '日本' },
+        { encodings: undefined, expected: 'no such encoding' },
+        { encodings: 'full', expected: '日本' },
     ] as const)(
-        'reads Shift JIS as $answered with the encodings $encodings',
-        Effect.fnUntraced(function* ({ encodings, answered }) {
+        'reads Shift JIS as $expected with the encodings $encodings',
+        Effect.fnUntraced(function* ({ encodings, expected }) {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const { out, text } = yield* buildPlugin({ ...MANIFEST, entrypoints: [] }, "export const decode = (bytes: Uint8Array) => new TextDecoder('shift_jis').decode(bytes);\n", { encodings });
             const { main } = yield* Schema.decodeEffect(UxpManifest.Json)(text);
             const module = { exports: {} };
             const code = `${yield* fs.readFileString(path.join(out, main ?? ''))}\n(() => { try { return module.exports.decode(new Uint8Array([147, 250, 150, 123])); } catch { return 'no such encoding'; } })();`;
-            assert.strictEqual(runInNewContext(code, { module, exports: module.exports }), answered);
+            assert.strictEqual(runInNewContext(code, { module, exports: module.exports }), expected);
         }),
     );
 

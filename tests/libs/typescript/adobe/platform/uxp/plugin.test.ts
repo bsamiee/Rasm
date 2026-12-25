@@ -11,7 +11,7 @@ import { fakeUxpRuntime } from '#/fake-uxp-runtime';
 
 type Entrypoints = {
     readonly plugin: { readonly create: () => Promise<void> };
-    readonly commands: Record.ReadonlyRecord<string, { readonly run: (...given: readonly unknown[]) => Promise<void>; readonly cancel: () => Promise<void> }>;
+    readonly commands: Record.ReadonlyRecord<string, { readonly run: (...args: readonly unknown[]) => Promise<void>; readonly cancel: () => Promise<void> }>;
     readonly panels: Record.ReadonlyRecord<string, { readonly show: (root: unknown) => Promise<void>; readonly hide: () => Promise<void>; readonly menuItems: readonly unknown[]; readonly invokeMenu: (id: string) => Promise<void> }>;
 };
 
@@ -24,7 +24,7 @@ class Root {
 
 const servePlugin = Effect.fnUntraced(function* <E>(services: Layer.Layer<Greeting, E>, options: Parameters<typeof UxpPlugin.serve<Greeting, E, string>>[1]) {
     const { setup } = yield* fakeUxpRuntime({ plugin: { 'manifest.json': MANIFEST } });
-    const [registered, logged] = yield* Effect.all([Deferred.make<Entrypoints>(), Queue.unbounded<string>()]);
+    const [registration, logs] = yield* Effect.all([Deferred.make<Entrypoints>(), Queue.unbounded<string>()]);
     const callbacks = new EventTarget();
     const page = new EventTarget();
     const themes = new Set<(theme: string) => void>();
@@ -33,10 +33,10 @@ const servePlugin = Effect.fnUntraced(function* <E>(services: Layer.Layer<Greeti
     vi.stubGlobal('HTMLElement', Root);
     vi.stubGlobal('document', Object.assign(page, { theme: { getCurrent: () => 'dark', onUpdated: { addListener: (listener: (theme: string) => void) => themes.add(listener), removeListener: (listener: (theme: string) => void) => themes.delete(listener) } } }));
     setup.mockImplementation((entrypoints) => {
-        Deferred.doneUnsafe(registered, Schema.decodeUnknownEffect(Schema.declare((held): held is Entrypoints => typeof held === 'object'))(entrypoints).pipe(Effect.orDie));
+        Deferred.doneUnsafe(registration, Schema.decodeUnknownEffect(Schema.declare((value): value is Entrypoints => typeof value === 'object'))(entrypoints).pipe(Effect.orDie));
     });
-    yield* UxpPlugin.serve(services, options).pipe(Effect.provide(Logger.layer([Logger.make(({ cause }) => Queue.offerUnsafe(logged, Cause.pretty(cause)))])), Effect.forkScoped);
-    return { entrypoints: yield* Deferred.await(registered), logged, themes, events: callbacks, page };
+    yield* UxpPlugin.serve(services, options).pipe(Effect.provide(Logger.layer([Logger.make(({ cause }) => Queue.offerUnsafe(logs, Cause.pretty(cause)))])), Effect.forkScoped);
+    return { entrypoints: yield* Deferred.await(registration), logs, themes, events: callbacks, page };
 });
 const greetingLayer = Layer.succeed(Greeting, 'salaam');
 const MANIFEST = Formatter.formatJson({ id: 'app.rasm.suite', host: { app: 'PS' } });
@@ -47,11 +47,11 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
     suite.effect(
         'runs a command over the services of its layer and its manifest, and rejects and logs the failure of one',
         Effect.fnUntraced(function* () {
-            const answered = yield* Deferred.make<readonly string[]>();
-            const { entrypoints, logged } = yield* servePlugin(greetingLayer, {
+            const greetings = yield* Deferred.make<readonly string[]>();
+            const { entrypoints, logs } = yield* servePlugin(greetingLayer, {
                 commands: {
                     greet: Effect.all([Greeting, UxpPlugin]).pipe(
-                        Effect.flatMap(([greeting, { id }]) => Deferred.succeed(answered, [greeting, id])),
+                        Effect.flatMap(([greeting, { id }]) => Deferred.succeed(greetings, [greeting, id])),
                         Effect.asVoid,
                     ),
                     fail: Effect.fail('no selection'),
@@ -59,21 +59,21 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
             });
             yield* Effect.promise(() => entrypoints.plugin.create());
             yield* Effect.promise(() => entrypoints.commands['greet']?.run() ?? Promise.reject(new Error('greet is not registered')));
-            assert.deepStrictEqual(yield* Deferred.await(answered), ['salaam', 'app.rasm.suite']);
+            assert.deepStrictEqual(yield* Deferred.await(greetings), ['salaam', 'app.rasm.suite']);
             const failure = yield* Effect.flip(Effect.tryPromise({ try: () => entrypoints.commands['fail']?.run() ?? Promise.resolve(), catch: String }));
             assert.include(failure, 'no selection');
-            assert.include(yield* Queue.take(logged), 'no selection');
+            assert.include(yield* Queue.take(logs), 'no selection');
         }),
     );
 
     suite.effect(
         'hands a command what the host and another plug-in pass to it',
         Effect.fnUntraced(function* () {
-            const received = yield* Deferred.make<readonly unknown[]>();
-            const { entrypoints } = yield* servePlugin(greetingLayer, { commands: { place: (...given) => Effect.asVoid(Deferred.succeed(received, given)) } });
+            const commandArgs = yield* Deferred.make<readonly unknown[]>();
+            const { entrypoints } = yield* servePlugin(greetingLayer, { commands: { place: (...args) => Effect.asVoid(Deferred.succeed(commandArgs, args)) } });
             const context = { data: ['logo.svg'] };
             yield* Effect.promise(() => entrypoints.commands['place']?.run(context, 'logo.svg', 2) ?? Promise.resolve());
-            assert.deepStrictEqual(yield* Deferred.await(received), [context, 'logo.svg', 2]);
+            assert.deepStrictEqual(yield* Deferred.await(commandArgs), [context, 'logo.svg', 2]);
         }),
     );
 
@@ -89,12 +89,12 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
     suite.effect(
         'cancels a running command, ending it with its finalizers',
         Effect.fnUntraced(function* () {
-            const [started, ended] = yield* Effect.all([Deferred.make<void>(), Deferred.make<string>()]);
-            const { entrypoints } = yield* servePlugin(greetingLayer, { commands: { wait: Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never), Effect.ensuring(Deferred.succeed(ended, 'finalized'))) } });
+            const [start, completion] = yield* Effect.all([Deferred.make<void>(), Deferred.make<string>()]);
+            const { entrypoints } = yield* servePlugin(greetingLayer, { commands: { wait: Deferred.succeed(start, undefined).pipe(Effect.andThen(Effect.never), Effect.ensuring(Deferred.succeed(completion, 'finalized'))) } });
             const running = yield* Effect.forkChild(Effect.exit(Effect.promise(() => entrypoints.commands['wait']?.run() ?? Promise.resolve())), { startImmediately: true });
-            yield* Deferred.await(started);
+            yield* Deferred.await(start);
             yield* Effect.promise(() => entrypoints.commands['wait']?.cancel() ?? Promise.resolve());
-            assert.strictEqual(yield* Deferred.await(ended), 'finalized');
+            assert.strictEqual(yield* Deferred.await(completion), 'finalized');
             assert.isTrue((yield* Fiber.join(running))._tag === 'Failure');
         }),
     );
@@ -102,28 +102,28 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
     suite.effect(
         'keeps what a panel acquires until it is hidden, and finalizes it before the panel shows again',
         Effect.fnUntraced(function* () {
-            const seen = yield* Queue.unbounded<string>();
-            const { entrypoints } = yield* servePlugin(greetingLayer, { panels: { layers: () => Effect.asVoid(Effect.acquireRelease(Queue.offer(seen, 'acquired'), () => Queue.offer(seen, 'released'))) } });
+            const events = yield* Queue.unbounded<string>();
+            const { entrypoints } = yield* servePlugin(greetingLayer, { panels: { layers: () => Effect.asVoid(Effect.acquireRelease(Queue.offer(events, 'acquired'), () => Queue.offer(events, 'released'))) } });
             const panel = yield* Effect.fromNullishOr(entrypoints.panels['layers']);
             yield* Effect.promise(() => panel.show(new Root()));
-            assert.strictEqual(yield* Queue.take(seen), 'acquired');
+            assert.strictEqual(yield* Queue.take(events), 'acquired');
             yield* Effect.promise(() => panel.show(new Root()));
-            assert.deepStrictEqual([yield* Queue.take(seen), yield* Queue.take(seen)], ['released', 'acquired']);
+            assert.deepStrictEqual([yield* Queue.take(events), yield* Queue.take(events)], ['released', 'acquired']);
             yield* Effect.promise(() => panel.hide());
-            assert.strictEqual(yield* Queue.take(seen), 'released');
+            assert.strictEqual(yield* Queue.take(events), 'released');
         }),
     );
 
     suite.effect(
         'rests the work of a panel the host hides with no call of hide, and starts it again when shown',
         Effect.fnUntraced(function* () {
-            const seen = yield* Queue.unbounded<string>();
-            const work = Stream.scoped(Stream.fromEffect(Effect.acquireRelease(Queue.offer(seen, 'working'), () => Queue.offer(seen, 'resting')))).pipe(Stream.concat(Stream.never));
+            const events = yield* Queue.unbounded<string>();
+            const work = Stream.scoped(Stream.fromEffect(Effect.acquireRelease(Queue.offer(events, 'working'), () => Queue.offer(events, 'resting')))).pipe(Stream.concat(Stream.never));
             const { entrypoints, page } = yield* servePlugin(greetingLayer, {
                 panels: {
                     layers: () =>
                         UxpPlugin.visible.pipe(
-                            Stream.switchMap((shown) => (shown ? work : Stream.empty)),
+                            Stream.switchMap((isVisible) => (isVisible ? work : Stream.empty)),
                             Stream.runDrain,
                         ),
                 },
@@ -132,19 +132,19 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
                 page.dispatchEvent(Object.assign(new Event('uxpcommand'), { commandId }));
             };
             yield* Effect.promise(() => entrypoints.panels['layers']?.show(new Root()) ?? Promise.resolve());
-            assert.strictEqual(yield* Queue.take(seen), 'working');
+            assert.strictEqual(yield* Queue.take(events), 'working');
             ['uxpshowpanel', 'selectAll', 'uxphidepanel'].forEach(send);
-            assert.strictEqual(yield* Queue.take(seen), 'resting');
+            assert.strictEqual(yield* Queue.take(events), 'resting');
             send('uxpshowpanel');
-            assert.deepStrictEqual([yield* Queue.take(seen), yield* Queue.poll(seen)], ['working', Option.none()]);
+            assert.deepStrictEqual([yield* Queue.take(events), yield* Queue.poll(events)], ['working', Option.none()]);
         }),
     );
 
     suite.effect(
         'runs what a host calls back for in the scope of its panel, logs the failure of one, and ends the rest when the panel is hidden',
         Effect.fnUntraced(function* () {
-            const [callbacks, running, ended] = yield* Effect.all([Deferred.make<(work: Effect.Effect<unknown, string>) => void>(), Deferred.make<void>(), Deferred.make<string>()]);
-            const { entrypoints, logged } = yield* servePlugin(greetingLayer, {
+            const [callbacks, running, completion] = yield* Effect.all([Deferred.make<(work: Effect.Effect<unknown, string>) => void>(), Deferred.make<void>(), Deferred.make<string>()]);
+            const { entrypoints, logs } = yield* servePlugin(greetingLayer, {
                 panels: {
                     layers: () =>
                         UxpPlugin.makeRuntime<never>().pipe(
@@ -157,16 +157,16 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
             yield* Effect.promise(() => panel.show(new Root()));
             const run = yield* Deferred.await(callbacks);
             run(Effect.fail('no layer under the pointer'));
-            assert.include(yield* Queue.take(logged), 'no layer under the pointer');
+            assert.include(yield* Queue.take(logs), 'no layer under the pointer');
             run(
                 Deferred.succeed(running, undefined).pipe(
                     Effect.andThen(Effect.never),
-                    Effect.onInterrupt(() => Deferred.succeed(ended, 'interrupted')),
+                    Effect.onInterrupt(() => Deferred.succeed(completion, 'interrupted')),
                 ),
             );
             yield* Deferred.await(running);
             yield* Effect.promise(() => panel.hide());
-            assert.deepStrictEqual([yield* Deferred.await(ended), yield* Queue.poll(logged)], ['interrupted', Option.none()]);
+            assert.deepStrictEqual([yield* Deferred.await(completion), yield* Queue.poll(logs)], ['interrupted', Option.none()]);
         }),
     );
 
@@ -187,8 +187,8 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
     suite.effect(
         'states the menu of a panel as the host reads it, and runs the item chosen, one of a submenu included',
         Effect.fnUntraced(function* () {
-            const chosen = yield* Queue.unbounded<string>();
-            const menu = [{ id: 'reload', label: 'Reload', run: Effect.asVoid(Queue.offer(chosen, 'reload')) }, '-', { id: 'units', label: 'Units', submenu: [{ id: 'mm', label: 'Millimeters', checked: true, run: Effect.asVoid(Queue.offer(chosen, 'mm')) }] }] as const;
+            const invocations = yield* Queue.unbounded<string>();
+            const menu = [{ id: 'reload', label: 'Reload', run: Effect.asVoid(Queue.offer(invocations, 'reload')) }, '-', { id: 'units', label: 'Units', submenu: [{ id: 'mm', label: 'Millimeters', checked: true, run: Effect.asVoid(Queue.offer(invocations, 'mm')) }] }] as const;
             const { entrypoints } = yield* servePlugin(greetingLayer, { panels: { layers: { show: () => Effect.void, menu } } });
             const panel = yield* Effect.fromNullishOr(entrypoints.panels['layers']);
             assert.deepStrictEqual(panel.menuItems, [{ id: 'reload', label: 'Reload', enabled: true, checked: false }, '-', { id: 'units', label: 'Units', enabled: true, checked: false, submenu: [{ id: 'mm', label: 'Millimeters', enabled: true, checked: true }] }]);
@@ -198,7 +198,7 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
                     .then(() => panel.invokeMenu('units'))
                     .then(() => panel.invokeMenu('reload')),
             );
-            assert.deepStrictEqual([yield* Queue.take(chosen), yield* Queue.take(chosen), yield* Queue.poll(chosen)], ['mm', 'reload', Option.none()]);
+            assert.deepStrictEqual([yield* Queue.take(invocations), yield* Queue.take(invocations), yield* Queue.poll(invocations)], ['mm', 'reload', Option.none()]);
         }),
     );
 
@@ -208,17 +208,17 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
     ])(
         'logs $left by a plug-in, which the host reports as an event alone',
         Effect.fnUntraced(function* ({ event }) {
-            const { entrypoints, events, logged } = yield* servePlugin(greetingLayer, {});
+            const { entrypoints, events, logs } = yield* servePlugin(greetingLayer, {});
             yield* Effect.promise(() => entrypoints.plugin.create());
             events.dispatchEvent(event);
-            assert.include(yield* Queue.take(logged), 'late');
+            assert.include(yield* Queue.take(logs), 'late');
         }),
     );
 
     suite.effect(
         'lists the plug-ins of the host, shows a panel of one and runs its command with arguments, and refuses what the host turns down',
         Effect.fnUntraced(function* () {
-            const called = vi.fn<(...given: readonly unknown[]) => void>();
+            const recordCall = vi.fn<(...args: readonly unknown[]) => void>();
             class Installed {
                 readonly name = 'Responder';
                 readonly version = '1.2.0';
@@ -230,11 +230,11 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
                     this.enabled = enabled;
                 }
                 showPanel(panel: string) {
-                    called(this.id, panel);
+                    recordCall(this.id, panel);
                     return Promise.resolve(panel === 'tones' ? undefined : `no panel ${panel}`);
                 }
-                invokeCommand(command: string, ...given: readonly unknown[]) {
-                    called(this.id, command, ...given);
+                invokeCommand(command: string, ...args: readonly unknown[]) {
+                    recordCall(this.id, command, ...args);
                     return command === 'place' ? Promise.resolve() : Promise.reject(new Error(`no command ${command}`));
                 }
             }
@@ -247,15 +247,15 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
             const [tones] = plugins;
             assertDefined(tones);
             yield* Effect.all([tones.showPanel('tones'), tones.invokeCommand('place', 'logo.svg', 2)]);
-            const refused = yield* Effect.all([Effect.flip(tones.showPanel('absent')), Effect.flip(tones.invokeCommand('absent'))]);
+            const refusals = yield* Effect.all([Effect.flip(tones.showPanel('absent')), Effect.flip(tones.invokeCommand('absent'))]);
             assert.deepStrictEqual(
-                refused.map(({ reason, subject, cause }) => [reason._tag, subject, Formatter.format(cause).includes('absent')]),
+                refusals.map(({ reason, subject, cause }) => [reason._tag, subject, Formatter.format(cause).includes('absent')]),
                 [
                     ['Refused', 'absent of com.other.tones', true],
                     ['Refused', 'absent of com.other.tones', true],
                 ],
             );
-            assert.deepStrictEqual(called.mock.calls, [
+            assert.deepStrictEqual(recordCall.mock.calls, [
                 ['com.other.tones', 'tones'],
                 ['com.other.tones', 'place', 'logo.svg', 2],
                 ['com.other.tones', 'absent'],
@@ -267,9 +267,9 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
     suite.effect(
         'rejects the creation of a plug-in whose services fail to build, and logs why',
         Effect.fnUntraced(function* () {
-            const { entrypoints, logged } = yield* servePlugin(Layer.effect(Greeting, Effect.fail('host module missing')), {});
+            const { entrypoints, logs } = yield* servePlugin(Layer.effect(Greeting, Effect.fail('host module missing')), {});
             assert.include(yield* Effect.flip(Effect.tryPromise({ try: () => entrypoints.plugin.create(), catch: String })), 'host module missing');
-            assert.include(yield* Queue.take(logged), 'host module missing');
+            assert.include(yield* Queue.take(logs), 'host module missing');
         }),
     );
 });

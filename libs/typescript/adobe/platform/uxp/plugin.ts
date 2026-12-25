@@ -1,10 +1,14 @@
 import { ObjectModelError } from '@rasm/object-model/errors';
+import { hostEvents } from '@rasm/object-model/host-events';
 import { HostObject } from '@rasm/object-model/host-object';
-import { listen } from '@rasm/object-model/listen';
 import type { entrypoints, MenuItem, UxpCommandEvent } from 'adobe:uxp';
-import { Array, Cause, Context, Effect, Fiber, FiberMap, FiberSet, FileSystem, Layer, ManagedRuntime, Option, Predicate, Record, Schema, Scope, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Effect, Fiber, FiberMap, FiberSet, FileSystem, Filter, Layer, ManagedRuntime, Option, Predicate, Record, Schema, Scope, Stream, Struct } from 'effect';
 import { UxpHost } from '#/host';
 import { UxpManifest } from '#/manifest';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const VISIBILITY = { uxpshowpanel: true, uxphidepanel: false };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,22 +38,16 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
         Effect.gen(function* () {
             const { theme } = yield* decodeThemeDocument(document);
             const current = Effect.try({ try: (): unknown => theme.getCurrent(), catch: ObjectModelError.refused('current theme') });
-            const updates = listen<readonly [unknown]>('theme updates', { add: theme.onUpdated.addListener.bind(theme.onUpdated), remove: theme.onUpdated.removeListener.bind(theme.onUpdated) }).pipe(Stream.map(Array.headNonEmpty));
+            const updates = hostEvents<readonly [unknown]>('theme updates', { add: theme.onUpdated.addListener.bind(theme.onUpdated), remove: theme.onUpdated.removeListener.bind(theme.onUpdated) }).pipe(Stream.map(Array.headNonEmpty));
             return current.pipe(Stream.fromEffect, Stream.concat(updates));
         }),
     ).pipe(Stream.mapEffect((theme) => decodeTheme(theme)));
-    static readonly visible = Stream.merge(
-        Stream.succeed(true),
-        Stream.suspend(() => Stream.fromEventListener<UxpCommandEvent>(document, 'uxpcommand')).pipe(
-            Stream.filter(({ commandId }) => commandId === 'uxpshowpanel' || commandId === 'uxphidepanel'),
-            Stream.map(({ commandId }) => commandId === 'uxpshowpanel'),
-        ),
-    ).pipe(Stream.changes);
+    static readonly visible = Stream.merge(Stream.succeed(true), Stream.suspend(() => Stream.fromEventListener<UxpCommandEvent>(document, 'uxpcommand')).pipe(Stream.filterMap(Filter.fromPredicateOption(({ commandId }: UxpCommandEvent) => Record.get<string, boolean>(VISIBILITY, commandId))))).pipe(Stream.changes);
     static readonly installed = UxpHost.use(({ uxp }) => decodePluginManager(uxp)).pipe(
         Effect.flatMap(({ pluginManager }) => Effect.forEach(pluginManager.plugins, (plugin) => decodeInstalled(plugin))),
         Effect.map(
             Array.map((plugin) => {
-                const call = (id: string, run: () => unknown) => Effect.tryPromise({ try: () => Promise.resolve().then(run), catch: ObjectModelError.refused(`${id} of ${plugin.id}`) });
+                const call = (id: string, run: () => unknown) => Effect.tryPromise({ try: () => Promise.resolve(run()), catch: ObjectModelError.refused(`${id} of ${plugin.id}`) });
                 return {
                     ...Struct.pick(plugin, ['id', 'name', 'version', 'enabled', 'manifest']),
                     showPanel: (id: string) =>
@@ -57,7 +55,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
                             Effect.filterOrFail(Predicate.not(Predicate.isString), (message) => ObjectModelError.refused(`${id} of ${plugin.id}`)(message)),
                             Effect.asVoid,
                         ),
-                    invokeCommand: (id: string, ...given: readonly unknown[]) => Effect.asVoid(call(id, () => plugin.invokeCommand(id, ...given))),
+                    invokeCommand: (id: string, ...args: readonly unknown[]) => Effect.asVoid(call(id, () => plugin.invokeCommand(id, ...args))),
                 };
             }),
         ),
@@ -73,7 +71,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
                 commands = {},
                 panels = {},
             }: {
-                readonly commands?: Record.ReadonlyRecord<string, Effect.Effect<void, F, NoInfer<S> | Host> | ((...given: readonly unknown[]) => Effect.Effect<void, F, NoInfer<S> | Host>)> | undefined;
+                readonly commands?: Record.ReadonlyRecord<string, Effect.Effect<void, F, NoInfer<S> | Host> | ((...args: readonly unknown[]) => Effect.Effect<void, F, NoInfer<S> | Host>)> | undefined;
                 readonly panels?: Record.ReadonlyRecord<string, Panel<F, NoInfer<S> | Host> | Panel<F, NoInfer<S> | Host>['show']> | undefined;
             } = {},
         ) {
@@ -102,7 +100,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
             }, Effect.scoped);
             const setup = {
                 plugin: { create: () => runtime.runPromise(Effect.void) },
-                commands: Record.map(commands, (command, id) => ({ run: (...given: readonly unknown[]) => run(id, Predicate.isFunction(command) ? command(...given) : command), cancel: stop(id) })),
+                commands: Record.map(commands, (command, id) => ({ run: (...args: readonly unknown[]) => run(id, Predicate.isFunction(command) ? command(...args) : command), cancel: stop(id) })),
                 panels: Record.map(panels, (panel, id) => {
                     const { show, menu = [] } = Predicate.isFunction(panel) ? { show: panel } : panel;
                     const items = Record.fromEntries(menu.filter((item) => item !== '-').flatMap((item) => listWork(item)));
@@ -134,7 +132,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const listWork = <E, R>({ id, run, submenu = [] }: MenuEntry<E, R>): readonly (readonly [string, Effect.Effect<void, E, R>])[] => [...Array.map(Array.fromNullishOr(run), (work) => [id, work] as const), ...submenu.flatMap((item) => listWork(item))];
-const describeItem = <E, R>({ run: _, submenu, enabled = true, checked = false, ...item }: MenuEntry<E, R>): MenuItem => ({ ...item, enabled, checked, ...(submenu !== undefined && { submenu: submenu.map((each) => describeItem(each)) }) });
+const describeItem = <E, R>({ run: _, submenu, enabled = true, checked = false, ...item }: MenuEntry<E, R>): MenuItem => ({ ...item, enabled, checked, ...(submenu !== undefined && { submenu: submenu.map((nested) => describeItem(nested)) }) });
 const decodeThemeDocument = Schema.decodeUnknownEffect(Schema.Struct({ theme: HostObject({ getCurrent: HostObject.Callable, onUpdated: Schema.Struct({ addListener: HostObject.Callable, removeListener: HostObject.Callable }) }) }));
 const decodePluginManager = Schema.decodeUnknownEffect(HostObject({ pluginManager: HostObject({ plugins: Schema.declare((value): value is Iterable<unknown> => Predicate.isIterable(value)) }) }));
 const decodeInstalled = Schema.decodeUnknownEffect(HostObject({ id: Schema.String, name: Schema.String, version: Schema.String, enabled: Schema.Boolean, manifest: Schema.Unknown, showPanel: HostObject.Callable, invokeCommand: HostObject.Callable }));

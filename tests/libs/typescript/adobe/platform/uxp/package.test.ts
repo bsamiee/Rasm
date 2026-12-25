@@ -29,7 +29,7 @@ const TARGET = `${manifest.id}_${SemVer.format(manifest.version)}`;
 const planInstall = Effect.fnUntraced(function* (home: Record.ReadonlyRecord<string, string>) {
     const [path, root] = yield* Effect.all([Path.Path, temporaryFolder(home)]);
     const plan = yield* UxpPackage.planInstall(manifest).pipe(Effect.provideService(UxpPackage.Machine, { platform: 'darwin', home: root }));
-    return { plan, at: (relative: string) => path.join(root, relative) };
+    return { plan, resolve: (relative: string) => path.join(root, relative) };
 });
 const listInstalled = (app: UxpManifest['host']['app'], user: string, system?: string) => {
     const machine = { platform: 'darwin', home: '/Users/fixture' } as const;
@@ -47,19 +47,19 @@ it.layer(layer)('UxpPackage.planInstall', (suite) => {
         Effect.fnUntraced(function* () {
             const registry = `{\n  "revision": 7,\n  "plugins": [\n    {"pluginId":"other","status":"disabled"},\n    {"pluginId":"${manifest.id}","path":"$localPlugins/External/old-location","status":"disabled","vendor":"Example"},\n    {"pluginId":"${manifest.id}","status":"enabled","vendor":"Duplicate"}\n  ]\n}\n`;
             const photoshopFile = registryFile('PS');
-            const { plan, at } = yield* planInstall({ [photoshopFile]: registry });
-            const photoshop = plan.registries.find(({ file }) => file === at(photoshopFile))?.text ?? '';
+            const { plan, resolve } = yield* planInstall({ [photoshopFile]: registry });
+            const photoshop = plan.registries.find(({ file }) => file === resolve(photoshopFile))?.text ?? '';
             const installed = { pluginId: manifest.id, name: manifest.name, path: `$localPlugins/External/${TARGET}`, type: 'uxp', versionString: SemVer.format(manifest.version) };
             assert.isTrue(photoshop.startsWith('{\n  "revision": 7,\n  "plugins": [\n    {"pluginId":"other","status":"disabled"},\n    ') && photoshop.endsWith('\n  ]\n}\n'));
             assert.deepStrictEqual(Record.fromEntries(plan.registries.map(({ file, text }) => [file, Schema.decodeSync(Json)(text)])), {
-                [at(photoshopFile)]: {
+                [resolve(photoshopFile)]: {
                     revision: 7,
                     plugins: [
                         { pluginId: 'other', status: 'disabled' },
                         { ...installed, status: 'disabled', hostMinVersion: '26.1.0', vendor: 'Example' },
                     ],
                 },
-                [at(registryFile('ID'))]: { plugins: [{ ...installed, status: 'enabled', hostMinVersion: '20.0.0' }] },
+                [resolve(registryFile('ID'))]: { plugins: [{ ...installed, status: 'enabled', hostMinVersion: '20.0.0' }] },
             });
         }),
     );
@@ -82,9 +82,9 @@ it.layer(layer)('UxpPackage.planInstall', (suite) => {
             const { id } = manifest;
             const target = `${EXTERNAL}/${TARGET}`;
             const earlier = `${EXTERNAL}/${id}_1.2.3`;
-            const { plan, at } = yield* planInstall({ [`${earlier}/${UxpManifest.file}`]: MANIFEST, [`${target}/${UxpManifest.file}`]: MANIFEST, [`${EXTERNAL}/${id}-extra_1.0.0/${UxpManifest.file}`]: '{}', [`${EXTERNAL}/old-location/${UxpManifest.file}`]: '{}', [`${EXTERNAL}/${id}_1.0.0`]: '' });
-            assert.strictEqual(plan.target, at(target));
-            assert.deepStrictEqual(plan.earlier, [at(earlier)]);
+            const { plan, resolve } = yield* planInstall({ [`${earlier}/${UxpManifest.file}`]: MANIFEST, [`${target}/${UxpManifest.file}`]: MANIFEST, [`${EXTERNAL}/${id}-extra_1.0.0/${UxpManifest.file}`]: '{}', [`${EXTERNAL}/old-location/${UxpManifest.file}`]: '{}', [`${EXTERNAL}/${id}_1.0.0`]: '' });
+            assert.strictEqual(plan.target, resolve(target));
+            assert.deepStrictEqual(plan.earlier, [resolve(earlier)]);
         }),
     );
 
@@ -94,8 +94,8 @@ it.layer(layer)('UxpPackage.planInstall', (suite) => {
     ])(
         'retires the legacy extension folder of the package id when $owner owns it: $retired',
         Effect.fnUntraced(function* ({ bundle, retired }) {
-            const { plan, at } = yield* planInstall({ [`${LEGACY}/CSXS/manifest.xml`]: `<ExtensionManifest ExtensionBundleId="${bundle}" />` });
-            assert.strictEqual(plan.earlier.includes(at(LEGACY)), retired);
+            const { plan, resolve } = yield* planInstall({ [`${LEGACY}/CSXS/manifest.xml`]: `<ExtensionManifest ExtensionBundleId="${bundle}" />` });
+            assert.strictEqual(plan.earlier.includes(resolve(LEGACY)), retired);
         }),
     );
 });
