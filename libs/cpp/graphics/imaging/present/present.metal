@@ -105,16 +105,13 @@ auto rolled_off(const float3 light, const float source, const float peak) -> flo
 }
 
 auto signal_of(const float3 light, const Present_color color) -> float3 {
-    const bool source_wide = wide_gamut(color.source.encoding);
-    const bool target_wide = wide_gamut(color.destination.encoding);
     const float peak = color.peak();
-    const auto converted = [&] { return source_wide == target_wide ? light : (source_wide ? display_p3_to_srgb : srgb_to_display_p3) * light; };
     const auto fitted = [&] {
         const float3 finite = metal::min(light, FLT_MAX);
         const float3 rolled = color.source_peak > peak ? rolled_off(finite, color.source_peak, peak) : finite;
-        return within_gamut(rolled, source_wide ? display_p3_gamut : rec709_gamut, target_wide ? display_p3_gamut : rec709_gamut, peak);
+        return within_gamut(rolled, gamut_of(color.source.encoding), gamut_of(color.destination.encoding), peak);
     };
-    const float3 shown = peak > 0.0F ? fitted() : converted();
+    const float3 shown = peak > 0.0F ? fitted() : gamut_converted(light, color.source.encoding, color.destination.encoding);
     return transferred(color.destination.encoding) ? srgb_encoded(shown) : shown;
 }
 

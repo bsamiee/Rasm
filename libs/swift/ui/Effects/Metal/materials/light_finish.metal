@@ -14,19 +14,30 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto groove_turns(const shader_foil_relief relief, const float2 point, const uint seed) -> float {
+static inline auto groove_turns(const shader_foil_relief relief, const float2 point, const float pixel, const uint seed) -> float {
     const float radius = metal::length(point);
     const float2 place = point * relief.grain;
+    const float2 turned = point * rotation(relief.angle);
+    const auto wavy = [&](const auto phase, const auto rate) { return metal::cos(phase) * wave_response(pixel * rate / math_tau); };
     const auto waved = [&] {
-        const float around = relief.arms * metal::precise::atan2(point.y, point.x) + relief.winding * metal::log2(metal::max(radius, FLT_MIN));
-        const float3 wave = metal::cos(float3(point * float2(relief.lines), around));
+        const float around = relief.arms * metal::precise::atan2(point.y, point.x) + relief.winding * metal::log2(metal::max(radius, FLT_MIN)) + math_tau * relief.rings * radius;
+        const float along = metal::length(float2(relief.arms, relief.winding * M_LOG2E_F + math_tau * relief.rings * radius)) / metal::max(radius, pixel);
+        const float3 wave = wavy(float3(turned * float2(relief.lines), around), float3(float2(relief.lines), along));
         return wave.x * wave.y * wave.z * metal::exp(-relief.fading * radius) * metal::saturate(safe_div(radius, relief.core, 1.0F));
     };
     const auto cracked = [&] {
         const auto found = Cells<>{{}, 1.0F, 0.0F}(placed(place).branched(seed));
         return 0.5F * (place.x + found.first.from.x) + M_SQRT1_2_F * (metal::length(found.other.from) - metal::length(found.first.from));
     };
-    return (relief.waves != 0.0F ? relief.waves * waved() : 0.0F) + (relief.clouds != 0.0F ? relief.clouds * gradient_noise(place, seed) : 0.0F) + (relief.facets != 0.0F ? relief.facets * cracked() : 0.0F);
+    const auto tiled = [&] {
+        const float2 scaled = turned * float2(relief.tiles);
+        const float2 skewed(scaled.x + scaled.y, scaled.x - scaled.y);
+        const float2 cell = metal::floor(skewed);
+        const float covered = box_coverage(skewed, float4(cell, float2(1.0F)), float2(pixel * (relief.tiles.x + relief.tiles.y)));
+        return covered * (unit_draws(int4(int2(cell), 0, 0), seed).x - 0.5F);
+    };
+    const float woven = (relief.waves != 0.0F ? relief.waves * waved() : 0.0F) + (relief.crossed != 0.0F ? relief.crossed * wavy(turned.y * relief.cross_lines, relief.cross_lines) : 0.0F);
+    return woven + (relief.tiled != 0.0F ? relief.tiled * tiled() : 0.0F) + (relief.clouds != 0.0F ? relief.clouds * gradient_noise(place, seed) : 0.0F) + (relief.facets != 0.0F ? relief.facets * cracked() : 0.0F);
 }
 
 template <typename Paint>
@@ -63,7 +74,7 @@ struct Foil {
             const float2 extent = at.site.extent();
             const float2 aspect = extent / at.site.side();
             const float2 tilt = record.rocking * bearing(math_tau * record.phase) - (at.site.uv() - record.center) * aspect;
-            const float turn = math_tau * groove_turns(record.relief, (at.site.uv() - 0.5F) * aspect, record.seed);
+            const float turn = math_tau * groove_turns(record.relief, (at.site.uv() - 0.5F) * aspect, at.site.pixel / at.site.side(), record.seed);
             const float3 normal = safe_normalize(float3(tilt, 1.0F));
             const float3 rainbow = fringes(normal, turn) + (record.crossing > 0.0F ? record.crossing * fringes(normal, turn + M_PI_2_F) : float3(0.0F));
             const float stars = flake_light(at, record.stars, record.softness, 1.0F, 0.0F, [](const Scattered, const float2, const float disc) { return disc; });

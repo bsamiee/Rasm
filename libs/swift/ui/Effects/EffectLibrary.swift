@@ -21,7 +21,7 @@ public enum EffectLibrary: Sendable {
 
     private static let families: [any EffectFunction.Type] = [
         CoverageFunction.self, MediaFunction.self, ColorDrawing.Function.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self, FinishFunction.self, LightFunction.self,
-        WarpFunction.self, InterfaceFunction.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self, TransitionFunction.self
+        WarpFunction.self, InterfaceFunction.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self
     ]
 
     // --- [PIPELINES]
@@ -47,7 +47,9 @@ public enum EffectLibrary: Sendable {
         let charts: [any InlineSurfaceEffect] = [
             IsolineBands(interval: 0.1, indexEvery: 5, lineWidth: 1, bandFill: 0.5, low: .blue, high: .red, ink: .black),
             GlyphRevealEffect(glyphs: [.init(span: 0..<12, index: 0)], elapsed: 0.15, stagger: 0.04, duration: 0.25),
-            ImageComparisonEffect(candidate: image, mode: .perceptual(tolerance: 0.02, gain: 1, alignmentRadius: 3), ramp: [.blue, .red])
+            ImageComparisonEffect(candidate: image, mode: .perceptual(tolerance: 0.02, gain: 1, alignmentRadius: 3), ramp: [.blue, .red]), ImageTransition.LinearCrossfade().frame(at: 0.5),
+            ImageTransition.CrossZoom().frame(at: 0.5), ImageTransition.ContainerMorph(from: bounds, to: bounds).frame(at: 0.5), ImageTransition.Genie().frame(at: 0.5),
+            ImageTransition.TileFlip().frame(at: 0.5), ImageTransition.PanelFold().frame(at: 0.5), ImageTransition.PageCurl().frame(at: 0.5)
         ]
         let glyphs = GlyphRevealEffect.groupShader(phase: 0.5, radius: 2, grain: 0, vertical: false)
         let drawn = [EffectDraw.unchanged] + families.flatMap { family in draws(of: family) }

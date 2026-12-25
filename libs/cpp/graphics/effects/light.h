@@ -25,14 +25,20 @@ enum { shader_foil_orders = 2, shader_coat_directions = 16, shader_most_gather_r
 
 typedef struct shader_foil_relief {
     packed_float2 lines MEANING("Radians of a wave across the short side, along each axis");
+    float cross_lines MEANING("Radians of a second wave across the short side, along the other axis alone");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the lines and the lozenges") USUAL(-1.5707963F, 1.5707963F);
     float arms MEANING("Waves around the middle");
     float winding MEANING("Radians those arms turn for each doubling of the distance from the middle");
+    float rings MEANING("Waves of those arms from the middle over a short side outward, whole circles without arms");
     float core PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Distance from the middle over which the waves set in");
     float fading PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rate at which the waves die away outward") USUAL(0.0F, 8.0F);
     float waves MEANING("Turns the crossed waves and arms give the grooves");
+    float crossed MEANING("Turns the second wave gives them");
     float clouds MEANING("Turns smooth noise gives them");
     float facets MEANING("Turns each facet of cracked ice gives them");
     float grain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Features of that noise and facets across the short side") USUAL(1.0F, 32.0F);
+    packed_float2 tiles PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Lozenges across the short side, along each axis") USUAL(0.0F, 64.0F);
+    float tiled MEANING("Turns by which one lozenge differs from the next at most");
 } shader_foil_relief;
 
 typedef struct shader_foil {
@@ -56,6 +62,8 @@ PRESET shader_foil_relief shader_foil_relief_etched = {.lines = {36.0F, 36.0F}, 
 PRESET shader_foil_relief shader_foil_relief_liquid = {.clouds = 0.35F, .grain = 9.0F};
 PRESET shader_foil_relief shader_foil_relief_cracked_ice = {.facets = 1.0F, .grain = 7.5F};
 PRESET shader_foil_relief shader_foil_relief_spiral = {.arms = 3.0F, .winding = 3.0F, .core = 0.015F, .fading = 3.0F, .waves = 0.3F, .grain = 1.0F};
+PRESET shader_foil_relief shader_foil_relief_rings = {.arms = -2.0F, .rings = 20.0F, .waves = 0.3F, .grain = 1.0F};
+PRESET shader_foil_relief shader_foil_relief_lattice = {.grain = 1.0F, .tiles = {24.0F, 40.0F}, .tiled = 0.6F};
 PRESET shader_foil_relief shader_foil_relief_sunburst = {.arms = 24.0F, .core = 0.1F, .waves = 0.44F, .grain = 1.0F};
 
 typedef struct shader_glitter {
@@ -101,7 +109,7 @@ typedef struct shader_glare {
     float star MEANING("Light of the arms beside that of the halo");
 } shader_glare;
 
-static_assert(sizeof(shader_foil_relief) == 40U && sizeof(shader_foil) == 608U && alignof(shader_foil) == 16U);
+static_assert(sizeof(shader_foil_relief) == 68U && sizeof(shader_foil) == 640U && alignof(shader_foil) == 16U);
 static_assert(sizeof(shader_glitter) == 544U && alignof(shader_glitter) == 16U);
 static_assert(sizeof(shader_coat) == 132U && alignof(shader_coat) == 4U);
 static_assert(sizeof(shader_sweep) == 24U && alignof(shader_sweep) == 8U);

@@ -8,6 +8,7 @@
 #endif
 
 #include "../shading/hash.h"
+#include "../shading/parameter.h"
 #include "../shading/primitives.h"
 #include "coverage.h"
 
@@ -18,6 +19,11 @@ enum { shader_ripple_most_waves = 64 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum shader_sort_metric : uint32_t { shader_sort_metric_luma, shader_sort_metric_hue, shader_sort_metric_saturation } shader_sort_metric;
+
+typedef struct shader_ripple {
+    uint32_t count;
+    uint32_t pinned MEANING("1 holds the edges of the picture still, 0 lets them ride the waves");
+} shader_ripple;
 
 typedef struct shader_ripple_wave {
     simd_float2 origin;
@@ -55,6 +61,7 @@ typedef struct shader_pixel_sort {
     shader_sort_metric metric;
 } shader_pixel_sort;
 
+static_assert(sizeof(shader_ripple) == 8U && alignof(shader_ripple) == 4U);
 static_assert(sizeof(shader_ripple_wave) == 32U && alignof(shader_ripple_wave) == 8U);
 static_assert(sizeof(shader_displacement) == 64U && alignof(shader_displacement) == 16U);
 static_assert(sizeof(shader_emboss) == 24U && alignof(shader_emboss) == 8U);

@@ -20,26 +20,26 @@ typedef enum metal_surface_mark_code : uint32_t { metal_surface_mark_code_hatch,
 typedef enum metal_hatch_filter_code : uint32_t { metal_hatch_filter_code_stroke, metal_hatch_filter_code_area } metal_hatch_filter_code;
 
 typedef struct metal_surface_marks {
-    float spacing MEANING("Pixels between neighboring marks");
+    float spacing PARAMETER("px", 1.0F, INFINITY, "Distance between neighboring marks");
     float angle MEANING("Turn of the strokes in radians");
-    float wobble MEANING("Share of the spacing a stroke strays by");
-    float width MEANING("Half width of a stroke in the dark, as a share of the spacing");
-    float cross_threshold MEANING("Shade at which strokes across the first ones begin");
-    float cross_softness MEANING("Rise in shade over which those reach full width");
-    float contrast MEANING("Growth of dots with shade, 1 as light falls");
-    float radius MEANING("Radius of a dot in the dark, as a share of the spacing");
+    float wobble PARAMETER("1", 0.0F, 0.45F, "Share of the spacing a stroke strays by");
+    float width PARAMETER("1", 0.0F, 0.5F, "Half width of a stroke in the dark, as a share of the spacing");
+    float cross_threshold PARAMETER("1", 0.0F, 1.0F, "Shade at which strokes across the first ones begin");
+    float cross_softness PARAMETER("1", 0.0F, INFINITY, "Rise in shade over which those reach full width");
+    float contrast PARAMETER("1", 0.0F, INFINITY, "Growth of dots with shade, 1 as light falls");
+    float radius PARAMETER("1", 0.0F, 0.70710678F, "Radius of a dot in the dark, as a share of the spacing");
     packed_float4 paper;
     packed_float4 ink;
     metal_print_projection projection;
 } metal_surface_marks;
 
 typedef struct metal_isolines {
-    float interval MEANING("Rise between two lines, in the unit of the field");
-    float index_every MEANING("Lines from one heavy line to the next");
+    float interval PARAMETER("1", 0.000001F, INFINITY, "Rise between two lines, in the unit of the field");
+    float index_every PARAMETER("1", 1.0F, INFINITY, "Lines from one heavy line to the next");
     float origin MEANING("Level of a heavy line");
-    float width MEANING("Pixels a line is wide");
-    float index_width MEANING("Pixels a heavy line is wide");
-    float banding MEANING("Share by which the fill takes one color between two lines");
+    float width PARAMETER("px", 0.0F, INFINITY, "Width of a line");
+    float index_width PARAMETER("px", 0.0F, INFINITY, "Width of a heavy line");
+    float banding PARAMETER("1", 0.0F, 1.0F, "Share by which the fill takes one color between two lines");
     packed_float2 range MEANING("Levels at the first and last color of the ramp");
     packed_float4 ink;
 } metal_isolines;
@@ -92,6 +92,7 @@ static inline auto isoline(const float2 field, const float2 widths, const float 
 
 template <typename Scalar, typename Ramp, typename Gap>
 static inline auto isoline_band(const Scalar scalar, const Ramp ramp, const metal_isolines lines, const Gap gap) -> float4 {
+    constexpr float least_interval = 1e-6F;
     const float2 sample = scalar(int2(0));
     const auto valid = [](const float2 point) { return point.y > 0.0F && metal::isfinite(point.x); };
     const auto covered = [&] {
@@ -103,10 +104,11 @@ static inline auto isoline_band(const Scalar scalar, const Ramp ramp, const meta
             const float width = metal::min(forward, backward);
             return metal::isfinite(width) ? width : 0.0F;
         };
-        const float level = (sample.x - lines.origin) / lines.interval;
-        const float footprint = (slope(int2(1, 0)) + slope(int2(0, 1))) / lines.interval;
-        const float marks = isoline(float2(level, footprint), float2(lines.width, lines.index_width), lines.index_every);
-        const float mapped = metal::mix(sample.x, lines.origin + (metal::floor(level) + 0.5F) * lines.interval, lines.banding);
+        const float interval = metal::max(lines.interval, least_interval);
+        const float level = (sample.x - lines.origin) / interval;
+        const float footprint = (slope(int2(1, 0)) + slope(int2(0, 1))) / interval;
+        const float marks = isoline(float2(level, footprint), float2(lines.width, lines.index_width), metal::max(lines.index_every, 1.0F));
+        const float mapped = metal::mix(sample.x, lines.origin + (metal::floor(level) + 0.5F) * interval, lines.banding);
         const float tone = metal::saturate(safe_div(mapped - lines.range[0], lines.range[1] - lines.range[0], metal::step(lines.range[0], mapped)));
         const float4 color = ramp_sample(ramp, 0U, ramp.get_width(), 0.0F, tone);
         const float coverage = marks > 0.0F ? marks * (1.0F - metal::saturate(gap())) : 0.0F;

@@ -4,6 +4,7 @@ internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
+public import ShadingLayout
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -94,6 +95,9 @@ internal import simd
     public var seed: UInt32 = 0
     public var lightDirection: SIMD3<Float> = SIMD3(0.25, -0.25, 1)
     public var roughness: Float = Float(1.0 / 13).squareRoot()
+    public var environment: Float = 0.36
+    public var onset: Float = 0.5
+    public var glass: LensGlass = LensGlass(curve: dielectric_water.index, index: 0, spread: 0)
 
     public func encode(
         source: any MTLTexture, container: any MTLTexture, destination: any MTLTexture, deltaTime: Float, tint: SIMD4<Float>, refraction: Float, session: ComputeEffectSession,
@@ -127,9 +131,12 @@ internal import simd
         let scale = SIMD2(Float(cell), maximumSpeed * side)
         let dt = min(deltaTime / Float(substeps), scale.x / scale.y)
         let solver = SIMD4(dt, pressure * side * side, min(max(0, viscosity), 1), min(max(0, restitution), 1))
-        let optical = SIMD4(scale.x, restDensity, refraction * side, max(0, highlight))
-        let direction = simd_length_squared(lightDirection) > 0 ? simd_normalize(lightDirection) : SIMD3(0, 0, 1)
-        let light = SIMD4(direction, max(1, 2 / (roughness * roughness) - 2))
+        let lamp = MaterialLighting.Light(direction: lightDirection == .zero ? SIMD3(0, 0, 1) : lightDirection, intensity: max(0, highlight) * .pi)
+        let depth = max(0, refraction) * side
+        let body = MaterialLighting(roughness: roughness, environment: environment, lights: [lamp]).glass(
+            in: .idle, lens: glass.held, transmission: .init(transmittance: simd_mix(.one, SIMD3(tint.x, tint.y, tint.z), SIMD3(repeating: min(max(tint.w, 0), 1))), recessOpacity: 0),
+            thickness: depth, lift: depth)
+        let liquid = LiquidSurface(glass: body.record, cell: scale.x, restDensity: restDensity, onset: min(max(onset, 0), 1))
         let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
         let seedPoints = EffectLibrary.seed("liquid_particles_seed", arguments: cache.seeds, buffers: [.buffer(cache.particles), .value(spawn * side), .value(seed)])
         let accumulate = [
@@ -138,7 +145,7 @@ internal import simd
             EffectLibrary.pass("liquid_grid_density", textures: [cache.grid], buffers: [.buffer(cache.masses), .value(scale), .value(restDensity)])
         ]
         let step = EffectLibrary.pass("liquid_particles", textures: [cache.grid, container], buffers: [.buffer(cache.particles), .value(scale), .value(solver), .value(gravity * side)], grid: points)
-        let draw = EffectLibrary.pass("liquid_particles_surface", textures: [destination, cache.grid, source], buffers: [.value(tint), .value(optical), .value(light)])
+        let draw = EffectLibrary.pass("liquid_particles_surface", textures: [destination, cache.grid, source], buffers: [.value(liquid), .bytes(Array(body.lamps), accesses: [])])
         try EffectLibrary.encode([seedPoints] + Array(repeating: accumulate + [step], count: Int(substeps)).joined() + accumulate + [draw], into: &graph, retiring: cache.seeds)
     }
 }

@@ -127,18 +127,18 @@ typedef struct shader_material_capture {
 
 typedef struct shader_cavity {
     metal_depth_view camera;
-    float ridge;
-    float valley;
-    int32_t stride;
-    float reach MEANING("Difference in depth beyond which a neighbor belongs to another surface");
+    float ridge PARAMETER("1", 0.0F, INFINITY, "Light an edge that stands out gains") USUAL(0.0F, 2.0F);
+    float valley PARAMETER("1", 0.0F, INFINITY, "Light a crease loses") USUAL(0.0F, 2.0F);
+    int32_t stride PARAMETER("px", 1, 64, "Distance to the neighbors compared");
+    float reach PARAMETER("m", 0.000001F, INFINITY, "Difference in depth beyond which a neighbor belongs to another surface");
 } shader_cavity;
 
 typedef struct shader_eye_dome {
     metal_depth_view camera;
-    float strength;
-    int32_t near_radius;
-    int32_t far_radius;
-    float far_share;
+    float strength PARAMETER("1", 0.0F, INFINITY, "Halvings of the light for each doubling of the distance to a nearer neighbor") USUAL(0.0F, 4.0F);
+    int32_t near_radius PARAMETER("px", 1, 128, "Distance to the neighbors that draw fine edges");
+    int32_t far_radius PARAMETER("px", 1, 128, "Distance to the neighbors that part large shapes");
+    float far_share PARAMETER("1", 0.0F, 1.0F, "Weight of the farther neighbors against the near ones");
 } shader_eye_dome;
 
 typedef struct shader_occlusion {
@@ -150,34 +150,34 @@ typedef struct shader_contact_shadow {
     metal_depth_view camera;
     simd_float3 light;
     metal_contact_parameters contact;
-    float length;
-    float normal_bias;
+    float length PARAMETER("m", 0.000001F, INFINITY, "Reach of the shadow toward the light");
+    float normal_bias PARAMETER("m", 0.0F, INFINITY, "Height above its surface a ray starts at");
     uint32_t seed;
 } shader_contact_shadow;
 
 typedef struct shader_occluded_ghost {
     metal_depth_view camera;
     simd_float4 tint;
-    float bias MEANING("Share of its distance a part may lie behind the scene and still count as visible");
-    float spacing MEANING("Pixels between dots");
-    float dot_radius MEANING("Radius of a dot, as a share of the spacing");
-    uint32_t outline MEANING("Pixels of outline");
+    float bias PARAMETER("1", 0.0F, INFINITY, "Share of its distance a part may lie behind the scene and still count as visible");
+    float spacing PARAMETER("px", 1.0F, INFINITY, "Distance between dots");
+    float dot_radius PARAMETER("1", 0.0F, 0.70710678F, "Radius of a dot, as a share of the spacing");
+    uint32_t outline PARAMETER("px", 1U, 64U, "Width of the outline");
 } shader_occluded_ghost;
 
 typedef struct shader_ground_reflection {
     metal_depth_view camera;
     shader_view_plane plane;
     simd_float4 environment;
-    float reach;
-    float thickness;
-    float steps;
-    float reflectance;
-    float plane_tolerance;
-    float normal_bias;
-    float roughness;
-    float edge_fade MEANING("Share of the picture over which reflections fade at its edges");
-    float normal_alignment;
-    float distance_fade_start;
+    float reach PARAMETER("m", 0.00001F, INFINITY, "Farthest thing the ground mirrors");
+    float thickness PARAMETER("m", 0.000001F, INFINITY, "Depth given to a surface seen from one side");
+    float steps PARAMETER("1", 8.0F, 128.0F, "Cells a ray crosses");
+    float reflectance PARAMETER("1", 0.0F, 1.0F, "Share of light mirrored straight on");
+    float plane_tolerance PARAMETER("m", 0.00001F, INFINITY, "Distance from the plane at which a surface still belongs to the ground");
+    float normal_bias PARAMETER("m", 0.0F, INFINITY, "Height above the ground a ray starts at");
+    float roughness PARAMETER("1", 0.0F, 1.0F, "Polish of the ground, 0 for a mirror");
+    float edge_fade PARAMETER("1", 0.0F, 0.5F, "Share of the picture over which reflections fade at its edges");
+    float normal_alignment PARAMETER("1", 0.0F, 1.0F, "Cosine of the angle to the plane up to which a surface belongs to the ground");
+    float distance_fade_start PARAMETER("1", 0.0F, 1.0F, "Share of the reach from which reflections fade, 1 for never");
 } shader_ground_reflection;
 
 typedef struct shader_reference_grid {
@@ -187,11 +187,11 @@ typedef struct shader_reference_grid {
     simd_float4 major;
     simd_float4 horizontal;
     simd_float4 vertical;
-    float spacing;
-    float subdivisions;
-    float minor_width;
-    float major_width;
-    float reach;
+    float spacing PARAMETER("m", 0.000001F, INFINITY, "Distance between the finest lines");
+    float subdivisions PARAMETER("1", 2.0F, INFINITY, "Lines from one heavy line to the next, and the ratio of the levels a distant grid thins by");
+    float minor_width PARAMETER("px", 0.0F, INFINITY, "Width of a line");
+    float major_width PARAMETER("px", 0.0F, INFINITY, "Width of a heavy line and of the axes");
+    float reach PARAMETER("m", 0.0001F, INFINITY, "Distance at which the grid has faded");
 } shader_reference_grid;
 
 typedef struct shader_isoline_band {
@@ -210,8 +210,8 @@ typedef struct shader_surface_angle {
 typedef struct shader_angle_bands {
     float lower;
     float upper;
-    float opacity;
-    float bands;
+    float opacity PARAMETER("1", 0.0F, 1.0F, "Opacity of the map");
+    float bands PARAMETER("1", 2.0F, INFINITY, "Colors the range is cut into");
     float period MEANING("Angle after which the measure repeats, infinity for never");
 } shader_angle_bands;
 
@@ -220,9 +220,9 @@ typedef struct shader_cool_warm {
     simd_float3 light;
     simd_float3 cool;
     simd_float3 warm;
-    float highlight;
-    float shininess;
-    float material MEANING("Share the color of the object keeps");
+    float highlight PARAMETER("1", 0.0F, INFINITY, "Light of the highlight") USUAL(0.0F, 1.0F);
+    float shininess PARAMETER("1", 1.0F, INFINITY, "Power that narrows it") USUAL(8.0F, 128.0F);
+    float material PARAMETER("1", 0.0F, 1.0F, "Share the color of the object keeps");
 } shader_cool_warm;
 
 typedef struct shader_reflection_lines {
@@ -230,14 +230,14 @@ typedef struct shader_reflection_lines {
     simd_float3 axis;
     simd_float3 dark;
     simd_float3 light;
-    float cycles;
-    float softness;
-    float opacity;
+    float cycles PARAMETER("1", 1.0F, INFINITY, "Stripes from the axis to its side") USUAL(4.0F, 32.0F);
+    float softness PARAMETER("1", 0.0F, 0.5F, "Share of a stripe over which its edge fades");
+    float opacity PARAMETER("1", 0.0F, 1.0F, "Opacity of the stripes");
 } shader_reflection_lines;
 
 typedef struct shader_ray_tracing {
-    float lift MEANING("Meters a ray starts above its surface");
-    float reach MEANING("Meters after which nothing hides light");
+    float lift PARAMETER("m", 0.0F, INFINITY, "Height above its surface a ray starts at");
+    float reach PARAMETER("m", 0.000001F, INFINITY, "Distance after which nothing hides light");
     uint32_t mask MEANING("Bits of the instances that hide light in the low 8. Any above them where curves are among those");
     uint32_t sequence MEANING("First sample taken, so passes add up");
 } shader_ray_tracing;
@@ -256,14 +256,14 @@ typedef struct shader_sun_position {
 
 typedef struct shader_sunlight {
     shader_ray_tracing tracing;
-    uint32_t count;
+    uint32_t count PARAMETER("1", 1U, shader_sun_most_positions, "Positions of the sun bound");
 } shader_sunlight;
 
 typedef struct shader_sky_exposure {
     packed_float3 up;
-    float contrast MEANING("Brightening of the sky from the horizon to the zenith, over their mean");
+    float contrast PARAMETER("1", 0.0F, 0.995F, "Brightening of the sky from the horizon to the zenith, over their mean");
     shader_ray_tracing tracing;
-    uint32_t rays;
+    uint32_t rays PARAMETER("1", 1U, shader_ray_most_samples, "Directions traced in one pass");
 } shader_sky_exposure;
 
 typedef struct shader_daylight_ramp {

@@ -25,7 +25,10 @@ Tags:
 
     - { Name: shader_layer_effect_flags, SwiftName: LayerEffectFlags }
     - { Name: shader_stroke_position, SwiftName: StrokePosition, EnumKind: CFClosedEnum }
-    - { Name: shader_foil_relief, SwiftName: FoilRelief }
+    - Name: shader_foil_relief
+      SwiftName: FoilRelief
+      Fields:
+          - { Name: cross_lines, SwiftName: crossLines }
     - { Name: shader_foil, SwiftName: Foil }
     - Name: shader_glitter
       SwiftName: Glitter
@@ -115,6 +118,7 @@ Tags:
     # --- [WARPING]
 
     - { Name: shader_sort_metric, SwiftName: SortMetric, EnumKind: CFClosedEnum }
+    - { Name: shader_ripple, SwiftName: Ripple }
     - { Name: shader_ripple_wave, SwiftName: RippleWaveUniforms }
     - { Name: shader_displacement, SwiftName: DisplacementUniforms }
     - { Name: shader_emboss, SwiftName: Emboss }

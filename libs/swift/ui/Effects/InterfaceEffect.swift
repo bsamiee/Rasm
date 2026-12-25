@@ -340,6 +340,15 @@ public enum InterfaceEffect: Sendable {
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             EffectDraw(InterfaceFunction.selectionAnts, style.record(phase: phase, pixel: context.pixelLength, distance: .normalized(range: range), context: context), images: [distance])
         }
+
+        public func encode(
+            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
+        ) throws(RenderingError) {
+            switch image {
+            case let measured?: try style.encode(distance: measured, into: destination, graph: &graph, encoding: .normalized(range: range), over: source, phase: phase, context: context)
+            case nil: throw .unmet(.requiredInput)
+            }
+        }
     }
 
     @MemberwiseInit(.public) public struct VoiceOrb: DrawnEffect {

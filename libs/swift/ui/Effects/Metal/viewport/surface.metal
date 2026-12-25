@@ -29,6 +29,8 @@ constant bool print_dots [[function_constant(1)]];
     const uint2 p [[thread_position_in_grid]]) {
     const viewport::View view = viewport::View::from(settings.camera);
     const shader_view_plane grid = settings.plane;
+    const float finest = metal::max(settings.spacing, 1e-6F);
+    const float subdivisions = metal::max(settings.subdivisions, 2.0F);
     const float4 surface = positions.read(p);
     const auto ray_at = [&](const float2 offset) { return view.ray(shading::sample_position(p) + offset); };
     const shading::Ray_segment center = ray_at(0.0F);
@@ -50,10 +52,10 @@ constant bool print_dots [[function_constant(1)]];
             return travel > 0.0F && metal::isfinite(travel) ? delta(ray, travel) : reverse();
         };
         const float2 footprint = difference(float2(1.0F, 0.0F)) + difference(float2(0.0F, 1.0F));
-        const float ratio = metal::max(metal::max(footprint.x, footprint.y) * 4.0F / settings.spacing, 1.0F);
-        const float stride = metal::fast::log2(settings.subdivisions);
+        const float ratio = metal::max(metal::max(footprint.x, footprint.y) * 4.0F / finest, 1.0F);
+        const float stride = metal::fast::log2(subdivisions);
         const float hierarchy = metal::fast::log2(ratio) / stride;
-        const float spacing = settings.spacing * metal::fast::exp2(metal::floor(hierarchy) * stride);
+        const float spacing = finest * metal::fast::exp2(metal::floor(hierarchy) * stride);
         const auto tier = [&](const float interval, const float width) {
             const float2 delta = center_uv / interval;
             return metal::max(
@@ -61,8 +63,8 @@ constant bool print_dots [[function_constant(1)]];
         };
         const float level = metal::smoothstep(0.0F, 1.0F, metal::fract(hierarchy));
         const float width = settings.major_width;
-        const float major_spacing = spacing * settings.subdivisions;
-        const auto crossfade = [&](const float interval, const float line_width) { return metal::mix(tier(interval, line_width), tier(interval * settings.subdivisions, line_width), level); };
+        const float major_spacing = spacing * subdivisions;
+        const auto crossfade = [&](const float interval, const float line_width) { return metal::mix(tier(interval, line_width), tier(interval * subdivisions, line_width), level); };
         const float fade = 1.0F - metal::smoothstep(0.4F * settings.reach, settings.reach, distance);
         const float4 lines = blend_normal_premul(shading::with_coverage(settings.minor, crossfade(spacing, settings.minor_width)), shading::with_coverage(settings.major, crossfade(major_spacing, width)));
         const float4 x_axis = shading::with_coverage(settings.horizontal, shading::line_coverage(metal::abs(center_uv.y), footprint.y, width));
@@ -143,12 +145,13 @@ constant bool print_dots [[function_constant(1)]];
         const float turn = metal::abs(neighbor.x - center.x);
         return metal::select(0.0F, metal::min(turn, settings.period - turn), neighbor.y > 0.0F);
     };
-    const float scale = settings.bands / (settings.upper - settings.lower);
-    const float level = metal::clamp((center.x - settings.lower) * scale, 0.0F, settings.bands);
+    const float bands = metal::max(settings.bands, 2.0F);
+    const float scale = bands / metal::max(settings.upper - settings.lower, 1e-6F);
+    const float level = metal::clamp((center.x - settings.lower) * scale, 0.0F, bands);
     const float edge = metal::clamp((adjacent(int2(1, 0)) + adjacent(int2(0, 1))) * scale, 1e-5F, 0.5F);
     const float nearest = metal::floor(level + 0.5F);
-    const float band = metal::clamp(nearest - 1.0F + metal::smoothstep(-edge, edge, level - nearest), 0.0F, settings.bands - 1.0F);
-    output.write(center.y > 0.0F ? shading::with_coverage(ramp_sample(ramp, 0U, ramp.get_width(), 0.0F, band / (settings.bands - 1.0F)), center.y * settings.opacity) : float4(0.0F), p);
+    const float band = metal::clamp(nearest - 1.0F + metal::smoothstep(-edge, edge, level - nearest), 0.0F, bands - 1.0F);
+    output.write(center.y > 0.0F ? shading::with_coverage(ramp_sample(ramp, 0U, ramp.get_width(), 0.0F, band / (bands - 1.0F)), center.y * settings.opacity) : float4(0.0F), p);
 }
 
 [[kernel]] void viewport_cool_warm_shade(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -163,7 +166,7 @@ constant bool print_dots [[function_constant(1)]];
         const float3 normal = safe_normalize(normals.read(p).xyz);
         const float4 material = unpremultiply(object.read(p));
         const float3 tint = metal::max(oklab_to_rgb(metal::mix(rgb_to_oklab(settings.cool), rgb_to_oklab(settings.warm), 0.5F + 0.5F * metal::dot(normal, settings.light))), 0.0F);
-        const float highlight = settings.highlight * metal::fast::powr(metal::saturate(metal::dot(normal, safe_normalize(settings.light + incoming))), settings.shininess);
+        const float highlight = settings.highlight * metal::fast::powr(metal::saturate(metal::dot(normal, safe_normalize(settings.light + incoming))), metal::max(settings.shininess, 1.0F));
         return shading::with_coverage(float4(metal::mix(tint, tint * material.rgb, settings.material) + highlight, material.a), world.w);
     };
     output.write(world.w > 0.0F ? shade() : float4(0.0F), p);

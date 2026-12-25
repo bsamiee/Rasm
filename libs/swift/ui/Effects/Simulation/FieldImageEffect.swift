@@ -61,7 +61,7 @@ public enum FieldImageEffect: ComputeEffect {
         let wide = scene.device.supports32BitFloatFiltering && (scene.pixelFormat == .rgba32Float || output.pixelFormat == .rgba32Float)
         let format: MTLPixelFormat = wide ? .rgba32Float : .rgba16Float
         let (cascades, tiles) = try session.resources(of: Self.self, for: (baseProbes, coverageLevels, grid, format), in: graph) { allocator throws(RenderingError) in
-            let maps = grid == .zero ? nil : try allocator.pyramid(width: grid.x * occupancyPage, height: grid.y * occupancyPage, pixelFormat: .r8Unorm, levels: mipCount)
+            let maps = grid == .zero ? nil : try allocator.pyramid(width: max(1, scene.width >> reductionBits), height: max(1, scene.height >> reductionBits), pixelFormat: .r8Unorm, levels: mipCount)
             let probes = try (0..<coverageLevels).reversed().map { level throws(RenderingError) in
                 let side = 2 << level
                 let extent = SIMD2(side * max(1, baseProbes.x >> level), side * max(1, baseProbes.y >> level))
@@ -69,10 +69,12 @@ public enum FieldImageEffect: ComputeEffect {
             }
             return (probes, maps)
         }
-        let maps = tiles.map { [scene] + $0.levels.striding(by: reductionBits) } ?? []
-        let occupancy = maps.adjacentPairs().enumerated().map { index, pair in
-            EffectLibrary.pass("field_radiance_occupancy", textures: [pair.1, pair.0], buffers: [.value(index == 0 ? TextureChannel.alpha : .red)])
-        }
+        let filling = (name: "field_radiance_occupancy", library: Pass.Library.bundle(EffectLibrary.bundle), settings: [Pass.Argument]())
+        let occupancy =
+            try tiles.map { maps throws(RenderingError) in
+                let finer: [(any MTLTexture)?] = Array(repeating: nil, count: reductionBits)
+                return try ImagePyramid.passes(of: scene, into: finer + maps.levels.map(Optional.some), reduction: .maximum, by: filling)
+            } ?? []
         let passes = cascades.indices.map { index in
             let upper = cascades[..<index].last?.atlas
             return EffectLibrary.pass(

@@ -42,7 +42,7 @@ static inline auto frosted(const Layer_site at, const float radius) {
             const float2 size = float2(texture_extent(image, uint(metal::ceil(level))));
             const auto read = [&](const float2 texel, const float weight) { return float4(image.sample(trilinear, texel / size, metal::level(level))) * weight; };
             const float4 color = cubic_bspline_taps(read, (position - at.site.bounds.xy) / at.site.extent() * size - 0.5F, bool2(true));
-            return wide_gamut(at.site.encoding) ? float4(display_p3_to_srgb * color.rgb, color.a) : color;
+            return float4(gamut_decoded(color.rgb, at.site.encoding), color.a);
         };
         const bool filtered = !metal::is_null_texture(image) && image.get_num_mip_levels() > 1U;
         return radius <= 0.0F ? tap(position) : filtered ? pyramid() : optical_frost(tap, position, radius);
@@ -89,7 +89,7 @@ static inline auto glazing(const shader_fluted_glass record, const Layer_site at
     const float phase = metal::fract(metal::dot(site.position - site.bounds.xy, across) / record.pitch + record.phase);
     const auto [slope, height] = rib_footprint(record, phase, footprint);
     const float steepness = shaped * record.glass.thickness / record.pitch;
-    const float kept = metal::sinpi(metal::min(footprint, 1.0F)) / (M_PI_F * metal::max(footprint, FLT_EPSILON));
+    const float kept = wave_response(metal::min(footprint, 1.0F));
     const float hidden = 0.5F * M_PI_F * M_PI_F * steepness * steepness * (1.0F - kept * kept);
     const Lens_surface surface{safe_normalize(float3(-across * slope * steepness, 1.0F)), shaped * record.glass.thickness * height};
     const float2 smear = along * record.glass.frost * shaped;
@@ -225,11 +225,7 @@ struct Caustics {
         };
         const auto lit = [&] {
             const float2 point = record.turbulence > 0.0F ? warped() : raw;
-            const auto resolved = [&](const float4 rate) {
-                const float4 span = 0.5F * at.site.pixel * metal::abs(rate);
-                return metal::select(float4(1.0F), metal::sinpi(span) / (M_PI_F * metal::max(span, FLT_MIN)), span > 0.0F);
-            };
-            const float4 band = resolved(record.across) * resolved(record.down);
+            const float4 band = wave_response(0.5F * at.site.pixel * record.across) * wave_response(0.5F * at.site.pixel * record.down);
             const float4 phase = record.across * point.x + record.down * point.y + record.phase;
             const float4 slopes = record.distance * band * metal::sinpi(phase);
             const metal::float3x4 bends(record.across * record.across, record.down * record.down, record.across * record.down);

@@ -184,6 +184,13 @@ static inline auto periodic_box_average(const float phase, const float span, con
 }
 
 template <typename T>
+static inline auto wave_response(const T periods) -> T {
+#pragma METAL fp math_mode(safe)
+    const auto finite = metal::isfinite(periods);
+    return metal::select(T(finite), M_1_PI_F * metal::sinpi(periods) / periods, finite && periods != T(0.0F));
+}
+
+template <typename T>
 static inline auto smootherstep(const T t) -> T {
     return t * t * t * (t * (6.0F * t - 15.0F) + 10.0F);
 }

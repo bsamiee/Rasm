@@ -97,8 +97,6 @@ private let finishCatalog: KeyValuePairs<[String: String], any DrawnEffect> = [
     ["variant": "specularSweep"]: SurfaceFinishEffect.SpecularSweep(), ["variant": "pointGlare"]: SurfaceFinishEffect.PointGlare()
 ]
 
-private let learnedToneWeights: [Float] = (0..<110).map { index in 0.08 * sin(Float(index) * 0.37) + 0.02 }
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal enum CoreEffectsSuite {
@@ -183,19 +181,6 @@ internal enum CoreEffectsSuite {
                 let texB = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 1)
                 try await prepareOnGPU(on: device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU([texA, texB]) }
                 return LumaProbe(sensor: sensor, textures: [texA, texB], sampling: sampling)
-            }
-        }
-
-        registerMetalWorkload("PlatformImagePass.learnedTone", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
-            let surfaces = try sharedSurfaces(resolution)
-            let session = ComputeEffectSession(device: surfaces.device)
-            let thumbnailA = try naturalTexture(device: surfaces.device, width: 64, height: 64, frame: 0)
-            let thumbnailB = try naturalTexture(device: surfaces.device, width: 64, height: 64, frame: 1)
-            return WorkloadDescriptor(label: "LearnedTone", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [thumbnailA, thumbnailB]) {
-                frame, graph throws(RenderingError) in
-                try PlatformImagePass.learnedTone(
-                    source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, thumbnail: frame == 0 ? thumbnailA : thumbnailB, destination: surfaces.output, weights: learnedToneWeights,
-                    session: session, into: &graph)
             }
         }
 

@@ -252,10 +252,16 @@ extension FoilRelief {
     public static let liquid = shader_foil_relief_liquid
     public static let crackedIce = shader_foil_relief_cracked_ice
     public static let spiral = shader_foil_relief_spiral
+    public static let rings = shader_foil_relief_rings
+    public static let lattice = shader_foil_relief_lattice
     public static let sunburst = shader_foil_relief_sunburst
 
     fileprivate func scaled(_ scale: Float, depth: Float) -> Self {
-        Self(lines: lines * scale, arms: arms, winding: winding * scale, core: core, fading: fading, waves: waves * depth, clouds: clouds * depth, facets: facets * depth, grain: grain * scale)
+        var relief = self
+        (relief.lines, relief.crossLines, relief.winding, relief.rings) = (lines * scale, crossLines * scale, winding * scale, rings * scale)
+        (relief.grain, relief.tiles) = (grain * scale, tiles * scale)
+        (relief.waves, relief.crossed, relief.clouds, relief.facets, relief.tiled) = (waves * depth, crossed * depth, clouds * depth, facets * depth, tiled * depth)
+        return relief
     }
 }
 

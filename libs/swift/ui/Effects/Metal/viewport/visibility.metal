@@ -168,9 +168,10 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
     const float depth = view.distance(scene.read(p));
     const float part_depth = view.distance(part);
     const float relative = (part_depth - depth) / metal::max(depth, 1e-5F);
+    const float spacing = metal::max(settings.spacing, 1.0F);
     const auto marked = [&]() {
-        const float2 point = shading::sample_position(p) / settings.spacing;
-        const float dotted = metal::saturate(0.5F + (settings.dot_radius - metal::fast::length(point - metal::round(point))) * settings.spacing);
+        const float2 point = shading::sample_position(p) / spacing;
+        const float dotted = metal::saturate(0.5F + (settings.dot_radius - metal::fast::length(point - metal::round(point))) * spacing);
         const auto edge = [&](const int2 axis) { return clamped(selected, int2(p) + axis * int(settings.outline)).w; };
         return part.w * metal::max(dotted, 1.0F - metal::min(metal::min(edge(int2(1, 0)), edge(int2(-1, 0))), metal::min(edge(int2(0, 1)), edge(int2(0, -1)))));
     };

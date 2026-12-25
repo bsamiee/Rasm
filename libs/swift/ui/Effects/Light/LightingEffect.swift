@@ -184,15 +184,12 @@ public enum LightingEffect: Sendable {
             let edges = Edt(width: UInt32(width), height: UInt32(height), alphaThreshold: 0.5, invertMask: 0)
             let lines: (Int) -> Pass.Grid = { count in .threads(MTLSize(width: count, height: 2, depth: 1)) }
             let palette = colors(in: context).map { color in EffectContext.convertLinearDisplayP3(color, to: .extendedLinearSRGB) }
-            let formats = GlareJoin(
-                source: context.destination.stored(in: source.pixelFormat).displayEncoding, destination: context.destination.stored(in: destination.pixelFormat).displayEncoding, intensity: 1, core: 0,
-                occlusion: 0)
+            let encodings = [source, destination].map { picture in Pass.Argument.value(context.destination.stored(in: picture.pixelFormat).displayEncoding) }
             try EffectLibrary.encode(
                 [
                     EffectLibrary.pass("edt_row_pass", textures: [source], buffers: [.value(edges), .buffer(offsets)], grid: lines(height)),
                     EffectLibrary.pass("edt_col_pass", textures: [field], buffers: [.value(edges), .buffer(offsets), .buffer(sites)], grid: lines(width)),
-                    EffectLibrary.pass(
-                        "image_layer_styles", textures: [destination, source, field], buffers: [.value(record(scale: 1 / Double(context.pixelLength))), .array(palette), .value(formats)])
+                    EffectLibrary.pass("image_layer_styles", textures: [destination, source, field], buffers: [.value(record(scale: 1 / Double(context.pixelLength))), .array(palette)] + encodings)
                 ], into: &graph, label: "Effects.LayerStyles")
         }
     }

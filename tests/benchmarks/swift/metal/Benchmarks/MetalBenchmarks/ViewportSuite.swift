@@ -2,6 +2,7 @@ internal import Effects
 internal import EffectsLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -12,7 +13,8 @@ private enum MeshDraw: String, CaseIterable, Sendable {
     case layeredTransparency
 
     func encode(
-        _ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, plane: ViewportPlane, positions: any MTLTexture, into target: any MTLTexture, graph: inout PassGraph
+        _ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, plane: ViewportPlane, positions: any MTLTexture, depth: any MTLTexture, into target: any MTLTexture,
+        graph: inout PassGraph
     ) throws(RenderingError) {
         let passes =
             switch self {
@@ -20,8 +22,8 @@ private enum MeshDraw: String, CaseIterable, Sendable {
                 try mesh.sectionCap(
                     cutBy: plane, material: .init(color: SIMD4(0.85, 0.35, 0.25, 1), ink: SIMD4(0.1, 0.1, 0.12, 1), hatchWidth: 1.5), surfaceBias: 0.02, over: positions, camera: camera, into: target,
                     load: .clear, in: &graph)
-            case .xray: [try mesh.xray(density: 0.45, rimExponent: 2.2, minimumDensity: 0.1, depthBias: 0.02, over: positions, camera: camera, into: target, load: .clear)]
-            case .layeredTransparency: [try mesh.layeredTransparency(tint: SIMD4(0.75, 0.88, 1, 0.5), depthBias: 0.02, over: positions, camera: camera, into: target, load: .clear)]
+            case .xray: [try mesh.xray(density: 0.45, rimExponent: 2.2, minimumDensity: 0.1, depthBias: 0.02, behind: depth, camera: camera, into: target, load: .clear)]
+            case .layeredTransparency: [try mesh.layeredTransparency(tint: SIMD4(0.75, 0.88, 1, 0.5), depthBias: 0.02, behind: depth, camera: camera, into: target, load: .clear)]
             }
         try graph.encode(passes)
     }
@@ -37,6 +39,7 @@ private struct SplatRow: Sendable {
 
 private struct VisibilityFrame {
     let surface: ViewportSurfaces
+    let depth: any MTLTexture
     let selected: any MTLTexture
     let color: any MTLTexture
     let camera: ViewportCamera
@@ -56,31 +59,28 @@ private struct NamedPass<Frame>: Sendable {
 private let visibilityPasses: [NamedPass<VisibilityFrame>] =
     [
         NamedPass(name: "ambientOcclusion", tags: ["steps": "4"]) { view, target throws(RenderingError) in
-            let occlusion = AmbientOcclusion.standard.with { record in
-                record.slices = 3
-                record.steps = 4
-                record.sequence = view.sequence
+            let occlusion = Occlusion.standard.with { record in
+                record.occlusion.slices = 3
+                record.occlusion.steps = 4
+                record.occlusion.frame = view.sequence
             }
             return try occlusion.passes(view.surface, camera: view.camera, through: view.intermediate, into: target)
-        },
-        NamedPass(name: "eyeDomeShade") { view, target throws(RenderingError) in
-            [try EyeDomeShade.standard.pass(positions: view.surface.worldPosition, color: view.color, camera: view.camera, into: target)]
-        },
+        }, NamedPass(name: "eyeDomeShade") { view, target throws(RenderingError) in [try EyeDome.standard.pass(depth: view.depth, color: view.color, camera: view.camera, into: target)] },
         NamedPass(name: "contactShadow", tags: ["steps": "8"]) { view, target throws(RenderingError) in
             let shadow = ContactShadow.standard.with { record in
-                record.steps = 8
-                record.sequence = view.sequence
+                record.contact.steps = 8
+                record.seed = view.sequence
             }
             return [try shadow.pass(view.surface, camera: view.camera, into: target)]
         },
         NamedPass(name: "occludedGhost") { view, target throws(RenderingError) in
-            [try OccludedGhost.standard.with { $0.outlineWidth = 3 }.pass(of: view.selected, behind: view.surface.worldPosition, camera: view.camera, into: target)]
+            [try OccludedGhost.standard.with { $0.outline = 3 }.pass(of: view.selected, behind: view.surface.worldPosition, camera: view.camera, into: target)]
         }
     ]
     + [8, 32].map { steps in
         NamedPass(name: "groundReflection", tags: ["steps": "\(steps)"]) { view, target throws(RenderingError) in
             let reflection = GroundReflection.standard.with { record in
-                record.steps = UInt32(steps)
+                record.steps = Float(steps)
                 record.reflectance = 0.75
                 record.planeTolerance = 0.35
             }
@@ -91,6 +91,7 @@ private let visibilityPasses: [NamedPass<VisibilityFrame>] =
 private struct StyleFrame {
     let surface: ViewportSurfaces
     let shade: any MTLTexture
+    let angles: any MTLTexture
     let scalar: any MTLTexture
     let labels: any MTLTexture
     let sphere: any MTLTexture
@@ -100,39 +101,32 @@ private struct StyleFrame {
     let rotation: Float
 }
 
-private func angleMap(_ name: String, _ measure: AngleMeasure) -> NamedPass<StyleFrame> {
+private func angleMap(_ name: String, _ measure: AngleMap.Measure) -> NamedPass<StyleFrame> {
     NamedPass(name: "surfaceAngleMap", tags: ["measurement": name]) { view, target throws(RenderingError) in
-        let map = AngleMap.standard.with { record in
-            record.axis = SIMD3(0, 1, 0)
-            record.north = SIMD3(0, 0, -1)
-            record.range = SIMD2(0, .pi)
-            record.opacity = 0.9
-            record.measure = measure
-        }
-        return [try map.pass(view.surface, palette: view.ramp, into: target)]
+        try AngleMap(measure: measure, axis: SIMD3(0, 1, 0), range: 0...(.pi), opacity: 0.9).passes(view.surface, palette: view.ramp, through: view.angles, into: target)
     }
 }
 
 private let stylePasses: [NamedPass<StyleFrame>] = [
     NamedPass(name: "printSurface", tags: ["style": "hatch"]) { view, target throws(RenderingError) in
-        [try SurfacePrint.hatch.with { $0.crossThreshold = 0.45 }.pass(view.surface, shade: view.shade, into: target)]
+        [try SurfaceMarkParameters.standard.with { $0.crossThreshold = 0.45 }.pass(view.surface, shade: view.shade, into: target)]
     },
     NamedPass(name: "printSurface", tags: ["style": "dots"]) { view, target throws(RenderingError) in
-        [try SurfacePrint.dots.with { $0.contrast = 1.1 }.pass(view.surface, shade: view.shade, into: target)]
+        [try SurfaceMarkParameters.standard.with { $0.contrast = 1.1 }.pass(view.surface, shade: view.shade, as: .dots, into: target)]
     },
     NamedPass(name: "referenceGrid") { view, target throws(RenderingError) in
-        [try ReferenceGrid.standard.with { $0.fadeDistance = 30 }.pass(on: view.plane, behind: view.surface.worldPosition, camera: view.camera, into: target)]
+        [try ReferenceGrid.standard.with { $0.reach = 30 }.pass(on: view.plane, behind: view.surface.worldPosition, camera: view.camera, into: target)]
     },
     NamedPass(name: "isolineBands", tags: ["labels": "off"]) { view, target throws(RenderingError) in
-        [try IsolineShade.standard.with { $0.interval = 0.08 }.pass(view.scalar, ramp: view.ramp, into: target)]
+        [try IsolineBand.standard.with { $0.lines.interval = 0.08 }.pass(view.scalar, ramp: view.ramp, into: target)]
     },
     NamedPass(name: "isolineBands", tags: ["labels": "on"]) { view, target throws(RenderingError) in
-        [try IsolineShade.standard.with { $0.interval = 0.08 }.pass(view.scalar, ramp: view.ramp, labels: view.labels, into: target)]
+        [try IsolineBand.standard.with { $0.lines.interval = 0.08 }.pass(view.scalar, ramp: view.ramp, labels: view.labels, into: target)]
     },
     NamedPass(name: "materialCapture") { view, target throws(RenderingError) in
         [try MaterialCapture.standard.with { $0.rotation = view.rotation }.pass(view.surface, sphere: view.sphere, tint: view.shade, camera: view.camera, into: target)]
-    }, angleMap("slope", .slope), angleMap("aspect", .aspect), angleMap("draft", .draft),
-    NamedPass(name: "coolWarmShade") { view, target throws(RenderingError) in [try CoolWarmShade.standard.pass(view.surface, material: view.shade, camera: view.camera, into: target)] },
+    }, angleMap("slope", .slope), angleMap("aspect", .aspect(north: SIMD3(0, 0, -1))), angleMap("draft", .draft),
+    NamedPass(name: "coolWarmShade") { view, target throws(RenderingError) in [try CoolWarm.standard.pass(view.surface, material: view.shade, camera: view.camera, into: target)] },
     NamedPass(name: "reflectionLines") { view, target throws(RenderingError) in [try ReflectionLines.standard.with { $0.axis = SIMD3(0, 1, 0) }.pass(view.surface, camera: view.camera, into: target)] }
 ]
 
@@ -160,7 +154,7 @@ internal enum ViewportSuite {
             let normals = try worldNormalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
             let output = try makeTexture(device: device, width: resolution.width, height: resolution.height, pixelFormat: .r32Float, usage: [.shaderRead, .shaderWrite])
             let surface = ViewportSurfaces(worldPosition: positions, worldNormal: normals)
-            let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: RayOptions(normalBias: 0.01, maximumDistance: 50, mask: 0xFF, sequence: 0))
+            let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: RayTracing(lift: 0.01, reach: 50, mask: 0xFF, sequence: 0))
             return WorkloadDescriptor(label: "Viewport.sunShadow", outputTexture: output, trackedAllocations: [positions, normals, output] + scene.dependencies) {
                 frame, graph throws(RenderingError) in
                 var sampled = daylight
@@ -180,13 +174,13 @@ internal enum ViewportSuite {
                 let palette = try makeRampTexture(device: device)
                 let output = try makeTexture(device: device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
                 let surface = ViewportSurfaces(worldPosition: positions, worldNormal: normals)
-                let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: RayOptions(normalBias: 0.01, maximumDistance: 50, mask: 0xFF, sequence: 0))
+                let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: RayTracing(lift: 0.01, reach: 50, mask: 0xFF, sequence: 0))
                 let paths = [sunPath(from: SIMD3(0.5, 0.4, 0.7), samples: samples), sunPath(from: SIMD3(-0.5, 0.4, 0.7), samples: samples)]
                 return WorkloadDescriptor(label: "Viewport.sunlight", outputTexture: output, trackedAllocations: [positions, normals, accumulation, palette, output] + scene.dependencies) {
                     frame, graph throws(RenderingError) in
                     try graph.encode([
                         daylight.sunlight(along: paths[frame], measure: .energy, into: accumulation),
-                        ViewportDaylight.map(accumulation, positions: positions, statistic: .total, range: 0...sunHours, palette: palette, into: output)
+                        ViewportDaylight.map(accumulation, positions: positions, isRelative: false, range: 0...sunHours, palette: palette, into: output)
                     ])
                 }
             }
@@ -200,7 +194,7 @@ internal enum ViewportSuite {
             let normals = try worldNormalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
             let output = try makeTexture(device: device, width: resolution.width, height: resolution.height, pixelFormat: .rg32Float, usage: [.shaderRead, .shaderWrite])
             let surface = ViewportSurfaces(worldPosition: positions, worldNormal: normals)
-            let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: RayOptions(normalBias: 0.01, maximumDistance: 50, mask: 0xFF, sequence: 0))
+            let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: RayTracing(lift: 0.01, reach: 50, mask: 0xFF, sequence: 0))
             return WorkloadDescriptor(label: "Viewport.skyExposure", outputTexture: output, trackedAllocations: [positions, normals, output] + scene.dependencies) {
                 frame, graph throws(RenderingError) in
                 var sampled = daylight
@@ -213,13 +207,13 @@ internal enum ViewportSuite {
             registerMetalWorkload("Viewport.draftingLines", tags: ["segments": "\(segmentCount)", "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
                 let segments = try makeLineSegments(count: segmentCount, device: surfaces.device)
-                let positions = try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
+                let depth = try await nativeDepthTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
                 let camA = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0)
                 let camB = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0.08)
                 let stroke = ViewportLineSegment.Stroke(width: 2, color: SIMD4(0.95, 0.95, 0.98, 1))
                 let hidden = ViewportLineSegment.HiddenStroke(
-                    positions: positions, stroke: ViewportLineSegment.Stroke(width: 1, color: SIMD4(0.5, 0.5, 0.6, 0.5), dash: [6, 4]), depthBias: 0.02, fade: 0.5, fadeDepth: 4)
-                return WorkloadDescriptor(label: "Viewport.draftingLines", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [positions, segments.buffer]) {
+                    depth: depth, stroke: ViewportLineSegment.Stroke(width: 1, color: SIMD4(0.5, 0.5, 0.6, 0.5), dash: [6, 4]), depthBias: 0.02, fade: 0.5, fadeDepth: 4)
+                return WorkloadDescriptor(label: "Viewport.draftingLines", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [depth, segments.buffer]) {
                     frame, graph throws(RenderingError) in
                     try graph.encode(segments.drafted(with: stroke, hidden: hidden, pencil: .init(), camera: frame == 0 ? camA : camB, into: surfaces.output, load: .clear))
                 }
@@ -230,12 +224,12 @@ internal enum ViewportSuite {
             registerMetalWorkload("Viewport.splats", tags: ["splats": "\(row.count)", "harmonics": row.label, "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
                 let (splats, harmonics) = try makeGaussians(count: row.count, degree: row.degree, device: surfaces.device)
-                let positions = try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
+                let depth = try await nativeDepthTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
                 let camA = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0)
                 let camB = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0.08)
-                return WorkloadDescriptor(label: "Viewport.splats", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [positions, splats.buffer, harmonics.buffer]) {
+                return WorkloadDescriptor(label: "Viewport.splats", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [depth, splats.buffer, harmonics.buffer]) {
                     frame, graph throws(RenderingError) in
-                    let passes = try splats.splats(colored: .init(harmonics, degree: row.degree), over: positions, camera: frame == 0 ? camA : camB, into: surfaces.output, load: .clear, in: &graph)
+                    let passes = try splats.splats(colored: .init(harmonics, degree: row.degree), behind: depth, camera: frame == 0 ? camA : camB, into: surfaces.output, load: .clear, in: &graph)
                     try graph.encode(passes)
                 }
             }
@@ -248,6 +242,7 @@ internal enum ViewportSuite {
                 let positionsB = try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
                 let normalsA = try worldNormalTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
                 let normalsB = try worldNormalTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
+                let depth = try await nativeDepthTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
                 let intermediate = try makeTexture(device: surfaces.device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
                 let camera = try defaultViewportCamera(width: resolution.width, height: resolution.height)
                 let ground = try defaultViewportPlane()
@@ -260,12 +255,12 @@ internal enum ViewportSuite {
                 }
                 return WorkloadDescriptor(
                     label: "Viewport.\(pass.name)", outputTexture: surfaces.output,
-                    trackedAllocations: surfaces.allocations + [positionsA, positionsB, normalsA, normalsB, intermediate, depthA, depthB, colorPyramid]
+                    trackedAllocations: surfaces.allocations + [positionsA, positionsB, normalsA, normalsB, depth, intermediate, depthA, depthB, colorPyramid]
                 ) { frame, graph throws(RenderingError) in
                     let view = VisibilityFrame(
-                        surface: ViewportSurfaces(worldPosition: frame == 0 ? positionsA : positionsB, worldNormal: frame == 0 ? normalsA : normalsB), selected: frame == 0 ? positionsB : positionsA,
-                        color: frame == 0 ? surfaces.naturalA : surfaces.naturalB, camera: camera, ground: ground, depthPyramid: frame == 0 ? depthA : depthB, colorPyramid: colorPyramid,
-                        intermediate: intermediate, sequence: UInt32(frame))
+                        surface: ViewportSurfaces(worldPosition: frame == 0 ? positionsA : positionsB, worldNormal: frame == 0 ? normalsA : normalsB), depth: depth,
+                        selected: frame == 0 ? positionsB : positionsA, color: frame == 0 ? surfaces.naturalA : surfaces.naturalB, camera: camera, ground: ground,
+                        depthPyramid: frame == 0 ? depthA : depthB, colorPyramid: colorPyramid, intermediate: intermediate, sequence: UInt32(frame))
                     try graph.encode(pass.passes(view, surfaces.output))
                 }
             }
@@ -280,6 +275,7 @@ internal enum ViewportSuite {
                 let normalsB = try worldNormalTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
                 let scalarA = try scalarR16Texture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
                 let scalarB = try scalarR16Texture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
+                let angles = try makeTexture(device: surfaces.device, width: resolution.width, height: resolution.height, pixelFormat: .r32Float, usage: [.shaderRead, .shaderWrite])
                 let labels = try signedDistanceMaskTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
                 let sphere = try naturalTexture(device: surfaces.device, width: 256, height: 256, frame: 0)
                 let ramp = try makeRampTexture(device: surfaces.device)
@@ -287,12 +283,12 @@ internal enum ViewportSuite {
                 let plane = try defaultViewportPlane()
                 return WorkloadDescriptor(
                     label: "Viewport.\(pass.name)", outputTexture: surfaces.output,
-                    trackedAllocations: surfaces.allocations + [positionsA, positionsB, normalsA, normalsB, scalarA, scalarB, labels, sphere, ramp]
+                    trackedAllocations: surfaces.allocations + [positionsA, positionsB, normalsA, normalsB, scalarA, scalarB, angles, labels, sphere, ramp]
                 ) { frame, graph throws(RenderingError) in
                     let view = StyleFrame(
                         surface: ViewportSurfaces(worldPosition: frame == 0 ? positionsA : positionsB, worldNormal: frame == 0 ? normalsA : normalsB),
-                        shade: frame == 0 ? surfaces.naturalA : surfaces.naturalB, scalar: frame == 0 ? scalarA : scalarB, labels: labels, sphere: sphere, ramp: ramp, camera: camera, plane: plane,
-                        rotation: Float(frame) * 0.4)
+                        shade: frame == 0 ? surfaces.naturalA : surfaces.naturalB, angles: angles, scalar: frame == 0 ? scalarA : scalarB, labels: labels, sphere: sphere, ramp: ramp, camera: camera,
+                        plane: plane, rotation: Float(frame) * 0.4)
                     try graph.encode(pass.passes(view, surfaces.output))
                 }
             }
@@ -304,11 +300,13 @@ internal enum ViewportSuite {
                     let surfaces = try sharedSurfaces(resolution)
                     let mesh = try makeMeshVertices(triangles: triangles, device: surfaces.device)
                     let positions = try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
+                    let depth = try await nativeDepthTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
                     let cameraA = try defaultViewportCamera(width: resolution.width, height: resolution.height)
                     let cameraB = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0.1)
                     let plane = try defaultViewportPlane()
-                    return WorkloadDescriptor(label: "Viewport.\(mode.rawValue)", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [positions, mesh.buffer]) {
-                        frame, graph throws(RenderingError) in try mode.encode(mesh, camera: frame == 0 ? cameraA : cameraB, plane: plane, positions: positions, into: surfaces.output, graph: &graph)
+                    return WorkloadDescriptor(label: "Viewport.\(mode.rawValue)", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [positions, depth, mesh.buffer]) {
+                        frame, graph throws(RenderingError) in
+                        try mode.encode(mesh, camera: frame == 0 ? cameraA : cameraB, plane: plane, positions: positions, depth: depth, into: surfaces.output, graph: &graph)
                     }
                 }
             }

@@ -10,7 +10,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum TransitionFunction: String, EffectFunction {
+internal enum TransitionFunction: String {
     case order
     case camera
     case container
@@ -18,9 +18,6 @@ internal enum TransitionFunction: String, EffectFunction {
     case prism
     case panel
     case page
-
-    var name: String { "transition_\(rawValue)_view" }
-    var usage: Shader.UsageType { .layerEffect }
 }
 
 internal protocol TransitionRecord: Sendable {
@@ -68,7 +65,7 @@ public struct TransitionStage: Sendable {
 
     internal func ink(_ color: Color?, drawnBy side: Share) -> SIMD4<Float> { color.flatMap { color in share == .whole || share == side ? context.resolveLinearSRGB(color) : nil } ?? .zero }
 
-    internal func record(of map: ImageTransition.Map) -> OrderUniforms { readsField && map.shape?.readsPicture != true ? .sampled : map.record(at: context.time, over: extent) }
+    internal func record(of map: ImageTransition.Map) -> OrderUniforms { readsField && map.shape?.readsPicture != true ? .sampled : map.record(at: context.time) }
 
     internal var side: Float { Float(min(extent.x, extent.y)) }
 

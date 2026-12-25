@@ -304,11 +304,12 @@ extension View {
     ) -> some View { playing(EffectPlay(origin: origin, onTap: onTap, limit: limit, margin: 0, effect: effect), trigger: trigger, isEnabled: isEnabled) }
 
     public func rippleEffect(
-        _ style: WarpEffect.Ripple.Style = .water, trigger: some Equatable = false, at origin: UnitPoint = .center, onTap: Bool = true, limit: Int = 8, isEnabled: Bool = true
+        _ style: WarpEffect.Ripple.Style = .water, trigger: some Equatable = false, at origin: UnitPoint = .center, onTap: Bool = true, limit: Int = 8, movesOutline: Bool = true,
+        isEnabled: Bool = true
     ) -> some View {
-        let play = EffectPlay(origin: origin, onTap: onTap, limit: min(limit, Int(shader_ripple_most_waves)), margin: abs(style.amplitude)) { events in
+        let play = EffectPlay(origin: origin, onTap: onTap, limit: min(limit, Int(shader_ripple_most_waves)), margin: movesOutline ? abs(style.amplitude) : 0) { events in
             let waves = events.map { event in WarpEffect.Ripple.Wave(style: style, origin: event.location, startTime: event.start) }
-            return EffectChain.buildExpression(WarpEffect.Ripple(waves: waves))
+            return EffectChain.buildExpression(WarpEffect.Ripple(waves: waves, movesOutline: movesOutline))
         }
         return playing(play, trigger: trigger, isEnabled: isEnabled)
     }

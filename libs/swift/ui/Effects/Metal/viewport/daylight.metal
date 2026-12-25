@@ -73,11 +73,12 @@ static inline auto visibility(const metal::raytracing::instance_acceleration_str
     const auto integrate = [&]() {
         const float3 normal = safe_normalize(normals.read(p).xyz);
         const metal::float3x3 frame = shading::basis(normal);
+        const float contrast = metal::clamp(settings.contrast, 0.0F, 0.995F);
         const auto visible = visibility(scene, world.xyz, normal, settings.tracing);
         return fold(Steps<shader_ray_most_samples>(settings.rays), has_accumulation ? previous.read(p).rg : float2(0.0F), [&](const uint index, const float2 held) {
             const float3 direction = frame * sample_sequence(p, settings.tracing.sequence + index, 0U)(0U).hemisphere();
             const float altitude = metal::dot(float3(settings.up), direction);
-            const float weight = energy_weighted ? (1.0F + settings.contrast * (2.0F * metal::max(altitude, 0.0F) - 1.0F)) : 1.0F;
+            const float weight = energy_weighted ? (1.0F + contrast * (2.0F * metal::max(altitude, 0.0F) - 1.0F)) : 1.0F;
             return held + float2(altitude > 0.0F ? weight * visible(direction) : 0.0F, weight);
         });
     };

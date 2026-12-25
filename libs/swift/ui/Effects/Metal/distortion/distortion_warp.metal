@@ -76,7 +76,7 @@ struct Displacement {
 // --- [SHADING]
 
 struct Ripple {
-    uint count;
+    shader_ripple record;
 
     auto moved(const Layer_site at, const float share) const -> half4 {
         const float2 position = at.site.position - at.site.bounds.xy;
@@ -87,8 +87,9 @@ struct Ripple {
             const float height = metal::exp(-behind * wave.decay) * metal::sin(behind * wave.frequency);
             return height * float3(safe_normalize(delta) * -wave.amplitude, height > 0.0F ? wave.crest : 0.0F);
         };
-        const float3 ripple = fold(Steps<shader_ripple_most_waves>(count), float3(0.0F), [&](const uint index, const float3 sum) { return sum + waved(waves[index]); });
-        const half4 color = at.clamped(at.site.position - share * ripple.xy);
+        const float3 ripple = fold(Steps<shader_ripple_most_waves>(record.count), float3(0.0F), [&](const uint index, const float3 sum) { return sum + waved(waves[index]); });
+        const float2 seen = at.site.position - share * ripple.xy;
+        const half4 color = record.pinned != 0U ? at.clamped(seen) : at.sample(seen);
         return lit_surface(at.site.encoding, color, float3(share * ripple.z));
     }
 

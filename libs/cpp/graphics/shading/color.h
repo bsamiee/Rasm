@@ -143,6 +143,10 @@ static inline auto transferred(const metal_display_encoding encoding) -> bool { 
 
 static inline auto wide_gamut(const metal_display_encoding encoding) -> bool { return encoding == metal_display_encoding_linear_display_p3 || encoding == metal_display_encoding_display_p3; }
 
+static inline auto linear_encoding(const metal_display_encoding encoding) -> metal_display_encoding {
+    return !transferred(encoding) ? encoding : wide_gamut(encoding) ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb;
+}
+
 static inline auto gamut_encoded(const float3 rgb, const metal_display_encoding encoding) -> float3 {
     return wide_gamut(encoding) ? srgb_to_display_p3 * rgb : encoding == metal_display_encoding_linear_bt2020 ? srgb_to_bt2020 * rgb : rgb;
 }

@@ -429,7 +429,9 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
         try RenderingError.require(!limit.coverage.readsPicture || coverage != nil, .requiredInput)
         try destination.requireExtent(of: [source])
         let size = context.size(of: destination)
-        let mask = try coverage.map { raster throws(RenderingError) in try raster.mask(fit: limit.coverage.picture(in: size)?.fit, session: session, into: &graph) }
+        let mask = try coverage.map { raster throws(RenderingError) in
+            try raster.mask(fit: limit.coverage.picture(in: size)?.fit, over: destination, session: session, into: &graph)
+        }
         let drawn = base as? any DrawnEffect
         let draw = drawn?.draw(in: size, context: context, budget: budget)
         switch draw {
@@ -459,17 +461,17 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
 // --- [RASTERS]
 
 extension Coverage.Raster {
-    internal func mask(fit override: Coverage.ImageFit?, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, fit: Coverage.ImageFit) {
-        let fit = override ?? fit
-        let raster = try record(fit: .stretch)
+    internal func mask(
+        fit override: Coverage.ImageFit?, over destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) -> (texture: any MTLTexture, fit: Coverage.ImageFit) {
+        let raster = try record(fit: override)
         let isWhole = raster.extent == SIMD4(0, 0, Float(texture.width), Float(texture.height)) && channel == .alpha && raster.feather == 0
-        return try (isWhole ? texture : baked(raster, session: session, into: &graph), fit)
+        return try isWhole ? (texture, override ?? fit) : (baked(raster, over: destination, session: session, into: &graph), .stretch)
     }
 
-    private func baked(_ raster: BlurRaster, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-        let (width, height) = (Int(pixelExtent.width), Int(pixelExtent.height))
-        let mask = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
-            try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Effects.Coverage.Raster")
+    private func baked(_ raster: BlurRaster, over destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+        let mask = try session.resources(of: Self.self, for: (destination.width, destination.height), in: graph) { allocator throws(RenderingError) in
+            try allocator.texture(width: destination.width, height: destination.height, pixelFormat: .rgba16Float, label: "Effects.Coverage.Raster")
         }
         try EffectLibrary.encode([EffectLibrary.pass("coverage_raster", textures: [mask, texture], buffers: [.value(raster)])], into: &graph, label: "Effects.Coverage.Raster")
         return mask

@@ -356,10 +356,9 @@ public enum ImageTransition: Sendable {
         public var clockwise: Bool = true
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
-            let turn = Turn(about: center.normalized, over: stage.extent, from: start, clockwise: clockwise)
-            return TransitionDraw { (record: inout OrderTransition) in
+            TransitionDraw { (record: inout OrderTransition) in
                 record.order.center = center.normalized
-                record.order.angle = turn.start
+                record.order.angle = heading(start)
                 record.order.winding = clockwise ? 1 : -1
                 record.change(over: positive(feather))
             }
@@ -572,31 +571,16 @@ nonisolated extension Transition where Self == ImageTransition.MapWipe {
     }
 }
 
+private func heading(_ angle: Angle) -> Float { angle.radians.isFinite ? Float(angle.radians.truncatingRemainder(dividingBy: 2 * .pi)) : 0 }
+
 private func positive(_ value: CGFloat) -> Float { Float(value).isFinite ? max(0, Float(value)) : 0 }
 
 extension UnitPoint { fileprivate var normalized: SIMD2<Float> { SIMD2(transitionProgress(x), transitionProgress(y)) } }
 
 // --- [MAPS]
 
-private struct Turn {
-    let start: Float
-
-    init(about center: SIMD2<Float>, over extent: SIMD2<Double>, from stated: Angle, clockwise: Bool = true) {
-        let center = SIMD2<Double>(center) * extent
-        let corners: [Double] = [SIMD2(0, 0), SIMD2(extent.x, 0), extent, SIMD2(0, extent.y)].filter { corner in corner != center }.map { corner in atan2(corner.y - center.y, corner.x - center.x) }
-            .sorted()
-        let gaps = zip(corners, corners.dropFirst() + corners.prefix(1).map { first in first + 2 * .pi }).map { near, far in (near: near, far: far) }
-        let isInside = center.x > 0 && center.x < extent.x && center.y > 0 && center.y < extent.y
-        let margin = 1e-4
-        switch gaps.max(by: { first, second in first.far - first.near < second.far - second.near }) {
-        case let hidden? where !isInside: start = Float(clockwise ? hidden.far - margin : hidden.near + margin)
-        case nil, .some: start = stated.radians.isFinite ? Float(stated.radians.truncatingRemainder(dividingBy: 2 * .pi)) : 0
-        }
-    }
-}
-
 extension ImageTransition.Map {
-    internal func record(at time: Double, over extent: SIMD2<Double>) -> OrderUniforms {
+    internal func record(at time: Double) -> OrderUniforms {
         switch self {
         case .coverage(let coverage, let angle, let influence):
             .linear(Float(angle.radians)) { order in
@@ -608,13 +592,13 @@ extension ImageTransition.Map {
         case .clock(let center, let start):
             OrderUniforms { order in
                 order.center = center.normalized
-                order.angle = Turn(about: center.normalized, over: extent, from: start).start
+                order.angle = heading(start)
                 order.winding = 1
             }
         case .blinds(let count, let angle, let stagger):
             .linear(Float(angle.radians)) { order in
                 order.repeats = Float(min(max(1, count), 256))
-                order.scatter = transitionProgress(stagger)
+                order.stagger = positive(stagger) / (1 + positive(stagger))
             }
         case .grid(let count):
             OrderUniforms { order in

@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+#include "color.h"
 #include "primitives.h"
 #include "spectra.h"
 
@@ -29,6 +30,10 @@ static inline auto oklab_to_rgb(const float3 lab) -> float3 {
 static inline auto rgb_to_oklab(const float3 rgb, const metal_working_gamut gamut) -> float3 { return rgb_to_oklab(gamut_conversion(gamut, rec709_gamut) * rgb); }
 
 static inline auto oklab_to_rgb(const float3 lab, const metal_working_gamut gamut) -> float3 { return gamut_conversion(rec709_gamut, gamut) * oklab_to_rgb(lab); }
+
+static inline auto gamut_of(const metal_display_encoding encoding) -> metal_working_gamut {
+    return wide_gamut(encoding) ? display_p3_gamut : encoding == metal_display_encoding_linear_bt2020 ? rec2020_gamut : rec709_gamut;
+}
 
 static inline auto within_gamut(const float3 rgb, const metal_working_gamut source = rec709_gamut, const metal_working_gamut target = rec709_gamut, const float peak = INFINITY) -> float3 {
     const float3 held = gamut_conversion(source, target) * rgb;

@@ -456,7 +456,7 @@ static inline auto magic_sample(const float3 point, const uint depth, const floa
     const float3 phase = 2.0F * (metal::precise::fmod(point, float3(period)) / period);
     const float3 seed(metal::sinpi(phase.x + phase.y + phase.z), metal::cospi(-phase.x + phase.y - phase.z), -metal::cospi(-phase.x - phase.y + phase.z));
     const float turned_by = footprint / period;
-    const float response = turned_by > FLT_EPSILON && turned_by < INFINITY ? M_1_PI_F * metal::sinpi(turned_by) / turned_by : float(turned_by < INFINITY);
+    const float response = wave_response(turned_by);
     const auto turned = [&](const uint index, const float3 held) {
         const float4 signs = 1.0F - 2.0F * float4((negated >> index) & 1U);
         const float3 phases = distortion * held;

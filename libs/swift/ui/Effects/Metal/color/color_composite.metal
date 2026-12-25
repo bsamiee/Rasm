@@ -9,6 +9,7 @@
 #include "graphics/imaging/color/luts.h"
 #include "graphics/imaging/color/steps.h"
 #include "graphics/imaging/color/tone.h"
+#include "graphics/imaging/color/transfers.h"
 #include "graphics/imaging/filters/edges.h"
 #include "graphics/imaging/lens/vignetting.h"
 #include "graphics/imaging/media/emulsions.h"
@@ -41,14 +42,34 @@ struct Unchanged {
 
 INSTANTIATE_IMAGE_EFFECT("unchanged", half4, Unchanged);
 
+#define INSTANTIATE_STEP_VIEW(name) INSTANTIATE_EFFECT(#name, half4, Color_view<name##_applied>)
+#define INSTANTIATE_CURVE_VIEW(name, parameters) INSTANTIATE_EFFECT(#name, half4, Color_view<tone_curve_applied<name##_shown, name##_restored, parameters>>)
 #define INSTANTIATE_TONE_VIEW(name, parameters) INSTANTIATE_EFFECT("range_" #name, half4, Color_view<range_applied, tone_curve_applied<name##_shown, name##_restored, parameters>>)
 
-INSTANTIATE_EFFECT("affine", half4, Color_view<affine_applied>);
-INSTANTIATE_EFFECT("cdl", half4, Color_view<cdl_applied>);
+INSTANTIATE_STEP_VIEW(affine);
+INSTANTIATE_STEP_VIEW(range);
+INSTANTIATE_STEP_VIEW(cdl);
+INSTANTIATE_STEP_VIEW(log);
+INSTANTIATE_STEP_VIEW(exponent);
+INSTANTIATE_STEP_VIEW(transfer_gamma);
+INSTANTIATE_STEP_VIEW(transfer_pq);
+INSTANTIATE_STEP_VIEW(transfer_hlg);
+INSTANTIATE_STEP_VIEW(transfer_aces_cc);
+INSTANTIATE_STEP_VIEW(transfer_log);
+INSTANTIATE_STEP_VIEW(gamut_compression);
+INSTANTIATE_STEP_VIEW(primary);
+INSTANTIATE_STEP_VIEW(hue_range);
+INSTANTIATE_STEP_VIEW(hue_weight);
+INSTANTIATE_STEP_VIEW(wheels);
+INSTANTIATE_STEP_VIEW(eetf);
+INSTANTIATE_CURVE_VIEW(tone_curve_sigmoid, Tone_curve_sigmoid_parameters);
+INSTANTIATE_CURVE_VIEW(tone_curve_segmented, Tone_curve_segmented_parameters);
+INSTANTIATE_CURVE_VIEW(tone_curve_drago, Tone_curve_drago_parameters);
+INSTANTIATE_CURVE_VIEW(tone_curve_reinhard, Tone_curve_parameters);
+INSTANTIATE_CURVE_VIEW(tone_curve_reinhard_extended, Tone_curve_reinhard_extended_parameters);
+INSTANTIATE_CURVE_VIEW(tone_curve_hable, Tone_curve_hable_parameters);
 INSTANTIATE_EFFECT("cube", half4, Color_view<cube_from<Table_texels>>);
-INSTANTIATE_EFFECT("primary", half4, Color_view<primary_applied>);
 INSTANTIATE_EFFECT("primary_gamut_compression", half4, Color_view<primary_applied, gamut_compression_applied>);
-INSTANTIATE_EFFECT("hue_range", half4, Color_view<hue_range_applied>);
 INSTANTIATE_EFFECT("rgb_curve", half4, Color_view<rgb_curve_from<Table_texels>>);
 INSTANTIATE_EFFECT("ramp", half4, Color_view<ramp_from<Table_texels>>);
 INSTANTIATE_EFFECT("film", half4, Color_view<film_from>);

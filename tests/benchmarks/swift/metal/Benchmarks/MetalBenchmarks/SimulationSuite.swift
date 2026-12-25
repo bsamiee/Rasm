@@ -421,7 +421,7 @@ internal enum SimulationSuite {
                 return WorkloadDescriptor(label: "Sim.groundCover", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [terrain, density, depth]) {
                     frame, graph throws(RenderingError) in
                     try graph.encode(
-                        cover.pass(
+                        cover.passes(
                             terrain: terrain, density: density, clipFromWorld: camera.clipFromWorld, camera: SIMD3(0, 1.5, 2), time: Double(frame) * 0.5 + 0.1, into: surfaces.output, depth: depth))
                 }
             }

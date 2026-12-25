@@ -13,7 +13,7 @@ static inline auto encoding_of(const Site at, const shader_color_view view) -> m
     case shader_working_space_signal:
         return metal_display_encoding_linear_srgb;
     case shader_working_space_scene:
-        return wide_gamut(at.encoding) ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb;
+        return linear_encoding(at.encoding);
     case shader_working_space_linear:
     case shader_working_space_logarithmic:
         return at.encoding;
