@@ -277,6 +277,7 @@ Text getters return a range's first-run value; `textStyleRanges.everyItem().<fie
 |  [05]   | Anchored object position     | `U+FFFC` in `story.contents`                       | Marker is one character                       |
 
 - GREP styles can leave `appliedCharacterStyle` as `[None]` and one `textStyleRange` across mixed formatting, where `appliedNestedStyles` names them
+- `app.grammarCheckPreference` throws `Error No.1` where an installation leaves grammar out, and `checkGrammar()` answers `[]` there for any text
 
 ## [09]-[GREP]
 
