@@ -13,21 +13,14 @@ const Id = Schema.String.check(Schema.isUUID()).pipe(Schema.brand('AssetId'));
 const positive = Schema.Int.check(Schema.isGreaterThan(0));
 const extent = Schema.Finite.check(Schema.isGreaterThan(0));
 const dimensions = { width: extent, height: extent };
-const page = { ...dimensions, label: Schema.optionalKey(Schema.String) };
 const file = { id: Id, name: Schema.NonEmptyString, size: Schema.ByteSizeFromNumber.check(Schema.makeIsBetween({ order: ByteSize.Order })({ minimum: ByteSize.bytes(1), maximum: maxSize })) };
-const Sheet = Schema.Struct({ ...page, number: positive });
 const Rendition = Schema.Struct({ width: positive, size: file.size, mime: Schema.Literals(['image/jpeg', 'image/png']) });
+const renditions = Rendition.pipe(Schema.NonEmptyArray, Schema.check(Schema.makeFilter((items) => new Set(items.map(({ width }) => width)).size === items.length, { expected: 'unique rendition widths' })), Schema.optionalKey);
+const page = { ...dimensions, label: Schema.optionalKey(Schema.String), renditions };
+const Sheet = Schema.Struct({ ...page, number: positive });
+const StoredObject = Schema.Struct({ key: Schema.String, sheet: Schema.optionalKey(positive), width: Schema.optionalKey(positive), uploadId: Schema.optionalKey(Schema.String) });
 
-class ImageAsset extends Schema.Opaque<ImageAsset>()(
-    Schema.Struct({
-        ...file,
-        kind: Schema.tag('image'),
-        mime: Schema.Literals(['image/jpeg', 'image/png', 'image/webp', 'image/avif']),
-        ...dimensions,
-        ...Struct.pick(MediaAsset.cases.image.fields, ['dynamicRange', 'placeholder']),
-        renditions: Rendition.pipe(Schema.NonEmptyArray, Schema.check(Schema.makeFilter((items) => new Set(items.map(({ width }) => width)).size === items.length, { expected: 'unique rendition widths' })), Schema.optionalKey),
-    }),
-) {}
+class ImageAsset extends Schema.Opaque<ImageAsset>()(Schema.Struct({ ...file, kind: Schema.tag('image'), mime: Schema.Literals(['image/jpeg', 'image/png', 'image/webp', 'image/avif']), ...dimensions, ...Struct.pick(MediaAsset.cases.image.fields, ['dynamicRange', 'placeholder']), renditions })) {}
 class VideoAsset extends Schema.Opaque<VideoAsset>()(Schema.Struct({ ...file, kind: Schema.tag('video'), mime: Schema.Literals(['video/mp4', 'video/webm']), ...dimensions, ...Struct.pick(MediaAsset.cases.video.fields, ['placeholder']) })) {}
 class PdfAsset extends Schema.Opaque<PdfAsset>()(Schema.Struct({ ...file, kind: Schema.tag('pdf'), mime: Schema.Literals(['application/pdf']), pages: Schema.NonEmptyArray(Schema.Struct(page)) })) {}
 const ConvertedType = Schema.Literals(['video/quicktime']);
@@ -42,7 +35,8 @@ const Asset = Object.assign(kinds, {
     Id,
     Library,
     Sheet,
-    href: ({ id }: Pick<typeof kinds.Type, 'id'>, width?: number) => [path, id, ...Array.fromNullishOr(width)].join('/'),
+    StoredObject,
+    href: ({ id }: Pick<typeof kinds.Type, 'id'>, width?: number, sheet?: number) => [[path, id, ...Array.fromNullishOr(width)].join('/'), ...Array.fromNullishOr(sheet).map((number) => `sheet=${number}`)].join('?'),
     maxSize,
     acceptedTypes: [...kinds.members.flatMap((member) => member.fields.mime.literals), ...ConvertedType.literals],
     path,

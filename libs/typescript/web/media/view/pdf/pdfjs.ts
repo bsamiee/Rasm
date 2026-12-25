@@ -9,6 +9,8 @@ import type { FindState } from 'pdfjs-dist/types/web/pdf_find_controller.js';
 import type { PDFViewerOptions } from 'pdfjs-dist/types/web/pdf_viewer.js';
 import type { DEFAULT_SCALE_VALUE, MAX_SCALE, MIN_SCALE, TextLayerMode } from 'pdfjs-dist/types/web/ui_utils.js';
 import { WebMediaError } from '#/errors';
+import { DecodedImage } from '#/ingest/decoded-image';
+import type { Ladder } from '#/ladder';
 import { PdfjsAssets } from '#/view/pdf/pdfjs-assets';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -136,6 +138,35 @@ const Pdfjs = {
             ),
         }));
     }, Effect.scoped),
+    drawPages: (file: File, { size, ladder, concurrency }: { readonly size: number; readonly ladder: Ladder; readonly concurrency?: Types.Concurrency | undefined }) => {
+        const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
+        return Effect.tryPromise({ try: () => file.bytes(), catch: WebMediaError.from({ _tag: 'Unavailable' }, file.name) }).pipe(
+            Effect.flatMap((data) => open({ data }, file.name)),
+            Effect.map((source) =>
+                Stream.range(1, source.numPages).pipe(
+                    Stream.mapEffect(
+                        Effect.fnUntraced(function* (number: number) {
+                            const page = yield* Effect.tryPromise({ try: () => source.getPage(number), catch: unreadable });
+                            const { width, height } = page.getViewport({ scale: 1 });
+                            const viewport = page.getViewport({ scale: size / Number.max(width, height) });
+                            const canvas = yield* Effect.acquireRelease(
+                                Effect.sync(() => Object.assign(document.createElement('canvas'), { width: Number.max(1, Math.round(viewport.width)), height: Number.max(1, Math.round(viewport.height)) })),
+                                (surface) => Effect.sync(() => Object.assign(surface, { width: 0, height: 0 })),
+                            );
+                            const schedule = yield* FiberSet.makeRuntime();
+                            const task = page.render({ canvas, viewport, intent: 'print' });
+                            Object.assign(task, { onContinue: (proceed: () => void) => schedule(Effect.andThen(Effect.yieldNow, Effect.sync(proceed))) });
+                            yield* Effect.onInterrupt(Effect.tryPromise({ try: () => task.promise, catch: unreadable }), () => Effect.sync(() => task.cancel()));
+                            const image = yield* DecodedImage.decode(canvas, file.name);
+                            return yield* image.renditions(ladder);
+                        }, Effect.scoped),
+                        { concurrency },
+                    ),
+                ),
+            ),
+            Stream.unwrap,
+        );
+    },
     mount: Effect.fn('Pdfjs.mount')(function* (
         container: HTMLDivElement,
         options: Pick<PDFViewerOptions, 'removePageBorders' | 'annotationMode' | 'annotationEditorMode'> &

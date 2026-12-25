@@ -45,6 +45,9 @@ const UploadStatus = Schema.TaggedUnion({
 
 const UploadItem = Schema.Struct({ id: Asset.Id, file: Schema.declare((input): input is File => input instanceof File), destination: UploadDestination, status: UploadStatus });
 
+const assetCodec: Schema.Codec<typeof Asset.Type> = Schema.toType(Asset);
+const Inspection = Schema.Union([UploadStatus.cases.Converting, UploadStatus.cases.Reading, Schema.TaggedStruct('Inspected', { asset: assetCodec, files: Schema.ReadonlyMap(Schema.String, Schema.instanceOf(Blob)) })]).pipe(Schema.toTaggedUnion('_tag'));
+
 const portfolioCodec: Schema.Codec<Portfolio> = Schema.toType(Portfolio);
 const assetsCodec: Schema.Codec<typeof Asset.Library.schema.Type> = Schema.toType(Asset.Library.schema);
 
@@ -122,6 +125,7 @@ const EditorState = {
     UploadDestination,
     UploadStatus,
     UploadItem,
+    Inspection,
     SaveDraftOutcome,
     DeleteAssetOutcome,
     DiscardUploadOutcome,

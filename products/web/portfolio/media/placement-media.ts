@@ -1,7 +1,7 @@
 import { Rendition } from '@rasm/web-media/rendition';
 import { Alt } from '@rasm/web-media/view/alt';
 import { Picture } from '@rasm/web-media/view/picture';
-import { Effect, Match, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Match, Order, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { MediaStatus } from '#/media/status';
@@ -29,6 +29,11 @@ const PlacementMediaMessage = UiSchema.TaggedEnum({ FailedLoad: {}, ClickedRetry
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const pictured = (image: typeof Asset.cases.image.Type) => ({ image, src: Asset.href(image), sources: (image.renditions ?? []).map(({ width, mime }) => ({ width, mime, src: Asset.href(image, width) })) });
+
+const picturedSheet = (asset: typeof Asset.cases.pdf.Type, { number, width, height }: typeof Asset.Sheet.Type, renditions: NonNullable<(typeof Asset.Sheet.Type)['renditions']>) => {
+    const [widest, ...narrower] = Array.sortWith(renditions, Struct.get('width'), Order.flip(Order.Number));
+    return { image: { mime: widest.mime, width: widest.width, height: Math.ceil((widest.width * height) / width) }, src: Asset.href(asset, widest.width, number), sources: narrower.map((rendition) => ({ width: rendition.width, mime: rendition.mime, src: Asset.href(asset, rendition.width, number) })) };
+};
 
 const readFocalPoint = Match.type<Extract<typeof Placement.Type, { readonly kind: 'image' }>>().pipe(
     Match.when({ role: 'photograph', framing: { mode: 'cover' } }, ({ framing: { x, y } }) => ({ focalPoint: Rendition.FocalPoint.make({ x: x / Placement.focalPointRange.maximum, y: y / Placement.focalPointRange.maximum }) })),
@@ -61,11 +66,13 @@ const PlacementMedia = Object.assign(
                 : Match.value(placement).pipe(
                       Match.discriminatorsExhaustive('kind')({
                           pdf: ({ asset, page }) =>
-                              LazyPdfSheet(h, {
-                                  key: `${asset.id}-${page.number}-${settings.whole}-${model.attempt}`,
-                                  props: { asset, page, expanded: settings.whole },
-                                  fallback: (result) => (result._tag === 'Failure' ? MediaStatus.failure(h, { asset, message: 'PDF viewer failed to load', onRetry: PlacementMediaMessage.ClickedRetry(), attempt: model.attempt }) : MediaStatus.loading(h)),
-                              }),
+                              settings.whole || page.renditions === undefined
+                                  ? LazyPdfSheet(h, {
+                                        key: `${asset.id}-${page.number}-${settings.whole}-${model.attempt}`,
+                                        props: { asset, page, expanded: settings.whole },
+                                        fallback: (result) => (result._tag === 'Failure' ? MediaStatus.failure(h, { asset, message: 'PDF viewer failed to load', onRetry: PlacementMediaMessage.ClickedRetry(), attempt: model.attempt }) : MediaStatus.loading(h)),
+                                    })
+                                  : Picture(h, { key: `${asset.id}-${page.number}`, props: { ...picturedSheet(asset, page, page.renditions), alt, sizes: '100vw', priority: priority ? 'critical' : load } }),
                           video: ({ poster, asset }) =>
                               settings.still && poster !== undefined
                                   ? Picture(h, { key: poster.id, props: { ...pictured(poster), alt, sizes: '100vw', priority: 'deferred' } })

@@ -10,7 +10,8 @@ import { Portfolio } from '#/model/portfolio';
 const IncompleteUpload = Schema.Struct({ id: Asset.Id, name: Schema.NonEmptyString, status: Schema.Literals(['incomplete', 'leftover', 'removing']) });
 const Revision = Schema.TemplateLiteralParser(['"', Schema.Natural, '"']).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.transform({ decode: ([, revision]) => revision, encode: (revision) => ['"', revision, '"'] as const })));
 const draftEtag = { 'draft-etag': Revision };
-const Attempt = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Schema.Struct({ key: Schema.String, width: Schema.optionalKey(Schema.Int), uploadId: Schema.optionalKey(Schema.String) })) });
+const Attempt = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Asset.StoredObject) });
+const integer = Schema.optionalKey(Schema.FiniteFromString.check(Schema.isInt()));
 
 const Refusal = Schema.TaggedUnion({
     PreconditionFailed: { revision: Schema.Natural },
@@ -44,7 +45,7 @@ const Api = Object.assign(
                 HttpApiEndpoint.delete('delete', '/:id', { params: asset, error: [HttpApiError.NotFoundNoContent, HttpApiError.ConflictNoContent] }),
             )
             .middleware(RequireAllowed)
-            .add(HttpApiEndpoint.get('read', '/:id/:width?', { params: { ...asset, width: Schema.optionalKey(Schema.FiniteFromString.check(Schema.isInt())) }, error: [HttpApiError.NotFoundNoContent, HttpApiError.ServiceUnavailableNoContent] }))
+            .add(HttpApiEndpoint.get('read', '/:id/:width?', { params: { ...asset, width: integer }, query: { sheet: integer }, error: [HttpApiError.NotFoundNoContent, HttpApiError.ServiceUnavailableNoContent] }))
             .prefix(Asset.path),
     ),
     { IncompleteUpload, Refusal },

@@ -45,11 +45,6 @@ it.effect(
                 },
             ],
         });
-        expect(
-            restored.portfolio.entries
-                .flatMap(({ compositions }) => compositions)
-                .flatMap(({ items }) => items)
-                .map((item) => (item.kind === 'pdf' ? item.page : item.asset.name)),
-        ).toStrictEqual([{ width: 800, height: 600, number: 2 }, 'walkthrough.mp4']);
+        expect(restored).toStrictEqual(published);
     }),
 );

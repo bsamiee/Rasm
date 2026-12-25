@@ -11,7 +11,7 @@ import { Portfolio } from '#/model/portfolio';
 
 const documents = Table.make('documents', { state: Schema.Literals(['draft', 'published']), body: Schema.fromJsonString(Portfolio.Stored), revision: Schema.Natural }, { key: ['state'], defaults: { revision: 0 } });
 
-const Upload = Schema.Struct({ id: Schema.String, discard: Schema.Boolean, objects: Schema.Array(Schema.Struct({ key: Schema.String, width: Schema.optionalKey(Schema.Int), uploadId: Schema.optionalKey(Schema.String) })) });
+const Upload = Schema.Struct({ id: Schema.String, discard: Schema.Boolean, objects: Schema.Array(Asset.StoredObject) });
 const createBodySchema = <F extends Schema.Struct.Fields & { readonly id: Schema.Top }>({ fields }: { readonly fields: F }) => Schema.Struct({ ...Struct.omit(fields, ['id']), uploads: Schema.Array(Upload), objectKey: Schema.optionalKey(Schema.String), removing: Schema.optionalKey(Schema.Boolean) });
 const assets = Table.make(
     'assets',

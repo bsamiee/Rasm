@@ -18,6 +18,7 @@ const UNREVISED = { 'if-match': '"0"' } as const;
 const parsed = (css: string) => Result.getOrThrow(Color.parse(css));
 
 const decodeAsset = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }));
+const decodeSheets = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String, pages: Schema.Array(Schema.Struct({ renditions: Schema.Array(Schema.Struct({ width: Schema.Finite, size: Schema.Finite, mime: Schema.String })) })) }));
 const decodeUpload = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String, renditions: Schema.NonEmptyArray(Schema.Struct({ width: Schema.Finite })) }));
 
 const decodeFiles = Schema.decodeUnknownSync(Schema.Struct({ assets: Schema.Record(Schema.String, Schema.Struct({ name: Schema.String, mime: Schema.String })) }));
@@ -457,14 +458,22 @@ it('sends a failed upload again as the same file, and leaves nothing of the firs
     }),
 );
 
-it('sends a part the store refused once again by itself', async ({ owner, problems, app: { content } }) => {
+it('sends a part the store refused once again by itself, and a picture of each sheet beside the set', async ({ owner, problems, request, app: { content, headers } }) => {
     problems.expect(/^PUT .*partNumber=2/v);
     const file = drawingSet(content);
     await owner.route(isPart('2'), (route) => route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' } }), { times: 1 });
+    const begun = owner.waitForRequest((started) => started.method() === 'POST' && new URL(started.url()).pathname === '/api/assets');
 
     await upload(owner, [file]);
 
     await expect(uploading(owner, file.name)).toHaveAttribute('aria-valuetext', 'Uploaded', { timeout: 30_000 });
+    const asset = await begun;
+    const { id, pages } = decodeSheets(asset.postDataJSON());
+    expect(pages.map(({ renditions }) => renditions.map(({ width, mime }) => ({ width, mime })))).toStrictEqual([[1600, 480].map((width) => ({ width, mime: 'image/jpeg' }))]);
+    const pictures = await Promise.all(pages.flatMap(({ renditions }) => renditions.map(({ width }) => request.get(`/api/assets/${id}/${width}?sheet=1`, { headers: headers.owner }))));
+    const bodies = await Promise.all(pictures.map((picture) => picture.body()));
+    const stored = pictures.map((picture, index) => ({ mime: picture.headers()['content-type'], size: bodies[index]?.length }));
+    expect(stored).toStrictEqual(pages.flatMap(({ renditions }) => renditions.map(({ mime, size }) => ({ mime, size }))));
 });
 
 it('uploads two files at a time, and says which ones wait', async ({ owner }) => {

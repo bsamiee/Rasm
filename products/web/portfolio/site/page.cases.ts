@@ -22,7 +22,14 @@ const set = {
     mime: 'application/pdf',
     pages: [
         { width: 842, height: 595, label: 'A-101' },
-        { width: 800, height: 600 },
+        {
+            width: 800,
+            height: 600,
+            renditions: [
+                { width: 1600, size: 4096, mime: 'image/jpeg' },
+                { width: 480, size: 1024, mime: 'image/jpeg' },
+            ],
+        },
     ],
 } as const;
 const film = { id: 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e', kind: 'video', name: 'walkthrough.mp4', size: 8192, mime: 'video/mp4', width: 1920, height: 1080 } as const;
