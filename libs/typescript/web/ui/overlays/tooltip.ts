@@ -126,6 +126,7 @@ const TooltipRoot = Html.component({ name: 'TooltipRoot', props: Schema.Struct({
             view: (tooltip) =>
                 tooltip
                     .positioner(h.div)
+                    .attr('role', 'none')
                     .onMount(TrackHint({ delay: h.props.delay ?? 600 }).pipe(Mount.map((nextHint) => Message.ChangedHint({ hint: nextHint }))))
                     .children(
                         tooltip.popup(h.div.attr('aria-hidden', 'true')).children(

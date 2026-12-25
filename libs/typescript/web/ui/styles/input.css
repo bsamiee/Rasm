@@ -297,7 +297,7 @@
 
     [part~='inputGroup']:has(:is([part~='controls'], [part~='completion']) > :is(input, textarea):focus-visible) { outline: var(--focus-ring) solid var(--tone-border); outline-offset: calc(-1 * var(--border-width)); }
 
-    [part~='inputGroup'] textarea { min-block-size: calc(var(--rows, 1) * 1lh); max-block-size: 60svb; field-sizing: content; resize: none; }
+    [part~='inputGroup'] textarea { box-sizing: content-box; min-block-size: calc(var(--rows, 1) * 1lh); max-block-size: 60svb; padding-block: var(--space-2xs); field-sizing: content; resize: none; }
 
     [part~='suggestion'] { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-muted); white-space: pre; cursor: pointer; }
 
