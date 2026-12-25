@@ -4,7 +4,7 @@ import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadConfig } from '@cloudflare/config';
 import plugin from '@rasm/nx-typescript';
-import { codegen } from '@rasm/nx/executors/codegen/executor';
+import { codegenExecutor } from '@rasm/nx/executors/codegen/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Option } from 'effect';
@@ -43,7 +43,7 @@ it.for([
     const graph = await edge(installed).graph(plugin);
     const task = { graph, project: 'edge', target: 'codegen' };
 
-    await expect(workspace.execute(codegen, task)).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(codegenExecutor, task)).resolves.toMatchObject({ success: true });
 
     const declaration = readFileSync(join(workspace.root, 'apps/edge/.cloudflare/types/index.d.ts'), 'utf-8');
 
@@ -56,9 +56,9 @@ it.for([
 it('fails naming the config that does not load', async ({ workspace, edge }) => {
     const graph = await edge({ 'apps/edge/cloudflare.config.ts': "throw new Error('no account');\n" }).graph(plugin);
 
-    const named: unknown = expect.stringMatching(/apps\/edge\/cloudflare\.config\.ts[\s\S]*no account/v);
+    const message: unknown = expect.stringMatching(/apps\/edge\/cloudflare\.config\.ts[\s\S]*no account/v);
 
-    await expect(workspace.execute(codegen, { graph, project: 'edge', target: 'codegen' })).resolves.toMatchObject({ success: false, result: { terminalOutput: named } });
+    await expect(workspace.execute(codegenExecutor, { graph, project: 'edge', target: 'codegen' })).resolves.toMatchObject({ success: false, result: { terminalOutput: message } });
 });
 
 it('hashes for codegen the files the Cloudflare config imports, and neither the Worker it names nor unrelated files', async ({ workspace, edge }) => {
@@ -67,15 +67,15 @@ it('hashes for codegen the files the Cloudflare config imports, and neither the 
     const { dependencies } = await loadConfig(join(workspace.root, 'apps/edge/cloudflare.config.ts'));
     const reported = dependencies
         .values()
-        .map((at) => relative(workspace.root, at))
+        .map((path) => relative(workspace.root, path))
         .filter(NxWorkspace.isWorkspacePath)
         .toArray();
     const { external, files } = await workspace.planned({ graph, project: 'edge', target: 'codegen' });
     const hashed = new Set(files);
 
     expect(reported).toStrictEqual(expect.arrayContaining(['apps/edge/name.ts', 'shared/dates.ts']));
-    expect(reported.filter((at) => !hashed.has(at))).toStrictEqual([]);
-    expect(['apps/edge/worker.ts', 'apps/edge/notes.md', 'libs/up/index.ts'].filter((at) => hashed.has(at))).toStrictEqual([]);
+    expect(reported.filter((path) => !hashed.has(path))).toStrictEqual([]);
+    expect(['apps/edge/worker.ts', 'apps/edge/notes.md', 'libs/up/index.ts'].filter((path) => hashed.has(path))).toStrictEqual([]);
     expect(external).toContain('npm:@cloudflare/config');
 });
 

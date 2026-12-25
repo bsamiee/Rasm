@@ -45,10 +45,10 @@ const registryError = (subject: string) => (cause: unknown) => new Cause.Unknown
 
 const parse = (name: string, spec: string) =>
     Option.gen(function* () {
-        const parsed = yield* Option.liftThrowable(npa.resolve)(name, spec);
-        const target = parsed.type === 'alias' ? parsed.subSpec : parsed;
+        const specifier = yield* Option.liftThrowable(npa.resolve)(name, spec);
+        const target = specifier.type === 'alias' ? specifier.subSpec : specifier;
         const registry = yield* Option.fromNullishOr(target.name);
-        return { registry, type: target.type, range: yield* Option.fromNullishOr(target.fetchSpec), aliasPrefix: parsed === target ? '' : `npm:${registry}@` };
+        return { registry, type: target.type, range: yield* Option.fromNullishOr(target.fetchSpec), aliasPrefix: specifier === target ? '' : `npm:${registry}@` };
     });
 
 const exact = (name: string, spec: string) => parse(name, spec).pipe(Option.flatMap(({ registry, range, aliasPrefix }) => Result.getSuccess(SemVer.parse(range)).pipe(Option.map((version) => ({ registry, version, aliasPrefix })))));
@@ -57,17 +57,17 @@ const releaseOrder = Order.mapInput(Order.Tuple([SemVer.Order, Boolean.Order, Da
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const upgrade = executor(
+const upgradeExecutor = executor(
     Schema.Struct({
         dryRun: executor.dryRun,
-        lock: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Commands run in order from the workspace root once a pin moves' }),
+        lockCommands: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Commands run in order from the workspace root once a pin moves' }),
         supported: SupportedVersions.Source.pipe(Schema.optionalKey).annotate({ description: 'JSON file of an installed package, or of its optional dependency, whose object at path keys registry names to objects keyed by the versions each name is limited to' }),
-        aligned: executor.defaulted(Schema.Record(Schema.String, Schema.String.pipe(Schema.Array)), {}, 'Named groups of package names or globs whose pins move together, each member taking the versions a supported member is limited to'),
+        aligned: executor.withDefault(Schema.Record(Schema.String, Schema.String.pipe(Schema.Array)), {}, 'Named groups of package names or globs whose pins move together, each member taking the versions a supported member is limited to'),
     }).annotate({
         description:
             'Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, carrying each move into caret floors of other catalogs, versioned override parents, patched dependency keys and their patch files, those of packages a moved one pins included, and exact pins of tracked npm lockfile projects outside the workspace, reads supported versions from the release its package moves to in a folder of its own, moves supported-limited names and the aligned groups holding them against those, then runs the lock commands and refreshes the outside npm lockfiles',
     }),
-    function* ({ dryRun, lock, supported, aligned }, { root, parallel, projectsConfigurations }) {
+    function* ({ dryRun, lockCommands, supported, aligned }, { root, parallel, projectsConfigurations }) {
         const fs = yield* FileSystem.FileSystem;
         const lookups = Semaphore.makeUnsafe(parallel);
         const releases = yield* Cache.makeWith((name: string) => Effect.tryPromise({ try: () => fetchRegistryMetadata(name), catch: registryError(name) }).pipe(lookups.withPermit, Effect.flatMap(decodeReleases)), { capacity: Infinity });
@@ -82,19 +82,19 @@ const upgrade = executor(
             },
             { capacity: Infinity },
         );
-        const isPublished = (dependencies: Record.ReadonlyRecord<string, string>, seen: HashSet.HashSet<readonly [string, string]>): Effect.Effect<boolean, Cause.UnknownError | Schema.SchemaError> =>
+        const isPublished = (dependencies: Record.ReadonlyRecord<string, string>, visited: HashSet.HashSet<readonly [string, string]>): Effect.Effect<boolean, Cause.UnknownError | Schema.SchemaError> =>
             Effect.forEach(
                 Record.toEntries(dependencies).flatMap(([name, spec]) =>
                     exact(name, spec).pipe(
                         Option.map(({ registry, version }) => [registry, SemVer.format(version)] as const),
-                        Option.filter((version) => !HashSet.has(seen, version)),
+                        Option.filter((version) => !HashSet.has(visited, version)),
                         Option.toArray,
                     ),
                 ),
                 Effect.fnUntraced(function* (release) {
                     const [registry, version] = release;
                     const { time } = yield* Cache.get(releases, registry);
-                    return Record.has(time, version) && (yield* isPublished((yield* Cache.get(manifests, release)).dependencies ?? {}, HashSet.add(seen, release)));
+                    return Record.has(time, version) && (yield* isPublished((yield* Cache.get(manifests, release)).dependencies ?? {}, HashSet.add(visited, release)));
                 }),
                 { concurrency: 'unbounded' },
             ).pipe(Effect.map(Boolean.every));
@@ -109,11 +109,11 @@ const upgrade = executor(
             ).pipe(Effect.map(Array.flatten));
         const files = new Set([...(getCatalogManager(root)?.getCatalogDefinitionFilePaths() ?? []), ...Record.values(projectsConfigurations.projects).map((project) => posix.join(project.root, 'package.json'))]);
         const primary = yield* open(files, false);
-        const included = new Set(primary.flatMap(({ file, name, kind }) => (kind === 'include' && /^\.\.?\//v.test(name) ? [posix.join(posix.dirname(file), name)] : []))).difference(files);
-        const locked = yield* Effect.promise(() => globWithWorkspaceContext(root, [`**/${getLockFileName('npm')}`]));
-        const foreign = new Set(locked.map((lockfile) => posix.join(posix.dirname(lockfile), 'package.json'))).difference(files.union(included));
-        const rows = [...primary, ...(yield* open(included, false)), ...(yield* open(foreign, true))];
-        const pinned = rows.flatMap((row) =>
+        const includedFiles = new Set(primary.flatMap(({ file, name, kind }) => (kind === 'include' && /^\.\.?\//v.test(name) ? [posix.join(posix.dirname(file), name)] : []))).difference(files);
+        const lockfiles = yield* Effect.promise(() => globWithWorkspaceContext(root, [`**/${getLockFileName('npm')}`]));
+        const foreign = new Set(lockfiles.map((lockfile) => posix.join(posix.dirname(lockfile), 'package.json'))).difference(files.union(includedFiles));
+        const rows = [...primary, ...(yield* open(includedFiles, false)), ...(yield* open(foreign, true))];
+        const exactPins = rows.flatMap((row) =>
             (row.kind === 'catalog' || row.kind === 'dependency') && !row.outside
                 ? scalar(row.token).pipe(
                       Option.flatMap((value) => exact(row.name, value)),
@@ -122,14 +122,14 @@ const upgrade = executor(
                   )
                 : [],
         );
-        const advance = Effect.fnUntraced(function* (pins: typeof pinned, bounds: Option.Option<Record.ReadonlyRecord<string, readonly string[]>>) {
-            const [moved, failures] = yield* Effect.partition(
+        const advance = Effect.fnUntraced(function* (pins: typeof exactPins, bounds: Option.Option<Record.ReadonlyRecord<string, readonly string[]>>) {
+            const [movesByPin, failures] = yield* Effect.partition(
                 Record.values(Array.groupBy(pins, ({ registry, version }) => `${registry}@${SemVer.format(version)}`)),
                 Effect.fnUntraced(function* (group) {
                     const { registry, version } = Array.headNonEmpty(group);
                     const { distTags, time } = yield* Cache.get(releases, registry);
                     const published = time[SemVer.format(version)] ?? DateTime.makeUnsafe(0);
-                    const candidates = Option.match(bounds, { onNone: () => Record.toEntries(distTags), onSome: (held) => (held[registry] ?? []).map((text) => ['supported', text] as const) });
+                    const candidates = Option.match(bounds, { onNone: () => Record.toEntries(distTags), onSome: (versions) => (versions[registry] ?? []).map((text) => ['supported', text] as const) });
                     const newer = candidates
                         .flatMap(([tag, text]) => Option.toArray(Option.all({ tag: Option.some(tag), version: Result.getSuccess(SemVer.parse(text)), published: Record.get(time, text) })))
                         .filter((head) => releaseOrder(head, { version, published }) > 0 && DateTime.isGreaterThanOrEqualTo(head.published, published) && (Option.isSome(bounds) || Option.isSome(newestRelease([{ version, published }, head], version))))
@@ -146,29 +146,29 @@ const upgrade = executor(
                 }),
                 { concurrency: 'unbounded' },
             );
-            const moves = moved.flat();
+            const moves = movesByPin.flat();
             const direct = new Map(moves.map(([pin, head]) => [pin.token, `${pin.aliasPrefix}${SemVer.format(head.version)}`] as const));
-            const manifested = yield* Effect.forEach(moves, ([{ registry }, { version }]) => Cache.get(manifests, [registry, SemVer.format(version)] as const), { concurrency: 'unbounded' });
-            const required = manifested.flatMap(({ dependencies = {} }) => Record.toEntries(dependencies).flatMap(([name, spec]) => Option.toArray(exact(name, spec))));
-            const patched = rows.flatMap(({ kind, name }) => (kind === 'patch' ? required.filter(({ registry }) => registry === name.slice(0, name.lastIndexOf('@'))).map((next) => [name, next] as const) : []));
+            const newManifests = yield* Effect.forEach(moves, ([{ registry }, { version }]) => Cache.get(manifests, [registry, SemVer.format(version)] as const), { concurrency: 'unbounded' });
+            const exactDependencies = newManifests.flatMap(({ dependencies = {} }) => Record.toEntries(dependencies).flatMap(([name, spec]) => Option.toArray(exact(name, spec))));
+            const patchMoves = rows.flatMap(({ kind, name }) => (kind === 'patch' ? exactDependencies.filter(({ registry }) => registry === name.slice(0, name.lastIndexOf('@'))).map((next) => [name, next] as const) : []));
             const selectors = new Map(
-                [...patched, ...moves.map(([{ registry, version: before }, { version }]) => [`${registry}@${SemVer.format(before)}`, { registry, version }] as const)].map(([before, { registry, version }]) => {
-                    const formatted = SemVer.format(version);
-                    return [before, { version: formatted, selector: `${registry}@${formatted}` }] as const;
+                [...patchMoves, ...moves.map(([{ registry, version: before }, { version }]) => [`${registry}@${SemVer.format(before)}`, { registry, version }] as const)].map(([before, { registry, version }]) => {
+                    const versionText = SemVer.format(version);
+                    return [before, { version: versionText, selector: `${registry}@${versionText}` }] as const;
                 }),
             );
             const catalogs = Map.groupBy(
                 moves.filter(([pin]) => pin.kind === 'catalog'),
                 ([pin]) => pin.name,
             );
-            const changed = rows
+            const changes = rows
                 .flatMap((row) => {
                     const edit = (token: CST.Token, revise: (previous: string) => Option.Option<string>) =>
                         scalar(token).pipe(
                             Option.flatMap((previous) => Option.map(revise(previous), (value) => ({ ...row, token, previous, value }))),
                             Option.toArray,
                         );
-                    const revised = Option.flatMapNullishOr(scalar(row.key), (key) => selectors.get(key));
+                    const selector = Option.flatMapNullishOr(scalar(row.key), (key) => selectors.get(key));
                     return Match.value(row.kind).pipe(
                         Match.whenOr('catalog', 'dependency', (kind) =>
                             edit(row.token, (previous) =>
@@ -185,22 +185,22 @@ const upgrade = executor(
                             ),
                         ),
                         Match.when('override', () => edit(row.key, (previous) => Option.some(previous.replaceAll(/(?<=^|>)[^>]+(?=>)/gv, (parent) => selectors.get(parent)?.selector ?? parent)))),
-                        Match.when('patch', () => [...edit(row.key, () => Option.map(revised, Struct.get('selector'))), ...edit(row.token, (path) => Option.map(revised, ({ version }) => path.replace(row.name.slice(row.name.lastIndexOf('@')), `@${version}`)))]),
+                        Match.when('patch', () => [...edit(row.key, () => Option.map(selector, Struct.get('selector'))), ...edit(row.token, (path) => Option.map(selector, ({ version }) => path.replace(row.name.slice(row.name.lastIndexOf('@')), `@${version}`)))]),
                         Match.orElse(() => []),
                     );
                 })
                 .filter((edit) => edit.previous !== edit.value);
             yield* Effect.forEach(moves, ([pin, head]) => Console.log(`${pin.name} ${SemVer.format(pin.version)} -> ${SemVer.format(head.version)} (${head.tag}, published ${DateTime.formatIso(head.published)}) in ${pin.file}`), { discard: true });
             yield* Effect.forEach(
-                changed.filter((edit) => !direct.has(edit.token)),
+                changes.filter((edit) => !direct.has(edit.token)),
                 ({ file, previous, value }) => Console.log(`${previous} -> ${value} in ${file}`),
                 { discard: true },
             );
-            const written = dryRun ? [] : changed;
-            yield* Effect.forEach(written, ({ token, key, value }) => Effect.sync(() => CST.setScalarValue(token, value, { implicitKey: token === key })), { discard: true });
-            yield* Effect.forEach(new Map(written.map(({ file, tokens }) => [file, tokens])), ([file, tokens]) => fs.writeFileString(join(root, file), tokens.map((token) => CST.stringify(token)).join('')), { discard: true });
+            const edits = dryRun ? [] : changes;
+            yield* Effect.forEach(edits, ({ token, key, value }) => Effect.sync(() => CST.setScalarValue(token, value, { implicitKey: token === key })), { discard: true });
+            yield* Effect.forEach(new Map(edits.map(({ file, tokens }) => [file, tokens])), ([file, tokens]) => fs.writeFileString(join(root, file), tokens.map((token) => CST.stringify(token)).join('')), { discard: true });
             yield* Effect.forEach(
-                written.filter(({ kind, token, key }) => kind === 'patch' && token !== key),
+                edits.filter(({ kind, token, key }) => kind === 'patch' && token !== key),
                 ({ file, previous, value }) => {
                     const directory = posix.dirname(file);
                     const from = resolve(root, directory, previous);
@@ -209,27 +209,27 @@ const upgrade = executor(
                 },
                 { discard: true },
             );
-            return { moves, outside: Array.dedupe(written.filter(Struct.get('outside')).map(({ file }) => posix.dirname(file))), failures };
+            return { moves, outside: Array.dedupe(edits.filter(Struct.get('outside')).map(({ file }) => posix.dirname(file))), failures };
         });
         const versionsFrom = (base: string) =>
             UndefinedOr.match(supported, {
                 onUndefined: () => Effect.succeed(Record.empty<string, readonly string[]>()),
                 onDefined: (source) =>
                     Effect.map(SupportedVersions.read(source, join(base, 'package.json')), ({ versions }) => {
-                        const grouped = pinned.flatMap(({ registry }) =>
+                        const alignedVersions = exactPins.flatMap(({ registry }) =>
                             Record.values(aligned)
                                 .filter((globs) => globs.some((glob) => posix.matchesGlob(registry, glob)))
                                 .flatMap((globs) => Record.toEntries(versions).filter(([name]) => globs.some((glob) => posix.matchesGlob(name, glob))))
                                 .map(([, limits]) => [registry, limits] as const),
                         );
-                        return Record.union(Record.fromEntries(grouped), versions, (_, own) => own);
+                        return Record.union(Record.fromEntries(alignedVersions), versions, (_, own) => own);
                     }),
             });
         const components = yield* versionsFrom(root);
-        const [limited, free] = Array.partition(pinned, (row) => (Record.has(components, row.registry) ? Result.succeed(row) : Result.fail(row)));
-        const freed = yield* advance(free, Option.none());
+        const [limitedPins, free] = Array.partition(exactPins, (row) => (Record.has(components, row.registry) ? Result.succeed(row) : Result.fail(row)));
+        const freeResult = yield* advance(free, Option.none());
         const limits = yield* Option.match(
-            Array.findFirst(freed.moves, ([{ registry }]) => registry === supported?.package),
+            Array.findFirst(freeResult.moves, ([{ registry }]) => registry === supported?.package),
             {
                 onNone: () => Effect.succeed(components),
                 onSome: ([{ registry }, { version }]) =>
@@ -239,15 +239,15 @@ const upgrade = executor(
                     ),
             },
         );
-        const held = yield* advance(limited, Option.some(limits));
-        const relocks = !dryRun && (Array.isReadonlyArrayNonEmpty(freed.moves) || Array.isReadonlyArrayNonEmpty(held.moves));
-        const outsideLocks = Array.dedupe([...freed.outside, ...held.outside]).map((folder) => ['npm', 'install', '--package-lock-only', '--prefix', folder] as const);
-        yield* Effect.forEach([...(relocks ? lock : []), ...outsideLocks], (argv) => runProcess(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
-        const failures = [...freed.failures, ...held.failures];
+        const limitedResult = yield* advance(limitedPins, Option.some(limits));
+        const relocks = !dryRun && (Array.isReadonlyArrayNonEmpty(freeResult.moves) || Array.isReadonlyArrayNonEmpty(limitedResult.moves));
+        const outsideLocks = Array.dedupe([...freeResult.outside, ...limitedResult.outside]).map((folder) => ['npm', 'install', '--package-lock-only', '--prefix', folder] as const);
+        yield* Effect.forEach([...(relocks ? lockCommands : []), ...outsideLocks], (argv) => runProcess(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        const failures = [...freeResult.failures, ...limitedResult.failures];
         yield* Array.isReadonlyArrayNonEmpty(failures) ? Effect.fail(failures) : Effect.void;
     },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { upgrade };
+export { upgradeExecutor };

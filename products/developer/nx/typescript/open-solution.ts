@@ -14,7 +14,7 @@ const openSolution = Effect.fnUntraced(function* (root: string, compiler: string
     const api = yield* Effect.acquireDisposable(Effect.sync(() => new library.API({ cwd: root })));
     const entry = resolve(root, solution);
     const parsedConfigs = yield* Stream.runCollect(
-        Stream.paginate({ paths: [entry], seen: new Set([entry]) }, ({ paths, seen }) =>
+        Stream.paginate({ paths: [entry], visited: new Set([entry]) }, ({ paths, visited }) =>
             Effect.map(
                 Effect.forEach(
                     paths,
@@ -28,9 +28,9 @@ const openSolution = Effect.fnUntraced(function* (root: string, compiler: string
                         })),
                     { concurrency: 'unbounded' },
                 ),
-                (parsed) => {
-                    const next = Array.dedupe(parsed.flatMap(Struct.get('references'))).filter((path) => !seen.has(path));
-                    return [parsed, Array.isReadonlyArrayNonEmpty(next) ? Option.some({ paths: next, seen: seen.union(new Set(next)) }) : Option.none()] as const;
+                (configs) => {
+                    const next = Array.dedupe(configs.flatMap(Struct.get('references'))).filter((path) => !visited.has(path));
+                    return [configs, Array.isReadonlyArrayNonEmpty(next) ? Option.some({ paths: next, visited: visited.union(new Set(next)) }) : Option.none()] as const;
                 },
             ),
         ),

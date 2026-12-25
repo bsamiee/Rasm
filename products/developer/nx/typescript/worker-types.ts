@@ -12,11 +12,11 @@ export default ({ includeRuntime, mode }: { readonly includeRuntime: boolean; re
     [OUTPUT]: {
         sources: { source: { file: 'cloudflare.config.ts' } },
         make: Effect.fnUntraced(function* ({ source }: { readonly source: string }) {
-            const failed = (cause: unknown) => new Cause.UnknownError(cause, `Failed to generate Worker types for ${source}`);
-            const { config } = yield* Effect.tryPromise({ try: () => loadAndParseConfig(source, { mode, isPreview: false }), catch: failed });
+            const generationError = (cause: unknown) => new Cause.UnknownError(cause, `Failed to generate Worker types for ${source}`);
+            const { config } = yield* Effect.tryPromise({ try: () => loadAndParseConfig(source, { mode, isPreview: false }), catch: generationError });
             const { compatibilityDate, compatibilityFlags } = yield* Effect.fromOption(Option.fromUndefinedOr(config.worker), () => new Cause.NoSuchElementError(`${source} must define a Worker`));
             const bindings = generateTypes({ configPath: source, outputPath: join(dirname(source), OUTPUT) });
-            return includeRuntime ? yield* Effect.tryPromise({ try: () => import('@cloudflare/runtime-types').then(({ appendRuntimeTypes }) => appendRuntimeTypes(bindings, { compatibilityDate, ...(compatibilityFlags !== undefined && { compatibilityFlags }) })), catch: failed }) : bindings;
+            return includeRuntime ? yield* Effect.tryPromise({ try: () => import('@cloudflare/runtime-types').then(({ appendRuntimeTypes }) => appendRuntimeTypes(bindings, { compatibilityDate, ...(compatibilityFlags !== undefined && { compatibilityFlags }) })), catch: generationError }) : bindings;
         }),
     },
 });

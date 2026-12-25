@@ -20,18 +20,18 @@ const decodeBench = Schema.decodeUnknownEffect(replies.bench);
 const load = (file: string) =>
     Effect.tryPromise({ try: (): Promise<Record.ReadonlyRecord<string, unknown>> => (/\.jsonc?$/v.test(file) ? Promise.resolve({ default: readJsonFile<object>(file) }) : import(pathToFileURL(file).href)), catch: (cause) => new Cause.UnknownError(cause, Error.isError(cause) ? cause.message : `${file} does not load`) });
 
-const oxlint = (file: string, stated: unknown, seen: ReadonlySet<string> = new Set([file])): Effect.Effect<(typeof replies.oxlint)['Type'] & { readonly loaded: readonly string[] }, Schema.SchemaError | Cause.UnknownError> =>
+const oxlint = (file: string, config: unknown, visited: ReadonlySet<string> = new Set([file])): Effect.Effect<(typeof replies.oxlint)['Type'] & { readonly loaded: readonly string[] }, Schema.SchemaError | Cause.UnknownError> =>
     Effect.gen(function* () {
-        const { extends: parents = [], overrides = [], options, ...own } = yield* decodeOxlint(stated);
+        const { extends: parents = [], overrides = [], options, ...own } = yield* decodeOxlint(config);
         const bases = yield* Effect.forEach(parents, (parent) => {
             const path = Predicate.isString(parent) ? resolve(dirname(file), parent) : file;
-            return Predicate.isString(parent) ? Effect.flatMap(seen.has(path) ? Effect.succeed({ default: {} }) : load(path), ({ default: base }) => oxlint(path, base, seen.union(new Set([path])))) : oxlint(file, parent, seen);
+            return Predicate.isString(parent) ? Effect.flatMap(visited.has(path) ? Effect.succeed({ default: {} }) : load(path), ({ default: base }) => oxlint(path, base, visited.union(new Set([path])))) : oxlint(file, parent, visited);
         });
         const [local, specifiers] = Array.partition(
             [own, ...overrides].flatMap(({ jsPlugins: plugins }) => plugins ?? []).map((plugin) => (Predicate.isString(plugin) ? plugin : plugin.specifier)),
             (specifier) => (isRelativePath(specifier) ? Result.succeed(resolve(dirname(file), specifier)) : Result.fail(specifier)),
         );
-        return { ...Array.reduce([...bases, ...Array.fromNullishOr(options)], {}, (held, base): typeof Options.Type => ({ ...held, ...base })), specifiers: [...specifiers, ...bases.flatMap(Struct.get('specifiers'))], loaded: [file, ...local, ...bases.flatMap(Struct.get('loaded'))] };
+        return { ...Array.reduce([...bases, ...Array.fromNullishOr(options)], {}, (merged, base): typeof Options.Type => ({ ...merged, ...base })), specifiers: [...specifiers, ...bases.flatMap(Struct.get('specifiers'))], loaded: [file, ...local, ...bases.flatMap(Struct.get('loaded'))] };
     });
 
 const readers = {

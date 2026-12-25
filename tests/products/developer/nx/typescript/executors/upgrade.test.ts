@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-typescript';
-import { upgrade } from '@rasm/nx/executors/upgrade/executor';
+import { upgradeExecutor } from '@rasm/nx/executors/upgrade/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Formatter, Number, Record } from 'effect';
@@ -24,7 +24,7 @@ const it = Workspace.it.extend('upgraded', ({ workspace }) => async (file: typeo
         .install(import.meta.resolve('@rasm/nx-typescript/package.json'))
         .commands(Record.fromIterableWith(managers, (manager) => [manager, `case "$1" in\n    view) echo + >> lookups.txt; sleep 0.1; cat "${join(workspace.root, 'registry')}/$2.json"; echo - >> lookups.txt ;;\n    -*) ;;\n    *) echo "${manager} $*" >> "${transcript}" ;;\nesac`]))
         .graph(plugin);
-    const { success } = await workspace.execute(upgrade, { graph, project: 'root', target: 'upgrade' });
+    const { success } = await workspace.execute(upgradeExecutor, { graph, project: 'root', target: 'upgrade' });
     return [success, readFileSync(join(workspace.root, file), 'utf-8'), existsSync(transcript) ? readFileSync(transcript, 'utf-8').trim().split('\n') : []] as const;
 });
 
@@ -74,7 +74,7 @@ it('starts no more registry lookups at once than the run has slots, however many
     await expect(upgraded(catalog, 'pnpm', 'npm')).resolves.toStrictEqual([true, render(latest), ['pnpm dedupe']]);
 
     const marks = readFileSync(join(workspace.root, 'lookups.txt'), 'utf-8').trim().split('\n');
-    const running = Array.scan(marks, 0, (held, mark) => held + (mark === '+' ? 1 : -1));
+    const running = Array.scan(marks, 0, (count, mark) => count + (mark === '+' ? 1 : -1));
 
     expect(marks).toHaveLength(4 * (1 + children.length));
     expect(Array.max(running, Number.Order)).toBeLessThanOrEqual(2);
