@@ -96,9 +96,10 @@ struct ZoneLayoutEditorView: View {
         case (.grid(let grid), true, _):
             ForEach([LayoutAxis.horizontal, .vertical], id: \.self) { axis in
                 ForEach(grid.dividers(along: axis), id: \.index) { divider in
-                    let isAcross = axis == .horizontal
-                    let unit = isAcross ? CGPoint(x: divider.position, y: divider.crossPosition) : CGPoint(x: divider.crossPosition, y: divider.position)
-                    let title: Text = isAcross ? Text("Column divider \(divider.index + 1)", bundle: .module) : Text("Row divider \(divider.index + 1)", bundle: .module)
+                    let (unit, title): (CGPoint, Text) =
+                        axis == .horizontal
+                        ? (CGPoint(x: divider.position, y: divider.crossPosition), Text("Column divider \(divider.index + 1)", bundle: .module))
+                        : (CGPoint(x: divider.crossPosition, y: divider.position), Text("Row divider \(divider.index + 1)", bundle: .module))
                     ZoneGeometryHandle(kind: .divider(axis), space: canvasSpace, title: title, value: Text(divider.position, format: .percent.precision(.fractionLength(1)))) { translation, isFinal in
                         let delta = translation[keyPath: axis.lanes.length] / size[keyPath: axis.lanes.length]
                         apply(.moveDivider(divider.index, along: axis, to: divider.position + delta), undoingTo: isFinal ? origin : nil)
@@ -132,9 +133,12 @@ struct ZoneLayoutEditorView: View {
         let edits = zoneActions(zone) + [.merge(model.selection)].filter(model.offers)
         let primary = edits.first ?? toggle
         let title = Text("Zone \(zone + 1)", bundle: .module)
-        let selected = model.selection.contains(zone)
+        let colors = theme.colors
+        let (halo, fill, border, borderWidth, trait) =
+            model.selection.contains(zone)
+            ? (colors.accent, colors[.selected], colors.accent, model.metrics.selectedBorderWidthMultiplier, AccessibilityTraits.isSelected)
+            : (colors.borderSubtle, colors.surface, colors.border, 1, [])
         let tile = theme.surfaceShape(.control)
-        let halo = selected ? theme.colors.accent : theme.colors.borderSubtle
         let pattern = StrokeStyle(lineWidth: pixelLength, dash: [theme.spacing.xs, theme.spacing.xs])
         let text = ViewThatFits {
             VStack(spacing: theme.spacing.xxs) {
@@ -143,16 +147,14 @@ struct ZoneLayoutEditorView: View {
             }
             title.font(theme.typography.caption.monospacedDigit()).lineLimit(1)
         }
-        let fill = selected ? theme.colors[.selected] : theme.colors.surface
         let sensitivity = GeometryReader { proxy in
             let extent = min(proxy.size.width, proxy.size.height)
             let scale = min(proxy.size.width / max(size.width, 1), proxy.size.height / max(size.height, 1))
             let reach = min(max(model.sensitivityRadius, 0) * scale, extent / 2)
             tile.stroke(halo, style: pattern).padding(pixelLength / 2 - reach)
         }.allowsHitTesting(false)
-        let label = text.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity).clipped().background(fill, in: tile).hairlineBorder(
-            selected ? theme.colors.accent : theme.colors.border, in: tile, widthMultiplier: selected ? model.metrics.selectedBorderWidthMultiplier : 1
-        ).background { sensitivity }
+        let label = text.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity).clipped().background(fill, in: tile).hairlineBorder(border, in: tile, widthMultiplier: borderWidth)
+            .background { sensitivity }
         let control = label.contentShape([.interaction, .focusEffect], tile).onTapGesture { apply(toggle) }.simultaneousGesture(TapGesture(count: 2).onEnded { apply(primary) }).accessibilityElement(
             children: .ignore
         ).accessibilityAddTraits(.isButton).focusable(interactions: .activate)
@@ -171,14 +173,17 @@ struct ZoneLayoutEditorView: View {
             default: return .ignored
             }
         }
-        let accessible = keyed.accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : []).accessibilityAction(.default) { apply(toggle) }.accessibilityActions { actions(edits) }
+        let accessible = keyed.accessibilityLabel(title).accessibilityAddTraits(trait).accessibilityAction(.default) { apply(toggle) }.accessibilityActions { actions(edits) }
         return accessible.contextMenu { actions(edits + [toggle]) }
     }
 
     private func apply(_ edit: ZoneEdit, undoingTo origin: ZoneEditorModel?) {
         let next = model.applying(edit)
         model = next
-        origin.flatMap { origin in origin.layout == next.layout ? nil : undoManager?.registerUndo(of: $model, from: origin, to: next, named: edit.traits.title) }
+        switch origin {
+        case let origin? where origin.layout != next.layout: undoManager?.registerUndo(of: $model, from: origin, to: next, named: edit.traits.title)
+        case .some, nil: ()
+        }
     }
 
     private func apply(_ edit: ZoneEdit) { apply(edit, undoingTo: model) }
@@ -237,7 +242,10 @@ private struct ZoneGeometryHandle: View {
                 case .ended:
                     let perform = started ?? adjust
                     started = nil
-                    transition.sample.map { sample in perform(sample.translation, true) }
+                    switch transition.sample {
+                    case let sample?: perform(sample.translation, true)
+                    case nil: ()
+                    }
                 case .cancelled:
                     started?(.zero, false)
                     started = nil

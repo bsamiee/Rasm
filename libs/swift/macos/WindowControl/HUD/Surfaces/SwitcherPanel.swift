@@ -107,11 +107,12 @@ struct SwitcherPanelView: View {
         let theme = Theme.default
         let spacing = theme.spacing
         let tile = SwitcherTileLayout.naturalTileWidth(in: theme, configuration: configuration)
-        let fitting = floor((available.width - 2 * spacing.contentPadding + spacing.item) / (tile + spacing.item))
-        let availableColumns = available.width > 0 ? Int(exactly: fitting) ?? 1 : DesktopPolicy.standard.switcherColumns
-        let naturalColumns = max(1, min(columns, availableColumns))
+        let screen: (width: CGFloat, columns: Int) =
+            available.width > 0
+            ? (available.width, Int(exactly: floor((available.width - 2 * spacing.contentPadding + spacing.item) / (tile + spacing.item))) ?? 1) : (.infinity, DesktopPolicy.standard.switcherColumns)
+        let naturalColumns = max(1, min(columns, screen.columns))
         let naturalWidth = tile * CGFloat(naturalColumns) + spacing.item * CGFloat(naturalColumns - 1) + 2 * spacing.contentPadding
-        let width = available.width > 0 ? min(available.width, naturalWidth) : naturalWidth
+        let width = min(screen.width, naturalWidth)
         let controls = Typography.Role.body.defaultPointSize + 2 * Typography.Role.caption.defaultPointSize + 2 * spacing.sm
         let imageHeight = tile / configuration.imageAspect
         let height = imageHeight + min(3 * imageHeight, width / (2 * configuration.imageAspect)) + controls + 5 * spacing.section
@@ -205,15 +206,17 @@ struct SwitcherPanelView: View {
             ScrollView(.horizontal) {
                 HStack(spacing: theme.spacing.xs) {
                     ForEach(profiles, id: \.slot) { profile in
-                        let isCurrent = profile.slot == state.profile.slot
+                        let colors = theme.colors
+                        let (text, fill, border, trait) =
+                            profile.slot == state.profile.slot
+                            ? (colors.primary, colors[.selected], colors.accent, AccessibilityTraits.isSelected) : (colors.secondary, colors.surface, colors.borderSubtle, [])
                         Button {
                             dispatch(.profile(profile.slot))
                         } label: {
-                            Text(verbatim: profile.title).font(theme.typography.caption.weight(.medium)).foregroundStyle(isCurrent ? theme.colors.primary : theme.colors.secondary).padding(
-                                .horizontal, theme.spacing.sm
-                            ).padding(.vertical, theme.spacing.xs).background(isCurrent ? theme.colors[.selected] : theme.colors.surface, in: .capsule).hairlineBorder(
-                                isCurrent ? theme.colors.accent : theme.colors.borderSubtle, in: Capsule())
-                        }.buttonStyle(.plain).id(profile.slot).accessibilityAddTraits(isCurrent ? .isSelected : [])
+                            Text(verbatim: profile.title).font(theme.typography.caption.weight(.medium)).foregroundStyle(text).padding(.horizontal, theme.spacing.sm).padding(
+                                .vertical, theme.spacing.xs
+                            ).background(fill, in: .capsule).hairlineBorder(border, in: Capsule())
+                        }.buttonStyle(.plain).id(profile.slot).accessibilityAddTraits(trait)
                     }
                 }
             }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).fixedSize(horizontal: false, vertical: true).accessibilityLabel(Text("Window filters", bundle: .module)).onChange(
@@ -378,6 +381,9 @@ private struct SwitcherTile: View {
         ]
         let stated = facts.compactMap(\.self)
         let summary = stated.dropFirst().reduce(stated.first ?? Text(verbatim: "")) { text, value in Text("\(text), \(value)", bundle: .module) }
+        let colors = theme.colors
+        let (fill, border, borderWidth, trait) =
+            isSelected ? (colors[.selected], colors.accent, borderWidthMultiplier, AccessibilityTraits.isSelected) : (isHovered ? colors[.hover] : colors.surface, colors.borderSubtle, 1, [])
         let shape = theme.surfaceShape(.card)
         let imageShape = theme.surfaceShape(.control)
         Button {
@@ -405,10 +411,10 @@ private struct SwitcherTile: View {
                         ? Image(systemName: candidate.isMinimized ? "minus.circle" : "eye.slash").font(theme.typography.caption2).foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
                         : nil
                 }
-            }.padding(theme.spacing.sm).frame(width: layout.width).background(isSelected ? theme.colors[.selected] : (isHovered ? theme.colors[.hover] : theme.colors.surface), in: shape)
-                .hairlineBorder(isSelected ? theme.colors.accent : theme.colors.borderSubtle, in: shape, widthMultiplier: isSelected ? borderWidthMultiplier : 1).contentShape(shape)
-        }.buttonStyle(.plain).help(candidate.label).accessibilityLabel(Text(verbatim: candidate.label)).accessibilityValue(summary).accessibilityAddTraits(isSelected ? .isSelected : [])
-            .accessibilityActions { SwitcherActions(candidate: candidate, session: session, send: send) }.contextMenu { SwitcherActions(candidate: candidate, session: session, send: send) }
+            }.padding(theme.spacing.sm).frame(width: layout.width).background(fill, in: shape).hairlineBorder(border, in: shape, widthMultiplier: borderWidth).contentShape(shape)
+        }.buttonStyle(.plain).help(candidate.label).accessibilityLabel(Text(verbatim: candidate.label)).accessibilityValue(summary).accessibilityAddTraits(trait).accessibilityActions {
+            SwitcherActions(candidate: candidate, session: session, send: send)
+        }.contextMenu { SwitcherActions(candidate: candidate, session: session, send: send) }
     }
 
     private func badge(_ title: Text) -> some View {

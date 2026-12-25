@@ -153,13 +153,13 @@ struct WorkspaceNavigationView: View {
             ForEach(zip(peeks, hitTargets).map { (peek: $0.0, hit: $0.1.frame) }, id: \.peek.id) { peek, hit in
                 let lit = highlighted == peek.id
                 let band = peek.marker(in: configuration.band(along: peek.item.edge, of: size, highlighted: lit), separator: pixel)
+                let (fill, range, border) = lit ? (lifted, SwiftUI.Image.DynamicRange.high, CGFloat(1)) : (theme.colors[.highlight], .standard, 0)
                 Button {
                     send(.stripCentered(workspace: navigation.workspace, columnID: peek.id))
                 } label: {
                     Rectangle().fill(.clear).frame(width: hit.width, height: hit.height).overlay {
-                        Capsule().fill(lit ? lifted : theme.colors[.highlight]).allowedDynamicRange(lit ? .high : .standard).hairlineBorder(rim, in: Capsule(), widthMultiplier: lit ? 1 : 0).frame(
-                            width: band.width, height: band.height
-                        ).position(x: band.midX - hit.minX, y: band.midY - hit.minY)
+                        Capsule().fill(fill).allowedDynamicRange(range).hairlineBorder(rim, in: Capsule(), widthMultiplier: border).frame(width: band.width, height: band.height).position(
+                            x: band.midX - hit.minX, y: band.midY - hit.minY)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).focused($focusedColumn, equals: peek.id).onMoveCommand { direction in
                     switch RovingFocus.nearest(from: peek.id, direction: direction, in: hitTargets) {

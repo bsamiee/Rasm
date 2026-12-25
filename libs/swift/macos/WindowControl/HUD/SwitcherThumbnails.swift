@@ -123,7 +123,10 @@ struct SwitcherThumbnailDemand: Equatable {
         let wanted = (requests: Set(next.requests), slots: Set(next.requests.map(\.slot)))
         demand = (next, list)
         isDenied = !isAllowed && !next.requests.isEmpty
-        (isDenied ? self : nil)?.forget()
+        switch isDenied {
+        case true: forget()
+        case false: ()
+        }
         listing = failed.isEmpty ? listing : nil
         failed.formIntersection(wanted.requests)
         clear(held.removeAll { slot, _ in slot.quality == .preview && !wanted.slots.contains(slot) }.map(\.key))
@@ -155,20 +158,23 @@ struct SwitcherThumbnailDemand: Equatable {
     private func advance(_ quality: SwitcherThumbnail.Quality) {
         let isIdle = running[quality] == nil && !isDenied
         let next = isIdle ? demand?.value.requests.first { request in request.quality == quality && held.peek(request.slot)?.request != request && !failed.contains(request) } : nil
-        next.map { request in
-            running[quality] = (
-                request,
-                Task(priority: quality == .preview ? .userInitiated : .utility) { [weak self] in
-                    let outcome = await self?.outcome(of: request)
-                    self?.finish(request, with: outcome)
-                }
-            )
+        switch next {
+        case let request?:
+            let task = Task(priority: quality == .preview ? .userInitiated : .utility) { [weak self] in
+                let outcome = await self?.outcome(of: request)
+                self?.finish(request, with: outcome)
+            }
+            running[quality] = (request, task)
+        case nil: ()
         }
     }
 
     private func outcome(of request: SwitcherThumbnail) async -> Outcome? {
         do {
-            try await (request.quality == .preview ? clock : nil)?.sleep(for: demand?.value.limits.previewDelay ?? .zero)
+            switch (request.quality, demand) {
+            case (.preview, let demand?): try await clock.sleep(for: demand.value.limits.previewDelay)
+            case (.preview, nil), (.tile, _): ()
+            }
             let outcome = await capture(covering: request.source)?.value(request)
             try Task.checkCancellation()
             return outcome

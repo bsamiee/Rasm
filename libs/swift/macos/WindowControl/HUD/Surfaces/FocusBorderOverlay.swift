@@ -323,11 +323,10 @@ internal import os
             outlineLayer.contentsScale = surface.layer.contentsScale
             outlineLayer.path = path
             outlineLayer.fillColor = color
-            outlineLayer.shadowPath = rimRadius > 0 ? path : nil
+            (outlineLayer.shadowPath, outlineLayer.shadowOpacity) = rimRadius > 0 ? (path, 1) : (nil, 0)
             outlineLayer.shadowColor = color
             outlineLayer.shadowOffset = .zero
             outlineLayer.shadowRadius = rimRadius
-            outlineLayer.shadowOpacity = rimRadius > 0 ? 1 : 0
             switch outlineLayer.superlayer {
             case nil: surface.layer.addSublayer(outlineLayer)
             case .some: ()

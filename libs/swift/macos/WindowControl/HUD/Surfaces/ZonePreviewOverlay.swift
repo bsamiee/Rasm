@@ -213,7 +213,10 @@ struct ZonePreviewEntrance {
         entrance = nil
         panels.values.forEach { panel in
             panel.dismiss(animated: animated)
-            (animated ? nil : panel)?.updateContent(nil)
+            switch animated {
+            case true: ()
+            case false: panel.updateContent(nil)
+            }
         }
     }
 }
@@ -231,11 +234,10 @@ struct ZonePreviewOverlayView: View {
     let accent: AdaptiveColor?
 
     var body: some View {
-        let hasEntered = entered == entrance.id
-        let zone = hasEntered ? snapshot.target : entrance.frame
+        let (zone, timing): (CGRect, Motion.Timing) = entered == entrance.id ? (snapshot.target, .custom(configuration.curve.animation)) : (entrance.frame, .instant)
         let motion: ZoneFlags = motionPolicy.permitsMotion ? [] : .reduceMotion
         ZonePreviewCanvas(zone: zone, snapshot: snapshot, canvas: canvas, configuration: configuration, cursor: cursor, accent: accent, motion: motion).motionAnimation(
-            hasEntered ? .custom(configuration.curve.animation) : .instant, value: zone, fallback: .fade
+            timing, value: zone, fallback: .fade
         ).id(entrance.id).onChange(of: entrance.id, initial: true) { entered = entrance.id }.accessibilityHidden(true)
     }
 }
@@ -264,13 +266,13 @@ struct ZonePreviewOverlayView: View {
             let instances = snapshot.zoneRects.enumerated().compactMap { index, rect -> ZoneInstance? in
                 let spanned = snapshot.spannedIndices.contains(index)
                 let active = spanned || snapshot.activeIndices.contains(index)
-                let state: ZoneFlags = [active ? .active : [], spanned ? .spanned : []]
                 let bounds = (morphing ? spanned : active) ? rect.applying(transform) : rect.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
-                let (fill, border, glow) = active ? (theme.selection, theme.accent, configuration.glowRadius) : (theme.panel, theme.border, 0)
+                let (fill, border, glow, state): (SIMD4<Float>, SIMD4<Float>, Float, ZoneFlags) =
+                    active ? (theme.selection, theme.accent, configuration.glowRadius, .active) : (theme.panel, theme.border, 0, [])
                 return bounds.isFiniteNonEmpty && bounds.intersects(visible)
                     ? ZoneInstance(
                         bounds: bounds, fillColor: fill, accentColor: theme.accent, borderColor: border, cornerRadii: radii, borderWidth: configuration.borderWidth, glowRadius: glow,
-                        flags: flags.union(state)) : nil
+                        flags: flags.union(state).union(spanned ? .spanned : [])) : nil
             }
             let input = { (zones: [ZoneInstance]) in
                 ZonePassInput(glowColor: theme.accent, shadowColor: context.reduceTransparency ? .zero : theme.shadow, instances: zones, configuration: configuration, flags: flags)

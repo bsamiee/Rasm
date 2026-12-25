@@ -56,7 +56,10 @@ internal import Rendering
     }
 
     func prepare(_ shaders: [HUDShaderPass], pixelFormat: MTLPixelFormat = MetalSurfaceConfiguration().pixels.drawablePixelFormat) {
-        MTLCreateSystemDefaultDevice().map { device in shaders.forEach { shader in _ = entry(for: shader, pixelFormat: pixelFormat, device: device) } }
+        switch MTLCreateSystemDefaultDevice() {
+        case let device?: shaders.forEach { shader in _ = entry(for: shader, pixelFormat: pixelFormat, device: device) }
+        case nil: ()
+        }
     }
 
     private func compile(_ key: Key, device: any MTLDevice, failedAttempts: Int) -> Entry {
