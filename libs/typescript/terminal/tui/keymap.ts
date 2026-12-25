@@ -41,7 +41,7 @@ declare module 'effect/ui/Command' {
     }
 }
 
-const registered = Atom.make<readonly (typeof Command.Type)[]>([]).pipe(Atom.keepAlive);
+const engine = Atom.make<{ readonly hints: () => (typeof Hints)['Type']; readonly commands: () => readonly (typeof Command.Type)[] }>({ hints: () => ({ active: [], pending: '' }), commands: Array.empty }).pipe(Atom.keepAlive);
 
 const recent = Atom.make<readonly string[]>([]).pipe(Atom.keepAlive);
 
@@ -51,7 +51,7 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
     const display = { tokenDisplay: (_: string, { stroke }: Pick<KeySequencePart, 'stroke'>) => keymap.formatKey(stroke) };
     const keysOf = (on: Shortcut['on']) => (Predicate.isString(on) ? lookup.get(on) : [on]);
     const reachable = (scope: unknown): boolean => Predicate.isNumber(scope) && scope >= registry.get(TuiKeymap.floor);
-    const publish = () => {
+    const readHints = () => {
         const { activeKeys, bindings: bound, pendingSequence } = getGraphSnapshot(keymap, { includeTargets: false });
         const depth = pendingSequence.length;
         const titles = bound.reduce((index, { reachable: runs, sequence, attrs }) => {
@@ -59,7 +59,7 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
             const title = attrs?.['title'];
             return runs && stroke !== undefined && Predicate.isString(title) && pendingSequence.every(({ match }, at) => sequence[at]?.match === match) ? HashMap.modifyAt(index, [stroke, sequence.length > depth + 1], (prior) => prior.pipe(Option.getOrElse(Chunk.empty), Chunk.append(title), Option.some)) : index;
         }, HashMap.empty<readonly [stroke: (typeof activeKeys)[number]['stroke'], continues: boolean], Chunk.Chunk<string>>());
-        registry.set(TuiKeymap.hints, {
+        return {
             active: activeKeys.flatMap(({ continues, ...key }) =>
                 titles.pipe(
                     HashMap.get([key.stroke, continues]),
@@ -68,16 +68,17 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
                 ),
             ),
             pending: formatKeySequence(pendingSequence, display),
-        });
-        registry.set(
-            registered,
-            pipe(
-                keymap.getCommandEntries({ visibility: 'registered' }),
-                Array.flatMap(({ command, bindings: held }) => Option.toArray(decodeCommand({ ...command, id: command.name, reachable: reachable(command['scope']), keys: formatCommandBindings(held, display) }))),
-                Array.sortWith((command) => !command.reachable, Order.Boolean),
-                Array.dedupeWith((held, other) => held.id === other.id),
-            ),
+        };
+    };
+    const readCommands = () =>
+        pipe(
+            keymap.getCommandEntries({ visibility: 'registered' }),
+            Array.flatMap(({ command, bindings: held }) => Option.toArray(decodeCommand({ ...command, id: command.name, reachable: reachable(command['scope']), keys: formatCommandBindings(held, display) }))),
+            Array.sortWith((command) => !command.reachable, Order.Boolean),
+            Array.dedupeWith((held, other) => held.id === other.id),
         );
+    const publish = () => {
+        registry.set(engine, { hints: readHints, commands: readCommands });
     };
     const space = new Set(Array.map(keymap.parseKeySequence(' '), ({ stroke }) => stroke.name));
     yield* Effect.acquireRelease(
@@ -156,10 +157,10 @@ class TuiKeymap extends Context.Service<TuiKeymap>()('@rasm/tui/keymap/TuiKeymap
 
     static readonly commands = Atom.make((get) => {
         const order = get(recent);
-        return Array.sortWith(get(registered), ({ id }) => (order.includes(id) ? order.indexOf(id) : order.length), Order.Number);
+        return Array.sortWith(get(engine).commands(), ({ id }) => (order.includes(id) ? order.indexOf(id) : order.length), Order.Number);
     });
 
-    static readonly hints = Atom.make<(typeof Hints)['Type']>({ active: [], pending: '' }).pipe(Atom.keepAlive);
+    static readonly hints = Atom.make((get) => get(engine).hints());
 
     static readonly shared = { hints: UiAtom.share(TuiKeymap.hints, { name: 'Hints', schema: Hints }), commands: UiAtom.share(TuiKeymap.commands, { name: 'Commands', schema: Schema.Array(Command) }), keyboard: UiAtom.share(TuiKeymap.keyboard, { name: 'Keyboard' }) };
 
