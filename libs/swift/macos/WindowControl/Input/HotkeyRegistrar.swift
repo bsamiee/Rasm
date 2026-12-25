@@ -283,7 +283,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         case (_, let entry?, let edge?):
             registered[shortcut]?.held = edge == .pressed
             switch edge {
-            case .pressed where eventTap?.capturedKey(shortcut.keyCode) == true: ()
+            case .pressed where eventTap?.capturedKey(shortcut.keyCode) == true || eventTap?.pressSecured(shortcut) == true: ()
             default: broadcast.yield(.hotKey(bindingID: entry.binding.id, shortcut: shortcut, phase: edge))
             }
         default: ()

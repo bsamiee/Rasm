@@ -30,6 +30,7 @@ private final class TapDouble: Sendable {
     let switches = Mutex<[Bool]>([])
     let replays = Mutex<[CGEventType]>([])
     let secureReads = Mutex(0)
+    let heldFlags = Mutex<CGEventFlags>([])
     let callbackDuration = Mutex(Duration.zero)
     let whileStarting = Mutex<(@Sendable () -> Void)?>(nil)
     let wakes = Deferred<Void, Never>()
@@ -70,7 +71,7 @@ private final class TapDouble: Sendable {
                 isSecureInputActive: { [self] in
                     secureReads.withLock { count in count += 1 }
                     return false
-                },
+                }, heldFlags: { [self] in heldFlags.withLock { flags in flags } },
                 uptime: { [self] in
                     defer { clock.advance(by: callbackDuration.withLock { duration in duration }) }
                     return now
@@ -353,6 +354,30 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
                 default: false
                 }
             })
+    }
+
+    @Test func theSwitcherAnswersAReleaseInAPasswordField() async throws {
+        let double = TapDouble()
+        let events = Broadcast<InputEvent>()
+        let router = double.makeRouter(EventTapPolicy(triggerModifier: nil, triggerButton: nil, drag: nil), broadcast: events)
+        try router.start()
+        let open = BindingLink(trigger: SystemShortcut(keyCode: Key.Special.tab.codes.key, modifiers: [.command]), command: .switcherOpen(slot: 1))
+        #expect(!router.pressSecured(open.trigger))
+        router.update { context in
+            context.desktop.bindings = BindingStore(bindings: [open])
+            context.secureInputActive = true
+        }
+        var received = events.stream().makeAsyncIterator()
+        let hold = SwitcherHold(bindingID: open.id, shortcut: open.trigger, beganAt: double.now)
+        #expect(router.pressSecured(open.trigger))
+        try double.deliver(keyboard(.flagsChanged, flags: [.maskCommand, .maskShift]))
+        #expect(router.pressSecured(open.trigger))
+        double.heldFlags.withLock { flags in flags = [] }
+        double.wakes.resolve()
+        let (begun, cycled, released) = await (received.next(), received.next(), received.next())
+        expectNoDifference(begun, .switcherKey(.begin(hold: hold, binding: open, direction: .next)))
+        expectNoDifference(cycled, .switcherKey(.cycle(hold: hold, binding: open, direction: .next)))
+        expectNoDifference(released, .switcherKey(.release(hold)))
     }
 
     @Test(arguments: [Key.Special.f4, .f17, .f18, .f19, .f20, .missionControl, .spotlight, .dictation, .doNotDisturb]) func aKeyThatCarriesFnByItselfIsNoTrigger(_ key: Key.Special) {
