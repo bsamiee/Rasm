@@ -5,39 +5,48 @@ internal import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ImageKuwahara: Sendable {
-    case sectors(radius: Float, uniformity: Float, sharpness: Float, eccentricity: Float, coverage: (any MTLTexture)? = nil, least: Float = 0, finish: KuwaharaFinishParameters = .init())
+    case sectors(
+        radius: Float, uniformity: Float, sharpness: Float, eccentricity: Float, coverage: (any MTLTexture)? = nil, least: Float = 0, impasto: Float = 0, finish: KuwaharaFinishParameters = .init())
     case quadrants(radius: Int, finish: KuwaharaFinishParameters = .init())
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
         switch self {
-        case .sectors(let radius, let uniformity, let sharpness, let eccentricity, let coverage, let least, let finish):
-            return try Self.sectors(radius, uniformity, sharpness, eccentricity, coverage: coverage, least: least, finish: finish, from: source, into: target)
+        case .sectors(let radius, let uniformity, let sharpness, let eccentricity, let coverage, let least, let impasto, let finish):
+            return try Self.sectors(radius, uniformity, sharpness, eccentricity, coverage: coverage, least: least, impasto: impasto, finish: finish, from: source, into: target)
         case .quadrants(let radius, let finish): return try Self.quadrants(radius, finish: finish, from: source, into: target)
         }
     }
 
     private static func sectors(
-        _ radius: Float, _ uniformity: Float, _ sharpness: Float, _ eccentricity: Float, coverage: (any MTLTexture)?, least: Float, finish: KuwaharaFinishParameters, from source: any MTLTexture,
-        into target: any MTLTexture
+        _ radius: Float, _ uniformity: Float, _ sharpness: Float, _ eccentricity: Float, coverage: (any MTLTexture)?, least: Float, impasto: Float, finish: KuwaharaFinishParameters,
+        from source: any MTLTexture, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         let reads = coverage.map { [$0] } ?? []
         try ImageGPU.requireDisjoint(reads, from: target)
         let limit = target.device.maximumTexture2DExtent
         let stretch = 1 + eccentricity
-        let peak = max(abs(radius), abs(radius * least))
+        let peak = coverage == nil ? radius : max(radius, abs(radius * least))
         try RenderingError.require(
             radius.isFinite && radius >= 0 && least.isFinite && (0...Float((limit - 1) / 6)).contains(uniformity) && sharpness.isFinite && sharpness >= 0 && stretch.isFinite && stretch > 0
-                && peak * max(stretch, 1 / stretch) <= Float(limit) && finish.isValid, .parameters)
-        let tensor = try ImageGPU.surface(target)
+                && peak * max(stretch, 1 / stretch) <= Float(limit) && impasto.isFinite && impasto >= 0 && finish.isValid, .parameters)
+        let reduced = try ImageConvolution.halved(source, times: coverage == nil ? ImageConvolution.halvings(for: Double(peak) / 2, in: source) : 0)
+        let picture = reduced.texture
+        let ratio = Float(min(picture.width, picture.height)) / Float(min(source.width, source.height))
+        let isDirect = reduced.passes.isEmpty && impasto == 0
+        let tensor = try ImageGPU.surface(picture)
         let scharr = try ImageConvolution(size: SIMD2(3, 3), weights: [3, 0, -3, 10, 0, -10, 3, 0, -3].map { Float($0) / 32 })
         let derivatives = try target.device.buffer(copying: (scharr.weights + scharr.transposed.weights).span)
-        let gradients = try scharr.sweep(weights: derivatives, into: tensor, reading: source, function: "convolution_tensor_tiled")
-        let smoothing = try ImageConvolution.smooth(Double(uniformity), in: tensor, maximumReach: (limit - 1) / 2)
+        let gradients = try scharr.sweep(weights: derivatives, into: tensor, reading: picture, function: "convolution_tensor_tiled")
+        let smoothing = try ImageConvolution.smooth(Double(uniformity * ratio), in: tensor, maximumReach: (limit - 1) / 2)
         let settings = ImageGPU.attach(
-            KuwaharaSectorParameters(radius: .init(coverage: .init(), value: radius, least: least), sharpness: sharpness, eccentricity: eccentricity, finish: finish), [(\.radius.coverage, coverage)])
-        let resolve = ImageGPU.kernel("kuwahara_sectors", into: target, reading: [source, tensor], buffers: [.value(settings), ImageGPU.origin], indirectReads: reads)
-        return [gradients] + smoothing + [resolve]
+            KuwaharaSectorParameters(radius: .init(coverage: .init(), value: radius * ratio, least: least), sharpness: sharpness, eccentricity: eccentricity, finish: isDirect ? finish : .init()),
+            [(\.radius.coverage, coverage)])
+        let paint = isDirect ? target : try ImageGPU.surface(picture)
+        let painted = ImageGPU.kernel("kuwahara_sectors", into: paint, reading: [picture, tensor], buffers: [.value(settings), ImageGPU.origin], indirectReads: reads)
+        let strokes = BrushResolveParameters(finish: finish, impasto: impasto, length: 2 * peak, bristle: max(1, peak / 4))
+        let resolved = isDirect ? [] : [ImageGPU.kernel("brush_resolve", into: target, reading: [source, paint, tensor], buffers: [.value(strokes), ImageGPU.origin])]
+        return reduced.passes + [gradients] + smoothing + [painted] + resolved
     }
 
     private static func quadrants(_ radius: Int, finish: KuwaharaFinishParameters, from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
