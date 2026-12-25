@@ -50,7 +50,7 @@ it.effect(
         yield* Effect.promise(() => expect.element(steel).toBeChecked());
         yield* Effect.promise(() => expect.element(limestone).not.toBeChecked());
 
-        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([{ rule: 'label-content-name-mismatch', outcome: 'incomplete', target: 'button[data-unchecked=""]:nth-child(2)', reasons: ['Text inside the element may be value text rather than a label'] }]);
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([{ rule: 'label-content-name-mismatch', outcome: 'incomplete', target: 'button[data-unchecked=""]:nth-child(1)', reasons: ['Text inside the element may be value text rather than a label'] }]);
     }),
 );
 
