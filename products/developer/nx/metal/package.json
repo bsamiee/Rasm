@@ -16,6 +16,7 @@
     },
     "exports": {
         ".": "./plugin.ts",
+        "./compile.node": "./compile.node.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
         "./package.json": "./package.json"

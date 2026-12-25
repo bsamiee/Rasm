@@ -66,8 +66,7 @@ it.live.each(['english', 'persian'] as const)(
         yield* Effect.sync(() => document.querySelector('button')?.focus());
         yield* keyboard('{Enter}');
         yield* shows('Copy');
-        yield* keyboard('s');
-        yield* keyboard('h');
+        yield* keyboard('sh');
         yield* Effect.promise(() => expect.element(row('Share')).toHaveAttribute('data-highlighted'));
         yield* keyboard(deeper);
         yield* shows('Mail');

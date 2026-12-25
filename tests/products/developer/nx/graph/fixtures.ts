@@ -23,7 +23,7 @@ const [BEFORE_HEADERS = '', AFTER_HEADERS = ''] = Formatter.formatJson({
             ...Struct.Record(['test', 'packable', 'publishable', 'portable'], false),
             ...Struct.Record(['testHost', 'benchHost', 'version', 'releases'], null),
             ...Struct.Record(['testResults', 'assets', 'artifactsName'], ''),
-            ...Struct.Record(['benchmarks', 'declared', 'references', 'imports', 'testInputs', 'supplied', 'assemblies', 'bases', 'packages', 'locks', 'restored', 'platforms', 'implicit', 'nativeAssets', 'nativeRuntimes', 'testPackages', 'environment', 'runtime', 'externalPaths', 'checks'], []),
+            ...Struct.Record(['benchmarks', 'declared', 'references', 'imports', 'testInputs', 'supplied', 'assemblies', 'bases', 'packages', 'locks', 'restored', 'platforms', 'implicit', 'nativeAssets', 'nativeRuntimes', 'testPackages', 'environment', 'runtime', 'externalPaths', 'checks', 'workloads'], []),
             inputs: ['@headers@'],
             lookups: Struct.Record(['missing', 'present', 'variables'], []),
         },
@@ -52,7 +52,15 @@ const SWIFT = { 'libs/kit/Package.swift': '// swift-tools-version: 6.4\nimport P
 
 const fixtures: Record.ReadonlyRecord<
     string,
-    { readonly options?: object; readonly plain?: string; readonly files: Record.ReadonlyRecord<string, string>; readonly links?: Record.ReadonlyRecord<string, string>; readonly packages?: readonly string[]; readonly tools?: Record.ReadonlyRecord<string, string>; readonly variables?: Record.ReadonlyRecord<string, string> }
+    {
+        readonly options?: object;
+        readonly plain?: string;
+        readonly files: Record.ReadonlyRecord<string, string>;
+        readonly links?: Record.ReadonlyRecord<string, string>;
+        readonly packages?: readonly string[];
+        readonly tools?: Record.ReadonlyRecord<string, string>;
+        readonly variables?: Record.ReadonlyRecord<string, string>;
+    }
 > = {
     '@rasm/nx-workspace': { files: { ...REPOSITORY, '.github/workflows/ci.yml': 'uses: actions/checkout@v4\n', 'flake.nix': '{ outputs = _: { }; }\n' } },
     '@rasm/nx-python': {

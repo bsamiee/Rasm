@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { clangdExecutor } from '@rasm/nx-cpp/executors/clangd/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { expect, vi } from 'vitest';
-import { test } from '#/tree';
+import { test } from '#/cmake-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

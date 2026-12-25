@@ -71,7 +71,10 @@ layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestService
     it.effect(
         'reports how it ended, on which model, what it wrote and what it said last, and leaves no program behind',
         Effect.fnUntraced(function* () {
-            const session = yield* open({ answers: `echo '{"status":"ok","items":[1,2]}' >"$2"; echo done`, breaks: 'seq 1 20000 >&2; echo "boom at the end" >&2; echo >&2; exit 3', codex: 'echo reviewed', stalls: 'echo waiting; sleep 0.1; exec sleep 4502 3>held', waits: 'exec sleep 4501' });
+            const session = yield* open(
+                { answers: `echo '{"status":"ok","items":[1,2]}' >"$2"; echo done`, breaks: 'seq 1 20000 >&2; echo "boom at the end" >&2; echo >&2; exit 3', codex: 'echo reviewed', stalls: 'echo waiting; sleep 0.1; exec sleep 4502 3>held', waits: 'exec sleep 4501' },
+                { GIT_DISCOVERY_ACROSS_FILESYSTEM: '1' },
+            );
             yield* session.start(
                 { command: './answers --model=red out.json > log' },
                 { command: './breaks -m blue' },

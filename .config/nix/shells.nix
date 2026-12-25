@@ -361,7 +361,8 @@
             pkgs.regctl
             pkgs.dash
             pkgs.zsh
-          ];
+          ]
+          ++ lib.optional isLinux pkgs.lsof;
         };
 
         # --- [DELIVERY]

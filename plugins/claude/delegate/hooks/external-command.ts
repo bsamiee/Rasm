@@ -32,7 +32,7 @@ class ExternalCommand extends Data.Class<{ readonly label: string; readonly mode
                       (index) => Array.get(words, index + 1),
                   )
                 : Option.none();
-            const fields = invocations.flatMap(({ writes, words: commandWords }) => [...writes, ...commandWords.map(Struct.get('field'))]);
+            const fields = invocations.flatMap(({ writes, words: commandWords }) => [...writes, ...commandWords.slice(1).map(Struct.get('field'))]);
             return new ExternalCommand({
                 label: label === '' ? source : label,
                 model: Option.flatMap(

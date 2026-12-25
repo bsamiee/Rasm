@@ -26,7 +26,16 @@ index 0362dac..1fcfe54 100644
    const cleanup = async () => {
      options.log(`[pid=${spawnedProcess.pid || "N/A"}] starting temporary directories cleanup`);
      const errors = await removeFolders(options.tempDirectories);
-@@ -42667,10 +42673,18 @@ var init_browserType = __esm({
+@@ -36161,8 +36167,7 @@ var init_registry = __esm({
+       }
+       async validateHostRequirementsForExecutablesIfNeeded(executables, sdkLanguage) {
+         if (getAsBooleanFromENV("PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS")) {
+-          process.stderr.write("Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.\n");
+           return;
+         }
+         const errors = [];
+         for (const executable of executables) {
+@@ -42667,10 +42672,18 @@ var init_browserType = __esm({
          let transport = void 0;
          let browserProcess = void 0;
          const exitPromise = new ManualPromise();
@@ -47,7 +56,7 @@ index 0362dac..1fcfe54 100644
            handleSIGINT,
            handleSIGTERM,
            handleSIGHUP,
-@@ -42694,7 +42708,8 @@ var init_browserType = __esm({
+@@ -42694,7 +42707,8 @@ var init_browserType = __esm({
              if (browserProcess && browserProcess.onclose)
                browserProcess.onclose(exitCode, signal);
            }

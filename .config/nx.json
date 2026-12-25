@@ -34,7 +34,7 @@
         { "plugin": "@rasm/nx-dotnet", "options": { "workloads": ".config/dotnet/workloads.json" } },
         { "plugin": "@rasm/nx-rhino", "options": { "outputPath": ".artifacts/dotnet/package/{projectName}/{version}" } },
         { "plugin": "@rasm/nx-chrome", "options": { "outputPath": ".artifacts/chrome/{projectName}" } },
-        { "plugin": "@rasm/nx-claude-code", "options": { "outputPath": ".artifacts/claude-plugins/{projectName}" } },
+        { "plugin": "@rasm/nx-claude-code", "exclude": ["tests/**/*"], "options": { "outputPath": ".artifacts/claude-plugins/{projectName}" } },
         { "plugin": "@rasm/nx-unreal", "options": { "outputPath": ".artifacts/unreal/{projectName}" } },
         { "plugin": "@rasm/nx-uxp", "options": { "outputPath": ".artifacts/uxp/{projectName}" } },
         "@rasm/nx-pulumi",

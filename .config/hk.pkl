@@ -383,10 +383,10 @@ local configured: Mapping<String, Step> = new {
         .distinct
     condition = "!\(installed)"
     exclusive = true
-    check =
-      writes(
-        "boatparty run hk check \(dependent.toMap().keys.map((name) -> "--step \(name)").join(" ")) {{files}}",
-      )
+    local nested =
+      "boatparty run hk check \(dependent.toMap().keys.map((name) -> "--step \(name)").join(" "))"
+    check = reads("\(nested) --check {{files}}")
+    fix = writes("\(nested) {{files}}")
   }
 }
 
