@@ -103,6 +103,12 @@ const take = (transfer: DataTransfer, args: typeof Args.Type): Effect.Effect<typ
 
 // --- [DRAGGING]
 
+const keepConnected = (entered: readonly EventTarget[]): readonly EventTarget[] => entered.filter((target) => target instanceof Node && target.isConnected);
+
+const enterTarget = (entered: readonly EventTarget[], { target }: globalThis.Event): readonly EventTarget[] => [...keepConnected(entered), ...Array.fromNullishOr(target)];
+
+const leaveTarget = (entered: readonly EventTarget[], { target }: globalThis.Event): readonly EventTarget[] => keepConnected(entered).filter((other) => other !== target);
+
 const follow = <Context, Over, Dropped>(
     node: HTMLElement,
     { over, drop }: { readonly over: (event: DragEvent, transfer: DataTransfer, args: Context) => Option.Option<{ readonly over: Over; readonly operation: typeof Operation.Type }>; readonly drop: (event: DragEvent, transfer: DataTransfer, args: Context) => Option.Option<Dropped> },
@@ -123,7 +129,6 @@ const follow = <Context, Over, Dropped>(
         const report = Option.match(next, { onNone: () => Reported.Exited(), onSome: (current) => Reported.Over({ over: current }) });
         return { state: { entered, offer: next }, emit: Equal.equals(next, offer) ? [] : [report], consume: Option.isSome(next) };
     };
-    const connected = (entered: readonly EventTarget[]) => entered.filter((target) => target instanceof Node && target.isConnected);
     return track<Context, Hover<Over>, Report<Over, Dropped>>(
         {
             initial: outside,
@@ -131,10 +136,10 @@ const follow = <Context, Over, Dropped>(
                 [
                     node,
                     {
-                        dragenter: (state, event, now) => hover({ ...state, entered: Array.appendAll(connected(state.entered), Array.fromNullishOr(event.target)) }, event, now),
+                        dragenter: (state, event, now) => hover({ ...state, entered: enterTarget(state.entered, event) }, event, now),
                         dragover: hover,
-                        dragleave: (state, { target }) => {
-                            const entered = connected(state.entered).filter((other) => other !== target);
+                        dragleave: (state, event) => {
+                            const entered = leaveTarget(state.entered, event);
                             return state.entered.length === 0 ? undefined : { state: entered.length > 0 ? { ...state, entered } : outside, emit: entered.length > 0 ? [] : listExits(state) };
                         },
                         drop: (state, event, now) => {
@@ -166,7 +171,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
         changes,
     ).pipe(Stream.mapEffect(Data.taggedEnum<Report<Option.Option<number>, Effect.Effect<typeof Received.Type>>>().$match({ Over: ({ over }) => Effect.succeed(Event.Targeted({ count: over })), Exited: () => Effect.succeed(Event.Exited()), Dropped: ({ dropped }) => Effect.map(dropped, Event.Received) })));
 
-const ExternalDrop = Object.assign(Mount.makeStream('ExternalDrop', { args: Args }, stream), { Args, Event, Operation, Received, stream, follow, offers, take, matches });
+const ExternalDrop = Object.assign(Mount.makeStream('ExternalDrop', { args: Args }, stream), { Args, Event, Operation, Received, stream, follow, enterTarget, leaveTarget, offers, take, matches });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

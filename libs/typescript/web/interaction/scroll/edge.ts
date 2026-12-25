@@ -29,6 +29,7 @@ interface DragState<A> {
 interface Pull {
     readonly element: Element;
     readonly owed: number;
+    readonly reached: number;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -58,12 +59,17 @@ const pull = <A>(axis: keyof typeof axes, hand: DragState<A>, last: Option.Optio
         const { element } = container;
         const { start, offset } = axes[axis];
         const distance = pace(axis, container, hand, edge) * share;
-        const owed = Option.match(last, { onNone: () => Math.sign(distance), onSome: (moving) => (moving.element === element ? moving.owed : Math.sign(distance)) });
-        const whole = Math.trunc(owed + distance);
+        const direction = Math.sign(distance);
         const before = element[offset];
+        const { owed, reached } = Option.getOrElse(
+            Option.filter(last, (moving) => moving.element === element),
+            () => ({ owed: direction, reached: before }),
+        );
+        const due = direction * Number.max(direction * (owed + distance) - Number.max(direction * (before - reached), 0), 0);
+        const whole = Math.trunc(due);
         UndefinedOr.map(whole === 0 ? undefined : element, unsnap);
         element.scrollBy({ [start]: whole, behavior: 'instant' });
-        return distance === 0 || (whole !== 0 && element[offset] === before) ? Option.none() : Option.some({ element, owed: owed + distance - whole });
+        return distance === 0 || (whole !== 0 && element[offset] === before) ? Option.none() : Option.some({ element, owed: due - whole, reached: element[offset] });
     });
 
 const EdgeScroll = {

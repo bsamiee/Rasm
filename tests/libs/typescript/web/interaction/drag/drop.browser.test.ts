@@ -73,9 +73,9 @@ const drawBeforeTasks = Effect.gen(function* () {
 const carryFile = (name: string, type: string) => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File(['0'], name, { type }));
-    return (on: string, event: 'dragenter' | 'dragover' | 'drop') =>
+    return (on: string, event: 'dragenter' | 'dragleave' | 'dragover' | 'drop', across?: number, down?: number) =>
         Effect.sync(() => {
-            const { x, y } = middle(partOf(on));
+            const { x, y } = middle(partOf(on), across, down);
             partOf(on).dispatchEvent(new DragEvent(event, { dataTransfer, bubbles: true, cancelable: true, clientX: x, clientY: y }));
         });
 };
@@ -382,6 +382,29 @@ it.live(
         yield* aims('Issued/end');
         yield* sheet('Issued', 'drop');
         yield* logs('Issued/end gets plan.pdf without ');
+    }),
+);
+
+it.live(
+    'scrolls a list under a file held at its edge, until the file has left the page',
+    Effect.fnUntraced(function* () {
+        const { logs } = yield* open(DragDropCases.intake);
+        const sheet = carryFile('plan.pdf', '');
+        const list = partOf('Review');
+        yield* sheet('Review', 'dragenter');
+        yield* sheet('Review', 'dragover');
+        yield* settle;
+        assert.strictEqual(list.scrollTop, 0);
+        yield* sheet('Review', 'dragover', 0.5, 0.97);
+        yield* Effect.promise(() => expect.poll(() => list.scrollTop).toBeGreaterThan(80));
+        yield* sheet('Review', 'dragleave');
+        yield* settle;
+        const left = list.scrollTop;
+        yield* settle;
+        assert.strictEqual(list.scrollTop, left);
+        yield* sheet('Review', 'dragenter');
+        yield* sheet('Review', 'drop');
+        yield* logs(/^Review\/R\d+ gets plan\.pdf without $/v);
     }),
 );
 
