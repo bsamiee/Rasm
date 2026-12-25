@@ -6,27 +6,14 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum DrawerExtent: Hashable, Sendable {
-    case points(CGFloat)
-    case fraction(CGFloat)
-
-    public func resolve(in limit: CGFloat) -> CGFloat? {
-        switch (self, limit.isFinite && limit > 0) {
-        case (.points(let value), true) where value.isFinite && value > 0: min(value, limit)
-        case (.fraction(let value), true) where value.isFinite && value > 0 && value <= 1: value * limit
-        default: nil
-        }
-    }
-}
-
 enum DrawerDragResolution: Equatable, Sendable {
-    case snap(detent: DrawerExtent, velocity: Double)
+    case snap(detent: Extent, velocity: Double)
     case dismiss(departureExtent: CGFloat, velocity: Double)
 }
 
 struct DrawerStops: Equatable, Sendable {
     struct Stop: Equatable, Sendable {
-        let detent: DrawerExtent
+        let detent: Extent
         let extent: CGFloat
     }
 
@@ -38,12 +25,12 @@ struct DrawerStops: Equatable, Sendable {
     let maximum: CGFloat
     let canResize: Bool
 
-    private let detents: [DrawerExtent]
-    private let selection: DrawerExtent
+    private let detents: [Extent]
+    private let selection: Extent
     private let preferredGripDepth: CGFloat
     private let allowsDismissal: Bool
 
-    init(_ detents: [DrawerExtent], selection: DrawerExtent, limit: CGFloat, allowsDismissal: Bool, gripDepth: CGFloat = PanelMetrics().drawerGripDepth) {
+    init(_ detents: [Extent], selection: Extent, limit: CGFloat, allowsDismissal: Bool, gripDepth: CGFloat = PanelMetrics().drawerGripDepth) {
         let safeLimit = limit.positiveFinite ?? 0
         self.detents = detents
         self.selection = selection
@@ -73,11 +60,11 @@ struct DrawerStops: Equatable, Sendable {
         selected = stops.first { stop in stop.detent == selection } ?? bounds?.min ?? Stop(detent: .fraction(1), extent: minStop)
     }
 
-    private static func resolvedStops(_ detents: [DrawerExtent], in limit: CGFloat) -> [Stop] {
+    private static func resolvedStops(_ detents: [Extent], in limit: CGFloat) -> [Stop] {
         detents.uniqued().compactMap { detent in detent.resolve(in: limit).map { Stop(detent: detent, extent: $0) } }
     }
 
-    private static func inlineStops(_ detents: [DrawerExtent], limit: CGFloat, preferredDepth: CGFloat, allowsDismissal: Bool, insetStops: [Stop]) -> (CGFloat, [Stop]) {
+    private static func inlineStops(_ detents: [Extent], limit: CGFloat, preferredDepth: CGFloat, allowsDismissal: Bool, insetStops: [Stop]) -> (CGFloat, [Stop]) {
         let full = resolvedStops(detents, in: limit)
         return switch full.minAndMax(by: { lhs, rhs in lhs.extent < rhs.extent }) {
         case let extrema? where extrema.min.extent < extrema.max.extent: (min(preferredDepth, extrema.min.extent * 0.5), full)
@@ -100,7 +87,7 @@ struct DrawerStops: Equatable, Sendable {
 
     func dimmingProgress(for extent: CGFloat) -> Double { maximum > 0 && extent.isFinite ? min(max(Double(extent / maximum), 0), 1) : 0 }
 
-    func nearest(to target: CGFloat, where includes: (CGFloat) -> Bool = { _ in true }) -> DrawerExtent? { nearestStop(to: target, where: includes)?.detent }
+    func nearest(to target: CGFloat, where includes: (CGFloat) -> Bool = { _ in true }) -> Extent? { nearestStop(to: target, where: includes)?.detent }
 
     private func nearestStop(to target: CGFloat, where includes: (CGFloat) -> Bool = { _ in true }) -> Stop? {
         let candidate = resolvedStops.filter { stop in includes(stop.extent) }.min { lhs, rhs in (abs(lhs.extent - target), lhs.extent) < (abs(rhs.extent - target), rhs.extent) }
@@ -251,10 +238,10 @@ public struct Drawer<Content: View>: View {
     @State private var scrollHandoff = DrawerScrollHandoff()
     @FocusState private var isGripFocused: Bool
 
-    @Binding private var selection: DrawerExtent
+    @Binding private var selection: Extent
     private let edge: Edge
-    private let detents: [DrawerExtent]
-    private let crossExtent: DrawerExtent
+    private let detents: [Extent]
+    private let crossExtent: Extent
     private let preferredGripDepth: CGFloat?
     private let gripLabel: Text
     private let allowsScrollHandoff: Bool
@@ -262,7 +249,7 @@ public struct Drawer<Content: View>: View {
     private let content: Content
 
     public init(
-        detents: [DrawerExtent], selection: Binding<DrawerExtent>, gripLabel: Text, edge: Edge = .bottom, crossExtent: DrawerExtent = .fraction(1), gripDepth: CGFloat? = nil,
+        detents: [Extent], selection: Binding<Extent>, gripLabel: Text, edge: Edge = .bottom, crossExtent: Extent = .fraction(1), gripDepth: CGFloat? = nil,
         allowsScrollHandoff: Bool = true, onDimmingChange: (@MainActor (Double) -> Void)? = nil, @ContentBuilder content: () -> Content
     ) {
         self.edge = edge
@@ -487,7 +474,7 @@ public struct Drawer<Content: View>: View {
 @Animatable private struct DrawerLayout: Layout {
     let vertical: Bool
     let gripEdge: CGRectEdge
-    let crossExtent: DrawerExtent
+    let crossExtent: Extent
     let stops: DrawerStops
     var extent: CGFloat
 

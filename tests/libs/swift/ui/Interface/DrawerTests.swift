@@ -8,11 +8,11 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Test(arguments: [(DrawerExtent.points(120), CGFloat(120)), (.points(500), 400), (.fraction(0.25), 100)]) func resolvesDrawerExtentWithinLimit(extent: DrawerExtent, expected: CGFloat) {
-    expectNoDifference(extent.resolve(in: 400), expected)
+@Test(arguments: [(Extent.points(120), CGFloat(120)), (.points(500), 400), (.fraction(0.25), 100), (.content, 260)]) func aLengthStaysWithinItsLimit(extent: Extent, expected: CGFloat) {
+    expectNoDifference(extent.resolve(in: 400, content: 260), expected)
 }
 
-@Test(arguments: [DrawerExtent.points(0), .points(.nan), .fraction(1.2), .fraction(0)]) func rejectsInvalidDrawerExtent(extent: DrawerExtent) { expectNoDifference(extent.resolve(in: 400), nil) }
+@Test(arguments: [Extent.points(0), .points(.nan), .fraction(1.2), .fraction(0), .content]) func aLengthThatMeansNothingIsRefused(extent: Extent) { expectNoDifference(extent.resolve(in: 400), nil) }
 
 @Test func drawerStopsResolvesDetentsRubberBandAndDimmingProgress() {
     let stops = DrawerStops([.fraction(0.25), .fraction(0.5), .fraction(0.9)], selection: .fraction(0.5), limit: 420, allowsDismissal: true, gripDepth: 20)
