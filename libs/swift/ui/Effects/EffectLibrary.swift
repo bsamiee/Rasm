@@ -83,12 +83,6 @@ public enum EffectLibrary: Sendable {
         try pipelineLibrary(on: device).prepared(ComputeRequest(kernel, constants: constants))
     }
 
-    internal static func additivePipeline(
-        vertex: String, fragment: String, pixelFormat: MTLPixelFormat, device: any MTLDevice, constants: FunctionConstants = [:]
-    ) throws(RenderingError) -> any MTLRenderPipelineState {
-        try pipelineLibrary(on: device).prepared(RenderRequest(.vertex(vertex), fragment: fragment, attachments: [.init(pixelFormat, blend: .additive)], geometryConstants: constants))
-    }
-
     // --- [ENCODING]
 
     internal static func pass(_ function: String, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = [], constants: FunctionConstants = [:], grid: Pass.Grid? = nil) -> Pass {
@@ -113,16 +107,13 @@ public enum EffectLibrary: Sendable {
         return (labels[0], passes, labels[passes.count % 2])
     }
 
-    internal static func encode(
-        _ passes: [Pass], into graph: inout PassGraph, label: String? = nil, retiring seeds: (any MTLBuffer)? = nil, preserving copies: [(from: any MTLTexture, to: any MTLTexture)] = []
-    ) throws(RenderingError) {
+    internal static func encode(_ passes: [Pass], into graph: inout PassGraph, label: String? = nil, retiring seeds: (any MTLBuffer)? = nil) throws(RenderingError) {
         let owner = try pipelineLibrary(on: graph.commandQueue.device)
-        let trailingCopies = copies.map { Pass.copy(from: $0.from, to: $0.to) }
         let retirements = seeds.map { arguments in
             stride(from: 0, to: arguments.length, by: MemoryLayout<MTLDispatchThreadsIndirectArguments>.stride).map { offset in
                 Pass.fill(arguments, range: offset..<(offset + 3 * MemoryLayout<UInt32>.stride), value: 0)
             }
         }
-        try graph.encode(passes + trailingCopies + (retirements ?? []), using: owner, label: label)
+        try graph.encode(passes + (retirements ?? []), using: owner, label: label)
     }
 }

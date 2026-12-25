@@ -109,7 +109,7 @@ public enum FieldImageEffect: ComputeEffect {
     public func frame(distance: Image, range: CGFloat) throws(RenderingError) -> some DrawnEffect {
         try validate()
         try RenderingError.require(Float(range).isFinite && Float(range) > 0, .parameters)
-        try RenderingError.require(width.follows?.picture == nil, .parameters)
+        try RenderingError.require(width.follows?.readsPicture != true, .parameters)
         return Frame(outline: self, distance: distance, range: Float(range))
     }
 
@@ -123,7 +123,7 @@ public enum FieldImageEffect: ComputeEffect {
         let device = graph.commandQueue.device
         try destination.validateWrite(inputs: [source, widthImage].compactMap(\.self), device: device, matchingSize: false)
         try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
-        try RenderingError.require((width.follows?.picture == nil) == (widthImage == nil), .requiredInput)
+        try RenderingError.require((width.follows?.readsPicture == true) == (widthImage != nil), .requiredInput)
         try validate()
         let input = context.destination.stored(in: source.pixelFormat).displayEncoding
         let destinationSpace = context.destination.stored(in: destination.pixelFormat).linear

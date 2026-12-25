@@ -70,8 +70,7 @@ public enum FieldSimulation: Sendable {
         let advected = field.textures[1]
         let divergence = field.textures[2]
         let pressure = field.textures[3]
-        let dye = field.textures[4]
-        let nextDye = field.textures[5]
+        let (dye, nextDye) = graph.exchange(field.exchange)
         let predictor =
             deltaTime > 0 && fluid.advectionCorrection > 0
             ? try session.instance(ObjectIdentifier(Fluid.self)).resources(of: Fluid.self, for: (destination.width, destination.height), in: graph) { allocator throws(RenderingError) in
@@ -108,7 +107,7 @@ public enum FieldSimulation: Sendable {
             initialization + (deltaTime > 0 ? step() : []) + [prediction].compactMap(\.self) + [
                 EffectLibrary.pass("field_fluid_dust", textures: [destination, nextDye, dye, velocity, injection, predictor, mask], buffers: [.value(transport), .value(lighting)])
             ]
-        try EffectLibrary.encode(passes, into: &graph, retiring: field.seeds, preserving: [(nextDye, dye)])
+        try EffectLibrary.encode(passes, into: &graph, retiring: field.seeds)
     }
 
     static func mostSweeps(width: Int, height: Int) -> Int { min(256, max(1, (1 << 29) / max(1, width * height))) }
@@ -126,14 +125,13 @@ public enum FieldSimulation: Sendable {
         try destination.validateField(inputs: [source], device: graph.commandQueue.device)
         try RenderingError.require(strokes.allSatisfy(\.isValid), .parameters)
         let field = try stored(LiquifyStroke.self, at: destination, formats: [.rg32Float, .rg32Float], session: session, in: graph)
-        let held = field.textures[0]
-        let displaced = field.textures[1]
+        let (held, displaced) = graph.exchange(field.exchange)
         let passes = [
             EffectLibrary.seed("field_zero", arguments: field.seeds, textures: [held]),
             EffectLibrary.pass(
                 "field_liquify_render", textures: [destination, displaced, held, source], buffers: [.array(strokes.isEmpty ? [LiquifyRecord()] : strokes.map(\.record)), .value(UInt32(strokes.count))])
         ]
-        try EffectLibrary.encode(passes, into: &graph, retiring: field.seeds, preserving: [(displaced, held)])
+        try EffectLibrary.encode(passes, into: &graph, retiring: field.seeds)
     }
 
     public static func wave(
@@ -145,17 +143,17 @@ public enum FieldSimulation: Sendable {
             wave.speed.isFinite && wave.speed >= 0 && wave.damping.isFinite && wave.gradientStrength.isFinite && wave.maximumSubsteps > 0 && deltaTime.isFinite && deltaTime >= 0, .parameters)
         let mask = try blocked(by: obstacles, image: obstacleImage, over: initialElevation, in: context, session: session.instance(ObjectIdentifier(Wave.self)), into: &graph)
         let field = try stored(Wave.self, at: gradient, formats: [.rg32Float, .rg32Float], session: session, in: graph)
-        let levels = field.textures
         let (speed, stableStep, stableSteps) = wave.pace(over: min(gradient.width, gradient.height), deltaTime: deltaTime)
         let substeps = min(stableSteps, wave.maximumSubsteps, mostSweeps(over: gradient))
+        let (held, next) = graph.exchange(field.exchange, steps: substeps)
+        let levels = [held, next]
         let step = substeps > 0 ? min(Double(deltaTime) / Double(substeps), stableStep) : 0
         let inputs: [Pass.Argument] = [.value(SIMD3(Float(step), Float((step * speed) * speed), Float(exp(-Double(max(0, wave.damping)) * step))))]
         let seed = EffectLibrary.seed("field_wave_seed", arguments: field.seeds, textures: [levels[0], initialElevation, mask])
         let integrate = (0..<substeps).map { n in EffectLibrary.pass("field_wave_equation", textures: [levels[(n + 1) % 2], levels[n % 2], forcing, mask], buffers: inputs) }
         let latest = levels[substeps % 2]
-        let preserve = substeps.isMultiple(of: 2) ? [] : [(latest, levels[0])]
         let resolve = EffectLibrary.pass("field_wave_gradient", textures: [gradient, latest, mask], buffers: [.value(0.5 * wave.gradientStrength)])
-        try EffectLibrary.encode([seed] + integrate + [resolve], into: &graph, retiring: field.seeds, preserving: preserve)
+        try EffectLibrary.encode([seed] + integrate + [resolve], into: &graph, retiring: field.seeds)
     }
 
     @discardableResult public static func wave(
@@ -190,14 +188,14 @@ public enum FieldSimulation: Sendable {
 
     private static func stored(
         _ identity: Any.Type, at texture: any MTLTexture, formats: [MTLPixelFormat], session: ComputeEffectSession, in graph: borrowing PassGraph
-    ) throws(RenderingError) -> (seeds: any MTLBuffer, textures: [any MTLTexture]) {
+    ) throws(RenderingError) -> (seeds: any MTLBuffer, textures: [any MTLTexture], exchange: TextureExchange) {
         let width = texture.width
         let height = texture.height
         return try session.resources(of: identity, for: (width, height), in: graph) { allocator throws(RenderingError) in
             let label = String(describing: identity)
             let seeds = try allocator.seedArguments(MTLSize(width: width, height: height, depth: 1), label: label)
             let textures = try formats.map { format throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: format, label: label) }
-            return (seeds, textures)
+            return (seeds, textures, TextureExchange(textures[textures.count - 2], textures[textures.count - 1]))
         }
     }
 }

@@ -10,7 +10,7 @@ public import SwiftUI
     public static let standard = Self()
     public static let pixelGrid = Self(pattern: .grid, opacity: 0.315)
 
-    public var pattern: FieldEffect.GridPattern = .dots
+    public var pattern: PatternGrid.Pattern = .dots
     public var spacing: CGFloat = 24
     public var minimumSpacing: CGFloat = 12
     public var diameter: CGFloat = 2

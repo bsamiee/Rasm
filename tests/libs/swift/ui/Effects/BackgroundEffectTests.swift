@@ -20,6 +20,18 @@ struct BackgroundEffectTests {
         #expect(steps.allSatisfy { phase in (0..<1).contains(phase) })
     }
 
+    @Test func aPlasmaThatRanForDaysStepsEvenly() {
+        let (day, frame) = (10.0 * 86_400, 1.0 / 120)
+        let phases = (0..<120).map { index in Self.record(of: Plasma(), at: day + Double(index) * frame, as: PlasmaFieldRecord.self).phase }
+        #expect(phases.allSatisfy { phase in phase.min() >= 0 && phase.max() <= 2 * .pi })
+        expectNoDifference(Set(phases).count, 120)
+    }
+
+    @Test func lightningFlashesOnceASecondUnlessItsCallerSaysMore() {
+        expectNoDifference(Lightning().flashesPerSecond, 1)
+        expectNoDifference(Lightning().withoutFlashes.drivers, [])
+    }
+
     @Test func aPulseEndsWithItsLastRing() throws {
         let pulse = HexPulse(events: [.init(origin: SIMD2(0.5, 0.5), time: 2)])
         let window = try #require(pulse.animationWindows(in: CGSize(width: 100, height: 100), budget: .full)?.first)

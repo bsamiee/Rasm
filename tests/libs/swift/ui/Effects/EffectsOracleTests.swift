@@ -78,12 +78,12 @@ struct EffectsOracleTests {
         expectNoDifference(FieldSimulation.Wave(speed: speed).pace(over: 540, deltaTime: deltaTime).steps, steps)
     }
 
-    @Test(arguments: [EffectChain.buildExpression(FieldEffect.lightning()), .buildExpression(MediaEffect.blockGlitch()), .buildExpression(FieldEffect.lightning().limited(mix: 0.5))])
+    @Test(arguments: [EffectChain.buildExpression(Lightning()), .buildExpression(MediaEffect.blockGlitch()), .buildExpression(Lightning().limited(mix: 0.5))])
     func nothingFlashesForAPersonWhoAskedForNoFlashes(_ effect: EffectChain) {
         #expect(effect.withoutFlashes != effect)
         expectNoDifference(effect.withoutFlashes.withoutFlashes, effect.withoutFlashes)
         expectNoDifference(effect.withoutFlashes.resolvedPasses(context: .idle, budget: .full).map(\.id), effect.resolvedPasses(context: .idle, budget: .full).map(\.id))
-        let bolt = FieldEffect.lightning().withoutFlashes
+        let bolt = Lightning().withoutFlashes
         let records = [0, 0.1, 0.35].map { time in bolt.draw(in: CGSize(width: 100, height: 100), context: EffectContext(time: time), budget: .full).record }
         #expect(records.allSatisfy { record in record == records[0] })
     }

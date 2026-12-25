@@ -219,7 +219,7 @@ public import SwiftUI
         let record = BokehFieldRecord(
             lights: motes.record(at: context.time, travel: travel, stream: .particleField), iris: Aperture(roundness: 1).record, rim: 0, softness: 1, clipping: 0, eddy: Float(max(0.001, eddy)),
             turbulence: Float(min(max(turbulence, 0), motes.spacing)), evolution: Float(context.time * speed / max(0.001, eddy)), depth: 1, variation: 0, focus: 1, defocus: 0, fringe: 0, strata: 0)
-        return EffectDraw(ProceduralFunction.bokehField, record, colors: [color, color], images: motes.pictures, reach: motes.needsLight ? size : .zero)
+        return EffectDraw(ProceduralFunction.bokehField, record, colors: [color, color], images: motes.pictures(in: size), reach: motes.needsLight ? size : .zero)
     }
 }
 
@@ -249,7 +249,8 @@ public import SwiftUI
             clipping: Float(min(max(catEye, 0), 1)), eddy: 0, turbulence: 0, evolution: 0, depth: Float(max(1, depth)), variation: Float(max(0, variation)), focus: Float(pow(max(1, depth), -focus)),
             defocus: Float(max(0, defocus)), fringe: Float(fringe), strata: speed == 0 || variation <= 0 || depth <= 1 ? 1 : 4)
         return EffectDraw(
-            ProceduralFunction.bokehField, record, colors: [context.resolveRGBA(primaryColor), context.resolveRGBA(secondaryColor)], images: lights.pictures, reach: lights.needsLight ? size : .zero)
+            ProceduralFunction.bokehField, record, colors: [context.resolveRGBA(primaryColor), context.resolveRGBA(secondaryColor)], images: lights.pictures(in: size),
+            reach: lights.needsLight ? size : .zero)
     }
 }
 

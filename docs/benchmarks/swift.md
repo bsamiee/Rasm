@@ -138,7 +138,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Simulation` `FieldEffect.encode`: `noiseField` drops its half-resolution bake (`gpu_ns`)
 - `Simulation` `FieldSimulation.liquify`: `liquify` reruns its seed pass per frame (`gpu_ns`)
 - `Simulation` `FieldImageEffect.signedDistance`: `jumpFlood` stores wider labels or adds steps (`gpu_ns`)
-- `Simulation` `FieldEffect.encodeStep`: `reactionDiffusion` drops its resource cache (`alloc_count`)
+- `Simulation` `ReactionDiffusion.encodeStep`: `reactionDiffusion` drops its resource cache (`alloc_count`)
 - `Simulation` `AlphaOutline.encode`: `AlphaOutline` floods the full span, dropping `reach` (`gpu_ns`)
 - `Simulation` `ParticleLayers.imageMorph`: prepared coverage sorts image points per frame (`gpu_ns`)
 - `Simulation` `PlatformImagePass.imagePyramid`: `imagePyramid` reduces each level from level 0 (`gpu_ns`)

@@ -11,8 +11,7 @@ internal import simd
     private struct State: Sendable {
         let agents: any MTLBuffer
         let deposits: any MTLBuffer
-        let trail: any MTLTexture
-        let next: any MTLTexture
+        let trails: TextureExchange
         let seeds: any MTLBuffer
     }
 
@@ -38,7 +37,7 @@ internal import simd
         let height = destination.height
         let device = graph.commandQueue.device
         try destination.validateField(inputs: [food], device: device)
-        try RenderingError.require(starts?.pictures.isEmpty != false, .requiredInput)
+        try RenderingError.require(starts?.pictures(in: CGSize(width: width, height: height)).isEmpty != false, .requiredInput)
         let scalar = [sensorDistance, sensorAngle, turnRate, angularDiffusion, speed, foodWeight, depositRate, decay, diffusion, diffusionRadius, deltaTime]
         try RenderingError.require(
             1...min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && width * height <= Int(UInt32.max)
@@ -56,20 +55,21 @@ internal import simd
             State(
                 agents: try allocator.buffer(of: SIMD4<Float>.self, count: count, label: "Trails.Agents"),
                 deposits: try allocator.buffer(of: UInt32.self, count: width * height, label: "Trails.Deposits"),
-                trail: try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.History"),
-                next: try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.Next"),
+                trails: TextureExchange(
+                    try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.History"),
+                    try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.Next")),
                 seeds: try allocator.seedArguments(MTLSize(width: count, height: 1, depth: 1), MTLSize(width: width, height: height, depth: 1), label: "Trails.Seeds"))
         }
+        let (trail, next) = graph.exchange(cache.trails)
         let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
         let stepKey = SIMD2(seed, frame)
         let passes = [
             EffectLibrary.seed("trail_agents_seed", arguments: cache.seeds, textures: [food], buffers: [.buffer(cache.agents), .value(seed), .value(starts?.record(at: context.time) ?? start)]),
-            EffectLibrary.seed("field_zero", arguments: cache.seeds, record: 1, textures: [cache.trail]), Pass.fill(cache.deposits, range: 0..<cache.deposits.length, value: 0),
-            EffectLibrary.pass(
-                "trail_agents", textures: [cache.trail, food], buffers: [.buffer(cache.agents), .buffer(cache.deposits), .value(sensing), .value(motion), .value(stepKey)], grid: points),
-            EffectLibrary.pass("trail_agents_diffuse", textures: [destination, cache.next, cache.trail], buffers: [.buffer(cache.deposits), .value(relaxation), .value(ink)])
+            EffectLibrary.seed("field_zero", arguments: cache.seeds, record: 1, textures: [trail]), Pass.fill(cache.deposits, range: 0..<cache.deposits.length, value: 0),
+            EffectLibrary.pass("trail_agents", textures: [trail, food], buffers: [.buffer(cache.agents), .buffer(cache.deposits), .value(sensing), .value(motion), .value(stepKey)], grid: points),
+            EffectLibrary.pass("trail_agents_diffuse", textures: [destination, next, trail], buffers: [.buffer(cache.deposits), .value(relaxation), .value(ink)])
         ]
-        try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds, preserving: [(cache.next, cache.trail)])
+        try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds)
     }
 }
 

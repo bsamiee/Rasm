@@ -17,6 +17,21 @@ internal import Synchronization
     public let value: UInt64
 }
 
+package final class TextureExchange: Sendable {
+    private let first: any MTLTexture
+    private let second: any MTLTexture
+    private let turns = Atomic<Int>(0)
+
+    package init(_ first: any MTLTexture, _ second: any MTLTexture) {
+        self.first = first
+        self.second = second
+    }
+
+    fileprivate func textures(after steps: Int) -> (held: any MTLTexture, next: any MTLTexture) { (turns.load(ordering: .acquiring) &+ steps).isMultiple(of: 2) ? (first, second) : (second, first) }
+
+    fileprivate func advance(by steps: Int) { turns.wrappingAdd(steps, ordering: .releasing) }
+}
+
 public struct PassGraph: ~Copyable, ~Sendable {
     public let commandQueue: any MTL4CommandQueue
     public let commandBuffer: any MTL4CommandBuffer
@@ -28,6 +43,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
     private var timestampHeap: (any MTL4CounterHeap)?
     let history: FrameHistory
     var submittedHistory: [ObjectIdentifier: @Sendable () -> Void] = [:]
+    private var exchanges: [ObjectIdentifier: Int] = [:]
     private var tracker: BarrierTracker
     private var fences: FencePool
     private var transients: TransientPool
@@ -92,6 +108,14 @@ public struct PassGraph: ~Copyable, ~Sendable {
             try encode(&self)
             submittedHistory[identity] = onSubmission
         }
+    }
+
+    package mutating func exchange(_ pair: TextureExchange, steps: Int = 1) -> (held: any MTLTexture, next: any MTLTexture) {
+        let identity = ObjectIdentifier(pair)
+        let taken = exchanges[identity, default: 0]
+        exchanges[identity] = taken + steps
+        submittedHistory[identity] = { pair.advance(by: taken + steps) }
+        return pair.textures(after: taken)
     }
 
     // --- [PASSES]

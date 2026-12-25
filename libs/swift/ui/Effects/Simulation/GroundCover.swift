@@ -80,7 +80,7 @@ public import simd
         ].allSatisfy(\.isFinite)
         let positive = [worldBoundsXZ.z, worldBoundsXZ.w, lodDistance, wavelength, distantWidth].allSatisfy { $0 > 0 } && clumpSize >= 0
         let shares = [swayFloor, farThinning, terrainAlignment, clustering, taper.x].allSatisfy { 0...1 ~= $0 } && 0...taper.x ~= taper.y
-        let isPlanted = !weighted.isEmpty && species.allSatisfy(\.isValid) && patches.x > 0 && patches.y > 0 && 1...GroundCoverRecord.bladeCapacity ~= bladesPerPatch && cover.picture == nil
+        let isPlanted = !weighted.isEmpty && species.allSatisfy(\.isValid) && patches.x > 0 && patches.y > 0 && 1...GroundCoverRecord.bladeCapacity ~= bladesPerPatch && !cover.readsPicture
         try RenderingError.require(finite && positive && shares && isPlanted, .parameters)
         let total = weights.last ?? 1
         let traits = zip(weighted, weights).map { item, cumulative in item.record(cumulativeWeight: Float(cumulative / total)) }

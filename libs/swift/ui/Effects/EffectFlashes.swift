@@ -8,17 +8,6 @@ extension EffectChain { public var withoutFlashes: Self { map { effect in effect
 
 extension Limited { public var withoutFlashes: Self { Self(base: base.withoutFlashes, limit: limit) } }
 
-extension FieldEffect {
-    public var withoutFlashes: Self {
-        switch self {
-        case .lightning(var bolt):
-            bolt.flashesPerSecond = 0
-            return .lightning(bolt)
-        default: return self
-        }
-    }
-}
-
 extension MediaEffect {
     public var withoutFlashes: Self {
         switch self {

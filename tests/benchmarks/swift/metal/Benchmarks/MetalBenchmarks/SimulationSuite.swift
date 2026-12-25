@@ -93,14 +93,12 @@ private let morphSpacing: Float = 1.0 / 128
 
 private let pyramidLevels = 5
 
-private let fieldCatalog: KeyValuePairs<String, FieldEffect> = [
-    "themeBackdrop": .themeBackdrop(), "starfield": .starfield(), "mist": .mist(), "noiseField": .noiseField(), "plasma": .plasma(), "plasmaBands": .plasmaBands(), "lightning": .lightning(),
-    "sdfComposer": .sdfComposer(), "reactionDiffusion": .reactionDiffusion()
+private let fieldCatalog: KeyValuePairs<String, any ComputeEffect> = [
+    "themeBackdrop": ThemeBackdrop(), "starfield": Starfield(), "mist": Mist(), "noiseField": NoiseField(), "plasma": Plasma(), "plasmaBands": PlasmaBands(), "lightning": Lightning(),
+    "shapeComposer": ShapeComposer(), "reactionDiffusion": ReactionDiffusion()
 ]
 
-private let gridPatterns: KeyValuePairs<String, FieldEffect.GridPattern> = ["grid": .grid, "dots": .dots, "checker": .checker, "brick": .brick, "hexagon": .hexagon, "triangle": .triangle]
-
-private let steppedFields: KeyValuePairs<String, FieldEffect> = ["plasma": .plasma(), "reactionDiffusion": .reactionDiffusion()]
+private let gridPatterns: KeyValuePairs<String, PatternGrid.Pattern> = ["grid": .grid, "dots": .dots, "checker": .checker, "brick": .brick, "hexagon": .hexagon, "triangle": .triangle]
 
 private let strokePositions: KeyValuePairs<String, StrokePosition> = ["inside": .inside, "center": .center, "outside": .outside]
 
@@ -163,7 +161,7 @@ internal enum SimulationSuite {
 
         fieldCatalog.forEach { name, field in registerEffect("FieldEffect.encode", tags: ["variant": name]) { _ in field } }
 
-        gridPatterns.forEach { name, pattern in registerEffect("FieldEffect.encode", tags: ["variant": "patternGrid", "pattern": name]) { _ in FieldEffect.patternGrid(pattern: pattern) } }
+        gridPatterns.forEach { name, pattern in registerEffect("FieldEffect.encode", tags: ["variant": "patternGrid", "pattern": name]) { _ in PatternGrid(pattern: pattern) } }
 
         [4, 16].forEach { strokeCount in
             registerMetalWorkload("FieldSimulation.liquify", tags: ["strokes": "\(strokeCount)", "resolution": resolution.label]) { () async throws(RenderingError) in
@@ -193,15 +191,20 @@ internal enum SimulationSuite {
             }
         }
 
-        steppedFields.forEach { name, field in
-            registerMetalWorkload("FieldEffect.encodeStep", tags: ["variant": name, "resolution": resolution.label]) { () async throws(RenderingError) in
-                let surfaces = try sharedSurfaces(resolution)
-                let session = ComputeEffectSession(device: surfaces.device)
-                return WorkloadDescriptor(label: "Sim.fieldStep", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations, evolves: true) { frame, graph throws(RenderingError) in
-                    let stepped = try field.encodeStep(
-                        session: session, width: resolution.width, height: resolution.height, context: EffectContext(time: Double(frame) * 0.1), budget: .full, into: &graph)
-                    try field.encode(source: stepped, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
-                }
+        registerMetalWorkload("ReactionDiffusion.encodeStep", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
+            let surfaces = try sharedSurfaces(resolution)
+            let session = ComputeEffectSession(device: surfaces.device)
+            let field = ReactionDiffusion()
+            return WorkloadDescriptor(label: "Sim.fieldStep", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations, evolves: true) { frame, graph throws(RenderingError) in
+                let stepped = try field.encodeStep(session: session, width: resolution.width, height: resolution.height, context: EffectContext(time: Double(frame) * 0.1), budget: .full, into: &graph)
+                try field.encode(source: stepped, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
+            }
+        }
+
+        registerMetalWorkload("Plasma.encodeField", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
+            let surfaces = try sharedSurfaces(resolution)
+            return WorkloadDescriptor(label: "Sim.plasmaField", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
+                .texture(try Plasma().encodeField(width: resolution.width, height: resolution.height, context: EffectContext(time: Double(frame) * 0.1), into: &graph))
             }
         }
 
@@ -264,7 +267,7 @@ internal enum SimulationSuite {
                     frame, graph throws(RenderingError) in
                     try WeatherLayer.precipitation(
                         kind, source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, worldPosition: positions, rayDirections: rays.directions, destination: surfaces.output,
-                        camera: SIMD3(0, 0, 4), distance: 0.5...20, time: Float(frame) * 0.5 + 0.1, into: &graph, flakeSpacing: 0.6, amount: 0.75, wind: SIMD3(0.4, -1, 0), seed: 11)
+                        camera: SIMD3(0, 0, 4), distance: 0.5...20, time: Double(frame) * 0.5 + 0.1, into: &graph, flakeSpacing: 0.6, amount: 0.75, wind: SIMD3(0.4, -1, 0), seed: 11)
                 }
             }
         }

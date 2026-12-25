@@ -7,10 +7,9 @@ public import simd
 
 public enum PlatformImagePass: Sendable {
     private struct BounceHistory: Sendable {
-        let previous: any MTLTexture
+        let light: TextureExchange
         let position: any MTLTexture
         let sample: any MTLTexture
-        let resolved: any MTLTexture
         let seeds: any MTLBuffer
     }
 
@@ -74,21 +73,23 @@ public enum PlatformImagePass: Sendable {
         let height = destination.height
         let cache = try session.resources(of: BounceHistory.self, for: (width, height, radiusPixels, radiusWorld), in: graph) { allocator throws(RenderingError) in
             BounceHistory(
-                previous: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.History"),
+                light: TextureExchange(
+                    try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.History"),
+                    try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Resolve")),
                 position: try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Bounce.WorldPosition"),
                 sample: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Sample"),
-                resolved: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Resolve"),
                 seeds: try allocator.seedArguments(MTLSize(width: width, height: height, depth: 1), label: "Bounce.Seeds"))
         }
+        let (previous, resolved) = graph.exchange(cache.light)
         let passes = [
             EffectLibrary.seed("field_zero", arguments: cache.seeds, textures: [cache.position]),
             EffectLibrary.pass("bounce_light", textures: [cache.sample, lighting, position, normals], buffers: [.value(SIMD2(radiusPixels, radiusWorld)), .value(frame)]),
             EffectLibrary.pass(
-                "bounce_light_resolve", textures: [destination, cache.resolved, cache.sample, motion, position, cache.previous, cache.position, reprojection?.objectIDs],
+                "bounce_light_resolve", textures: [destination, resolved, cache.sample, motion, position, previous, cache.position, reprojection?.objectIDs],
                 buffers: [.value(SIMD2(min(max(0, historyWeight), 1), positionTolerance)), .array(transforms.isEmpty ? [matrix_identity_float4x4] : transforms), .value(UInt32(transforms.count))]),
             EffectLibrary.pass("field_copy", textures: [cache.position, position])
         ]
-        try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds, preserving: [(cache.resolved, cache.previous)])
+        try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds)
     }
 
     public static var learnedToneWeightCount: Int { MemoryLayout<LearnedToneModelRecord>.size / MemoryLayout<Float>.stride }

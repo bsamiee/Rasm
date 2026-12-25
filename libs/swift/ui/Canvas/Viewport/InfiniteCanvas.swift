@@ -675,7 +675,7 @@ public struct CanvasDotGrid: View {
 
     public var body: some View {
         let activePolicy = canvasStyle.grid
-        let pattern: FieldEffect.GridPattern = viewport.showsPixelGrid ? .grid : activePolicy.pattern
+        let pattern: PatternGrid.Pattern = viewport.showsPixelGrid ? .grid : activePolicy.pattern
         let worldStep = activePolicy.worldStep(in: viewport)
         let screenStep = worldStep * viewport.scale
         let radius = min(max(0, activePolicy.diameter), screenStep) / 2
@@ -698,7 +698,7 @@ public struct CanvasDotGrid: View {
     }
 
     private static func drawPattern(
-        _ pattern: FieldEffect.GridPattern, in graphics: GraphicsContext, visibleWorld: CGRect, worldStep: CGFloat, viewport: CanvasViewport, radius: CGFloat, policy: CanvasGridPolicy,
+        _ pattern: PatternGrid.Pattern, in graphics: GraphicsContext, visibleWorld: CGRect, worldStep: CGFloat, viewport: CanvasViewport, radius: CGFloat, policy: CanvasGridPolicy,
         tint: GraphicsContext.Shading
     ) {
         let minimumPitch = max(visibleWorld.width, visibleWorld.height) / CGFloat(max(1, policy.maximumVisibleIntervals))
