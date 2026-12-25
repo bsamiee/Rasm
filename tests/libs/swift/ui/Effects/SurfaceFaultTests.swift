@@ -92,6 +92,28 @@ struct SurfaceFaultTests {
         #expect(demand.needsFrame)
     }
 
+    @Test func aSurfaceWithAFullRingDrawsAgainOnceAFrameCompletes() {
+        var schedule = SurfaceSchedule()
+        #expect(!schedule.hasRoom(for: true, inFlight: 3, of: 3))
+        #expect(schedule.wakesOnCompletion(isContinuous: true))
+        #expect(schedule.hasRoom(for: true, inFlight: 2, of: 3))
+        #expect(!schedule.wakesOnCompletion(isContinuous: true))
+    }
+
+    @Test func aFrameBegunForAnotherSizeIsDrawnAnew() {
+        var schedule = SurfaceSchedule()
+        let old = schedule.begin(content: 0, at: 0)
+        schedule.replaceTarget()
+        schedule.accept(old)
+        #expect(!old.isValid && !schedule.isCurrent(old) && !schedule.end(old))
+        #expect(schedule.wantsFrame(isContinuous: false))
+        let next = schedule.begin(content: 0, at: 0)
+        schedule.accept(next)
+        #expect(schedule.end(next) && !schedule.wantsFrame(isContinuous: false))
+        schedule.stop()
+        #expect(!schedule.wantsFrame(isContinuous: true))
+    }
+
     @Test func aRequestTheScreenNeverShowsIsDrawnAgainWhenItsWindowComesBack() {
         let request = EffectPass.Cadence.request(UUID())
         let requests = SurfacePresentationRequests(request)

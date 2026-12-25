@@ -276,6 +276,13 @@ public final class FrameRing: Sendable {
         drawable: (() -> (any CAMetalDrawable)?)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil, waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [],
         encode: (inout PassGraph) throws(RenderingError) -> Void
     ) throws(RenderingError) -> GPUSubmission? {
+        try trySubmit(drawable: drawable, presentation: presentation, label: label, waitingFor: waitingFor, signaling: signaling, ended: { _ in }, encode: encode)
+    }
+
+    func trySubmit(
+        drawable: (() -> (any CAMetalDrawable)?)?, presentation: DrawablePresentation, label: String?, waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [],
+        ended: @escaping @Sendable (TimeInterval) -> Void, encode: (inout PassGraph) throws(RenderingError) -> Void
+    ) throws(RenderingError) -> GPUSubmission? {
         let slot = programsWaiting.load(ordering: .acquiring) == 0 && waitingFor.allSatisfy(\.isSatisfied) ? try tryAcquireSlot() : nil
         switch consume slot {
         case nil: return nil
@@ -285,7 +292,7 @@ public final class FrameRing: Sendable {
             case (.some, nil):
                 releaseUnusedSlot(slot)
                 return nil
-            default: return try submit(slot, drawable: target, presentation: presentation, label: label, signaling: signaling, encode: encode)
+            default: return try submit(slot, drawable: target, presentation: presentation, label: label, signaling: signaling, ended: ended, encode: encode)
             }
         }
     }

@@ -241,6 +241,12 @@ private enum PreparedPass: Sendable {
 }
 
 public final class Renderer: Sendable {
+    package enum FrameAttempt: Sendable {
+        case submitted(GPUSubmission)
+        case skipped
+        case mustWait
+    }
+
     private static let renderers = Mutex<[ObjectIdentifier: Renderer]>([:])
     private static let defaultDevice = MTLCreateSystemDefaultDevice()
 
@@ -366,7 +372,7 @@ public final class Renderer: Sendable {
         try RenderingError.require(ring.device === device, .sameDevice)
         try await GPUSubmission.awaitSuccess(of: producers)
         try validate()
-        let passes = try Pass.placing(passes) { transient throws(RenderingError) in try device.buffer(of: UInt8.self, count: transient.bytes, label: transient.label) }
+        let passes = try placed(passes)
         let ordered = try await prepared(passes, on: ring, bundle: bundle)
         let works = ordered.map(\.work)
         try await ring.waitForEvents(waitingFor)
@@ -388,6 +394,31 @@ public final class Renderer: Sendable {
             let last = try await pacer.sendUntilLast(of: works[...]) { command throws(RenderingError) in earlier.append(try await send(command).completion()) }
             return try await send(last, drawable: drawable, presentation: presentation, signaling: signaling).following(earlier)
         }
+    }
+
+    package func trySubmit(
+        _ passes: [Pass], on ring: FrameRing, bundle: ShaderBundle? = nil, drawable: any CAMetalDrawable, label: String? = nil, validate: () throws(RenderingError) -> Void
+    ) throws(RenderingError) -> FrameAttempt {
+        try RenderingError.require(ring.device === device, .sameDevice)
+        let attempts = try placed(passes).map { pass in Result { () throws(RenderingError) in try Self.prepare(pass.operation, device: device, history: ring.history, library: nil, bundle: bundle) } }
+        let ready = try attempts.map { attempt throws(RenderingError) in try attempt.get() }
+        let ordered = ready.compactMap(\.self)
+        let works = ordered.map(\.work)
+        switch ordered.count == ready.count && pacer.sendsAtOnce(works) {
+        case false: return .mustWait
+        case true:
+            let submission = try ring.trySubmit(drawable: { drawable }, presentation: .manual, label: label, ended: { [pacer] seconds in pacer.record(works, in: seconds) }) {
+                graph throws(RenderingError) in
+                try validate()
+                try Self.encodePrepared(ordered, into: &graph, label: label)
+                try validate()
+            }
+            return submission.map(FrameAttempt.submitted) ?? .skipped
+        }
+    }
+
+    private func placed(_ passes: [Pass]) throws(RenderingError) -> [Pass] {
+        try Pass.placing(passes) { transient throws(RenderingError) in try device.buffer(of: UInt8.self, count: transient.bytes, label: transient.label) }
     }
 
     private static func encode(_ passes: [PreparedPass], into graph: inout PassGraph, label: String?, measured: Bool) throws(RenderingError) {

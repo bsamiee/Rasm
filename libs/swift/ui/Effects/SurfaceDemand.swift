@@ -90,6 +90,56 @@ struct SurfaceDemand: Sendable {
     }
 }
 
+struct SurfaceSchedule: Sendable {
+    private(set) var generation: UInt64 = 0
+    private(set) var encoding: SurfaceAttempt?
+    private(set) var isStopped = false
+    var isRecovering = false
+    private var demand = SurfaceDemand()
+    private var isFull = false
+
+    func wantsFrame(isContinuous: Bool) -> Bool { !isStopped && !isRecovering && encoding == nil && (isContinuous || demand.needsFrame) }
+
+    func isCurrent(_ attempt: SurfaceAttempt) -> Bool { !isStopped && attempt.generation == generation }
+
+    func wakesOnCompletion(isContinuous: Bool) -> Bool { isFull || !isContinuous && demand.needsFrame }
+
+    mutating func hasRoom(for isWanted: Bool, inFlight: Int, of capacity: Int) -> Bool {
+        isFull = isWanted ? inFlight >= capacity : isFull
+        return isWanted && !isFull
+    }
+
+    mutating func begin(content: UInt64, at time: TimeInterval) -> SurfaceAttempt {
+        let attempt = SurfaceAttempt(generation: generation, revision: demand.revision, content: content, begun: time)
+        encoding = attempt
+        return attempt
+    }
+
+    mutating func accept(_ attempt: SurfaceAttempt) { (encoding === attempt ? attempt : nil).map { drawn in demand.accept(drawn) } }
+
+    mutating func end(_ attempt: SurfaceAttempt) -> Bool {
+        let ends = encoding === attempt
+        encoding = ends ? nil : encoding
+        return ends
+    }
+
+    @discardableResult mutating func retry(_ attempt: SurfaceAttempt) -> Bool { demand.retry(attempt) }
+
+    mutating func invalidate() { demand.invalidate() }
+
+    mutating func replaceTarget() {
+        generation &+= 1
+        encoding.take()?.invalidate()
+        isFull = false
+        demand.invalidate()
+    }
+
+    mutating func stop() {
+        isStopped = true
+        replaceTarget()
+    }
+}
+
 final class SurfacePresentationRequests: Sendable {
     private let state: Mutex<(cadence: EffectPass.Cadence, attempt: SurfaceAttempt?, drops: Int, faults: FrameFaults)>
 

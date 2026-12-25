@@ -54,6 +54,8 @@ final class CommandPacer: Sendable {
 
     func record(_ works: some Collection<CommandCosts.Work>, in seconds: TimeInterval) { costs.withLock { $0.record(works, in: seconds) } }
 
+    func sendsAtOnce(_ works: [CommandCosts.Work]) -> Bool { costs.withLock { $0.count(of: works) } == works.count }
+
     func sendUntilLast(of works: ArraySlice<CommandCosts.Work>, _ send: (Range<Int>) async throws(RenderingError) -> Void) async throws(RenderingError) -> Range<Int> {
         let end = works.startIndex + costs.withLock { $0.count(of: works) }
         switch end {

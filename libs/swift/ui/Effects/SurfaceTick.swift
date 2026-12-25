@@ -102,7 +102,7 @@ struct SurfaceTick: Sendable {
 struct SurfaceCompletion: Sendable {
     let ticket: GPUSubmission
     let ring: FrameRing
-    let session: ComputeEffectSession?
+    let session: ComputeEffectSession
     let attempt: SurfaceAttempt
     let encoded: TimeInterval
 }
