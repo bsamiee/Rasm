@@ -181,8 +181,9 @@ internal import Testing
 }
 
 @MainActor @Test func answerIsLostWhereTheCardIsTakenBeforeItMayClose() async {
-    let controller = attachedController()
-    let presentation = controller.present(Overlay(.dialog) { $0.shouldClose = { _ in (try? await Task.sleep(for: .seconds(60))) != nil } }) { Text("Draft") }
+    let clock = TestClock()
+    let controller = attachedController(clock: clock)
+    let presentation = controller.present(Overlay(.dialog) { $0.shouldClose = { _ in (try? await clock.sleep(for: .seconds(60))) != nil } }) { Text("Draft") }
     let reply = Overlay.Reply<Int>(presentation: presentation)
     reply(1)
     expectNoDifference(presentation.phase, .confirmingClose(.programmatic))
