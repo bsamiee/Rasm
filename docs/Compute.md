@@ -385,15 +385,20 @@ Forge panels read each measure for every machine from one source:
 |  [03]   | Nx run wall time, lookups that had to run                       | Nx run records                      |
 |  [04]   | Compiler store misses, errors and results another machine wrote | Nx run records, by sccache counters |
 |  [05]   | Sandbox preparation by phase, kind of start, spare use, repeats | `runs.jsonl` of `boatparty`         |
-|  [06]   | CPU steal of a run, pack bytes of a sync, machine speed         | `runs.jsonl` of `boatparty`         |
-|  [07]   | Boat's starts of a day, sandboxes removed by reason             | `runs.jsonl` of `boatparty`         |
+|  [06]   | CPU steal of a run, machine speed, a split against its parts    | `runs.jsonl` of `boatparty`         |
+|  [07]   | Boat's starts of a day, starts by project, removals by reason   | `runs.jsonl` of `boatparty`         |
 |  [08]   | Running sandboxes, their memory and disk, running time, events  | Boat's OpenTelemetry export         |
 |  [09]   | Duration and exit status of each agent command                  | Atuin, by each harness's hook       |
+|  [10]   | Units in their failed state                                     | Machine collector, from systemd     |
+|  [11]   | 1Password's requests against each limit                         | 1Password's own count, by Derby     |
 
 - Nx run records state where each run executed, so work that left a machine stays in its measure
 - Boat pushes account and sandbox metrics every 60 seconds, and lifecycle events as log records, to the public route of Forge's collector
 - Nx in a sandbox sends its run records to that route itself, as `[run.env]` names the route, a 2 s export timeout and the sandbox
-- Collectors count each line of `runs.jsonl` into metrics, and every panel over them shows the records that held no value
+- Collectors count each line of `runs.jsonl` into metrics, and a line read ten minutes after its run ended stays out of the rule on failed commands
+- Split calls count apart from sandbox runs, and a split's wall time over its parts' run time states what it saves
+- Derby reads 1Password's count with a call that uses no request
+- Dashboards hold their panels in sections by subject, and Compute opens with each rule's figure as a share of the level at which it fires
 - Figures Boat's export states are read there, and `runs.jsonl` supplies what `boatparty` alone knows
 - Figures are stored as metrics, and a log record holds one only where no metric states it
 - Use `docs/Infrastructure.md` for collectors and panels, and `docs/Nx.md` for run records
@@ -422,6 +427,8 @@ Forge panels read each measure for every machine from one source:
 |  [06]   | Sandbox compiles what another built | Compiler store misses, Nx lookups that ran | Key input that differs, or no write credential  |
 |  [07]   | Starts used and no command served   | `supply` lines against `run` lines         | Helper starting what no command takes           |
 |  [08]   | Mac target fails through `run-on`   | Status 125 against its target's own status | Mac gave no result, or its session refused it   |
+|  [09]   | Switch fails at its secrets         | 1Password's requests against each limit    | Requests of its day used up by switches         |
+|  [10]   | Split call no faster than its whole | Split's wall time against its parts' time  | Uneven parts, or one part on a slow machine     |
 
 - Causes in a step or variable are fixed in its row's owner: a toolchain's shell part, Forge's builder or `devSandbox.definition`
 - Causes in placement, sandbox supply or records are fixed in the engine, then reach machines through its Forge pin and each switch
@@ -429,7 +436,10 @@ Forge panels read each measure for every machine from one source:
 
 [ALERTS]:
 - Rules sit in `watched` of Forge's telemetry module, one row a rule, each a ratio that fires at 1
-- Fired rules go to one T3 Code task, which starts an agent with each rule's name and the machine, sandbox or project it fired for
+- Grafana posts rules firing together to one T3 Code task, one line a rule with its machine, sandbox or project and its figure
+- That task hands each post to one thread's agent as a turn in a fresh session, one turn after another, so no fix runs beside another
+- `t3 thread configure` sets that thread's provider, and its prompt names no harness
+- Rules that stop firing send no post, and rules still firing post again at Grafana's repeat interval
 - That agent reads the figure behind a rule, fixes its cause and pushes the fix, and no rule notifies a person
 - Rules cover what no command or machine recovers from alone, and a rule firing where nothing needs a change is corrected
 
