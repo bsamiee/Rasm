@@ -4,130 +4,123 @@ internal import Foundation
 internal import SwiftUI
 internal import Testing
 
-@testable import Interface
+@testable internal import Interface
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Test(arguments: [(Extent.points(120), CGFloat(120)), (.points(500), 400), (.fraction(0.25), 100), (.content, 260)]) func aLengthStaysWithinItsLimit(extent: Extent, expected: CGFloat) {
-    expectNoDifference(extent.resolve(in: 400, content: 260), expected)
-}
+struct DrawerTests {
+    // --- [LENGTHS]
 
-@Test(arguments: [Extent.points(0), .points(.nan), .fraction(1.2), .fraction(0), .content]) func aLengthThatMeansNothingIsRefused(extent: Extent) { expectNoDifference(extent.resolve(in: 400), nil) }
-
-@Test func drawerStopsResolvesDetentsRubberBandAndDimmingProgress() {
-    let stops = DrawerStops([.fraction(0.25), .fraction(0.5), .fraction(0.9)], selection: .fraction(0.5), limit: 420, allowsDismissal: true, gripDepth: 20)
-    #expect(stops.canResize)
-    expectNoDifference(stops.selected.extent, 220)
-    expectNoDifference(stops.minimum, 120)
-    expectNoDifference(stops.maximum, 380)
-    expectNoDifference(stops.dimmingProgress(for: 400), 1)
-    expectNoDifference(stops.dimmingProgress(for: -10), 0)
-
-    let rubberBanded = stops.visibleExtent(outwardOffset: -300, canDismiss: true)
-    #expect(rubberBanded > stops.maximum)
-    #expect(rubberBanded < stops.maximum + 300)
-
-    let nonDismissible = DrawerStops([.fraction(0.25), .fraction(0.5)], selection: .fraction(0.25), limit: 424, allowsDismissal: false)
-    let clampedUndershoot = nonDismissible.visibleExtent(outwardOffset: 200, canDismiss: false)
-    #expect(clampedUndershoot > 0)
-    #expect(clampedUndershoot < nonDismissible.minimum)
-}
-
-@Test func drawerDragResolutionSnapsOrDismissesByVelocityAndThreshold() {
-    let stops = DrawerStops([.points(150), .points(300)], selection: .points(300), limit: 500, allowsDismissal: true, gripDepth: 24)
-
-    let snap = stops.resolveDragEnd(outwardOffset: 110, outwardVelocity: 120, canDismiss: true, canResize: true)
-    expectNoDifference(snap, .snap(detent: .points(150), velocity: 3))
-
-    let dismissByVelocity = stops.resolveDragEnd(outwardOffset: 140, outwardVelocity: 500, canDismiss: true, canResize: true)
-    expectNoDifference(dismissByVelocity, .dismiss(departureExtent: 184, velocity: 500.0 / 184.0))
-
-    let refusedDismiss = stops.resolveDragEnd(outwardOffset: 260, outwardVelocity: 500, canDismiss: false, canResize: true)
-    switch refusedDismiss {
-    case .snap(let detent, let velocity):
-        expectNoDifference(detent, .points(150))
-        #expect(velocity < 0)
-    case .dismiss: Issue.record("Expected snap when dismissal is unavailable")
+    @Test(arguments: [(Extent.points(120), CGFloat(120)), (.points(500), 400), (.fraction(0.25), 100), (.content, 260)]) func aLengthStaysWithinItsLimit(extent: Extent, expected: CGFloat) {
+        expectNoDifference(extent.resolve(in: 400, content: 260), expected)
     }
-}
 
-@Test func drawerStopsHandlesZeroLimitAndNearestPredicateFiltering() {
-    let empty = DrawerStops([.points(120), .points(240)], selection: .points(120), limit: 0, allowsDismissal: true)
-    expectNoDifference(empty.limit, 0)
-    expectNoDifference(empty.gripDepth, 0)
-    #expect(!empty.canResize)
+    @Test(arguments: [Extent.points(0), .points(.nan), .fraction(1.2), .fraction(0), .content]) func aLengthThatMeansNothingIsRefused(extent: Extent) {
+        expectNoDifference(extent.resolve(in: 400), nil)
+    }
 
-    let stops = DrawerStops([.points(100), .points(200), .points(300)], selection: .points(200), limit: 424, allowsDismissal: true)
-    let nextLarger = stops.nearest(to: stops.selected.extent) { extent in extent > stops.selected.extent }
-    let nextSmaller = stops.nearest(to: stops.selected.extent) { extent in extent < stops.selected.extent }
-    let nothingBeyondMax = stops.nearest(to: stops.maximum) { extent in extent > stops.maximum }
-    expectNoDifference(nextLarger, .points(300))
-    expectNoDifference(nextSmaller, .points(100))
-    expectNoDifference(nothingBeyondMax, nil)
-}
+    // --- [STOPS]
 
-@Test func drawerScrollHandoffOnlyBeginsOutwardDragAtBoundary() {
-    var handoff = DrawerScrollHandoff(isAtScrollBoundary: true)
-    #expect(handoff.canBeginDrawerDrag(outwardDelta: 12))
-    #expect(!handoff.canBeginDrawerDrag(outwardDelta: -12))
+    @Test(
+        arguments: [
+            ([.points(120), .points(240)], 424, false, 24, true), ([.points(120)], 424, true, 24, false), ([.points(120)], 424, false, 0, false), ([.points(500), .points(600)], 424, false, 0, false),
+            ([.points(120), .points(240)], 0, true, 0, false)
+        ] as [([Extent], CGFloat, Bool, CGFloat, Bool)]) func aDrawerHasAGripWhereItCanMove(detents: [Extent], limit: CGFloat, allowsDismissal: Bool, gripDepth: CGFloat, canResize: Bool)
+    {
+        let stops = DrawerStops(detents, selection: .points(120), limit: limit, allowsDismissal: allowsDismissal, gripDepth: 24)
+        expectNoDifference(stops.gripDepth, gripDepth)
+        expectNoDifference(stops.canResize, canResize)
+    }
 
-    handoff = DrawerScrollHandoff(isAtScrollBoundary: false)
-    #expect(!handoff.canBeginDrawerDrag(outwardDelta: 12))
-}
+    @Test(arguments: [(50, false, 170...170), (-300, false, 381...519), (200, false, 21...119), (200, true, 20...20), (400, true, 0...0)] as [(CGFloat, Bool, ClosedRange<CGFloat>)])
+    func aDrawerFollowsThePointerAndResistsPastItsLastStops(offset: CGFloat, canDismiss: Bool, extents: ClosedRange<CGFloat>) {
+        let stops = DrawerStops([.fraction(0.25), .fraction(0.5), .fraction(0.9)], selection: .fraction(0.5), limit: 420, allowsDismissal: true, gripDepth: 20)
+        let extent = stops.visibleExtent(outwardOffset: offset, canDismiss: canDismiss)
+        #expect(extents.contains(extent))
+    }
 
-@Test(
-    arguments: [
-        (.bottom, CGPoint(x: 0, y: -10), true), (.top, CGPoint(x: 0, y: -10), false), (.top, CGPoint(x: 0, y: 320), true), (.bottom, CGPoint(x: 0, y: 320), false), (.leading, .zero, true),
-        (.trailing, .zero, true), (.trailing, CGPoint(x: 1, y: 0), false)
-    ] as [(Edge, CGPoint, Bool)]) func aDrawerFollowsADragOnceItsContentIsAtTheEndFacingIt(edge: Edge, offset: CGPoint, isAtEnd: Bool)
-{
-    let geometry = ScrollGeometry(
-        contentOffset: offset, contentSize: CGSize(width: 200, height: 600), contentInsets: EdgeInsets(top: 10, leading: 0, bottom: 20, trailing: 0), containerSize: CGSize(width: 200, height: 300))
-    #expect(DrawerScrollHandoff(geometry, edge: edge).isAtScrollBoundary == isAtEnd)
-}
+    @Test(arguments: [(-10, 0), (190, 0.5), (380, 1), (400, 1)] as [(CGFloat, Double)]) func theBackdropDimsWithTheDrawerUpToItsLargestStop(extent: CGFloat, progress: Double) {
+        let stops = DrawerStops([.fraction(0.25), .fraction(0.9)], selection: .fraction(0.25), limit: 420, allowsDismissal: true, gripDepth: 20)
+        expectNoDifference(stops.dimmingProgress(for: extent), progress)
+    }
 
-@Test(arguments: [(Edge.trailing, LayoutDirection.leftToRight, false), (.leading, .rightToLeft, false), (.leading, .leftToRight, true), (.trailing, .rightToLeft, true)])
-func aSideDrawerReadsTheEndOfItsOwnSide(edge: Edge, direction: LayoutDirection, isAtEnd: Bool) {
-    let geometry = ScrollGeometry(contentOffset: CGPoint(x: 300, y: 0), contentSize: CGSize(width: 500, height: 200), contentInsets: EdgeInsets(), containerSize: CGSize(width: 200, height: 200))
-    #expect(DrawerScrollHandoff(geometry, edge: edge, layoutDirection: direction).isAtScrollBoundary == isAtEnd)
-}
+    @Test(arguments: [(.points(100), nil, .points(200)), (.points(200), .points(100), .points(300)), (.points(300), .points(200), nil)] as [(Extent, Extent?, Extent?)])
+    func aStepLeadsToTheNextStopOfItsDirection(selection: Extent, smaller: Extent?, larger: Extent?) {
+        let stops = DrawerStops([.points(300), .points(100), .points(200)], selection: selection, limit: 424, allowsDismissal: true)
+        expectNoDifference(stops.nearest(to: stops.selected.extent) { extent in extent < stops.selected.extent }, smaller)
+        expectNoDifference(stops.nearest(to: stops.selected.extent) { extent in extent > stops.selected.extent }, larger)
+    }
 
-@Test(arguments: [(CGFloat?.some(90), CGFloat(110), CGFloat(110)), (900, 420, 380), (nil, 380, 380)]) func aDrawerStopsWhereItsContentEnds(content: CGFloat?, selected: CGFloat, minimum: CGFloat) {
-    let stops = DrawerStops([.content, .fraction(0.9)], selection: .content, limit: 420, content: content, allowsDismissal: true, gripDepth: 20)
-    expectNoDifference([stops.selected.extent, stops.minimum], [selected, minimum])
-}
+    @Test(arguments: [(CGFloat?.some(90), CGFloat(110), CGFloat(110)), (900, 420, 380), (nil, 380, 380)]) func aDrawerStopsWhereItsContentEnds(content: CGFloat?, selected: CGFloat, minimum: CGFloat) {
+        let stops = DrawerStops([.content, .fraction(0.9)], selection: .content, limit: 420, content: content, allowsDismissal: true, gripDepth: 20)
+        expectNoDifference([stops.selected.extent, stops.minimum], [selected, minimum])
+    }
 
-@Test func aDrawerThatStandsStillKeepsItsMeasureWhileItsContentGrows() {
-    let stops = DrawerStops([.content], selection: .content, limit: 420, content: 90, allowsDismissal: false, gripDepth: 20)
-    expectNoDifference([stops.resolved(in: 420, content: 200), stops.resolved(in: 500, content: 200)].map(\.selected.extent), [90, 200])
-}
+    @Test func aDrawerThatStandsStillKeepsItsMeasureWhileItsContentGrows() {
+        let stops = DrawerStops([.content], selection: .content, limit: 420, content: 90, allowsDismissal: false, gripDepth: 20)
+        expectNoDifference([stops.resolved(in: 420, content: 200), stops.resolved(in: 500, content: 200)].map(\.selected.extent), [90, 200])
+    }
 
-@Test(arguments: [(CGFloat(0), CGFloat(120)), (120, 120), (120.4, 120), (121, 220), (300, 380), (460, 380)]) func contentKeepsTheLengthOfTheStopThatCoversIt(extent: CGFloat, settled: CGFloat) {
-    let stops = DrawerStops([.fraction(0.25), .fraction(0.5), .fraction(0.9)], selection: .fraction(0.5), limit: 420, allowsDismissal: true, gripDepth: 20)
-    expectNoDifference(stops.settledExtent(covering: extent), settled)
-}
+    @Test(arguments: [(CGFloat(0), CGFloat(120)), (120, 120), (120.4, 120), (121, 220), (300, 380), (460, 380)]) func contentKeepsTheLengthOfTheStopThatCoversIt(extent: CGFloat, settled: CGFloat) {
+        let stops = DrawerStops([.fraction(0.25), .fraction(0.5), .fraction(0.9)], selection: .fraction(0.5), limit: 420, allowsDismissal: true, gripDepth: 20)
+        expectNoDifference(stops.settledExtent(covering: extent), settled)
+    }
 
-@Test func drawerScrollHandoffTracksWheelSequenceThroughUpdateFinishAndCancel() throws {
-    let handoff = DrawerScrollHandoff()
-    var sequence = WheelSequence<CGFloat>.idle
+    @Test(
+        arguments: [
+            (110, 120, true, true, .snap(detent: .points(150), velocity: 3)), (10, 500, true, true, .snap(detent: .points(300), velocity: -50)),
+            (110, 500, true, true, .dismiss(departureExtent: 214, velocity: 500.0 / 214)), (110, 500, false, true, .snap(detent: .points(150), velocity: 12.5)),
+            (160, 0, true, true, .snap(detent: .points(150), velocity: 0)), (200, 0, true, true, .dismiss(departureExtent: 124, velocity: 0)),
+            (110, 0, true, false, .snap(detent: .points(300), velocity: 0))
+        ] as [(CGFloat, CGFloat, Bool, Bool, DrawerDragResolution)]) func aReleasedDrawerSettlesWhereItIsHeadingOrLeaves(
+            offset: CGFloat, velocity: CGFloat, canDismiss: Bool, canResize: Bool, resolution: DrawerDragResolution
+        )
+    {
+        let stops = DrawerStops([.points(150), .points(300)], selection: .points(300), limit: 500, allowsDismissal: true, gripDepth: 24)
+        expectNoDifference(stops.resolveDragEnd(outwardOffset: offset, outwardVelocity: velocity, canDismiss: canDismiss, canResize: canResize), resolution)
+    }
 
-    let began = try #require(handoff.evaluateWheel(sample: WheelSample(delta: 20, isPrecise: true, phase: .began, timestamp: 1), sequence: sequence, outwardOffset: 0, sign: 1))
-    sequence = began.sequence
-    #expect(began.step == .update(outwardOffset: 20))
-    #expect(began.consumed)
+    // --- [SCROLLING]
 
-    let changed = try #require(handoff.evaluateWheel(sample: WheelSample(delta: 35, isPrecise: true, phase: .changed, timestamp: 1.02), sequence: sequence, outwardOffset: 20, sign: 1))
-    sequence = changed.sequence
-    #expect(changed.step == .update(outwardOffset: 55))
+    @Test(arguments: [(true, 12, true), (true, -12, false), (true, 0, false), (false, 12, false)] as [(Bool, CGFloat, Bool)]) func contentHandsItsDrawerOnlyAPullOutwardFromItsEnd(
+        isAtEnd: Bool, delta: CGFloat, begins: Bool
+    ) { expectNoDifference(DrawerScrollHandoff(isAtScrollBoundary: isAtEnd).canBeginDrawerDrag(outwardDelta: delta), begins) }
 
-    let ended = try #require(handoff.evaluateWheel(sample: WheelSample(delta: 0, isPrecise: true, phase: .ended, timestamp: 1.04), sequence: sequence, outwardOffset: 55, sign: 1))
-    expectNoDifference(ended.step, .finish(outwardOffset: 55))
-    expectNoDifference(ended.sequence, .idle)
+    @Test(
+        arguments: [
+            (.bottom, CGPoint(x: 0, y: -10), true), (.top, CGPoint(x: 0, y: -10), false), (.top, CGPoint(x: 0, y: 320), true), (.bottom, CGPoint(x: 0, y: 320), false), (.leading, .zero, true),
+            (.trailing, .zero, true), (.trailing, CGPoint(x: 1, y: 0), false)
+        ] as [(Edge, CGPoint, Bool)]) func aDrawerFollowsADragOnceItsContentIsAtTheEndFacingIt(edge: Edge, offset: CGPoint, isAtEnd: Bool)
+    {
+        let geometry = ScrollGeometry(
+            contentOffset: offset, contentSize: CGSize(width: 200, height: 600), contentInsets: EdgeInsets(top: 10, leading: 0, bottom: 20, trailing: 0), containerSize: CGSize(width: 200, height: 300)
+        )
+        #expect(DrawerScrollHandoff(geometry, edge: edge).isAtScrollBoundary == isAtEnd)
+    }
 
-    let cancelledStart = try #require(handoff.evaluateWheel(sample: WheelSample(delta: 15, isPrecise: true, phase: .began, timestamp: 2), sequence: .idle, outwardOffset: 55, sign: 1))
-    #expect(cancelledStart.step == .update(outwardOffset: 15))
+    @Test(arguments: [(Edge.trailing, LayoutDirection.leftToRight, false), (.leading, .rightToLeft, false), (.leading, .leftToRight, true), (.trailing, .rightToLeft, true)])
+    func aSideDrawerReadsTheEndOfItsOwnSide(edge: Edge, direction: LayoutDirection, isAtEnd: Bool) {
+        let geometry = ScrollGeometry(contentOffset: CGPoint(x: 300, y: 0), contentSize: CGSize(width: 500, height: 200), contentInsets: EdgeInsets(), containerSize: CGSize(width: 200, height: 200))
+        #expect(DrawerScrollHandoff(geometry, edge: edge, layoutDirection: direction).isAtScrollBoundary == isAtEnd)
+    }
 
-    let cancelled = try #require(
-        handoff.evaluateWheel(sample: WheelSample(delta: 0, isPrecise: true, phase: .cancelled, timestamp: 2.02), sequence: cancelledStart.sequence, outwardOffset: 15, sign: 1))
-    expectNoDifference(cancelled.step, .cancel)
+    @Test(
+        arguments: [
+            ([(20, .began, false), (35, .changed, false), (0, .ended, false)], 1, [.update(outwardOffset: 20), .update(outwardOffset: 55), .finish(outwardOffset: 55)]),
+            ([(-20, .began, false), (-35, .changed, false), (0, .ended, false)], -1, [.update(outwardOffset: 20), .update(outwardOffset: 55), .finish(outwardOffset: 55)]),
+            ([(20, .began, false), (0, .ended, false), (30, .began, true)], 1, [.update(outwardOffset: 20), .finish(outwardOffset: 20), nil]),
+            ([(15, .began, false), (0, .cancelled, false)], 1, [.update(outwardOffset: 15), .cancel]), ([(40, [], false)], 1, [.finish(outwardOffset: 40)])
+        ] as [([(CGFloat, NSEvent.Phase, Bool)], CGFloat, [DrawerScrollHandoff.WheelStep?])]) func aScrollMovesTheDrawerUntilTheFingersLift(
+            scrolls: [(CGFloat, NSEvent.Phase, Bool)], sign: CGFloat, steps: [DrawerScrollHandoff.WheelStep?]
+        )
+    {
+        var sequence = WheelSequence<CGFloat>.idle
+        let taken = scrolls.enumerated().map { index, scroll in
+            let sample = WheelSample(delta: scroll.0, isPrecise: true, phase: scroll.1, isMomentum: scroll.2, timestamp: Double(index) / 60)
+            let next = DrawerScrollHandoff().evaluateWheel(sample: sample, sequence: sequence, outwardOffset: sequence.pendingPosition ?? 0, sign: sign)
+            sequence = next?.sequence ?? sequence
+            return next?.step
+        }
+        expectNoDifference(taken, steps)
+    }
 }
