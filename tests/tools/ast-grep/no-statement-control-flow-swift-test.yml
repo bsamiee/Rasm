@@ -5,9 +5,12 @@ valid:
     - 'func label() -> String { switch isOpen { case true: "Open"; case false: "Closed" } }'
     - 'func run() async { do throws(Refused) { for page in pages { try await send(page) } } catch { log(error) } }'
     - 'func total<each Value>(_ values: repeat each Value) { for value in repeat each values { add(value) } }'
+    - 'func drain() async { while let page = await pages.next() { send(page) } }'
+    - 'func drain() async throws { while let page = try await pages.next() { send(page) } }'
 invalid:
     - 'func close() { if isOpen { panel.close() } }'
     - 'func close() { guard isOpen else { return }; panel.close() }'
     - 'func close() { switch isOpen { case true: panel.close(); case false: panel.open() } }'
     - 'func close() { for panel in panels { panel.close() } }'
     - 'func run() async { do throws(Refused) { for case let page? in [page] { try await send(page) } } catch { log(error) } }'
+    - 'func drain() throws { while let page = try pages.next() { send(page) } }'

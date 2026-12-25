@@ -40,6 +40,12 @@ snapshots:
               style: secondary
               start: 31
               end: 56
+    func drain() throws { while let page = try pages.next() { send(page) } }:
+        labels:
+            - source: while let page = try pages.next() { send(page) }
+              style: primary
+              start: 22
+              end: 70
     func run() async { do throws(Refused) { for case let page? in [page] { try await send(page) } } catch { log(error) } }:
         labels:
             - source: for case let page? in [page] { try await send(page) }

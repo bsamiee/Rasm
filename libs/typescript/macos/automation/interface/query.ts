@@ -7,13 +7,18 @@ const Reference = Schema.Struct({ session: Schema.String.check(Schema.isUUID()),
 class InterfaceQuery extends Schema.Opaque<InterfaceQuery>()(
     Schema.Struct({
         root: Schema.optionalKey(Schema.TaggedUnion({ application: {}, window: { id: InterfaceElement.WindowNumber }, focused: {}, point: { at: InterfaceElement.Point, window: Schema.optionalKey(InterfaceElement.WindowNumber) }, element: { ref: Reference } })),
-        relation: Schema.optionalKey(Schema.Literals(['root', 'children', 'descendants'])),
-        order: Schema.optionalKey(Schema.Literals(['breadthFirst', 'depthFirst', 'native'])),
+        candidates: Schema.optionalKey(
+            Schema.TaggedUnion({
+                root: {},
+                children: {},
+                descendants: { depth: Schema.optionalKey(Schema.Natural), order: Schema.optionalKey(Schema.Literals(['breadthFirst', 'depthFirst'])) },
+                search: { keys: Schema.String.pipe(Schema.Array, Schema.optionalKey), visibleOnly: Schema.optionalKey(Schema.Boolean) },
+            }),
+        ),
         matching: Schema.optionalKey(Schema.Struct({ role: Schema.optionalKey(Schema.String), identifier: Schema.optionalKey(Schema.String), label: Schema.optionalKey(Schema.String), value: Schema.optionalKey(InterfaceElement.Value) })),
         attributes: Schema.String.pipe(Schema.Array, Schema.optionalKey),
         offset: Schema.optionalKey(Schema.Natural),
         limit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-        depth: Schema.optionalKey(Schema.Natural),
     }),
 ) {
     static readonly Reference = Reference;

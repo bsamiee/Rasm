@@ -88,7 +88,7 @@ extension ApplicationSession {
             case .value: .value
             }
         let read = { @Sendable [self] () async throws(AutomationError) -> Bool in
-            let observed = try await query(.init(root: .element(ref: reference), relation: .root, attributes: [attribute], limit: 1))
+            let observed = try await query(InterfaceQuery(root: .element(ref: reference), attributes: [attribute], limit: 1))
             return switch (observed.matches.first?.attributes.first?.observation, condition) {
             case (.value(let value), .focused): value.bool == true
             case (.value(let value), .selected(let selected)): value.bool == selected

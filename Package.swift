@@ -193,8 +193,8 @@ let exported: [(target: Target, suite: Suite?)] = [
             "Automation", "libs/swift/macos/Automation",
             [
                 "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Pointer", "Privacy", "Processes", "Rendering", "Search", "WindowServer",
-                "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras", "IdentifiedCollections", "Logging", "OrderedCollections", "ServiceLifecycle", "Subprocess",
-                "Tagged", "VisionRecognition"
+                "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras", "DequeModule", "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections",
+                "ServiceLifecycle", "Subprocess", "Tagged", "VisionRecognition"
             ]),
         [
             "Applications", "Desktop", "Encoding", "Host", "Hosting", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore", "Clocks", "OrderedCollections",

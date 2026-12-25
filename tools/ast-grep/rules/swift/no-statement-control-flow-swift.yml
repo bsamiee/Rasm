@@ -53,7 +53,7 @@ rule:
                         - has: { kind: statements, has: { kind: try_expression, has: { kind: await_expression } } }
                         - not: { has: { field: collection, any: [{ kind: array_type }, { kind: array_literal, not: { has: { regex: '^,$' } } }] } }
         - kind: while_statement
-          not: { has: { kind: await_expression } }
+          not: { has: { any: [{ kind: await_expression }, { kind: try_expression, has: { kind: await_expression } }] } }
         - kind: switch_statement
           has: { kind: switch_entry, has: { kind: switch_pattern, has: { kind: pattern, has: { kind: boolean_literal } } } }
           not: { any: [{ matches: value-expression }, { has: { kind: switch_entry, has: { kind: statements, regex: '^(\([\t-\r ]*\)|break|return)[\t-\r ]*$' } } }] }
