@@ -37,6 +37,20 @@ private final class TestCaptureState: Sendable {
     }
 }
 
+private func sample(_ status: SCFrameStatus, dirty: [CGRect] = [], fill: CIColor = .red) throws -> CMSampleBuffer {
+    var buffer: CVPixelBuffer?
+    let options = [kCVPixelBufferIOSurfacePropertiesKey: [String: Any](), kCVPixelBufferMetalCompatibilityKey: true] as [CFString: Any]
+    #expect(unsafe CVPixelBufferCreate(nil, 8, 4, kCVPixelFormatType_32BGRA, options as CFDictionary, &buffer) == kCVReturnSuccess)
+    let source = try #require(buffer)
+    CIContext().render(CIImage(color: fill).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 4)), to: source)
+    let format = try CMVideoFormatDescription(imageBuffer: source)
+    let sample = try CMSampleBuffer(imageBuffer: source, formatDescription: format, sampleTiming: CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid))
+    let attachments = try #require(CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary])
+    attachments.first?[SCStreamFrameInfo.status.rawValue] = status.rawValue
+    attachments.first?[SCStreamFrameInfo.dirtyRects.rawValue] = dirty.map { rect in NSValue(rect: rect) }
+    return sample
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct CaptureTests {
@@ -90,17 +104,8 @@ struct CaptureTests {
     }
 
     @Test func streamedFramesHoldTheStreamsOwnBufferUntilDetached() throws {
-        var buffer: CVPixelBuffer?
-        let options = [kCVPixelBufferIOSurfacePropertiesKey: [String: Any](), kCVPixelBufferMetalCompatibilityKey: true] as [CFString: Any]
-        #expect(unsafe CVPixelBufferCreate(nil, 8, 4, kCVPixelFormatType_32BGRA, options as CFDictionary, &buffer) == kCVReturnSuccess)
-        let source = try #require(buffer)
-        let color = CIColor(red: 1, green: 0, blue: 0)
-        CIContext().render(CIImage(color: color).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 4)), to: source)
-        let format = try CMVideoFormatDescription(imageBuffer: source)
-        let sample = try CMSampleBuffer(imageBuffer: source, formatDescription: format, sampleTiming: CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid))
-        let attachments = try #require(CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary])
-        attachments.first?[SCStreamFrameInfo.status.rawValue] = SCFrameStatus.complete.rawValue
-
+        let sample = try sample(.complete)
+        let source = try #require(sample.imageBuffer)
         let info = try #require(ScreenFrameInfo(sample))
         let frame = try StreamedWindowFrame(sample, info: info, scope: .region(CGRect(x: 10, y: 20, width: 8, height: 4)))
         let own = try #require(unsafe CVPixelBufferGetIOSurface(source)?.takeUnretainedValue())
@@ -111,6 +116,34 @@ struct CaptureTests {
         expectNoDifference(detached.bounds, frame.bounds)
         let (before, after) = (try #require(CIContext().createCGImage(frame.image, from: frame.image.extent)), try #require(CIContext().createCGImage(detached.image, from: detached.image.extent)))
         expectNoDifference(try Raster(after)[3, 2], try Raster(before)[3, 2])
+    }
+
+    @Test func aReaderThatSkipsFramesHearsOfAllThatChangedAndOfOneRest() async throws {
+        let output = CaptureStreamOutput(scope: .region(CGRect(x: 10, y: 20, width: 8, height: 4)))
+        output.receive(try sample(.complete, dirty: [CGRect(x: 0, y: 0, width: 2, height: 1)]), of: .screen)
+        output.receive(try sample(.complete, dirty: [CGRect(x: 4, y: 2, width: 2, height: 1)]), of: .screen)
+        output.receive(try sample(.idle), of: .screen)
+        var changes = output.changes.makeAsyncIterator()
+        let read = try #require(try await changes.next())
+        output.receive(try sample(.idle), of: .screen)
+        output.finish()
+        let after = try await changes.next()
+
+        #expect(read.frame != nil)
+        #expect(read.changed == CGRect(x: 10, y: 20, width: 6, height: 3))
+        #expect(read.isSettled)
+        #expect(after?.isSettled == nil)
+    }
+
+    @Test func aFinishedStreamStillHandsOverItsLastFrame() async throws {
+        let output = CaptureStreamOutput(scope: .region(CGRect(x: 0, y: 0, width: 8, height: 4)))
+        output.receive(try sample(.complete), of: .screen)
+        output.finish(.unanswered)
+        output.receive(try sample(.complete), of: .screen)
+        var changes = output.changes.makeAsyncIterator()
+        let last = try await changes.next()
+        #expect(last?.frame != nil)
+        await #expect(throws: WindowServerError.unanswered) { try await changes.next() }
     }
 
     @Test func wallpaperPaletteExpiresAtItsMaximumAge() async throws {

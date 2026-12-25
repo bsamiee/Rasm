@@ -1,9 +1,8 @@
 internal import CasePathsCore
-public import Concurrency
+internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 internal import CoreImage.CIFilterBuiltins
-public import CoreMedia
 internal import Desktop
 internal import Encoding
 internal import Foundation
@@ -13,7 +12,6 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 @unsafe @preconcurrency public import ScreenCaptureKit
-internal import Synchronization
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -197,81 +195,6 @@ package struct WindowCaptureSource: Sendable {
     let markTransient: @Sendable (CGImage) -> Void
 }
 
-@MemberwiseInit(.internal) private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
-    private enum Lifetime: Sendable {
-        case running
-        case ended(WindowServerError?)
-    }
-
-    private let terminal = Mutex<Lifetime>(.running)
-    @Init(.internal) private let scope: StreamedWindowFrame.Scope
-    @Init(.internal) private let sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?
-    private let output = ThrowingStream<StreamedWindowFrame, WindowServerError>.makeStream(bufferingPolicy: .bufferingNewest(1))
-
-    var frames: ThrowingStream<StreamedWindowFrame, WindowServerError> { output.stream }
-
-    func stream(_: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        let acceptsSamples = terminal.withLock { state in
-            switch state {
-            case .running: true
-            case .ended: false
-            }
-        }
-        switch (type, acceptsSamples) {
-        case (.screen, true) where sample.isValid && sample.dataReadiness == .ready:
-            switch ScreenFrameInfo(sample) {
-            case let info? where info.status == .complete || info.status == .started:
-                do throws(WindowServerError) {
-                    let frame = try StreamedWindowFrame(sample, info: info, scope: scope)
-                    terminal.withLock { state in
-                        switch state {
-                        case .running: output.continuation.yield(frame)
-                        case .ended: ()
-                        }
-                    }
-                } catch { finish(error) }
-            default: ()
-            }
-        case (.audio, true), (.microphone, true): sound?(sample, type)
-        default: ()
-        }
-    }
-
-    func stream(_: SCStream, didStopWithError error: any Error) { finish((error as? SCStreamError)?.code == .userStopped ? nil : WindowServerError(error)) }
-
-    @discardableResult func finish(_ reason: WindowServerError? = nil) -> WindowServerError? {
-        terminal.withLock { state in
-            switch state {
-            case .ended(let failure): return failure
-            case .running:
-                state = .ended(reason)
-                output.continuation.finish(throwing: reason)
-                return reason
-            }
-        }
-    }
-
-    func disconnect(from stream: SCStream, types: [SCStreamOutputType], receiving: DispatchQueue) async -> [WindowServerError] {
-        let stopped: WindowServerError?
-        do {
-            switch stream.isCapturing {
-            case true: try await stream.stopCapture()
-            case false: ()
-            }
-            stopped = nil
-        } catch let error as SCStreamError where error.code == .attemptToStopStreamState && !stream.isCapturing { stopped = nil } catch { stopped = .init(error) }
-        let detached = types.compactMap { type -> WindowServerError? in
-            do {
-                try stream.removeStreamOutput(self, type: type)
-                return nil
-            } catch { return .init(error) }
-        }
-        let ended = finish()
-        await withCheckedContinuation { (drained: CheckedContinuation<Void, Never>) in receiving.async { drained.resume() } }
-        return [stopped, ended].compactMap(\.self) + detached
-    }
-}
-
 @MemberwiseInit(.public) public struct CaptureService: Sendable {
     public struct Catalog: Sendable {
         let windows: IdentifiedArrayOf<WindowRecord>
@@ -424,63 +347,6 @@ package struct WindowCaptureSource: Sendable {
         let image = try await Shot(options: options, includeChildWindows: true, turns: turns).capture(screen: frame)
         WindowCaptureSource.live.markTransient(image)
         return image
-    }
-
-    public static func stream<Value: Sendable>(
-        _ windowID: CGWindowID, configuration: SCStreamConfiguration? = nil, turns: CaptureTurns = .shared, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil,
-        prepare: (SCStream) throws(any Error) -> Void = { _ in }, consume: (ThrowingStream<StreamedWindowFrame, WindowServerError>) async throws(WindowServerError) -> Value
-    ) async throws(WindowServerError) -> Value {
-        switch try await turns.shareableContent().windows.first(where: { window in window.windowID == windowID }) {
-        case let window?: try await stream(SCContentFilter(desktopIndependentWindow: window), configuration: configuration, turns: turns, sound: sound, prepare: prepare, consume: consume)
-        case nil: throw .absent
-        }
-    }
-
-    public static func stream<Value: Sendable>(
-        _ filter: SCContentFilter, configuration configured: SCStreamConfiguration? = nil, turns: CaptureTurns = .shared, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil,
-        prepare: (SCStream) throws(any Error) -> Void = { _ in }, consume: (ThrowingStream<StreamedWindowFrame, WindowServerError>) async throws(WindowServerError) -> Value
-    ) async throws(WindowServerError) -> Value {
-        let scope: StreamedWindowFrame.Scope =
-            switch filter.style == .window ? filter.includedWindows.first : nil {
-            case let window?: .window(window.windowID, initialBounds: window.frame)
-            case nil: .region(filter.contentRect)
-            }
-        let configuration = configured ?? SCStreamConfiguration()
-        switch (configured, fittedPixelSize(for: filter.contentRect, at: CGFloat(filter.pointPixelScale), longestSide: nil)) {
-        case (nil, let size?): (configuration.width, configuration.height, configuration.queueDepth) = (size.width, size.height, 8)
-        case (nil, nil): throw WindowServerError(CGError.illegalArgument)
-        case (.some, _): ()
-        }
-        let types: [SCStreamOutputType] = [.screen] + (configuration.capturesAudio ? [.audio] : []) + (configuration.captureMicrophone ? [.microphone] : [])
-        try WindowServerError.check(types.count == 1 || sound != nil ? .success : .illegalArgument)
-        try WindowServerError.checkCancellation()
-        let output = StreamOutput(scope: scope, sound: sound)
-        let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
-        let receiving = DispatchQueue(label: "SCStream", qos: .userInteractive)
-        let attachments = types.map { type in Result { try stream.addStreamOutput(output, type: type, sampleHandlerQueue: receiving) }.map { type } }
-        let result = await Result { () async throws(WindowServerError) -> Value in
-            try WindowServerError.catching {
-                try attachments.forEach { attachment in _ = try attachment.get() }
-                try prepare(stream)
-            }
-            try WindowServerError.checkCancellation()
-            try await turns.take { () async throws(WindowServerError) in try await WindowServerError.catching { try await stream.startCapture() } }
-            try WindowServerError.checkCancellation()
-            let value = try await consume(output.frames)
-            try WindowServerError.checkCancellation()
-            return value
-        }
-        let attached = attachments.compactMap { attachment in attachment[case: \.success] }
-        let teardown = await withTaskCancellationShield { await output.disconnect(from: stream, types: attached, receiving: receiving) }
-        let failures =
-            switch result {
-            case .success: teardown
-            case .failure(let error): [error] + teardown.filter { $0 != error }
-            }
-        return switch WindowServerError(failures) {
-        case nil: try result.get()
-        case let failure?: throw failure
-        }
     }
 
     // --- [RENDERING]
