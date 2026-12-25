@@ -53,7 +53,7 @@ const serve = Effect.gen(function* () {
             {
                 config: {
                     name: STORAGE.bucket,
-                    compatibilityDate: '2026-10-01',
+                    compatibilityDate: '2026-11-27',
                     manifest: { mainModule: 'index.js', modules: { 'index.js': { type: 'esm', contents: 'export default { fetch: () => new Response(null, { status: 404 }) }' } } },
                     env: { [STORAGE.binding]: { type: 'r2', name: STORAGE.bucket, dev: { experimentalS3Credentials: { accessKeyId: STORAGE.accessKeyId, secretAccessKey: STORAGE.secretAccessKey } } } },
                 },
