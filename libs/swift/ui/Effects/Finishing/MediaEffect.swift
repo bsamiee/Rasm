@@ -257,20 +257,21 @@ public enum MediaEffect {
         public var color: JPEGColorSpace = .yCbCr420
         public var generations: Int32 = 1
 
+        private var rounds: Int32 { min(max(0, generations), 32) }
         private var percent: Int32 { Int32((min(max(quality.isNaN ? 0.05 : quality, 0.01), 1) * 100).rounded()) }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let block = color.minimumCodedUnit &- 1
-            let record = JPEGParameters(quality: percent, color: color, generations: generations, hasCodedSize: 0, width: 0, height: 0)
-            return generations > 0 ? EffectDraw(MediaFunction.jpeg, record, reach: CGSize(width: CGFloat(block.x) * context.pixelLength, height: CGFloat(block.y) * context.pixelLength)) : .unchanged
+            let record = JPEGParameters(quality: percent, color: color, generations: rounds, hasCodedSize: 0, width: 0, height: 0)
+            return rounds > 0 ? EffectDraw(MediaFunction.jpeg, record, reach: CGSize(width: CGFloat(block.x) * context.pixelLength, height: CGFloat(block.y) * context.pixelLength)) : .unchanged
         }
 
         public func encode(
             source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
         ) throws(RenderingError) {
             let authored = PixelEncoding(space: context.destination)
-            switch generations {
-            case ...0: try graph.encode(ImagePresentation.copy(source, into: destination, color: .init(from: authored, to: authored)))
+            switch rounds {
+            case 0: try graph.encode(ImagePresentation.copy(source, into: destination, color: .init(from: authored, to: authored)))
             default:
                 try destination.requireExtent(of: [source])
                 let input = context.destination.stored(in: source.pixelFormat).displayEncoding
@@ -284,7 +285,7 @@ public enum MediaEffect {
                 let codes = PixelEncoding(encoding: encoded, alpha: .premultiplied)
                 let prepare = try stages[0].map { target throws(RenderingError) in [try ImagePresentation.copy(source, into: target, color: .init(from: authored, to: codes))] } ?? []
                 let finish = try stages[1].map { decoded throws(RenderingError) in [try ImagePresentation.copy(decoded, into: destination, color: .init(from: codes, to: authored))] } ?? []
-                let passes = try JPEGParameters(quality: percent, color: color, generations: generations).passes(from: stages[0] ?? source, into: stages[1] ?? destination)
+                let passes = try JPEGParameters(quality: percent, color: color, generations: rounds).passes(from: stages[0] ?? source, into: stages[1] ?? destination)
                 try EffectLibrary.encode(prepare + passes + finish, into: &graph, label: "JPEG")
             }
         }

@@ -21,7 +21,7 @@ public import SwiftUI
     public var bands: Int = 32
 
     internal var dashes: [(start: Double, length: Double, opacity: Double)] {
-        let stops = beam.map { stop in Stop(location: min(max(stop.location, 0), 1), strength: min(max(stop.strength, 0), 1)) }.sorted { left, right in left.location < right.location }
+        let stops = beam.map { stop in Stop(location: min(max(0, stop.location), 1), strength: min(max(0, stop.strength), 1)) }.sorted { left, right in left.location < right.location }
         let peak = stops.indices.max { left, right in stops[left].strength < stops[right].strength }
         let count = min(max(bands, 1), 64)
         let levels = peak.map { peak in (0...count).map { step in stops[peak].strength * Double(step) / Double(count) } } ?? []
@@ -122,7 +122,7 @@ private final class OutlineLightView: NSView {
         let length = path.length
         let mask = CALayer()
         mask.frame = CGRect(x: 0, y: 0, width: drawing.size.width + 2 * margin, height: drawing.size.height + 2 * margin)
-        mask.sublayers = drawing.light.dashes.map { dash in
+        mask.sublayers = (length > 0 ? drawing.light.dashes : []).map { dash in
             let band = CAShapeLayer()
             band.path = path.cgPath
             band.fillColor = nil
