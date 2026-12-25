@@ -107,8 +107,18 @@ type ProjectDefinition = Omit<ProjectConfiguration, 'root' | 'targets' | 'metada
     readonly clean?: CleanContribution | readonly CleanContribution[];
 };
 type CacheEntry = StampTrackers & { readonly file: string; readonly result: CreateNodesResult; readonly warnings: readonly string[]; readonly edges: readonly RawProjectGraphDependency[] };
+type StoredNodes = { readonly workspaceRoot?: string; readonly code: string; readonly workspaces: WorkspacePatterns; readonly groups: readonly { readonly environment: CacheEntry['environment']; readonly nodes: readonly (Omit<CacheEntry, 'environment'> & { readonly stamp: string })[] }[] };
 type WorkspacePatterns = { readonly definitions: string; readonly patterns: ReturnType<typeof buildPackageJsonPatterns> };
 type StampTrackers = { readonly folders: readonly string[]; readonly sources: readonly string[]; readonly listings: readonly string[]; readonly installed: readonly string[]; readonly environment: readonly (string | { readonly ignoreCase: string })[]; readonly executables: readonly string[] };
+type Answers<A, I> = {
+    readonly name: string;
+    readonly key: string;
+    readonly schema: Schema.Codec<A, I>;
+    readonly files: readonly string[];
+    readonly tracks: (answer: A, file: string) => Partial<Omit<StampTrackers, 'folders'>>;
+    readonly answer: (stale: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<Record.ReadonlyRecord<string, Result.Result<A, Error>>, Error | readonly Error[], Runtime['Services']>;
+};
+type AnswerEntry = { readonly key: string; readonly answers: Record.ReadonlyRecord<string, { readonly stamp: string; readonly answer: unknown }> };
 type NodeResult = Partial<StampTrackers> & { readonly projects?: Record.ReadonlyRecord<string, ProjectDefinition>; readonly externalNodes?: Record.ReadonlyRecord<string, ProjectGraphExternalNode>; readonly edges?: readonly RawProjectGraphDependency[]; readonly warnings?: readonly string[] };
 type PluginContext<Options> = ReturnType<typeof makePluginContext<Options>>;
 type PackageClosure = { readonly workspace: readonly { readonly name: string; readonly root: string }[]; readonly packages: readonly string[]; readonly installed: readonly string[] };
@@ -148,6 +158,7 @@ const createGraphMemory = () => ({
     bins: new Map<string, string | null>(),
     workspaces: new Map<string, WorkspacePatterns>(),
     closures: new Map<string, ReturnType<typeof implementation>>(),
+    answers: new Map<string, Map<string, Effect.Effect<ReadonlyMap<string, Result.Result<unknown, Error>>, Error | readonly Error[], Runtime['Services']>>>(),
     imports: { scans: new Map<string, { readonly static: readonly string[]; readonly dynamic: readonly string[] }>(), targets: new Map<string, Map<string, Result.Result<string, string | undefined>>>(), manifests: new Map<string, Map<string, string | undefined>>(), walks: new Map<string, ImportResult>() },
 });
 
@@ -160,9 +171,8 @@ const hashFileMemo = (at: string): string | null =>
 const isInstalled = (at: string): boolean => at.split(sep).includes('node_modules');
 const realpathMemo = (at: string): string => memory().realpaths.getOrInsertComputed(at, () => UndefinedOr.liftThrowable((f: string) => realpathSync(f))(at) ?? at);
 
-const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entries: readonly CacheEntry[], matched: readonly string[], isProject: (root: string) => boolean) {
+const stampTracked = Effect.fnUntraced(function* (workspaceRoot: string, entries: readonly Omit<StampTrackers, 'folders'>[]) {
     const mem = memory();
-    const beside = Map.groupBy(matched, posix.dirname);
     const unhashed = Array.dedupe(entries.flatMap(Struct.get('sources'))).filter((glob) => !mem.globs.has(glob));
     const sources = Effect.promise(() => hashMultiGlobWithWorkspaceContext(workspaceRoot, unhashed.map(Array.of)));
     const listings = Effect.forEach(entries, ({ listings: l }) => Effect.forEach(l, (p) => Effect.promise(() => mem.listings.getOrInsertComputed(p, () => globWithWorkspaceContext(workspaceRoot, [p]))), { concurrency: 'unbounded' }), { concurrency: 'unbounded' });
@@ -177,14 +187,84 @@ const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entrie
         Match.orElse(({ ignoreCase }) => names.get(ignoreCase.toUpperCase()) ?? []),
     );
     const variables = Function.memoize((environment: StampTrackers['environment']) => hashObject(environment.flatMap(select)));
-    return entries.map(({ file, folders, sources: globs, installed, environment, executables }, i) => {
-        const registered = folders.map((root) => `${isProject(root)}`);
-        const siblings = beside.get(posix.dirname(file)) ?? [];
+    return entries.map(({ sources: globs, installed, environment, executables }, i) => {
         const installedHash = mem.installed.getOrInsertComputed(hashArray([...installed]), () => hashObject(installed.map((at) => [at, realpathMemo(at), hashFileMemo(at)])));
         const bins =
             executables.length > 0 && whichMod !== undefined ? [hashObject(executables.map((c) => [c, Option.match(Option.fromNullishOr(mem.bins.getOrInsertComputed(c, () => whichMod.default.sync(c, { nothrow: true }))), { onNone: Function.constNull, onSome: (f) => [f, hashFileMemo(f)] as const })] as const))] : [];
-        return hashArray([hashArray(globs.map((glob) => mem.globs.get(glob) ?? '')), hashArray((listed[i] ?? []).flat().toSorted()), installedHash, variables(environment), ...registered, ...siblings, ...bins]);
+        return hashArray([hashArray(globs.map((glob) => mem.globs.get(glob) ?? '')), hashArray((listed[i] ?? []).flat().toSorted()), installedHash, variables(environment), ...bins]);
     });
+});
+
+const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entries: readonly CacheEntry[], matched: readonly string[], isProject: (root: string) => boolean) {
+    const beside = Map.groupBy(matched, posix.dirname);
+    return Array.zipWith(entries, yield* stampTracked(workspaceRoot, entries), ({ file, folders }, stamp) => hashArray([stamp, ...folders.map((root) => `${isProject(root)}`), ...(beside.get(posix.dirname(file)) ?? [])]));
+});
+
+const publishCache = Effect.fnUntraced(function* <Entry>(path: string, generation: number, revise: (entries: Record.ReadonlyRecord<string, Entry>) => Record<string, Entry>) {
+    const { Runtime } = yield* Effect.promise(() => import('#/runtime'));
+    const write = Effect.sync(() => {
+        const entries = revise(new PluginCache<Entry>(path).toSerializable().entries);
+        new PluginCache(path, entries, Struct.keys(entries)).writeToDisk();
+    }).pipe(Effect.when(Effect.sync(() => getDaemonClientEnvGeneration() === generation)));
+    yield* Runtime.provide(Runtime.hold(`${path}.lock`).pipe(Effect.andThen(write)));
+});
+
+// --- [ANSWERS]
+
+const answerFiles = Effect.fnUntraced(function* <A, I>(workspaceRoot: string, { name, key, schema, files, tracks, answer }: Answers<A, I>) {
+    const path = NxWorkspace.dataDirectory(workspaceRoot, `${NxWorkspace.slug(name)}-answers.hash`);
+    const claims = memory().answers.getOrInsertComputed(hashArray([workspaceRoot, name, key]), () => new Map());
+    const encode = Schema.encodeResult(schema);
+    const decode = Schema.decodeUnknownResult(schema);
+    const track = (stated: A, file: string) => ({ sources: [], listings: [], installed: [], environment: [], executables: [], ...tracks(stated, file) });
+    const load = Effect.fnUntraced(function* (claimed: readonly string[]) {
+        const generation = getDaemonClientEnvGeneration();
+        const entry = Option.filter(Option.fromUndefinedOr(new PluginCache<AnswerEntry>(path).get(workspaceRoot)), (stored) => stored.key === key);
+        const stored = Array.getSomes(
+            claimed.map((file) =>
+                Option.flatMap(entry, ({ answers }) => Record.get(answers, file)).pipe(
+                    Option.flatMap((held) =>
+                        decode(held.answer).pipe(
+                            Result.getSuccess,
+                            Option.map((stated) => ({ ...held, file, tracked: track(stated, file) })),
+                        ),
+                    ),
+                ),
+            ),
+        );
+        const stamps = yield* stampTracked(workspaceRoot, stored.map(Struct.get('tracked')));
+        const held = stored.filter(({ stamp }, index) => stamp === stamps[index]);
+        const stale = Array.difference(claimed, held.map(Struct.get('file')));
+        const answered: Record.ReadonlyRecord<string, Result.Result<A, Error>> = Array.isReadonlyArrayNonEmpty(stale) ? yield* answer(stale) : {};
+        const unanswered = Array.difference(stale, Record.keys(answered)).map((file) => [file, Result.fail(new Cause.NoSuchElementError(`${name} answered nothing for ${file}`))] as const);
+        const results = [...Record.toEntries(answered), ...unanswered].map(([file, result]) => [file, Result.flatMap(result, (stated) => Result.map(encode(stated), (encoded) => ({ file, answer: encoded, tracked: track(stated, file) })))] as const);
+        const kept = Array.filterMap(results, ([, result]) => result);
+        results
+            .filter(([file]) => !claims.has(file))
+            .forEach(([file]) => {
+                claims.set(file, own);
+            });
+        const fresh = Record.fromEntries(Array.zipWith(kept, yield* stampTracked(workspaceRoot, kept.map(Struct.get('tracked'))), ({ file, answer: encoded }, stamp) => [file, { stamp, answer: encoded }] as const));
+        const revise = (entries: Record.ReadonlyRecord<string, AnswerEntry>) => {
+            const earlier = entries[workspaceRoot]?.key === key ? entries[workspaceRoot].answers : {};
+            const answers = Record.filter({ ...earlier, ...fresh }, (_, file) => existsSync(join(workspaceRoot, file)));
+            return { ...Record.filter(entries, (_, root) => existsSync(root)), [workspaceRoot]: { key, answers } };
+        };
+        yield* kept.length > 0 ? publishCache<AnswerEntry>(path, generation, revise) : Effect.void;
+        return new Map<string, Result.Result<unknown, Error>>([...held.map(({ file, answer: encoded }) => [file, Result.succeed(encoded)] as const), ...results.map(([file, result]) => [file, Result.map(result, Struct.get('answer'))] as const)]);
+    });
+    const own: ReturnType<typeof load> = yield* Effect.suspend(() => {
+        const claimed = files.filter((file) => claims.get(file) === own);
+        const release = Effect.sync(() => {
+            claimed.forEach((file) => {
+                claims.delete(file);
+            });
+        });
+        return load(claimed).pipe(Effect.tapCause(() => release));
+    }).pipe(Effect.cached);
+    const parts = yield* Effect.all(Array.dedupe(files.map((file) => claims.getOrInsert(file, own))), { concurrency: 'unbounded' });
+    const found = new Map(parts.flatMap((part) => [...part]));
+    return new Map(files.flatMap((file) => Array.fromNullishOr(found.get(file)).map((result): readonly [string, Result.Result<A, Error>] => [file, Result.flatMap(result, decode)])));
 });
 
 // --- [TARGETS]
@@ -511,6 +591,7 @@ const makePluginContext = <Options>(
             };
         }),
         env: (n: string) => Option.liftPredicate(process.env[n] ?? '', String.isNonEmpty),
+        answers: <A, I>(spec: Answers<A, I>) => answerFiles(workspaceRoot, spec),
         glob: (globs: readonly string[], exclude: readonly string[] = []) =>
             Effect.forEach(globs, (p) => Effect.tryPromise({ try: () => globWithWorkspaceContext(workspaceRoot, [p, ...exclude.map((i) => (i.startsWith('!') ? i : `!${i}`))]), catch: (c) => new Cause.UnknownError(c, `workspace glob ${p}`) }), { concurrency: 'unbounded' }),
         platformInput,
@@ -617,8 +698,6 @@ const Plugin = Object.assign(
             const envGen = getDaemonClientEnvGeneration();
             const cachePath = `${cachePrefix}.hash`;
             const host = { cores: memory().cores, parallel: NxWorkspace.parallel(), cacheRoot: NxWorkspace.cacheRoot(workspaceRoot) };
-            const readCache = () =>
-                new PluginCache<{ readonly workspaceRoot?: string; readonly code: string; readonly workspaces: WorkspacePatterns; readonly groups: readonly { readonly environment: CacheEntry['environment']; readonly nodes: readonly (Omit<CacheEntry, 'environment'> & { readonly stamp: string })[] }[] }>(cachePath);
             const digestCache = new PluginCache<typeof DigestEntry.Encoded>(`${cachePrefix}-digest.hash`);
             const home = NxWorkspace.findManifest(spec.module);
             const portable = (at: string) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(workspaceRoot, at), NxWorkspace.isWorkspacePath), () => at);
@@ -647,7 +726,7 @@ const Plugin = Object.assign(
             const { namedInputs = {}, cli } = context.nxJsonConfiguration;
             const code = hashObject({ digest, namedInputs, manager: [cli?.packageManager ?? null, ...LOCKFILES.filter((file) => existsSync(join(workspaceRoot, file)))] });
             const slot = hashObject([dependencyKey(workspaceRoot, raw), host]);
-            const prior = Array.fromNullishOr(readCache().get(slot)).find((entry) => current && entry.code === code);
+            const prior = Array.fromNullishOr(new PluginCache<StoredNodes>(cachePath).get(slot)).find((entry) => current && entry.code === code);
             const wanted = new Set(files);
             const stored = prior?.groups.flatMap(({ environment, nodes }) => nodes.map((entry) => ({ ...entry, environment }))) ?? [];
             const candidates = stored.filter(({ file }) => wanted.has(file));
@@ -849,16 +928,13 @@ const Plugin = Object.assign(
             const freshStamps = current && Array.isArrayNonEmpty(evaluated) ? yield* computeStamps(workspaceRoot, evaluated, files, isProject) : [];
             const fresh = Array.zipWith(evaluated, freshStamps, (entry, stamp) => ({ ...entry, stamp }));
             const dirty = fresh.length > 0 || stored.length !== hits.size;
-            const write = Effect.gen(function* () {
-                const { Runtime } = yield* Effect.promise(() => import('#/runtime'));
-                const publish = Effect.sync(() => {
-                    const { entries } = readCache().toSerializable();
-                    const active = Record.filter(entries, (entry, key) => key !== slot && (entry.workspaceRoot === workspaceRoot ? entry.code === code : entry.workspaceRoot !== undefined && existsSync(entry.workspaceRoot)));
-                    const next = { ...active, [slot]: { workspaceRoot, code, workspaces, groups: Record.values(Array.groupBy([...hits.values(), ...fresh], ({ environment }) => hashObject(environment))).map((group) => ({ environment: group[0].environment, nodes: group.map(Struct.omit(['environment'])) })) } };
-                    new PluginCache(cachePath, next, Struct.keys(next)).writeToDisk();
-                }).pipe(Effect.when(Effect.sync(() => getDaemonClientEnvGeneration() === envGen)));
-                yield* Runtime.provide(Runtime.hold(`${cachePath}.lock`).pipe(Effect.andThen(publish)));
-            });
+            const groups = () => Record.values(Array.groupBy([...hits.values(), ...fresh], ({ environment }) => hashObject(environment))).map((group) => ({ environment: group[0].environment, nodes: group.map(Struct.omit(['environment'])) }));
+            const write = Effect.suspend(() =>
+                publishCache<StoredNodes>(cachePath, envGen, (entries) => ({
+                    ...Record.filter(entries, (entry, key) => key !== slot && (entry.workspaceRoot === workspaceRoot ? entry.code === code : entry.workspaceRoot !== undefined && existsSync(entry.workspaceRoot))),
+                    [slot]: { workspaceRoot, code, workspaces, groups: groups() },
+                })),
+            );
             yield* current && dirty ? write : Effect.void;
             const results: CreateNodesResultArray = ordered.map(({ file, result }) => [file, result]);
             return Array.isReadonlyArrayNonEmpty(errors) ? yield* Effect.die(new AggregateCreateNodesError(errors, results)) : results;

@@ -8,7 +8,7 @@ import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Cause, Effect, Formatter, MutableRef, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Cause, Effect, Formatter, MutableRef, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -244,6 +244,89 @@ describe('cached entries', () => {
         const graph = await workspace.write(edited).graph(plugin);
 
         expect([kept.nodes['lib']?.data.metadata?.description, graph.nodes['lib']?.data.metadata?.description]).toStrictEqual(['first', rereads ? 'second' : 'first']);
+    });
+});
+
+describe('answers of a program', () => {
+    const Unit = Schema.Struct({ text: Schema.String });
+    const refuse = (file: string, text: string) => (text === 'refused' ? Result.fail(new Cause.UnknownError(undefined, `${file} is refused`)) : Result.succeed({ text }));
+    const asking = (
+        runs: MutableRef.MutableRef<readonly (readonly string[])[]>,
+        { name = 'asking', key = 'first', glob = 'units/*.txt', also = [], beside = [], schema = Unit }: { readonly name?: string; readonly key?: string; readonly glob?: string; readonly beside?: readonly string[]; readonly also?: readonly string[]; readonly schema?: Schema.Codec<typeof Unit.Type, unknown> } = {},
+    ) =>
+        Plugin({
+            name,
+            module: import.meta.url,
+            glob,
+            options: Schema.Struct({}),
+            nodes: Effect.fnUntraced(function* (missed, { answers, workspaceRoot }) {
+                const read = (file: string) => readFileSync(join(workspaceRoot, file), 'utf-8');
+                const held = yield* answers({
+                    name: 'units',
+                    key,
+                    schema,
+                    files: missed,
+                    tracks: (_, file) => ({ sources: [file, ...also] }),
+                    answer: (stale) =>
+                        Effect.sync(() => {
+                            MutableRef.update(runs, (earlier) => [...earlier, stale.toSorted()]);
+                            return Record.fromIterableWith([...stale, ...beside], (file) => [file, refuse(file, read(file))]);
+                        }),
+                });
+                return (file: string) =>
+                    Effect.fromNullishOr(held.get(file)).pipe(
+                        Effect.flatMap(Effect.fromResult),
+                        Effect.map(({ text }) => ({ sources: ['code.txt'], projects: { [file]: { name: file, metadata: { description: `${text} ${read('code.txt')}` } } } })),
+                    );
+            }),
+        });
+    const units = { 'nx.json': '{}', 'code.txt': 'one', 'extra.txt': 'one', 'units/a.txt': 'a', 'units/b.txt': 'b' };
+    const both = ['units/a.txt', 'units/b.txt'];
+    const described = ({ nodes }: Awaited<ReturnType<Workspace['graph']>>) => both.map((file) => nodes[file]?.data.metadata?.description);
+
+    it.for([
+        { change: 'a file no answer tracks', written: {}, asked: {}, stale: [], text: 'a' },
+        { change: 'the file one answer tracks', written: { 'units/a.txt': 'edited' }, asked: {}, stale: [['units/a.txt']], text: 'edited' },
+        { change: 'what the plugin tracks', written: {}, asked: { also: ['extra.txt'] }, stale: [both], text: 'a' },
+        { change: 'the program', written: {}, asked: { key: 'second' }, stale: [both], text: 'a' },
+        { change: 'the shape of an answer', written: {}, asked: { schema: Schema.Struct({ text: Schema.fromJsonString(Schema.String) }) }, stale: [both], text: 'a' },
+    ])('run the program for $stale once $change changes, and every project is inferred again', async ({ written, asked, stale, text }, { workspace }) => {
+        const first = MutableRef.make<readonly (readonly string[])[]>([]);
+        const second = MutableRef.make<readonly (readonly string[])[]>([]);
+        await workspace.write(units).graph(asking(first));
+
+        const graph = await workspace.write({ ...written, 'code.txt': 'two' }).graph(asking(second, asked));
+
+        expect([MutableRef.get(first), MutableRef.get(second), described(graph)]).toStrictEqual([[both], stale, [`${text} two`, 'b two']]);
+    });
+
+    it('leave a refused file to the next graph, and the graph names it', async ({ workspace }) => {
+        const runs = MutableRef.make<readonly (readonly string[])[]>([]);
+        const plugin = asking(runs);
+
+        await expect(workspace.write({ ...units, 'units/a.txt': 'refused' }).graph(plugin)).rejects.toThrow('units/a.txt is refused');
+        await expect(workspace.graph(plugin)).rejects.toThrow('units/a.txt is refused');
+
+        expect(MutableRef.get(runs)).toStrictEqual([both, ['units/a.txt']]);
+    });
+
+    it('keep what the program answers beyond the files it ran for', async ({ workspace }) => {
+        const runs = MutableRef.make<readonly (readonly string[])[]>([]);
+        const sweeping = (glob: string) => asking(runs, { glob, beside: both });
+
+        await workspace.write(units).graph(sweeping('units/a.txt'));
+        await workspace.graph(sweeping('units/*.txt'));
+
+        expect(MutableRef.get(runs)).toStrictEqual([['units/a.txt']]);
+    });
+
+    it('run the program once for each file that plugins of one graph ask for', async ({ workspace }) => {
+        const runs = MutableRef.make<readonly (readonly string[])[]>([]);
+        const context = { workspaceRoot: workspace.write(units).root, nxJsonConfiguration: {} };
+
+        await Promise.all([asking(runs, { name: 'first' }).createNodes?.[1](['units/a.txt'], {}, context), asking(runs, { name: 'second' }).createNodes?.[1](both, {}, context)]);
+
+        expect(MutableRef.get(runs).flat().toSorted()).toStrictEqual(both);
     });
 });
 

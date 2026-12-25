@@ -73,6 +73,9 @@ Workspace configuration and operations for Nx plugins.
 ## [02]-[HASHING]
 
 - Plugins retain one inference per workspace, options and host settings, each entry with the files and environment it read
+- `context.answers` stores one program answer per file, stamped by the inputs `tracks` states for it, under a `key` naming that program
+- Plugins of one graph naming one store share its answers, and a program runs for files without a current answer alone
+- Edits to a plugin infer its projects again and keep those answers
 - Use `{projectRoot}` for the project’s files and `{workspaceRoot}` for files elsewhere in the checkout
 - Use JSON field inputs for commands that read specific manifest fields
 - Nx includes the root ignore files and `nx.json` in task hashes. Keep runtime options in the configs their tools read
