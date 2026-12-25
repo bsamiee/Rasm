@@ -3,4 +3,4 @@ internal import SwiftSyntaxMacros
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-@main struct EncodingMacrosPlugin: CompilerPlugin { let providingMacros: [any Macro.Type] = [DomainErrorMacro.self, ErrorReasonMacro.self, OptionSetMacro.self, TaggedCodableMacro.self] }
+@main struct EncodingMacrosPlugin: CompilerPlugin { let providingMacros: [any Macro.Type] = [DomainErrorMacro.self, ErrorReasonMacro.self, TaggedCodableMacro.self] }

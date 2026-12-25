@@ -251,9 +251,10 @@ let exported: [(target: Target, suite: Suite?)] = [
     // --- [SYSTEM]
 
     (library("Concurrency", "libs/swift/system/Concurrency", ["DequeModule"]), ["Clocks"]),
-    (library("Files", "libs/swift/system/Files", ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePaths", "CasePathsCore"]), ["Encoding", "Clocks"]),
+    (library("Files", "libs/swift/system/Files", ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit"]), ["Encoding", "Clocks"]),
     (
-        library("Host", "libs/swift/system/Host", ["CDarwin", "Concurrency", "Encoding", "Files", "Processes", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "OrderedCollections"]),
+        library(
+            "Host", "libs/swift/system/Host", ["CDarwin", "Concurrency", "Encoding", "Files", "Processes", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit", "OrderedCollections"]),
         ["CDarwin", "Processes"]
     ),
     (

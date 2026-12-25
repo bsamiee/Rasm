@@ -1,11 +1,13 @@
 internal import AsyncAlgorithms
 public import Dispatch
-internal import Encoding
+internal import MemberwiseInit
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum SystemPressure: Sendable {
-    @OptionSet<UInt> public struct MemoryLevel {
+    @MemberwiseInit(.public) public struct MemoryLevel: OptionSet, Hashable, Sendable {
+        public let rawValue: UInt
+
         public static let normal = Self(rawValue: DispatchSource.MemoryPressureEvent.normal.rawValue)
         public static let warning = Self(rawValue: DispatchSource.MemoryPressureEvent.warning.rawValue)
         public static let critical = Self(rawValue: DispatchSource.MemoryPressureEvent.critical.rawValue)

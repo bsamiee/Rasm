@@ -15,14 +15,6 @@ struct AnnotatedEnum {
     var cases: [ConditionalMember<EnumCaseElementSyntax>] { members.flatMap { $0.projecting { $0.as(EnumCaseDeclSyntax.self).map { Array($0.elements) } ?? [] } } }
 }
 
-struct AnnotatedStruct {
-    let declaration: StructDeclSyntax
-    let owner: (any DeclGroupSyntax)?
-    let members: [ConditionalMember<DeclSyntax>]
-    let access: DeclModifierListSyntax
-    let genericNames: Set<String>
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 func requireAnnotatedEnum(macro: String, declaration: some DeclGroupSyntax, in context: some MacroExpansionContext) throws(DiagnosticsError) -> AnnotatedEnum {
@@ -47,22 +39,6 @@ func requireAnnotatedEnum(macro: String, declaration: some DeclGroupSyntax, in c
     let outerParameters = owners.flatMap { $0.asProtocol((any WithGenericParametersSyntax).self)?.genericParameterClause?.parameters.map(\.name) ?? [] }
     let genericNames = Set((parameters.map(\.name) + outerParameters).map(unescape))
     return AnnotatedEnum(declaration: target, owner: owners.first, members: conditionalMembers(in: original, configured: regions), access: access, genericNames: genericNames)
-}
-
-func requireAnnotatedStruct(macro: String, declaration: some DeclGroupSyntax, in context: some MacroExpansionContext) throws(DiagnosticsError) -> AnnotatedStruct {
-    let target =
-        switch declaration.as(StructDeclSyntax.self) {
-        case let target?: target
-        case nil: throw DiagnosticsError(refusing: declaration, "\(macro) can only be attached to a struct")
-        }
-    let owners = context.lexicalContext.compactMap { $0.asProtocol((any DeclGroupSyntax).self) }
-    let original = target.memberBlock.members
-    let regions = try configuredRegions(in: original, context: context)
-    let access = memberAccess(on: target, owner: owners.first)
-    let parameters = target.genericParameterClause?.parameters ?? []
-    let outerParameters = owners.flatMap { $0.asProtocol((any WithGenericParametersSyntax).self)?.genericParameterClause?.parameters.map(\.name) ?? [] }
-    let genericNames = Set((parameters.map(\.name) + outerParameters).map(unescape))
-    return AnnotatedStruct(declaration: target, owner: owners.first, members: conditionalMembers(in: original, configured: regions), access: access, genericNames: genericNames)
 }
 
 func configuredRegions(in members: MemberBlockItemListSyntax, context: some MacroExpansionContext) throws(DiagnosticsError) -> ConfiguredRegions? {

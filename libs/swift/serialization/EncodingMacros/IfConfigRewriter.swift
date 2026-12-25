@@ -105,23 +105,6 @@ func buildSwitchCases<Value>(in members: [ConditionalMember<Value>], transform: 
         })
 }
 
-func buildMemberDecls<Value>(in members: [ConditionalMember<Value>], transform: (Value) -> DeclSyntax) -> [DeclSyntax] {
-    members.map { member in
-        switch member {
-        case .member(let value): transform(value)
-        case .branches(let conditional, let branches):
-            DeclSyntax(
-                conditional.with(
-                    \.clauses,
-                    IfConfigClauseListSyntax(
-                        branches.map { clause, contents in
-                            let decls = MemberBlockItemListSyntax(buildMemberDecls(in: contents, transform: transform).map { MemberBlockItemSyntax(decl: $0) })
-                            return clause.with(\.elements, .decls(decls.with(\.leadingTrivia, .newline)))
-                        })))
-        }
-    }
-}
-
 func synthesize<Value>(_ declaration: DeclSyntax, unless overrides: [ConditionalMember<Value>]) -> DeclSyntax? {
     func absence(in members: [ConditionalMember<Value>]) -> ExprSyntax? {
         switch members.lazy.compactMap(\.unconditional).first {

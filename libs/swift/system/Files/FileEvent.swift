@@ -5,6 +5,7 @@ internal import Darwin
 public import Dispatch
 internal import Encoding
 public import Foundation
+internal import MemberwiseInit
 internal import Synchronization
 public import System
 
@@ -16,7 +17,9 @@ public struct FileEvent: Equatable, Sendable {
         case ignore
     }
 
-    @OptionSet<FSEventStreamEventFlags> public struct Flags {
+    @MemberwiseInit(.public) public struct Flags: OptionSet, Hashable, Sendable {
+        public let rawValue: FSEventStreamEventFlags
+
         public static let mustScanSubDirs = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs))
         public static let userDropped = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagUserDropped))
         public static let kernelDropped = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagKernelDropped))
