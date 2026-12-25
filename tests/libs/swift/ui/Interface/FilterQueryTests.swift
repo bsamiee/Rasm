@@ -1,6 +1,7 @@
 internal import CustomDump
 internal import Fixtures
 internal import Foundation
+internal import IdentifiedCollections
 internal import Testing
 
 @testable internal import Interface
