@@ -2,20 +2,10 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import Foundation
+internal import PropertyBased
 internal import Testing
 
 @testable internal import WindowControl
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ZoneEditorMode {
-    fileprivate var grid: GridZoneModel? {
-        switch self {
-        case .grid(let grid): grid
-        case .canvas: nil
-        }
-    }
-}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -27,7 +17,7 @@ struct ZoneEditorTests {
         return ZoneEditorModel(layout: ZoneLayout(name: "Canvas", kind: .canvas(CanvasZoneModel(referenceSize: size, zones: zones))), referenceSize: size, selection: selection)
     }
 
-    private static func origins(_ model: ZoneEditorModel) -> [CGPoint] { model.layout.resolvedZoneRects(in: CGRect(origin: .zero, size: size)).map(\.origin) }
+    private static func origins(_ model: ZoneEditorModel) -> [CGPoint] { zones(model).map(\.origin) }
 
     @Test(arguments: [([], 0, [200, 400], []), ([0, 2], 0, [200], []), ([1, 2], 0, [200, 400], [0, 1]), ([0, 1, 2], 0, [0, 200, 400], [0, 1, 2])] as [(Set<Int>, Int, [CGFloat], Set<Int>)])
     func removingAZoneTakesTheSelectionItBelongsToAndLeavesOne(selection: Set<Int>, zone: Int, kept: [CGFloat], selected: Set<Int>) {
@@ -51,28 +41,50 @@ struct ZoneEditorTests {
         expectNoDifference(captures.map { capture in draft[of: capture].name }, ["Renamed", "Evening"])
     }
 
-    @Test func zoneGridSplitsMovesAndMergesPreserveCellMembership() throws {
-        let initialGrid = GridZoneModel(rowsPercents: [1], columnsPercents: [0.5, 0.5], cellChildMap: [[0, 1]])
-        let editor = ZoneEditorModel(layout: ZoneLayout(name: "Split Test", kind: .grid(initialGrid)), referenceSize: CGSize(width: 1200, height: 800))
+    // --- [GRID]
 
-        let splitRight = editor.applying(.split(1, along: .horizontal))
-        let gridAfterVertical = try #require(splitRight.mode.grid)
-        expectNoDifference(gridAfterVertical.columns, 3)
-        expectNoDifference(gridAfterVertical.cellChildMap, [[0, 1, 2]])
+    private static let halves = ZoneEditorModel(layout: ZoneLayout(name: "Halves", kind: .columns(count: 2), spacing: 0), referenceSize: size)
 
-        let splitHorizontal = splitRight.applying(.split(1, along: .vertical))
-        let gridAfterHorizontal = try #require(splitHorizontal.mode.grid)
-        expectNoDifference(gridAfterHorizontal.rows, 2)
-        expectNoDifference(gridAfterHorizontal.cellChildMap.flatMap(\.self).max(), 3)
+    private static func zones(_ model: ZoneEditorModel) -> [CGRect] { model.layout.resolvedZoneRects(in: CGRect(origin: .zero, size: size)) }
 
-        let movedDivider = splitRight.applying(.moveDivider(0, along: .horizontal, to: 0.25))
-        let movedGrid = try #require(movedDivider.mode.grid)
-        expectNoDifference(movedGrid.columnsPercents.first, 0.25)
+    @Test(
+        arguments: [
+            (.split(1, along: .horizontal), [CGRect(x: 0, y: 0, width: 500, height: 500), CGRect(x: 500, y: 0, width: 250, height: 500), CGRect(x: 750, y: 0, width: 250, height: 500)]),
+            (.split(1, along: .vertical), [CGRect(x: 0, y: 0, width: 500, height: 500), CGRect(x: 500, y: 0, width: 500, height: 250), CGRect(x: 500, y: 250, width: 500, height: 250)]),
+            (.moveDivider(0, along: .horizontal, to: 0.25), [CGRect(x: 0, y: 0, width: 250, height: 500), CGRect(x: 250, y: 0, width: 750, height: 500)]),
+            (.merge([0, 1]), [CGRect(x: 0, y: 0, width: 1_000, height: 500)]), (.convert(to: .canvas), [CGRect(x: 0, y: 0, width: 500, height: 500), CGRect(x: 500, y: 0, width: 500, height: 500)])
+        ] as [(ZoneEdit, [CGRect])]) func anEditOfAGridChangesTheZonesItNamesAlone(edit: ZoneEdit, zones: [CGRect])
+    { expectNoDifference(Self.zones(Self.halves.applying(edit)), zones) }
 
-        let merged = splitRight.applying(.merge([1, 2]))
-        expectNoDifference(try #require(merged.mode.grid).cellChildMap, [[0, 1, 1]])
+    @Test func noEditOfAGridLeavesAHoleOrAnOverlap() async {
+        await propertyCheck(
+            input: zip(Gen.int(in: 0...3), Gen.int(in: 0...9), Gen.int(in: 0...100)).array(of: 0...10),
+            perform: { edits in
+                let edited = edits.reduce(Self.halves) { model, edit in
+                    let (kind, zone, position) = edit
+                    let axis = position.isMultiple(of: 2) ? LayoutAxis.horizontal : .vertical
+                    return switch kind {
+                    case 0, 1: model.applying(.split(zone, along: axis))
+                    case 2: model.applying(.merge([zone, zone + 1]))
+                    default: model.applying(.moveDivider(zone, along: axis, to: Double(position) / 100))
+                    }
+                }
+                let zones = Self.zones(edited)
+                let covered: Double = zones.reduce(0) { area, zone in area + zone.width * zone.height }
+                let shared = zones.indices.flatMap { index in zones[..<index].map { zone in zone.intersection(zones[index]) } }.filter { shared in shared.width > 1e-6 && shared.height > 1e-6 }
+                #expect(abs(covered - Self.size.width * Self.size.height) < 1e-3)
+                expectNoDifference(shared, [])
+            }, sourceLocation: #Testing::sourceLocation)
+    }
 
-        let canvas = merged.applying(.convert(to: .canvas)).applying(.add(CGRect(x: 50, y: 50, width: 300, height: 200)))
-        expectNoDifference(canvas.layout.resolvedZoneRects(in: CGRect(origin: .zero, size: editor.referenceSize)).count, 3)
+    // --- [CANVAS]
+
+    @Test(arguments: [
+        (CGRect(x: 50, y: 60, width: 300, height: 200), CGRect(x: 50, y: 60, width: 300, height: 200)), (CGRect(x: 950, y: 450, width: 10, height: 10), CGRect(x: 950, y: 450, width: 40, height: 40)),
+        (CGRect(x: 990, y: 490, width: 10, height: 10), CGRect(x: 960, y: 460, width: 40, height: 40))
+    ]) func aZoneDrawnOnACanvasStaysOnItAndLargeEnoughToHold(drawn: CGRect, zone: CGRect) {
+        var editor = Self.canvas([.zero])
+        editor.metrics.minimumZoneSize = CGSize(width: 40, height: 40)
+        expectNoDifference(Self.zones(editor.applying(.add(drawn))).last, zone)
     }
 }
