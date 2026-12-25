@@ -32,7 +32,6 @@ public struct SeriesSamples: Sendable {
     fileprivate func plot(
         _ range: Range<Int>?, into target: any MTLTexture, load: MTLLoadAction, bucketWidth: Double? = nil, peak: Float = 0, _ draw: (Pass.Argument, UInt32) throws(RenderingError) -> Pass
     ) throws(RenderingError) -> [Pass] {
-        try target.validateWrite(usage: .renderTarget)
         try RenderingError.require(target.device === buffer.device, .sameDevice)
         let requested = range ?? 0..<count
         try RenderingError.require(requested.lowerBound >= 0 && requested.upperBound <= count, .parameters)
@@ -168,7 +167,6 @@ public enum ChartVisualization: Sendable {
         _ points: any MTLBuffer, count: Int, into target: any MTLTexture, grid: DensityGrid, viewport: PlotRegion, ramp: VisualizationRamp, referenceCount: Float, scale: DensityScale = .logarithmic,
         cellGap: Float = 0, sizeByCount: Float = 0, cornerRoundness: Float? = nil
     ) throws(RenderingError) -> [Pass] {
-        try target.validateWrite()
         try RenderingError.require(points.device === target.device, .sameDevice)
         try RenderingError.require(referenceCount.isFinite && referenceCount > 0, .parameters)
         let reduced = try grid.accumulate(points, count: count)
@@ -186,7 +184,6 @@ public enum ChartVisualization: Sendable {
         _ marks: [ScatterMark], into target: any MTLTexture, grid: DensityGrid, viewport: PlotRegion, palette: VisualizationRamp, outline: SIMD4<Float> = .zero, outlineWidth: Float = 0,
         crowding: Float = 0.5, load: MTLLoadAction = .load
     ) throws(RenderingError) -> [Pass] {
-        try target.validateWrite(usage: .renderTarget)
         try RenderingError.require(
             marks.allSatisfy { mark in mark.radius.isFinite && mark.radius >= 0 && mark.category < palette.count && mark.location.x.isFinite && mark.location.y.isFinite }, .parameters)
         return switch marks.isEmpty {
@@ -213,7 +210,6 @@ public enum ChartVisualization: Sendable {
         _ roots: [TreemapNode], into target: any MTLTexture, height: Float, attenuation: Float, light: SIMD3<Float>, ambient: Float = 0.3, inset: Float = 0, load: MTLLoadAction = .load,
         state: RenderState = .init()
     ) throws(RenderingError) -> Pass {
-        try target.validateWrite(usage: .renderTarget)
         try RenderingError.require(height.isFinite && height >= 0 && simd_length_squared(light).isFinite && simd_length_squared(light) > 0, .parameters)
         let extent = RasterVisualization.extent(target)
         let vertices = TreemapNode.vertices(of: roots, height: height, attenuation: RasterVisualization.unit(attenuation), inset: max(0, inset), extent: extent)

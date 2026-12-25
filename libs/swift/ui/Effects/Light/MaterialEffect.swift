@@ -64,9 +64,8 @@ public import simd
     ) throws(RenderingError) {
         try RenderingError.require(source != nil || !pattern.requiresSource(allowsDefaultBase: true), .requiredInput)
         try RenderingError.require(channels.supports(output.pixelFormat), .pixelFormat(output.pixelFormat))
-        let device = graph.commandQueue.device
-        try charts?.validateField(inputs: [], device: device, formats: [.r32Uint])
-        try source?.validateField(inputs: [], device: device, formats: MTLPixelFormat.floatRGBA)
+        try charts?.requireFormat(in: [.r32Uint])
+        try source?.requireFormat(in: MTLPixelFormat.floatRGBA)
         let placement: Placement =
             switch (positions, charts) {
             case (let positions?, let charts): .projected(positions, charts: charts, source: source)
@@ -77,7 +76,6 @@ public import simd
     }
 
     private func encode(_ placement: Placement, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph, channels: MaterialChannels = .lit) throws(RenderingError) {
-        let device = graph.commandQueue.device
         let (prefix, source, geometry): (String, (any MTLTexture)?, [(any MTLTexture)?]) =
             switch placement {
             case .planar(let source): ("planar", source, [])
@@ -85,7 +83,7 @@ public import simd
             case .layered(let source): ("layered", source, [])
             }
         let textures = [source] + geometry
-        try output.validateWrite(inputs: textures.compactMap(\.self), device: device)
+        try output.requireExtent(of: textures.compactMap(\.self))
         let material = material(scale: metersPerPoint, illuminated: channels == .lit, hasSource: source != nil, context: context)
         let buffers: [Pass.Argument] = [.value(EffectFrameRecord(context, in: output.pixelFormat, size: material.record.count)), .bytes(Array(material.record), accesses: [])]
         let pass = EffectLibrary.pass("\(prefix)_\(material.function.name)", textures: [output] + textures, buffers: buffers, constants: [0: .uint32(channels.rawValue)])
@@ -96,7 +94,7 @@ public import simd
         base: any MTLTexture, geometry: any MTLTexture, geometryKind: Geometry, to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle,
         sourceColorSpace: PixelColorSpace? = nil
     ) throws(RenderingError) {
-        try output.validateWrite(inputs: [base, geometry], device: graph.commandQueue.device)
+        try output.requireExtent(of: [base, geometry])
         let (height, normals): (Float, UInt32) =
             switch geometryKind {
             case .height(let scale): (scale, 0)
@@ -123,13 +121,11 @@ public import simd
         let textures = inputs.map(\.texture)
         let reads = textures.compactMap(\.self)
         let bindings = outputs.map { (texture: Optional.some($0), formats: MTLPixelFormat.floatRGBA) } + inputs
-        try RenderingError.require(outputs.allSatisfy { ($0.width, $0.height) == (targets.base.width, targets.base.height) }, .matchingExtent)
-        try PassResourceUsage.validateTextureBindings(outputs.map { .init(resource: $0, access: .write(stages: .dispatch)) })
+        try targets.base.requireExtent(of: outputs + reads)
         switch bindings.first(where: { entry in entry.texture.map { !entry.formats.contains($0.pixelFormat) } ?? false })?.texture {
         case let texture?: throw .unmet(.pixelFormat(texture.pixelFormat))
         case nil: ()
         }
-        _ = try outputs.map { texture throws(RenderingError) in try texture.validateWrite(inputs: reads, device: targets.base.device) }
         let material = material(scale: metersPerTexel, illuminated: false, hasSource: source != nil, context: context)
         return EffectLibrary.pass("bake_\(material.function.name)", textures: fields.map(Optional.some) + textures + finish, buffers: [.bytes(Array(material.record), accesses: [])])
     }

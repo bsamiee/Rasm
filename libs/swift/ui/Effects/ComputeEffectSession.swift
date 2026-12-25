@@ -244,31 +244,3 @@ public final class ComputeEffectSession: Sendable {
         return try device.texture(descriptor, label: label)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension MTLTexture {
-    internal func validateField(inputs: [any MTLTexture], device: any MTLDevice, formats: [MTLPixelFormat]? = nil, matchingSize: Bool = true) throws(RenderingError) {
-        let compatible = [self] + inputs
-        try RenderingError.require(compatible.allSatisfy { texture in texture.device === device }, .sameDevice)
-        switch compatible.first(where: { texture in texture.textureType != .type2D }) {
-        case let mismatched?: throw .unmet(.textureType(mismatched.textureType))
-        case nil: ()
-        }
-        try RenderingError.require(!matchingSize || compatible.allSatisfy { texture in texture.width == width && texture.height == height }, .matchingExtent)
-        try RenderingError.require(!inputs.contains { input in StorageIdentity.overlaps(input, self) }, .disjointStorage)
-        try RenderingError.require(formats?.contains(pixelFormat) ?? true, .pixelFormat(pixelFormat))
-    }
-
-    internal func validateWrite(inputs: [any MTLTexture] = [], device: (any MTLDevice)? = nil, matchingSize: Bool = true, usage required: MTLTextureUsage = .shaderWrite) throws(RenderingError) {
-        try validateField(inputs: inputs, device: device ?? self.device, matchingSize: matchingSize)
-        try RenderingError.require(usage == .unknown || usage.contains(required), .textureUsage(usage))
-        let sampled = required.contains(.shaderWrite) ? [self] + inputs : inputs
-        try RenderingError.require(sampled.allSatisfy { !$0.isFramebufferOnly }, .framebufferAccess)
-        try RenderingError.require(sampled.allSatisfy { $0.storageMode != .memoryless }, .storageMode(.memoryless))
-        switch inputs.first(where: { image in image.usage != .unknown && !image.usage.contains(.shaderRead) }) {
-        case let invalid?: throw .unmet(.textureUsage(invalid.usage))
-        case nil: ()
-        }
-    }
-}

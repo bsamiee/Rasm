@@ -273,7 +273,7 @@ public enum MediaEffect {
             switch generations {
             case ...0: try graph.encode(ImagePresentation.copy(source, into: destination, color: .init(from: authored, to: authored)))
             default:
-                try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
+                try destination.requireExtent(of: [source])
                 let input = context.destination.stored(in: source.pixelFormat).displayEncoding
                 let output = context.destination.stored(in: destination.pixelFormat).displayEncoding
                 let encoded: DisplayEncoding = input.linear == .linearDisplayP3 ? .displayP3 : .srgb

@@ -119,7 +119,6 @@ public struct SurfaceRegion: Equatable, Sendable {
         distance: any MTLTexture, into output: any MTLTexture, graph: inout PassGraph, encoding: Distance = .signed, over source: (any MTLTexture)? = nil, phase: CGFloat = 0,
         context: EffectContext = .idle
     ) throws(RenderingError) {
-        try output.validateWrite(inputs: [distance, source].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         let record = record(phase: phase, pixel: 1, distance: encoding, context: context)
         let frame = EffectFrameRecord(pixel: 1, encoding: context.destination.stored(in: output.pixelFormat).displayEncoding, size: Int32(MemoryLayout<SelectionAntsRecord>.size))
         try EffectLibrary.encode([EffectLibrary.pass("selection_ants_field", textures: [output, distance, source], buffers: [.value(frame), .value(record)])], into: &graph)

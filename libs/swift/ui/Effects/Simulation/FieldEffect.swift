@@ -322,7 +322,7 @@ internal enum ProceduralFunction: String, EffectFunction {
     public func encode(
         source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try destination.validateField(inputs: [source], device: graph.commandQueue.device)
+        try destination.requireExtent(of: [source])
         let pass = EffectLibrary.pass("field_reaction_diffusion", textures: [destination, source], buffers: [.value(try uniforms(context: context, budget: budget))])
         try EffectLibrary.encode([pass], into: &graph, label: Self.label)
     }
@@ -428,7 +428,7 @@ internal enum ProceduralFunction: String, EffectFunction {
     public func encode(
         source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
+        try destination.requireExtent(of: [source])
         let settings = record(in: context.size(of: destination), at: context.time)
         let frame = EffectFrameRecord(context, in: destination.pixelFormat, size: MemoryLayout<LightningRecord>.size)
         let (width, height) = (destination.width, destination.height)

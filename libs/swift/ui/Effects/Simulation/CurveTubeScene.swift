@@ -52,7 +52,7 @@ public struct CurveTubeScene: Sendable {
         origins: any MTLTexture, directions: any MTLTexture, destination: any MTLTexture, distances: ClosedRange<Float>, light: SIMD3<Float>, into graph: inout PassGraph, ambient: Float = 0.28
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
-        try destination.validateField(inputs: [origins, directions], device: device)
+        try destination.requireExtent(of: [origins, directions])
         let validDistances = distances.lowerBound.isFinite && distances.upperBound.isFinite && distances.lowerBound >= 0 && distances.upperBound > distances.lowerBound
         let lightLengthSquared = simd_length_squared(light)
         let valid = acceleration.device === device && validDistances && ambient.isFinite && lightLengthSquared.isFinite && lightLengthSquared > 0

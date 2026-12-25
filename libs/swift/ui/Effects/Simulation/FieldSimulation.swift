@@ -57,7 +57,7 @@ public enum FieldSimulation: Sendable {
         _ fluid: Fluid, deltaTime: Float, force: any MTLTexture, injection: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph,
         obstacles: Coverage? = nil, obstacleImage: (any MTLTexture)? = nil, context: EffectContext = .idle
     ) throws(RenderingError) {
-        try destination.validateField(inputs: [force, injection], device: graph.commandQueue.device)
+        try destination.requireExtent(of: [force, injection])
         let settings = [deltaTime, fluid.damping, fluid.dissipation, fluid.lightReach, fluid.shadowDepth, fluid.sourceHeight, fluid.injectionRate]
         try RenderingError.require(
             settings.allSatisfy { $0.isFinite && $0 >= 0 } && [fluid.buoyancy, fluid.swirl, fluid.lightDirection.x, fluid.lightDirection.y].allSatisfy(\.isFinite) && fluid.pressureIterations > 0
@@ -122,7 +122,7 @@ public enum FieldSimulation: Sendable {
     }
 
     public static func liquify(_ strokes: [LiquifyStroke], source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
-        try destination.validateField(inputs: [source], device: graph.commandQueue.device)
+        try destination.requireExtent(of: [source])
         try RenderingError.require(strokes.allSatisfy(\.isValid), .parameters)
         let field = try stored(LiquifyStroke.self, at: destination, formats: [.rg32Float, .rg32Float], session: session, in: graph)
         let (held, displaced) = graph.exchange(field.exchange)
@@ -138,7 +138,8 @@ public enum FieldSimulation: Sendable {
         _ wave: Wave, deltaTime: Float, initialElevation: any MTLTexture, forcing: any MTLTexture, gradient: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph,
         obstacles: Coverage? = nil, obstacleImage: (any MTLTexture)? = nil, context: EffectContext = .idle
     ) throws(RenderingError) {
-        try gradient.validateField(inputs: [initialElevation, forcing], device: graph.commandQueue.device, formats: [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
+        try gradient.requireExtent(of: [initialElevation, forcing])
+        try gradient.requireFormat(in: [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
         try RenderingError.require(
             wave.speed.isFinite && wave.speed >= 0 && wave.damping.isFinite && wave.gradientStrength.isFinite && wave.maximumSubsteps > 0 && deltaTime.isFinite && deltaTime >= 0, .parameters)
         let mask = try blocked(by: obstacles, image: obstacleImage, over: initialElevation, in: context, session: session.instance(ObjectIdentifier(Wave.self)), into: &graph)

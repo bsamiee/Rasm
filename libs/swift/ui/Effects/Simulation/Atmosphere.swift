@@ -151,7 +151,6 @@ private let terrestrialRadius: Float = 6360
     public func encode(_ table: Lookup, to output: any MTLTexture, into graph: inout PassGraph, visibility: (any MTLTexture)? = nil, colorSpace: PixelColorSpace? = nil) throws(RenderingError) {
         try RenderingError.require(canReuse(table), .parameters)
         let textures = [table.scattering, visibility, table.optics.depth]
-        try output.validateField(inputs: textures.compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         let radius = table.record.solarRadius
         let limb = simd_clamp(solarLimbDarkening, 0, 1)
         let projectedRadius = sin(radius)
@@ -257,7 +256,6 @@ public struct CloudLayer: Equatable, Sendable {
         to output: any MTLTexture, at time: Double, into graph: inout PassGraph, history: (any MTLTexture)? = nil, historyWeight: Float = 0.8, resolutionScale: Double = 0.5,
         session: ComputeEffectSession? = nil, sky: ClearSky.Lookup? = nil, optics: ClearSky.Optics? = nil
     ) throws(RenderingError) {
-        try output.validateWrite(inputs: [history, sky?.optics.depth].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         try RenderingError.require(resolutionScale.isFinite && resolutionScale > 0 && resolutionScale <= 1, .parameters)
         let session = session ?? ComputeEffectSession(device: output.device)
         let lighting = try lighting(sky: sky, optics: optics, into: &graph)
@@ -296,7 +294,6 @@ public struct CloudLayer: Equatable, Sendable {
             try (0..<2).map { layer throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Effects.CloudLayer.\(layer)") }
         }
         let output = history.map { StorageIdentity.overlaps($0, layers[0]) } == true ? layers[1] : layers[0]
-        try output.validateWrite(inputs: [history].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         try march(to: output, at: time, history: history, historyWeight: historyWeight, lighting: lighting, session: session, into: &graph)
         return output
     }

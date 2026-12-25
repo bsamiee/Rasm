@@ -57,7 +57,7 @@ public struct FinishingContours: ComputeEffect, Equatable {
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
+        try destination.requireExtent(of: [source])
         let (width, height) = (destination.width, destination.height)
         let response = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
             try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.ContourResponse")
@@ -125,7 +125,7 @@ public struct FinishingHatching: ComputeEffect, Equatable {
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
+        try destination.requireExtent(of: [source])
         let (tensor, preparation): ((any MTLTexture)?, [Pass]) =
             switch orientationStrength > 0 && !layers.isEmpty {
             case true: try structure.passes(source: source, session: session, in: graph)
@@ -190,7 +190,7 @@ public struct FinishingSpotInk: ComputeEffect, Equatable {
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
+        try destination.requireExtent(of: [source])
         let record = SpotInkRecord(
             paper: paper, grain: grain, grainFrequency: grainFrequency, inkLimit: inkLimit, regularization: regularization, seed: seed, count: UInt32(plates.count), iterations: UInt32(iterations))
         try EffectLibrary.encode([EffectLibrary.pass("spot_ink", textures: [destination, source], buffers: [.value(record), .array(plates.map(\.record))])], into: &graph)
@@ -224,8 +224,7 @@ public struct FinishingWatercolor: ComputeEffect {
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try destination.validateWrite(inputs: [source, regions].compactMap(\.self), device: graph.commandQueue.device)
-        try destination.validateWrite(inputs: [paperHeight], device: graph.commandQueue.device, matchingSize: false)
+        try destination.requireExtent(of: [source, regions].compactMap(\.self))
         let (width, height) = (destination.width, destination.height)
         let (pigment, preparation): (any MTLTexture, [Pass]) =
             switch flattenRadius {

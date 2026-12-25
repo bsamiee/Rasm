@@ -109,8 +109,7 @@ public import SwiftUI
         try RenderingError.require(zip(controls, inputs).allSatisfy { control, input in control.follows?.readsPicture != true || input != nil }, .requiredInput)
         let textures = inputs.compactMap(\.self)
         try RenderingError.require(zip(controls, inputs).allSatisfy { control, input in input == nil || control.follows == nil || control.follows?.readsPicture == true }, .parameters)
-        try destination.validateWrite(inputs: [source] + textures, device: graph.commandQueue.device, matchingSize: false)
-        try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
+        try destination.requireExtent(of: [source])
         let inputEncoding = context.destination.stored(in: source.pixelFormat)
         let effectEncoding = context.destination.stored(in: destination.pixelFormat)
         func convertedSource() throws(RenderingError) -> any MTLTexture {

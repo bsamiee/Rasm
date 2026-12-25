@@ -46,7 +46,7 @@ extension WarpEffect {
             case (false, _), (true, nil): try EffectDraw.unchanged.encode(source: source, destination: destination, context: context, into: &graph, image: image)
             case (true, let record?):
                 let device = graph.commandQueue.device
-                try destination.validateWrite(inputs: [source], device: device)
+                try destination.requireExtent(of: [source])
                 try RenderingError.require(session.device === device, .sameDevice)
                 let (length, count) = axis == .vertical ? (source.height, source.width) : (source.width, source.height)
                 try RenderingError.require(1...PixelSortRecord.maximumLineLength ~= length && count > 0, .parameters)

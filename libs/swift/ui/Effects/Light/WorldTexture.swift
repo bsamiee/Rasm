@@ -30,10 +30,9 @@ public import SwiftUI
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
         let geometry = [positions, normals, objectIDs, charts].compactMap(\.self)
-        try output.validateWrite(inputs: geometry + [image], device: device, matchingSize: false)
         try RenderingError.require(geometry.allSatisfy { ($0.width, $0.height) == (output.width, output.height) }, .matchingExtent)
         try RenderingError.require([.r8Uint, .r16Uint, .r32Uint].contains(objectIDs.pixelFormat), .pixelFormat(objectIDs.pixelFormat))
-        try charts?.validateField(inputs: [], device: device, formats: [.r32Uint])
+        try charts?.requireFormat(in: [.r32Uint])
         let usesFloat32 = [.r32Float, .rg32Float, .rgba32Float].contains(image.pixelFormat)
         try RenderingError.require(device.supports32BitFloatFiltering || !usesFloat32, .pixelFormat(image.pixelFormat))
         try RenderingError.require(map == .color || output.pixelFormat.storesSignedNormal, .pixelFormat(output.pixelFormat))

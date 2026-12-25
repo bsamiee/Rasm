@@ -172,7 +172,7 @@ public enum LightingEffect {
         public func encode(
             source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
         ) throws(RenderingError) {
-            try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
+            try destination.requireExtent(of: [source])
             let (width, height) = (source.width, source.height)
             try RenderingError.require(width < Int(Int16.max) && height < Int(Int16.max), .parameters)
             let (field, offsets, sites) = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
@@ -404,7 +404,7 @@ public enum LightingEffect {
             source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
         ) throws(RenderingError) {
             try RenderingError.require(!from.readsPicture || image != nil, .requiredInput)
-            try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
+            try destination.requireExtent(of: [source])
             let record = record(in: context, budget: budget)
             let color = EffectContext.convertLinearDisplayP3(context.resolveColor(tint, fallback: \.primaryInk), to: .extendedLinearSRGB)
             switch (record.weight, color.w) {
@@ -546,7 +546,7 @@ public enum LightingEffect {
         context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
         filtering: (any MTLTexture, any MTLTexture, inout PassGraph) throws(RenderingError) -> (first: any MTLTexture, green: (any MTLTexture)?, blue: (any MTLTexture)?)
     ) throws(RenderingError) {
-        try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
+        try destination.requireExtent(of: [source])
         let selected = try extracted(source, mask: mask, selection: selection, context: context, session: session, into: &graph)
         let glow = try session.resources(of: LightJoinRecord.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
             try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Light.Spread")
@@ -565,7 +565,6 @@ public enum LightingEffect {
         let selected = try session.resources(of: LightSourceRecord.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
             try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Light.Source")
         }
-        try selected.validateWrite(inputs: [source] + [mask].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         let frame = EffectFrameRecord(context, in: source.pixelFormat, size: MemoryLayout<LightSourceRecord>.size)
         let extraction = EffectLibrary.pass("lighting_source", textures: [selected, source, mask], buffers: [.value(frame), .value(selection)])
         try EffectLibrary.encode([extraction], into: &graph)

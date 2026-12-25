@@ -48,7 +48,6 @@ public struct SpectrogramRing: Sendable {
     }
 
     public func resolve(into target: any MTLTexture, decibels domain: ClosedRange<Float>, frequencies: FrequencyAxis, ramp: VisualizationRamp) throws(RenderingError) -> Pass {
-        try target.validateWrite(inputs: [texture], matchingSize: false)
         let scale = try domain.axis()
         let (low, high, logarithmic): (Float, Float, UInt32) =
             switch frequencies {
@@ -89,7 +88,6 @@ public enum RasterVisualization: Sendable {
     public static func compare(
         _ reference: any MTLTexture, with candidate: any MTLTexture, into target: any MTLTexture, mode: Comparison, ramp: VisualizationRamp, alignment: simd_float3x3 = matrix_identity_float3x3
     ) throws(RenderingError) -> Pass {
-        try target.validateWrite(inputs: [reference, candidate], matchingSize: false)
         let traits = mode.traits
         let linear = SIMD4(alignment[0].x, alignment[1].x, alignment[0].y, alignment[1].y)
         let shift = SIMD4(alignment[2], 0)
@@ -103,7 +101,6 @@ public enum RasterVisualization: Sendable {
         _ values: any MTLTexture, into target: any MTLTexture, domain: ClosedRange<Float>, ramp: VisualizationRamp, gap: Float = 0, cornerRadius: Float = 0, smoothing: Float = 0, levels: UInt16 = 0,
         missing: SIMD4<Float> = .zero, hatch: SIMD4<Float> = .zero, hatchPitch: Float = 8, hatchAngle: Float = .pi / 4, hatchWidth: Float = 2, hatchPhase: Float = 0
     ) throws(RenderingError) -> Pass {
-        try target.validateWrite(inputs: [values], matchingSize: false)
         let scale = try domain.axis()
         let diagonal = Float.pi / 4
         let config = HeatCellsRecord(
@@ -116,7 +113,6 @@ public enum RasterVisualization: Sendable {
     public static func hillshade(
         _ terrain: any MTLTexture, into target: any MTLTexture, cellSize: SIMD2<Float>, exaggeration: Float, lights: [TerrainLight], ramp: VisualizationRamp, ambient: Float = 0.25, strength: Float = 1
     ) throws(RenderingError) -> Pass {
-        try target.validateWrite(inputs: [terrain], matchingSize: false)
         try RenderingError.require(cellSize.x.isFinite && cellSize.y.isFinite && cellSize.x > 0 && cellSize.y > 0 && exaggeration.isFinite && exaggeration >= 0, .parameters)
         let slopeScale = exaggeration / cellSize
         try RenderingError.require(slopeScale.x.isFinite && slopeScale.y.isFinite, .parameters)
@@ -134,7 +130,6 @@ public enum RasterVisualization: Sendable {
         _ vectors: any MTLTexture, into target: any MTLTexture, direction: Direction, ramp: VisualizationRamp, magnitude: ClosedRange<Float>, length: Float, noiseScale: Float, steps: UInt8 = 16,
         phase: Float = 0, contrast: Float = 1, tintVariation: Float = 0.5, seed: UInt32 = 0
     ) throws(RenderingError) -> Pass {
-        try target.validateWrite(inputs: [vectors], matchingSize: false)
         let scale = try magnitude.axis()
         let settings = LineConvolutionRecord(
             config: SIMD4(max(0.5, noiseScale), max(0, length), phase.isFinite ? phase.truncatingRemainder(dividingBy: 1) : 0, max(0, contrast)),

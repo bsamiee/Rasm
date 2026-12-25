@@ -36,7 +36,7 @@ internal import simd
         let width = destination.width
         let height = destination.height
         let device = graph.commandQueue.device
-        try destination.validateField(inputs: [food], device: device)
+        try destination.requireExtent(of: [food])
         try RenderingError.require(starts?.pictures(in: CGSize(width: width, height: height)).isEmpty != false, .requiredInput)
         let scalar = [sensorDistance, sensorAngle, turnRate, angularDiffusion, speed, foodWeight, depositRate, decay, diffusion, diffusionRadius, deltaTime]
         try RenderingError.require(
@@ -99,7 +99,7 @@ internal import simd
         into graph: inout PassGraph, highlight: Float = 0.2, substeps: UInt8 = 2
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
-        try destination.validateField(inputs: [source, container], device: device)
+        try destination.requireExtent(of: [source, container])
         let scalar = [
             spawn.x, spawn.y, spawn.z, spawn.w, gravity.x, gravity.y, restDensity, pressure, viscosity, restitution, maximumSpeed, cellSize, deltaTime, refraction, highlight, lightDirection.x,
             lightDirection.y, lightDirection.z, roughness

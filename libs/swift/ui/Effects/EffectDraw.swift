@@ -154,8 +154,7 @@ public struct EffectDraw: Sendable {
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, into graph: inout PassGraph, image texture: (any MTLTexture)? = nil, coverage: (any MTLTexture)? = nil,
         constants: FunctionConstants = [:]
     ) throws(RenderingError) {
-        try destination.validateWrite(inputs: [source, texture, coverage].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
-        try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
+        try destination.requireExtent(of: [source])
         try RenderingError.require((images.isEmpty || texture != nil) && (limit?.image == nil || coverage != nil) && shareImage, .requiredInput)
         let frame = EffectFrameRecord(context, in: destination.pixelFormat, size: record.count)
         let palette = (colors.isEmpty ? [.zero] : colors).map { color in SIMD4<Float16>(Self.stored(color, in: context, for: destination.pixelFormat)) }

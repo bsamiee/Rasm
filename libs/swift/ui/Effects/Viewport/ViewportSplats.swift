@@ -38,7 +38,7 @@ extension ViewportGeometryBuffer where Element == ViewportGaussian {
         colored harmonics: ViewportGaussian.Harmonics, supportSigma: Float = 3, minimumPixelVariance: Float = 0.3, crop: ViewportGaussian.Crop = .init(), over positions: any MTLTexture,
         camera: ViewportCamera, into target: any MTLTexture, load: MTLLoadAction = .load, in graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
-        try requireMatchingExtent([positions], as: target)
+        try target.requireExtent(of: [positions])
         try RenderingError.require(harmonics.coefficients.count / harmonics.degree.coefficients >= count, .parameters)
         let support = min(max(Float.ulpOfOne.squareRoot(), supportSigma), 8)
         let extent = SIMD4(Float(target.width), Float(target.height), support, max(0, minimumPixelVariance))

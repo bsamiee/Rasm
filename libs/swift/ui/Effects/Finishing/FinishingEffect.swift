@@ -93,7 +93,7 @@ public struct FinishingGainMap: Equatable, Sendable {
     }
 
     public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
-        try gain.validateWrite(inputs: [standard, hdr], device: graph.commandQueue.device)
+        try gain.requireExtent(of: [standard, hdr])
         let kernel =
             switch channels {
             case .rgb: "encode_gain_rgb"

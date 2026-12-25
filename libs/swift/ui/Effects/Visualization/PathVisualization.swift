@@ -124,7 +124,6 @@ public enum PathVisualization: Sendable {
     }
 
     public static func draw(_ tracks: [Track], into target: any MTLTexture, substrate: DryMedium.Substrate? = nil, load: MTLLoadAction = .load) throws(RenderingError) -> Pass {
-        try target.validateWrite(inputs: [substrate?.height].compactMap(\.self), matchingSize: false, usage: .renderTarget)
         let active = tracks.filter { track in !track.geometry.vertices.isEmpty && track.geometry.length.isFinite }
         let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
         switch active.first {

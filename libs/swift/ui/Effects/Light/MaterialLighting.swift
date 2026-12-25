@@ -46,7 +46,7 @@ internal import simd
             base: any MTLTexture, thicknessAndCosine: any MTLTexture, to output: any MTLTexture, into graph: inout PassGraph, opacity: Float = 1, context: EffectContext = .idle,
             sourceColorSpace: PixelColorSpace? = nil
         ) throws(RenderingError) {
-            try output.validateWrite(inputs: [base, thicknessAndCosine], device: graph.commandQueue.device)
+            try output.requireExtent(of: [base, thicknessAndCosine])
             let record = FilmMapRecord(
                 film: self.record(opacity: opacity), source: (sourceColorSpace ?? context.destination).stored(in: base.pixelFormat).displayEncoding,
                 destination: context.destination.stored(in: output.pixelFormat).displayEncoding)

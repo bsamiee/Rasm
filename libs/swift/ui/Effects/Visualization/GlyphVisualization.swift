@@ -146,7 +146,6 @@ public struct GlyphAtlas: Sendable {
     }
 
     public func render(glyph index: Int, into target: any MTLTexture, style: GlyphFieldStyle) throws(RenderingError) -> Pass {
-        try target.validateWrite(inputs: [texture], matchingSize: false)
         try RenderingError.require((0..<glyphCount).contains(index), .parameters)
         let crop = SIMD4(Float((index % columns) * tile.x), Float((index / columns) * tile.y), Float(tile.x), Float(tile.y))
         let (kernel, seed, controls) = style.uniforms(crop: crop, reach: distanceRange)
@@ -478,7 +477,6 @@ public enum GlyphVisualization: Sendable {
         _ instances: [Instance], into target: any MTLTexture, bands: UInt8 = 16, antialiasing: Antialiasing = .eight, embolden: Float = 0, padding: Float = 1, reveal: GlyphRevealEffect? = nil,
         load: MTLLoadAction = .load
     ) throws(RenderingError) -> Pass {
-        try target.validateWrite(usage: .renderTarget)
         let active = instances.compactMap { instance -> (Instance, Float)? in
             let phase = instance.sourceIndex.flatMap { reveal?.progress(at: $0) } ?? 1
             return phase > 0 && instance.outline?.renderCurves.isEmpty != true ? (instance, phase) : nil
@@ -561,7 +559,6 @@ public enum GlyphVisualization: Sendable {
 
     public static func dryMedia(_ stroke: any MTLTexture, into target: any MTLTexture, medium: DryMedium, substrate: DryMedium.Substrate? = nil) throws(RenderingError) -> Pass {
         let inputs = [stroke, substrate?.height].compactMap(\.self)
-        try target.validateWrite(inputs: inputs, matchingSize: false)
         let buffers: [Pass.Argument] = [.value(medium.uniforms), .value(medium.seed)] + (substrate.map { [$0.bounds, $0.scale] } ?? [])
         return EffectLibrary.pass("dry_media", textures: [target] + inputs, buffers: buffers, constants: [0: .bool(substrate != nil)])
     }

@@ -252,7 +252,7 @@ extension InlineSurfaceEffect { public func passes(context: EffectContext, budge
         let aliases = StorageIdentity.overlaps(source, destination)
         let renderOnly = destination.isFramebufferOnly || destination.usage.contains(.renderTarget) && !destination.usage.contains(.shaderWrite)
         try RenderingError.require(source.device === graph.commandQueue.device && destination.device === source.device && session.device === source.device, .sameDevice)
-        try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
+        try destination.requireExtent(of: [source])
 
         switch active.first {
         case nil where source === destination && input.encoding == output.encoding && input.alpha == output.alpha && highlights == nil: return

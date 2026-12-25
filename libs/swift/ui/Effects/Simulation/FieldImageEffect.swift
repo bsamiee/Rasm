@@ -25,7 +25,8 @@ public enum FieldImageEffect: ComputeEffect {
     }
 
     private func distance(threshold: Float, mask: any MTLTexture, output: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
-        try output.validateField(inputs: [mask], device: session.device, formats: [.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
+        try output.requireExtent(of: [mask])
+        try output.requireFormat(in: [.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
         let (field, passes) = try Self.distanceSeeds(from: mask, threshold: threshold, session: session, in: graph)
         let resolve = EffectLibrary.pass("field_jump_flood_resolve", textures: [output, field])
         try EffectLibrary.encode(passes + [resolve], into: &graph)
@@ -43,7 +44,6 @@ public enum FieldImageEffect: ComputeEffect {
     private func radiance(
         interval: Float, spacing: Int, levelLimit: Int, falloff: Float, scene: any MTLTexture, output: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try output.validateField(inputs: [scene], device: session.device, matchingSize: false)
         let baseProbes = SIMD2((scene.width - 1) / spacing + 1, (scene.height - 1) / spacing + 1)
         let atlasLevels = Int.bitWidth - min(baseProbes.x, baseProbes.y).leadingZeroBitCount
         let diagonal = hypot(Float(scene.width), Float(scene.height))
@@ -120,9 +120,7 @@ public enum FieldImageEffect: ComputeEffect {
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, widthImage: (any MTLTexture)?, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let device = graph.commandQueue.device
-        try destination.validateWrite(inputs: [source, widthImage].compactMap(\.self), device: device, matchingSize: false)
-        try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
+        try destination.requireExtent(of: [source])
         try RenderingError.require((width.follows?.readsPicture == true) == (widthImage != nil), .requiredInput)
         try validate()
         let input = context.destination.stored(in: source.pixelFormat).displayEncoding

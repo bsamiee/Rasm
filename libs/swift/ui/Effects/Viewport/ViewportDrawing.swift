@@ -53,7 +53,7 @@ extension ViewportGeometryBuffer where Element == ViewportLineSegment {
         load: MTLLoadAction = .load
     ) throws(RenderingError) -> Pass {
         let positions = hidden?.positions
-        try requireMatchingExtent([positions].compactMap(\.self), as: target)
+        try target.requireExtent(of: [positions].compactMap(\.self))
         let strokes = pencil?.strokes ?? 1
         let settings = DraftLinesRecord(
             camera: camera.uniforms, options: SIMD4(Float(target.width), Float(target.height), Float(strokes), 0), visible: stroke.uniforms, hidden: (hidden?.stroke ?? stroke).uniforms,
@@ -142,7 +142,7 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
     }
 
     private func validate(over positions: any MTLTexture, into target: any MTLTexture) throws(RenderingError) {
-        try requireMatchingExtent([positions], as: target)
+        try target.requireExtent(of: [positions])
         try RenderingError.require(count.isMultiple(of: 3), .parameters)
     }
 }

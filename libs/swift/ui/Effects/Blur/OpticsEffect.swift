@@ -287,9 +287,7 @@ public enum OpticsEffect {
         _: Owner.Type, source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
         _ passes: (_ input: any MTLTexture, _ output: any MTLTexture, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) {
-        let device = graph.commandQueue.device
-        try destination.validateWrite(inputs: [source, image].compactMap(\.self), device: device)
-        try RenderingError.require(session.device === device, .sameDevice)
+        try destination.requireExtent(of: [source, image].compactMap(\.self))
         let color = context.destination.stored(in: source.pixelFormat)
         let target = context.destination.stored(in: destination.pixelFormat)
         let (width, height, isEncoded, needsEncoding) = (source.width, source.height, color != color.linear, target != color.linear)

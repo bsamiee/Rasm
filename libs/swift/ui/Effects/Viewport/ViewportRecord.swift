@@ -28,7 +28,7 @@ extension ViewportRecord where Self: BitwiseCopyable {
         _ function: String, into target: any MTLTexture, reading screen: [any MTLTexture], tables: [any MTLTexture] = [], masks: [any MTLTexture] = [], constants: FunctionConstants = [:],
         arguments: [Pass.Argument] = []
     ) throws(RenderingError) -> Pass {
-        try requireMatchingExtent(screen + masks, as: target)
+        try target.requireExtent(of: screen + masks)
         return EffectLibrary.pass(function, textures: [target] + screen + tables + masks, buffers: [.value(self)] + arguments, constants: constants)
     }
 }
@@ -38,10 +38,6 @@ protocol CameraRecord: ViewportRecord { var camera: ViewCameraRecord { get set }
 extension CameraRecord { func seen(from camera: ViewportCamera) -> Self { with { $0.camera = camera.uniforms } } }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-func requireMatchingExtent(_ textures: [any MTLTexture], as target: any MTLTexture) throws(RenderingError) {
-    try RenderingError.require(textures.allSatisfy { texture in texture.width == target.width && texture.height == target.height }, .matchingExtent)
-}
 
 func viewportDirection(_ vector: SIMD3<Float>) throws(RenderingError) -> SIMD3<Float> {
     let scale = simd_reduce_max(simd_abs(vector))

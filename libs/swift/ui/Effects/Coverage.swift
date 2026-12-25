@@ -309,7 +309,7 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
         into graph: inout PassGraph
     ) throws(RenderingError) {
         try RenderingError.require(!limit.coverage.readsPicture || coverage != nil, .requiredInput)
-        try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
+        try destination.requireExtent(of: [source])
         let size = context.size(of: destination)
         let raster = try coverage?.record(fit: limit.coverage.picture(in: size)?.fit) ?? CoverageRasterRecord()
         let drawn = base as? any DrawnEffect
@@ -330,7 +330,6 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
                 try RenderingError.require(image == nil, .parameters)
                 try base.encode(source: source, destination: picture, context: working, budget: budget, session: session, into: &graph)
             }
-            try destination.validateWrite(inputs: [source, picture, coverage?.texture].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
             let pass = EffectLibrary.pass(
                 "limited_image", textures: [destination, source, coverage?.texture, picture],
                 buffers: [.value(EffectFrameRecord(context, in: destination.pixelFormat, size: 0)), .value(limit.record(at: context.time, raster: raster))])
@@ -346,8 +345,6 @@ extension Coverage.Raster {
         try RenderingError.require(
             texture.pixelFormat.isBlurColor || [.r8Unorm, .r16Unorm, .r16Float, .r32Float, .rg8Unorm, .rg16Unorm, .rg16Float, .rg32Float, .a8Unorm].contains(texture.pixelFormat),
             .pixelFormat(texture.pixelFormat))
-        try RenderingError.require(texture.storageMode != .memoryless, .storageMode(texture.storageMode))
-        try RenderingError.require((texture.usage.isEmpty || texture.usage.contains(.shaderRead)) && !texture.isFramebufferOnly, .textureUsage(texture.usage))
         let bounds = CGRect(x: 0, y: 0, width: texture.width, height: texture.height)
         try RenderingError.require(pixelExtent.width > 0 && pixelExtent.height > 0 && pixelExtent.integral == pixelExtent && bounds.contains(pixelExtent), .region)
         let feather: Float =

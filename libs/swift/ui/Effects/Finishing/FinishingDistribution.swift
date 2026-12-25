@@ -46,7 +46,6 @@ public struct FinishingColorMatch: ComputeEffect {
                 histogram: try allocator.buffer(of: SIMD2<UInt32>.self, count: bins, label: "Finishing.MatchHistogram")
             )
         }
-        try scratch.curve.validateWrite(inputs: [source, reference], device: graph.commandQueue.device, matchingSize: false)
         let iterations = configuration.adaptation > 0 ? Int(rounds) : 0
         let tables = iterations.isMultiple(of: 2) ? [scratch.table, lattice] : [lattice, scratch.table]
         let requested = SIMD2(min(configuration.maxSampleExtent, max(source.width, reference.width)), min(configuration.maxSampleExtent, max(source.height, reference.height)))
@@ -87,9 +86,7 @@ public struct FinishingColorMatch: ComputeEffect {
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let device = graph.commandQueue.device
-        try destination.validateWrite(inputs: [source, protection].compactMap(\.self), device: device)
-        try RenderingError.require(lattice.device === device, .sameDevice)
+        try destination.requireExtent(of: [source, protection].compactMap(\.self))
         let pass = EffectLibrary.pass("match_apply", textures: [destination, source, lattice, protection], buffers: [.value(strength)])
         try EffectLibrary.encode([pass], into: &graph)
     }
@@ -131,7 +128,7 @@ public struct FinishingStipple: ComputeEffect, Equatable {
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
+        try destination.requireExtent(of: [source])
         let (width, height) = (source.width, source.height)
         let pixels = width * height
         try RenderingError.require(dotCount <= pixels, .capacity(dotCount, limit: pixels))

@@ -39,7 +39,7 @@ public enum WeatherLayer: Sendable {
         tint: SIMD4<Float> = SIMD4(repeating: 1), seed: UInt32 = 0, millimetersPerHour: Float? = nil, fallSpeed: Float? = nil, radius: Varying? = nil, gusts: Float = 0.2, sway: Float? = nil,
         backlightEV: Float = 1, layers: Int = 6, gustFrequency: Float? = nil, appearance: PrecipitationAppearance = PrecipitationAppearance()
     ) throws(RenderingError) {
-        try destination.validateWrite(inputs: [source, worldPosition, rayDirections], device: graph.commandQueue.device)
+        try destination.requireExtent(of: [source, worldPosition, rayDirections])
         let rain = kind == .rain
         let rate = millimetersPerHour ?? (rain ? 8 : 2)
         let speed = fallSpeed ?? (rain ? 9 : 1)
@@ -77,7 +77,7 @@ public enum WeatherLayer: Sendable {
         grain: Float, into graph: inout PassGraph, tint: SIMD4<Float> = SIMD4(repeating: 1), seed: UInt32 = 0, edgeNoise: Float = 0.2, depthShade: Float = 0.25,
         slopeDegrees: ClosedRange<Float> = 32...55, appearance: SnowAppearance = SnowAppearance()
     ) throws(RenderingError) {
-        try destination.validateWrite(inputs: [source, worldPosition, normals, skyExposure], device: graph.commandQueue.device)
+        try destination.requireExtent(of: [source, worldPosition, normals, skyExposure])
         let colors = [appearance.directLight, appearance.diffuseLight]
         let unit = [appearance.skyFill, appearance.sparkleDensity, appearance.edgeOcclusion, edgeNoise, depthShade]
         let magnitudes = [appearance.relief, appearance.sparkle, appearance.sparkleScale]

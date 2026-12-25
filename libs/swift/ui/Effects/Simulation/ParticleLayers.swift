@@ -188,22 +188,6 @@ public enum ParticleLayers: Sendable {
         try EffectLibrary.encode([Pass.render(into: destination, label: functions.vertex) { instances == 0 ? [] : [command] }], into: &graph)
     }
 
-    private static func validateImageTextures(_ images: [any MTLTexture], device: any MTLDevice) throws(RenderingError) {
-        try RenderingError.require(images.allSatisfy { image in image.device === device }, .sameDevice)
-        switch images.first(where: { $0.textureType != .type2D }) {
-        case let invalid?: throw .unmet(.textureType(invalid.textureType))
-        case nil: ()
-        }
-        switch images.first(where: { $0.storageMode == .memoryless }) {
-        case let invalid?: throw .unmet(.storageMode(invalid.storageMode))
-        case nil: ()
-        }
-        switch images.first(where: { $0.isFramebufferOnly || (!$0.usage.isEmpty && !$0.usage.contains(.shaderRead)) }) {
-        case let invalid?: throw .unmet(.textureUsage(invalid.usage))
-        case nil: ()
-        }
-    }
-
     // --- [IMAGES]
 
     @concurrent public static func prepareCoveredImageCorrespondence(
@@ -211,7 +195,6 @@ public enum ParticleLayers: Sendable {
         minimumAlpha: Float = 0, after producers: [GPUSubmission] = []
     ) async throws(RenderingError) -> CoveredImageCorrespondence {
         let images = [source, target]
-        try validateImageTextures(images, device: ring.device)
         try RenderingError.require(0...1 ~= spacing && spacing > 0 && 1...Int(UInt32.max) ~= extent.x && 1...Int(UInt32.max) ~= extent.y && 0...1 ~= minimumAlpha, .parameters)
         let spacing = max(1, Int((spacing * Float(min(extent.x, extent.y))).rounded()))
         let layout = ImageLattice(images: images, extent: extent, spacing: spacing, aligned: false)
@@ -235,9 +218,6 @@ public enum ParticleLayers: Sendable {
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
         let images = [source, target]
-        try destination.validateField(inputs: images, device: device, matchingSize: false)
-        try validateImageTextures(images, device: device)
-        try RenderingError.require(destination.usage.contains(.renderTarget), .textureUsage(destination.usage))
         try RenderingError.require(
             0...1 ~= spacing && spacing > 0 && 0...1 ~= radius && radius > 0 && progress.isFinite && turbulence.isFinite && 0...1 ~= shrink && turbulenceScale.isFinite && turbulenceScale > 0,
             .parameters)
@@ -346,10 +326,8 @@ public enum ParticleLayers: Sendable {
             switch flow {
             case .curl(let scale) where scale.isFinite && scale > 0: (.zero, canvas, nil, nil, scale * pixels.min())
             case .curl: throw RenderingError.unmet(.parameters)
-            case .planar(let velocity) where velocity.textureType != .type2D: throw RenderingError.unmet(.textureType(velocity.textureType))
             case .planar(let velocity) where ![.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(velocity.pixelFormat): throw RenderingError.unmet(.pixelFormat(velocity.pixelFormat))
             case .planar(let velocity): (.zero, canvas, velocity, nil, 0)
-            case .volume(let velocity, _, _, _) where velocity.textureType != .type3D: throw RenderingError.unmet(.textureType(velocity.textureType))
             case .volume(let velocity, _, _, _) where ![.rgba16Float, .rgba32Float].contains(velocity.pixelFormat): throw RenderingError.unmet(.pixelFormat(velocity.pixelFormat))
             case .volume(let velocity, let minimum, let maximum, let camera) where (0..<3).allSatisfy({ axis in (maximum - minimum)[axis].isFinite && (maximum - minimum)[axis] > 0 }):
                 (minimum, maximum - minimum, velocity, camera, 0)
@@ -373,17 +351,6 @@ public enum ParticleLayers: Sendable {
         let stride = 2 * MemoryLayout<SIMD4<Float>>.stride
         let capacity = min(Int(UInt32.max), device.maxBufferLength / stride)
         let verticesPerSegment = 6
-        try RenderingError.require(destination.device === device && flowTextures.allSatisfy { texture in texture.device === device }, .sameDevice)
-        try RenderingError.require(destination.textureType == .type2D, .textureType(destination.textureType))
-        try RenderingError.require(destination.usage.contains(.renderTarget), .textureUsage(destination.usage))
-        switch flowTextures.first(where: { $0.storageMode == .memoryless }) {
-        case let invalid?: throw .unmet(.storageMode(invalid.storageMode))
-        case nil: ()
-        }
-        switch flowTextures.first(where: { $0.isFramebufferOnly || (!$0.usage.isEmpty && !$0.usage.contains(.shaderRead)) }) {
-        case let invalid?: throw .unmet(.textureUsage(invalid.usage))
-        case nil: ()
-        }
         switch flowTextures.first(where: { !device.supports32BitFloatFiltering && ![.rg16Float, .rgba16Float].contains($0.pixelFormat) }) {
         case let invalid?: throw .unmet(.pixelFormat(invalid.pixelFormat))
         case nil: ()
@@ -396,7 +363,6 @@ public enum ParticleLayers: Sendable {
         let starts = starts ?? Scatter(spacing: spacing, size: Varying(spacing / 2), density: 1, seed: seed)
         let follows = [starts.density.follows, starts.size.follows, starts.brightness.follows].compactMap(\.self)
         try RenderingError.require(startGuide != nil || !follows.contains { coverage in coverage.readsPicture || coverage.needsLight }, .requiredInput)
-        try validateImageTextures([startGuide].compactMap(\.self), device: device)
         try RenderingError.require(starts.spacing.isFinite && starts.spacing * side >= 1 && starts.size.value.isFinite && starts.size.value > 0, .parameters)
         let drawOffset = MemoryLayout<SIMD4<UInt32>>.stride
         let shape = (domain.minimum, domain.extent, count, length, seed)

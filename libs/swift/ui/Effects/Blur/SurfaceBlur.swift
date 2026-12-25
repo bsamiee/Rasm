@@ -86,7 +86,7 @@ extension BlurEffect {
     public static func prepareSource(
         _ source: any MTLTexture, colorSpace: PixelColorSpace, revision: UInt64, using ring: FrameRing, pixelExtent: CGRect? = nil, after producers: [GPUSubmission] = []
     ) async throws(RenderingError) -> PreparedSource {
-        let crop = try source.blurCrop(pixelExtent, device: ring.device)
+        let crop = try source.blurCrop(pixelExtent)
         let encoding = colorSpace.stored(in: source.pixelFormat).displayEncoding
         let pyramid = try MipPyramid(width: crop.width, height: crop.height, pixelFormat: source.pixelFormat.blurIntermediate(on: ring.device), on: ring.device)
         let submission = try await ring.submit(label: "Effects.Blur.Prepare", after: producers) { graph throws(RenderingError) in
@@ -154,7 +154,7 @@ extension SurfaceBlurEffect {
             case .texture(let texture, let colorSpace, let extent): (texture, colorSpace ?? context.destination, extent, 0)
             case .prepared(let prepared): (prepared.texture, prepared.colorSpace, nil, prepared.texture.mipmapLevelCount - 1)
             }
-        let crop = try texture.blurCrop(pixelExtent, device: device)
+        let crop = try texture.blurCrop(pixelExtent)
         let active = isEnabled(context: context, budget: budget)
         let recipe = try active ? recipe(context: context, budget: budget) : BlurEffect.Recipe(passes: .copy)
         let fits =
@@ -166,11 +166,7 @@ extension SurfaceBlurEffect {
         try RenderingError.require(fits, .parameters)
         let radiusField = recipe.isCopy ? nil : radiusField
         let applicationMask = recipe.isCopy ? nil : applicationMask
-        try destination.validateField(inputs: [texture] + [radiusField, applicationMask].compactMap { $0?.texture }, device: device, matchingSize: false)
-        try RenderingError.require(session.device === device, .sameDevice)
         try RenderingError.require(destination.pixelFormat.isBlurColor, .pixelFormat(destination.pixelFormat))
-        try RenderingError.require(destination.storageMode != .memoryless, .storageMode(destination.storageMode))
-        try RenderingError.require((destination.usage.isEmpty || destination.usage.contains(.shaderWrite)) && !destination.isFramebufferOnly, .textureUsage(destination.usage))
         let pixelLength = Float(context.pixelLength)
         let points = SIMD2(Float(destination.width), Float(destination.height)) * pixelLength
         let sampleLengths = points / SIMD2(Float(crop.width), Float(crop.height))
@@ -218,12 +214,8 @@ extension SurfaceBlurEffect {
 }
 
 extension MTLTexture {
-    fileprivate func blurCrop(_ pixelExtent: CGRect?, device: any MTLDevice) throws(RenderingError) -> (origin: SIMD2<UInt32>, width: Int, height: Int) {
-        try RenderingError.require(self.device === device, .sameDevice)
-        try RenderingError.require(textureType == .type2D, .textureType(textureType))
+    fileprivate func blurCrop(_ pixelExtent: CGRect?) throws(RenderingError) -> (origin: SIMD2<UInt32>, width: Int, height: Int) {
         try RenderingError.require(pixelFormat.isBlurColor, .pixelFormat(pixelFormat))
-        try RenderingError.require(storageMode != .memoryless, .storageMode(storageMode))
-        try RenderingError.require((usage.isEmpty || usage.contains(.shaderRead)) && !isFramebufferOnly, .textureUsage(usage))
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         let extent = pixelExtent ?? bounds
         try RenderingError.require(extent.size.width > 0 && extent.size.height > 0 && extent.integral == extent && bounds.contains(extent), .region)

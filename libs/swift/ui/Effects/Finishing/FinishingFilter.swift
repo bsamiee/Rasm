@@ -120,7 +120,7 @@ public struct FinishingRelight: ComputeEffect {
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try destination.validateWrite(inputs: [source, depth.texture, normals, albedo].compactMap(\.self), device: graph.commandQueue.device)
+        try destination.requireExtent(of: [source, depth.texture, normals, albedo].compactMap(\.self))
         let record = RelightRecord(depth: depth.range, shadowBias: shadowBias, roughness: roughness, priorIllumination: priorIllumination, lights: UInt32(lights.count))
         let pass = EffectLibrary.pass(
             depth.kernel("depth_relight"), textures: [destination, source, depth.texture, normals, albedo],
@@ -153,7 +153,7 @@ public struct FinishingMotionBlur: ComputeEffect {
         source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         let active = shutter > 0 && maximumRadius > 0 && taps > 1
-        try destination.validateWrite(inputs: active ? [source, depth.texture] : [source], device: graph.commandQueue.device)
+        try destination.requireExtent(of: active ? [source, depth.texture] : [source])
         let passes = try active ? motionPasses(source: source, destination: destination, session: session, graph: graph) : [EffectLibrary.pass("field_copy", textures: [destination, source])]
         try EffectLibrary.encode(passes, into: &graph)
     }
@@ -205,7 +205,7 @@ public struct FinishingGuidedFilter: ComputeEffect {
         source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         let guide = guide ?? source
-        try destination.validateWrite(inputs: [source, guide], device: graph.commandQueue.device)
+        try destination.requireExtent(of: [source, guide])
         try EffectLibrary.encode(passes(source, guide: guide, channels: .color, output: destination, session: session, in: graph), into: &graph)
     }
 
@@ -257,7 +257,7 @@ public struct FinishingDetail: ComputeEffect {
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
+        try destination.requireExtent(of: [source])
         let pyramid = try PlatformImagePass.imagePyramid(source: source, levels: gains.count + 1, session: session, into: &graph, pixelFormat: .rgba32Float)
         let record = DetailToneRecord(edge: edgeThreshold, shadows: shadows, highlights: highlights, levels: UInt32(pyramid.mipmapLevelCount - 1))
         try EffectLibrary.encode([EffectLibrary.pass("detail_pyramid", textures: [destination, source, pyramid], buffers: [.value(record), .array(gains)])], into: &graph)
@@ -309,7 +309,7 @@ public struct FinishingDehaze: ComputeEffect {
         let record = Pass.Argument.value(DehazeRecord(air: air, strength: strength, minimumTransmission: minimumTransmission))
         let estimate = try estimate(source, destination: destination, fields: fields, record: record, in: graph)
         let guide = refinement.guide ?? source
-        try destination.validateWrite(inputs: [guide], device: graph.commandQueue.device)
+        try destination.requireExtent(of: [guide])
         let refine = try refinement.passes(fields.haze, guide: guide, channels: .scalar, output: fields.refined, session: session, in: graph)
         try EffectLibrary.encode(estimate + refine + [EffectLibrary.pass("dehaze", textures: [destination, source, fields.refined], buffers: [record])], into: &graph)
     }
@@ -317,10 +317,10 @@ public struct FinishingDehaze: ComputeEffect {
     private func estimate(_ source: any MTLTexture, destination: any MTLTexture, fields: Fields, record: Pass.Argument, in graph: borrowing PassGraph) throws(RenderingError) -> [Pass] {
         switch haze {
         case .depth(let depth, let density):
-            try destination.validateWrite(inputs: [source, depth], device: graph.commandQueue.device)
+            try destination.requireExtent(of: [source, depth])
             return [EffectLibrary.pass("depth_haze", textures: [fields.haze, depth], buffers: [.value(density)])]
         case .darkChannel(let radius):
-            try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
+            try destination.requireExtent(of: [source])
             let reach = Int32(radius)
             let strides = Array(
                 sequence(first: (reach: Int32(0), stride: min(reach, 1))) { window in

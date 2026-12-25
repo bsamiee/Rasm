@@ -104,7 +104,6 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
     }
 
     public func encodeRelief(to output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
-        try output.validateField(inputs: [], device: graph.commandQueue.device)
         let frame = EffectFrameRecord(pixel: 1, encoding: .linearSRGB, size: Int32(MemoryLayout<GirihRecord>.size))
         try EffectLibrary.encode([EffectLibrary.pass("girih_relief", textures: [output], buffers: [.value(frame), .value(record())])], into: &graph, label: "Girih relief")
     }
@@ -362,7 +361,6 @@ extension EffectContext { fileprivate func travel(_ speed: Float) -> Float { Flo
 
 extension BackgroundEffect {
     public func encode(to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle) throws(RenderingError) {
-        try output.validateField(inputs: [], device: graph.commandQueue.device)
         let record = draw(in: context.size(of: output), context: context, budget: .full).record
         let frame = EffectFrameRecord(context, in: output.pixelFormat, size: record.count)
         try EffectLibrary.encode([EffectLibrary.pass(generator, textures: [output], buffers: [.value(frame), .bytes(Array(record), accesses: [])])], into: &graph, label: "Effects.\(generator)")

@@ -197,7 +197,6 @@ internal func encodePair(
     _ name: String, _ record: Pass.Argument, frame: PairFrame, from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture, graph: inout PassGraph,
     maps: ((any MTLTexture)?, (any MTLTexture)?, (any MTLTexture)?) = (nil, nil, nil), filtering radius: CGFloat? = nil
 ) throws(RenderingError) {
-    try output.validateWrite(inputs: [source, destination, maps.0, maps.1, maps.2].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
     let filterable = { (image: any MTLTexture, pixels: PixelEncoding, graph: inout PassGraph) throws(RenderingError) in
         switch radius {
         case let radius? where frame.progress > 0 && frame.progress < 1: try filterablePyramid(image, pixels: pixels, radius: radius, graph: &graph)
@@ -216,10 +215,6 @@ internal func encodePair(
 private func filterablePyramid(_ source: any MTLTexture, pixels: PixelEncoding, radius: CGFloat, graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pixels: PixelEncoding) {
     let footprint = min(max(1, radius), CGFloat(max(source.width, source.height)))
     let levels = Int(ceil(log2(footprint))) + 1
-    switch source.textureType {
-    case .type2D where source.device === graph.commandQueue.device && !source.isFramebufferOnly: ()
-    default: throw .unmet(.textureType(source.textureType))
-    }
     let needsFilterableFormat = !source.device.supports32BitFloatFiltering && [.r32Float, .rg32Float, .rgba32Float].contains(source.pixelFormat)
     let linearize = !pixels.filtersLinearly || needsFilterableFormat
     switch (levels, linearize) {

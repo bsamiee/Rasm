@@ -35,7 +35,6 @@ public struct FlowTrails: Sendable {
         description.usage = [.shaderRead, .shaderWrite, .renderTarget]
         let first = try device.texture(description, label: "FlowTrails")
         let second = try device.texture(description, label: "FlowTrails")
-        try first.validateWrite(inputs: [picture?.texture].compactMap(\.self), matchingSize: false, usage: .renderTarget)
         let particles = try device.buffer(of: FlowParticleRecord.self, count: count, label: "FlowParticles")
         let updating = try device.buffer(of: FlowParticleRecord.self, count: count, label: "FlowParticles")
         let emission = FlowEmissionRecord(
@@ -52,8 +51,6 @@ public struct FlowTrails: Sendable {
         with velocity: any MTLTexture, deltaTime: Float, speed: Float, fadeHalfLife: Float, colorReferenceSpeed: Float, ramp: VisualizationRamp, radius: Float? = nil, depositsPerSecond: Float = 60,
         ageFalloff: Float = 1, feather: Float = 1
     ) throws(RenderingError) -> (next: Self, passes: [Pass]) {
-        try writing.validateWrite(inputs: [velocity, texture], matchingSize: false, usage: .renderTarget)
-        try RenderingError.require(!StorageIdentity.overlaps(velocity, texture), .disjointStorage)
         let travel = deltaTime * speed
         let deposits = deltaTime * depositsPerSecond
         let reference = deltaTime * colorReferenceSpeed
