@@ -94,7 +94,7 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
     ])(
         '$name',
         Effect.fnUntraced(function* ({ name, options, resumed, status }) {
-            const opened = resumed ? { uploadId: yield* interruptUpload({ key: name, file: FILE, abortOnError: false }) } : {};
+            const opened = resumed ? { resume: yield* interruptUpload({ key: name, file: FILE, abortOnError: false }) } : {};
             const uploadId = yield* interruptUpload({ key: name, file: FILE, ...options, ...opened });
             const { url } = yield* ObjectStorage.use((storage) => storage.sign(PresignedUrl.Request.cases.ListParts.make({ key: name, uploadId })));
             assert.strictEqual((yield* HttpClient.get(url)).status, status);
