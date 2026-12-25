@@ -4,6 +4,7 @@ internal import CustomDump
 internal import Desktop
 internal import Effects
 internal import Foundation
+internal import IdentifiedCollections
 internal import Interface
 internal import OverlayLayout
 internal import Rendering
@@ -61,7 +62,9 @@ struct WindowHUDSurfacesTests {
         alignment: FocusBorderAlignment, glow: CGFloat, margin: CGFloat
     ) { expectNoDifference(FocusBorderConfiguration(alignment: alignment, thickness: 4, glowRadius: glow).margin, margin) }
 
-    @Test(arguments: [(WindowProxyFlags.continuousCorners, true), ([.continuousCorners, .reduceMotion], false)]) func aWindowStaysInPlaceUnderReducedMotion(flags: WindowProxyFlags, moves: Bool) {
+    @Test(arguments: [(WindowProxyFlags.continuousCorners, true), (WindowProxyFlags([.continuousCorners, .reduceMotion]), false)]) func aWindowStaysInPlaceUnderReducedMotion(
+        flags: WindowProxyFlags, moves: Bool
+    ) {
         let proxy = WindowProxyInstanceInput(
             bounds: CGRect(x: 100, y: 100, width: 800, height: 600), targetBounds: CGRect(x: 480, y: 16, width: 40, height: 40), progress: 0.5, cornerRadii: .uniform(16), flags: flags)
         expectNoDifference(ProxyAnimationItem(id: 99, proxy: proxy, mode: .genie).transform != .identity, moves)

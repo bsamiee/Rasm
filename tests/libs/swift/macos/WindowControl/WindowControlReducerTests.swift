@@ -6,6 +6,7 @@ internal import CustomDump
 internal import Desktop
 internal import Foundation
 internal import Keyboard
+internal import OrderedCollections
 internal import Tagged
 internal import Testing
 internal import WindowServer
@@ -301,9 +302,7 @@ struct WindowControlReducerTests {
     // --- [BACKLOG]
 
     @Test(.timeLimit(.minutes(1))) func aBusyReaderStillGetsTheEndOfEachDrag() async {
-        let drag = { (window: WindowSnapshot.ID, phase: InputTriggerPhase, x: CGFloat) in
-            DesktopEvent.input(.dragHover(DragHoverEvent(windowID: window, cursor: CGPoint(x: x, y: 0), phase: phase)))
-        }
+        let drag = { (window: WindowSnapshot.ID, phase: InputTriggerPhase, x: CGFloat) in DesktopEvent.input(.dragHover(DragHoverEvent(windowID: window, cursor: CGPoint(x: x, y: 0), phase: phase))) }
         let events = [drag(1, .began, 0), drag(1, .changed, 1), drag(1, .ended, 2), drag(2, .began, 3), drag(2, .changed, 4), drag(2, .changed, 5), drag(2, .ended, 6)]
         let (source, continuation) = AsyncStream<DesktopEvent>.makeStream()
         let queued = Deferred<Void, Never>()
@@ -317,15 +316,6 @@ struct WindowControlReducerTests {
         _ = await queued.outcome()
         let received = await coalesced.reduce(into: []) { received, event in received.append(event) }
         expectNoDifference(received, [events[0], events[2], events[3], events[5], events[6]])
-    }
-
-    @Test(arguments: [("Saved", Duration.milliseconds(1_200)), ("Couldn’t switch, The selected target is no longer available.", .milliseconds(3_600))]) func aMessageStaysAsLongAsItTakesToRead(
-        message: String, expected: Duration
-    ) {
-        var policy = DesktopPolicy()
-        expectNoDifference(policy.flashDuration(reading: message), expected)
-        policy.flashDuration = .zero
-        expectNoDifference(policy.flashDuration(reading: message), .zero)
     }
 
     @Test(arguments: [("Saved", Duration.milliseconds(1_200)), ("Couldn’t switch, The selected target is no longer available.", .milliseconds(3_600))]) func aMessageStaysAsLongAsItTakesToRead(

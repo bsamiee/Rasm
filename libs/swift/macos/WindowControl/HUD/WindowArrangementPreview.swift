@@ -85,14 +85,14 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
     @State private var hoveredID: WindowID?
 
     public init(
-        displayFrame: CGRect, windows: some Sequence<WindowArrangementItem<WindowID>>, selectedID: Binding<WindowID?> = .constant(nil),
-        emptyTitle: LocalizedStringResource = LocalizedStringResource("No windows", bundle: .module), onActivate: ((WindowID) -> Void)? = nil
+        displayFrame: CGRect, windows: some Sequence<WindowArrangementItem<WindowID>>, selectedID: Binding<WindowID?> = .constant(nil), emptyTitle: LocalizedStringResource? = nil,
+        onActivate: ((WindowID) -> Void)? = nil
     ) {
         self.displayFrame = displayFrame
         self.windows = IdentifiedArray(windows, uniquingIDsWith: { _, latest in latest })
         self._selectedID = selectedID
         self.onActivate = onActivate
-        self.emptyTitle = emptyTitle
+        self.emptyTitle = emptyTitle ?? LocalizedStringResource("No windows", bundle: .module)
     }
 
     public var body: some View {

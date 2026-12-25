@@ -90,7 +90,7 @@ internal import Testing
         style.genieTiming = .init(near: 0.7...0.9, far: 0.9...1)
         style.shadowColor = PerceptualColor(gamut: .displayP3, linear: .zero, alpha: 0)
         let delayed = try await render(.windowProxies(WindowProxyPassInput(style: style, mode: .genie, instances: [instance], flags: []), texture: texture))
-        #expect(delayed[sample.x, sample.y] == .zero)
+        expectNoDifference(delayed[sample.x, sample.y], .zero)
     }
 
     @Test(arguments: [SIMD2<Float>(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)]) func radialSelectionOnlyHighlightsTheChosenSector(axis: SIMD2<Float>) async throws {
@@ -102,7 +102,7 @@ internal import Testing
             lighting: OverlayLighting().abi(ambient: 0.5))
         let image = try await render(.radialMenu(uniforms))
         let perpendicular = SIMD2(-axis.y, axis.x)
-        try [axis, perpendicular, -axis, -perpendicular].forEach { direction in
+        [axis, perpendicular, -axis, -perpendicular].forEach { direction in
             let point = center + direction * 18
             let pixel = image[Int(point.x), Int(point.y)]
             let offset = point + 0.5 - center
@@ -162,7 +162,7 @@ internal import Testing
             let empty = try await render(.focusBorders(FocusBorderPassInput(instances: [instance], configuration: configuration)))
             configuration.dashPattern?.duty = 1
             let full = try await render(.focusBorders(FocusBorderPassInput(instances: [instance], configuration: configuration)))
-            #expect(empty[32, 12].w == 0)
+            expectNoDifference(empty[32, 12].w, 0)
             #expect(full[32, 12].w >= 245)
         default:
             expectNoDifference(halo.w, 0)

@@ -4,6 +4,7 @@ internal import CasePathsCore
 public import CoreGraphics
 public import Desktop
 internal import Foundation
+internal import IdentifiedCollections
 internal import Interface
 public import Tagged
 
