@@ -54,6 +54,7 @@ const locateEvaluator = Effect.fnUntraced(function* (workspaceRoot: string) {
             const stage = yield* fs.makeTempDirectoryScoped({ directory: store });
             const output = join(stage, 'publish');
             yield* runProcess([dotnet, 'publish', PROJECT, '--artifacts-path', join(stage, 'artifacts'), '--output', output, '-consoleLoggerParameters:ErrorsOnly;NoSummary', ...options], { cwd, env: ENVIRONMENT }).pipe(Effect.catchTag('ProcessError', (failed) => failed.withOutput({ stderr: failed.stdout })));
+            yield* fs.remove(directory, { recursive: true, force: true });
             yield* fs.rename(output, directory);
         });
         yield* NxRuntime.lock(`${directory}.lock`).pipe(Effect.andThen(Effect.when(publish, absent)), Effect.when(absent));
