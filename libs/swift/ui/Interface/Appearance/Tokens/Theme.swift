@@ -18,6 +18,7 @@ public import SwiftUI
     public var surface: SurfaceStyle = .init()
     public var controls: ControlMetrics = .init()
     public var panels: PanelMetrics = .init()
+    public var glyphSize: CGFloat? = nil
 
     public mutating func apply(_ density: Density) { (spacing, radii) = density.metrics }
 

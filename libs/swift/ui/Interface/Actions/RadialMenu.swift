@@ -164,7 +164,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
             _ = commit(slot, ring: slot == nil ? 0 : ring)
         } label: {
             VStack(spacing: theme.spacing.xxs) {
-                item.systemImage.map { SystemSymbol($0).resolved.image.font(theme.typography.headline).accessibilityHidden(true) }
+                item.systemImage.map { SystemSymbol($0).resolved.font(theme.typography.headline).accessibilityHidden(true) }
                 Text(item.title).font(theme.typography.caption).lineLimit(1)
             }.foregroundStyle(foreground).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs).background(highlighted ? activeFill.swiftUIColor : .clear, in: Capsule())
                 .contentShape(.interaction, Capsule())

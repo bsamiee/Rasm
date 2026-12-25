@@ -1,60 +1,30 @@
-internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
-internal import Synchronization
-internal import TestSupport
+internal import Interface
+internal import SwiftUI
 internal import Testing
 internal import UniformTypeIdentifiers
 
-@testable internal import Interface
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private func symbol(_ name: String) -> Artwork { .symbol(SystemSymbol(name)) }
+
+private let rules = FileIconRules(
+    types: [.data: symbol("data"), .sourceCode: symbol("code"), .swiftSource: symbol("swift"), .image: symbol("image")], filenames: ["README.md": symbol("book")],
+    folders: ["Sources": .init(symbol("closed"), expanded: symbol("open"))], defaultFolder: .init(symbol("folder")))
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SymbolsTests {
-    @Test(.temporaryFolder) func fileIconCacheHierarchyAndLRU() async throws {
-        let resolvedRequests = Mutex<[FileIconRequest]>([])
-        let cache = FileIconCache(capacity: 2) { request in
-            resolvedRequests.withLock { list in list.append(request) }
-            let type =
-                switch request {
-                case .contentType(let type), .file(_, let type): type
-                }
-            return .drawing(SymbolDrawing(bounds: CGRect(x: 0, y: 0, width: Double(type.identifier.count), height: 10), layers: []))
-        }
+    @Test(arguments: [(UTType.swiftSource, "swift"), (.cSource, "code"), (.png, "image"), (.pdf, "data"), (.folder, "folder")] as [(UTType, String)]) func theNearestTypeInTheHierarchyDecides(
+        type: UTType, expected: String
+    ) { expectNoDifference(rules.artwork(for: type), symbol(expected)) }
 
-        let codeDrawing = SymbolDrawing(bounds: CGRect(x: 0, y: 0, width: 16, height: 16), layers: [])
-        let dataDrawing = SymbolDrawing(bounds: CGRect(x: 0, y: 0, width: 8, height: 8), layers: [])
-        let rules = FileIconRules(types: [.data: .drawing(dataDrawing), .sourceCode: .drawing(codeDrawing)])
-        expectNoDifference(rules.icon(for: .swiftSource), .drawing(codeDrawing))
+    @Test(arguments: ["README.md", "readme.md", "ReadMe.MD"]) func aNameMatchesInAnyCaseAheadOfItsType(name: String) { expectNoDifference(rules.artwork(for: .plainText, named: name), symbol("book")) }
 
-        _ = await cache.icon(for: .json)
-        _ = await cache.icon(for: .png)
-        expectNoDifference(resolvedRequests.withLock { $0 }, [.contentType(.json), .contentType(.png)])
-
-        _ = await cache.icon(for: .json)
-        expectNoDifference(resolvedRequests.withLock { $0 }, [.contentType(.json), .contentType(.png)])
-
-        _ = await cache.icon(for: .pdf)
-        _ = await cache.icon(for: .json)
-        _ = await cache.icon(for: .pdf)
-        expectNoDifference(resolvedRequests.withLock { $0 }, [.contentType(.json), .contentType(.png), .contentType(.pdf)])
-        _ = await cache.icon(for: .png)
-        let typeRequests: [FileIconRequest] = [.contentType(.json), .contentType(.png), .contentType(.pdf), .contentType(.png)]
-        expectNoDifference(resolvedRequests.withLock { $0 }, typeRequests)
-
-        let directory = try TemporaryFolder.current.url
-        let firstJSON = directory.appending(path: "first.json")
-        let secondJSON = directory.appending(path: "second.json")
-        let folderURL = directory.appending(path: "folder", directoryHint: .isDirectory)
-        try Data("{}".utf8).write(to: firstJSON)
-        try Data("{}".utf8).write(to: secondJSON)
-        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
-        _ = await cache.icon(for: firstJSON)
-        _ = await cache.icon(for: secondJSON)
-        let fileRequests: [FileIconRequest] = [.file(firstJSON, contentType: .json), .file(secondJSON, contentType: .json)]
-        expectNoDifference(resolvedRequests.withLock { $0 }, typeRequests + fileRequests)
-        _ = await cache.icon(for: folderURL)
-        _ = await cache.icon(for: folderURL)
-        expectNoDifference(resolvedRequests.withLock { $0 }, typeRequests + fileRequests + [.file(folderURL, contentType: .folder)])
+    @Test(arguments: [("sources", false, "closed"), ("Sources", true, "open"), ("Tests", true, "folder")]) func aFolderShowsWhetherItIsOpen(name: String, isExpanded: Bool, expected: String) {
+        expectNoDifference(rules.artwork(for: .folder, named: name, isExpanded: isExpanded), symbol(expected))
     }
+
+    @Test func aTypeNoRuleCoversIsLeftToTheSystem() { expectNoDifference(FileIconRules(types: [.image: symbol("image")]).artwork(for: .pdf), nil) }
 }

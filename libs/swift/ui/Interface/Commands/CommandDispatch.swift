@@ -826,7 +826,7 @@ private struct CommandControl: View {
                 Label {
                     Text(presentation.title)
                 } icon: {
-                    SystemSymbol(symbol).resolved.image
+                    SystemSymbol(symbol).resolved
                 }
             case nil: Text(presentation.title)
             }

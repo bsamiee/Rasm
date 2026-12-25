@@ -441,7 +441,7 @@ struct CopyFeedbackButton: View {
             Label {
                 title
             } icon: {
-                SystemSymbol(copied == nil ? "doc.on.doc" : "checkmark").resolved.image
+                SystemSymbol(copied == nil ? "doc.on.doc" : "checkmark").resolved
             }.labelStyle(.iconOnly).font(typography.caption)
         }.buttonStyle(.surface).actionPresentation(.icon).help(title).accessibilityValue(Text("Copied", bundle: .module), isEnabled: copied != nil).task(id: copied) {
             switch copied {
@@ -466,7 +466,7 @@ struct ActionIconLabel: View {
         Label {
             title
         } icon: {
-            SystemSymbol(systemImage).resolved.image
+            SystemSymbol(systemImage).resolved
         }.labelStyle(.iconOnly).frame(minWidth: target, minHeight: target).contentShape(.interaction, Rectangle())
     }
 }
