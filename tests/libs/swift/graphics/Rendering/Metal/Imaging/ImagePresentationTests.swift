@@ -31,6 +31,27 @@ internal import Testing
         #expect(throws: RenderingError.unmet(.region)) { try ImagePresentation().pass(picture, into: sheet, at: .null) }
     }
 
+    @Test func presentsOnlyTheSideLeftOfTheHalfPlaneEdge() async throws {
+        let device = try GPU.current.device
+        let renderer = try Renderer.shared(for: device)
+        let source = try device.texture(.rgba8, 4, 2) { _, _ in SIMD4<UInt8>(255, 0, 0, 255) }
+        let output = try device.output(.rgba8, source.width, source.height)
+        let present = try ImagePresentation(halfPlane: HalfPlane(start: SIMD2(0.5, 0), end: SIMD2(0.5, 1))).pass(source, into: output)
+        _ = try await renderer.run([present])
+        expectNoDifference(try output.raster(.rgba8)[0, 0], SIMD4<UInt8>(0, 0, 0, 0))
+        expectNoDifference(try output.raster(.rgba8)[3, 1], SIMD4<UInt8>(255, 0, 0, 255))
+    }
+
+    @Test func keepsTheCoverageOfAnOverlayInStandardRange() async throws {
+        let device = try GPU.current.device
+        let source = try device.texture(.rgba8, 2, 2) { _, _ in SIMD4<UInt8>(50, 50, 50, 100) }
+        let drawable = try ImagingQueue(device: device).makeTexture(width: 2, height: 2, role: .drawable, usage: [.renderTarget, .shaderRead])
+        let output = try device.output(.rgba8, 2, 2)
+        let present = ImagePresentation(blend: .disabled)
+        _ = try await Renderer.shared(for: device).run([present.pass(source, into: drawable), present.pass(drawable, into: output)])
+        expectNoDifference(try output.raster(.rgba8)[0, 0], SIMD4(50, 50, 50, 100))
+    }
+
     @Test func cutsAProjectedPictureByThePlanesOfItsScene() async throws {
         let device = try GPU.current.device
         let side = 8
