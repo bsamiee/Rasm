@@ -1,3 +1,4 @@
+internal import CoreGraphics
 internal import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal

@@ -1,3 +1,4 @@
+internal import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 internal import MemberwiseInit
