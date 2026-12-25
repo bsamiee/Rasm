@@ -41,7 +41,7 @@ extension View {
         inheritedByPanels(\.configuredTheme).inheritedByPanels(\.themeAccent).inheritedByPanels(\.colorSchemeContrastOverride).inheritedByPanels(\.requestedMotionPolicy).inheritedByPanels(
             \.fieldChrome
         ).inheritedByPanels(\.syntaxTheme).inheritedByPanels(\.locale).inheritedByPanels(\.layoutDirection).inheritedByPanels(\.dynamicTypeSize).inheritedByPanels(\.legibilityWeight)
-            .inheritedByPanels(\.controlSize).inheritedByPanels(\.noticeMetrics).environment(scope)
+            .inheritedByPanels(\.controlSize).environment(scope)
     }
 
     package func inheritedWindowScope(_ scope: WindowScope?) -> some View { transformEnvironment(\.self) { environment in scope?.apply(to: &environment) }.environment(scope).observingSystemColors() }

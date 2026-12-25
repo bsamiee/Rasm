@@ -1,9 +1,10 @@
 internal import CustomDump
 internal import Fixtures
-internal import Interface
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
+
+@testable internal import Interface
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -19,5 +20,17 @@ extension Raster { fileprivate var mirrored: Self { Self(width: width, height: h
         let rightToLeft = try Offscreen(layoutDirection: .rightToLeft).raster(of: mark, size: size)
         #expect(leftToRight != leftToRight.mirrored)
         #expect(rightToLeft == leftToRight.mirrored)
+    }
+
+    @Test(arguments: [0, 0.25, 1]) func aMarqueeAndARunningMeterTravelTheOtherWay(progress: Double) throws {
+        let size = CGSize(width: 80, height: 10)
+        let marquee = MarqueeRow(content: Rectangle().fill(.red).frame(width: 10, height: 10), gap: 20, distance: 30, travelled: progress)
+        let meter = IndeterminateMark(form: .rule, tint: Theme().colors.accent, size: size, scale: 0.25, phase: 0.25 + progress / 2)
+        try [AnyView(marquee), AnyView(meter)].forEach { mark in
+            let row = mark.frame(maxWidth: .infinity, alignment: .leading)
+            let leftToRight = try Offscreen().raster(of: row, size: size)
+            #expect(leftToRight != leftToRight.mirrored)
+            #expect(try Offscreen(layoutDirection: .rightToLeft).raster(of: row, size: size) == leftToRight.mirrored)
+        }
     }
 }

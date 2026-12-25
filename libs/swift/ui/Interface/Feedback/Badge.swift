@@ -1,5 +1,6 @@
 internal import Color
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,22 +12,12 @@ public enum BadgeAppearance: Hashable, CaseIterable, Sendable {
     case glass
 }
 
-public struct BadgeMetrics: Equatable, Hashable, Sendable {
-    public static let standard = Self()
-
-    public var horizontalInset: CGFloat?
-    public var verticalInset: CGFloat?
-    public var miniVerticalScale: CGFloat
-    public var statusDotCapHeightScale: CGFloat
-    public var borderWidthMultiplier: CGFloat
-
-    public init(horizontalInset: CGFloat? = nil, verticalInset: CGFloat? = nil, miniVerticalScale: CGFloat = 0.5, statusDotCapHeightScale: CGFloat = 0.5, borderWidthMultiplier: CGFloat = 1) {
-        self.horizontalInset = horizontalInset.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.verticalInset = verticalInset.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.miniVerticalScale = miniVerticalScale.isFinite && miniVerticalScale > 0 ? miniVerticalScale : 0.5
-        self.statusDotCapHeightScale = statusDotCapHeightScale.isFinite && statusDotCapHeightScale > 0 ? statusDotCapHeightScale : 0.5
-        self.borderWidthMultiplier = borderWidthMultiplier.isFinite && borderWidthMultiplier >= 0 ? borderWidthMultiplier : 1
-    }
+@MemberwiseInit(.public) public struct BadgeMetrics: Hashable, Sendable {
+    public var horizontalInset: CGFloat? = nil
+    public var verticalInset: CGFloat? = nil
+    public var miniVerticalScale: CGFloat = 0.5
+    public var statusDotCapHeightScale: CGFloat = 0.5
+    public var borderWidthMultiplier: CGFloat = 1
 
     func resolvedInsets(for controlSize: ControlSize, spacing: SpacingScale) -> (role: Typography.Role, horizontal: CGFloat, vertical: CGFloat) {
         let defaults: (role: Typography.Role, horizontal: CGFloat, vertical: CGFloat) =
@@ -54,7 +45,7 @@ public struct Badge<Leading: View, Trailing: View>: View {
     private let trailing: Trailing
 
     @Environment(\.theme) private var theme
-    @Environment(\.badgeMetrics) private var badgeMetrics
+    @Environment(\.theme.badge) private var badgeMetrics
     @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.controlSize) private var controlSize
     @Environment(\.pixelLength) private var pixelLength
@@ -79,8 +70,9 @@ public struct Badge<Leading: View, Trailing: View>: View {
             case .glass: (nil, .control(isInteractive: false), preferred, colors.borderSubtle, false)
             }
         let backdrop = style.fill ?? colors.surface
-        let ink = colors.foreground(isEnabled ? style.ink : colors.disabled, on: backdrop)
-        let markInk = colors.foreground(isEnabled ? color : colors.disabled, on: backdrop, requirement: .ui)
+        let (textColor, markColor) = isEnabled ? (style.ink, color) : (colors.disabled, colors.disabled)
+        let ink = colors.foreground(textColor, on: backdrop)
+        let markInk = colors.foreground(markColor, on: backdrop, requirement: .ui)
         let label = accessibilityTitle ?? title
         let removeLabel = Text("Remove \(label)", bundle: .module)
 
@@ -151,5 +143,3 @@ extension Palette.Role {
         }
     }
 }
-
-extension EnvironmentValues { @Entry public var badgeMetrics: BadgeMetrics = .standard }

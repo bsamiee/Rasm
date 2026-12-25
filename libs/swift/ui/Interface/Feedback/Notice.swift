@@ -1,6 +1,7 @@
 internal import Accessibility
 internal import AppKit
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -63,18 +64,10 @@ extension Notice {
     ) { self.init(title: title, message: message, severity: severity, image: image, details: details, progress: progress.map { $0.value.map(Progress.fraction) ?? .indeterminate }, action: action) }
 }
 
-public struct NoticeMetrics: Equatable, Hashable, Sendable {
-    public static let standard = Self()
-
-    public var overlayMaxWidth: CGFloat
-    public var automaticTimeout: Duration
-    public var slideOffset: CGFloat
-
-    public init(overlayMaxWidth: CGFloat = 360, automaticTimeout: Duration = .seconds(4), slideOffset: CGFloat = Motion().slideFadeOffset) {
-        self.overlayMaxWidth = overlayMaxWidth.isFinite && overlayMaxWidth > 0 ? overlayMaxWidth : 360
-        self.automaticTimeout = max(.zero, automaticTimeout)
-        self.slideOffset = slideOffset.isFinite && slideOffset >= 0 ? slideOffset : Motion().slideFadeOffset
-    }
+@MemberwiseInit(.public) public struct NoticeMetrics: Hashable, Sendable {
+    public var overlayMaxWidth: CGFloat = 360
+    public var automaticTimeout: Duration = .seconds(4)
+    public var slideOffset: CGFloat? = nil
 }
 
 public struct NoticeBanner: View {
@@ -169,13 +162,11 @@ private struct NoticeOverlayContainer: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var noticeMetrics: NoticeMetrics = .standard }
-
 extension OverlayController {
     @discardableResult public func presentNotice(
         _ notice: Notice, replacing previous: Overlay.Presentation? = nil, overlay: Overlay = .toast, lifetime: Notice.Lifetime = .automatic, announces: Bool = true, metrics: NoticeMetrics? = nil
     ) -> Overlay.Presentation {
-        let metrics = metrics ?? scope.environment.noticeMetrics
+        let metrics = metrics ?? scope.environment.configuredTheme.notice
         let edge: Edge = overlay.placement.point.map { $0.y < 0.5 } == true ? .top : .bottom
         let timeout: Duration? =
             switch (lifetime, notice.severity, notice.details, notice.progress, notice.action) {

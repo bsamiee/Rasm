@@ -1,4 +1,5 @@
 internal import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,18 +31,10 @@ public enum StepProgressLayout: Hashable, Sendable {
     case horizontal
 }
 
-public struct StepProgressMetrics: Equatable, Hashable, Sendable {
-    public static let standard = Self()
-
-    public var markSize: CGFloat?
-    public var connectorWidth: CGFloat?
-    public var connectorGap: CGFloat?
-
-    public init(markSize: CGFloat? = nil, connectorWidth: CGFloat? = nil, connectorGap: CGFloat? = nil) {
-        self.markSize = markSize.flatMap { value in value.isFinite && value > 0 ? value : nil }
-        self.connectorWidth = connectorWidth.flatMap { value in value.isFinite && value > 0 ? value : nil }
-        self.connectorGap = connectorGap.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-    }
+@MemberwiseInit(.public) public struct StepProgressMetrics: Hashable, Sendable {
+    public var markSize: CGFloat? = nil
+    public var connectorWidth: CGFloat? = nil
+    public var connectorGap: CGFloat? = nil
 }
 
 public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: View where Steps.Element: Identifiable {
@@ -55,7 +48,7 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
     @Environment(\.prefersStackedText) private var prefersStackedText
     @Environment(\.controlSize) private var controlSize
     @Environment(\.theme) private var theme
-    @Environment(\.stepProgressMetrics) private var metrics
+    @Environment(\.theme.steps) private var metrics
     @Environment(\.hairlineWidth) private var hairline
     @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
@@ -107,11 +100,14 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
         return HStack(alignment: .top, spacing: spacing) {
             timeWidth.map { width in ZStack { stamp(step) }.frame(width: width, alignment: .trailing) }
             mark(state, for: step)
-            let inline = timePlacement == .inline
-            let layout = inline ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: theme.spacing.sm)) : AnyLayout(VStackLayout(alignment: .leading, spacing: theme.spacing.xxs))
+            let (layout, stampWidth, stampAlignment): (AnyLayout, CGFloat?, Alignment) =
+                switch timePlacement {
+                case .inline: (AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: theme.spacing.sm)), .infinity, .trailing)
+                case .leading, .below: (AnyLayout(VStackLayout(alignment: .leading, spacing: theme.spacing.xxs)), nil, .leading)
+                }
             layout {
                 content(step)
-                timeWidth == nil ? stamp(step)?.frame(maxWidth: inline ? .infinity : nil, alignment: inline ? .trailing : .leading) : nil
+                timeWidth == nil ? stamp(step)?.frame(maxWidth: stampWidth, alignment: stampAlignment) : nil
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, inset).background(alignment: .topLeading) {
             VStack(spacing: markSize) {
@@ -154,5 +150,3 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var stepProgressMetrics: StepProgressMetrics = .standard }

@@ -327,7 +327,7 @@ private struct WindowAttachmentView: NSViewRepresentable {
 struct WindowStateBridge: ViewModifier {
     let observer: WindowObserver?
 
-    func body(content: Content) -> some View { content.environment(\.windowState, observer?.state ?? .detached) }
+    func body(content: Content) -> some View { content.environment(\.windowState, observer?.state ?? .detached).renderActivity(observer?.visibility.isEffectivelyVisible == false ? .paused : .active) }
 }
 
 private struct WindowObserverModifier: ViewModifier {

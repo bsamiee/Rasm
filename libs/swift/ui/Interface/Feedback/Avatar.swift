@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import Color
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -47,27 +48,13 @@ public struct AvatarDescriptor: Hashable, Sendable {
     }
 }
 
-public struct AvatarMetrics: Equatable, Hashable, Sendable {
-    public static let standard = Self()
-
-    public var initialsFontScale: CGFloat
-    public var initialsMinimumScaleFactor: CGFloat
-    public var placeholderSymbolScale: CGFloat
-    public var presenceIndicatorScale: CGFloat
-    public var stackOverlap: CGFloat
-    public var overflowMinimumScaleFactor: CGFloat
-
-    public init(
-        initialsFontScale: CGFloat = 0.38, initialsMinimumScaleFactor: CGFloat = 0.7, placeholderSymbolScale: CGFloat = 0.44, presenceIndicatorScale: CGFloat = 1.0 / 3.0, stackOverlap: CGFloat = 0.28,
-        overflowMinimumScaleFactor: CGFloat = 0.5
-    ) {
-        self.initialsFontScale = initialsFontScale.isFinite && initialsFontScale > 0 ? initialsFontScale : 0.38
-        self.initialsMinimumScaleFactor = initialsMinimumScaleFactor.isFinite && initialsMinimumScaleFactor > 0 ? min(1, initialsMinimumScaleFactor) : 0.7
-        self.placeholderSymbolScale = placeholderSymbolScale.isFinite && placeholderSymbolScale > 0 ? placeholderSymbolScale : 0.44
-        self.presenceIndicatorScale = presenceIndicatorScale.isFinite && presenceIndicatorScale > 0 ? min(1, presenceIndicatorScale) : 1.0 / 3.0
-        self.stackOverlap = stackOverlap.isFinite ? min(1, max(0, stackOverlap)) : 0.28
-        self.overflowMinimumScaleFactor = overflowMinimumScaleFactor.isFinite && overflowMinimumScaleFactor > 0 ? min(1, overflowMinimumScaleFactor) : 0.5
-    }
+@MemberwiseInit(.public) public struct AvatarMetrics: Hashable, Sendable {
+    public var initialsFontScale: CGFloat = 0.38
+    public var initialsMinimumScaleFactor: CGFloat = 0.7
+    public var placeholderSymbolScale: CGFloat = 0.44
+    public var presenceIndicatorScale: CGFloat = 1.0 / 3.0
+    public var stackOverlap: CGFloat = 0.28
+    public var overflowMinimumScaleFactor: CGFloat = 0.5
 }
 
 public struct Avatar<Artwork: View>: View {
@@ -76,7 +63,7 @@ public struct Avatar<Artwork: View>: View {
     private let artwork: Artwork?
 
     @Environment(\.theme) private var theme
-    @Environment(\.avatarMetrics) private var metrics
+    @Environment(\.theme.avatar) private var metrics
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.hairlineWidth) private var hairline
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
@@ -140,7 +127,7 @@ public struct AvatarStack<Person: Identifiable, Artwork: View>: View {
     private let artwork: (Person) -> Artwork?
 
     @Environment(\.theme) private var theme
-    @Environment(\.avatarMetrics) private var metrics
+    @Environment(\.theme.avatar) private var metrics
     @Environment(\.pixelLength) private var pixelLength
     private var sizing = AvatarSizing()
 
@@ -214,5 +201,3 @@ private struct AvatarSizing: DynamicProperty {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var avatarMetrics: AvatarMetrics = .standard }

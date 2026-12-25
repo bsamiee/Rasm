@@ -1,5 +1,6 @@
 internal import Algorithms
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -56,40 +57,20 @@ public struct MeterInset: Identifiable, Equatable, Sendable {
     }
 }
 
-public struct ProgressMetrics: Equatable, Hashable, Sendable {
-    public static let standard = Self()
-
-    public var trackThickness: CGFloat?
-    public var trackCapHeightScale: CGFloat
-    public var insetThicknessScale: CGFloat
-    public var previousDash: [CGFloat]
-    public var idealTrackWidth: CGFloat?
-    public var ringLineWidth: CGFloat?
-    public var legendSwatchCapHeightScale: CGFloat
-    public var indeterminateTrackPeriod: TimeInterval
-    public var indeterminateTrackRestPhase: Double
-    public var indeterminateTrackSegmentScale: CGFloat
-    public var indeterminateRingPeriod: TimeInterval
-    public var indeterminateRingArcFraction: Double
-
-    public init(
-        trackThickness: CGFloat? = nil, trackCapHeightScale: CGFloat = 0.5, insetThicknessScale: CGFloat = 0.5, previousDash: [CGFloat] = [1, 2], idealTrackWidth: CGFloat? = nil,
-        ringLineWidth: CGFloat? = nil, legendSwatchCapHeightScale: CGFloat = 0.5, indeterminateTrackPeriod: TimeInterval = 1.5, indeterminateTrackRestPhase: Double = 0.5,
-        indeterminateTrackSegmentScale: CGFloat = 1.0 / 3.0, indeterminateRingPeriod: TimeInterval = 1.2, indeterminateRingArcFraction: Double = 0.28
-    ) {
-        self.trackThickness = trackThickness?.positive
-        self.trackCapHeightScale = trackCapHeightScale.positive ?? 0.5
-        self.insetThicknessScale = insetThicknessScale.positive ?? 0.5
-        self.previousDash = previousDash.filter { $0.positive != nil }
-        self.idealTrackWidth = idealTrackWidth?.positive
-        self.ringLineWidth = ringLineWidth?.positive
-        self.legendSwatchCapHeightScale = legendSwatchCapHeightScale.positive ?? 0.5
-        self.indeterminateTrackPeriod = indeterminateTrackPeriod.positive ?? 1.5
-        self.indeterminateTrackRestPhase = indeterminateTrackRestPhase.isFinite ? min(1, max(0, indeterminateTrackRestPhase)) : 0.5
-        self.indeterminateTrackSegmentScale = indeterminateTrackSegmentScale.isFinite && indeterminateTrackSegmentScale > 0 ? min(1, indeterminateTrackSegmentScale) : 1.0 / 3.0
-        self.indeterminateRingPeriod = indeterminateRingPeriod.positive ?? 1.2
-        self.indeterminateRingArcFraction = indeterminateRingArcFraction.isFinite && indeterminateRingArcFraction > 0 ? min(1, indeterminateRingArcFraction) : 0.28
-    }
+@MemberwiseInit(.public) public struct ProgressMetrics: Hashable, Sendable {
+    public var trackThickness: CGFloat? = nil
+    public var trackCapHeightScale: CGFloat = 0.5
+    public var insetThicknessScale: CGFloat = 0.5
+    public var previousDash: [CGFloat] = [1, 2]
+    public var idealTrackWidth: CGFloat? = nil
+    public var ringLineWidth: CGFloat? = nil
+    public var legendSwatchCapHeightScale: CGFloat = 0.5
+    public var indeterminateTrackPeriod: TimeInterval = 1.5
+    public var indeterminateTrackRestPhase: Double = 0.5
+    public var indeterminateTrackSegmentScale: CGFloat = 1.0 / 3.0
+    public var indeterminateRingPeriod: TimeInterval = 1.2
+    public var indeterminateRingArcFraction: Double = 0.28
+    public var reducedOpacity: Double = 0.4
 }
 
 private struct MeterOptions {
@@ -176,7 +157,7 @@ public struct SegmentedProgressViewStyle<ID: Hashable & Sendable>: ProgressViewS
     let showsLegend: Bool
 
     @Environment(\.theme) private var theme
-    @Environment(\.progressMetrics) private var metrics
+    @Environment(\.theme.progress) private var metrics
     @Environment(\.controlSize) private var controlSize
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
@@ -228,7 +209,7 @@ public struct RingProgressViewStyle: ProgressViewStyle {
     let tone: Palette.Role
 
     @Environment(\.theme) private var theme
-    @Environment(\.progressMetrics) private var metrics
+    @Environment(\.theme.progress) private var metrics
     @Environment(\.controlSize) private var controlSize
     @Environment(\.fontResolutionContext) private var fontContext
 
@@ -246,7 +227,7 @@ public struct InlineTaskProgressViewStyle: ProgressViewStyle {
     let onCancel: (@MainActor () -> Void)?
 
     @Environment(\.theme) private var theme
-    @Environment(\.progressMetrics) private var metrics
+    @Environment(\.theme.progress) private var metrics
     @Environment(\.fontResolutionContext) private var fontResolutionContext
 
     public func makeBody(configuration: Configuration) -> some View {
@@ -274,9 +255,8 @@ private struct Meter<Label: View, Value: View>: View {
     let value: Value?
 
     @Environment(\.theme) private var theme
-    @Environment(\.progressMetrics) private var metrics
+    @Environment(\.theme.progress) private var metrics
     @Environment(\.controlSize) private var controlSize
-    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.prefersStackedText) private var prefersStackedText
     @Environment(\.labelsVisibility) private var labelsVisibility
 
@@ -292,9 +272,9 @@ private struct Meter<Label: View, Value: View>: View {
                 case let fraction?: MeterFill(form: options.form, currency: options.currency, fraction: fraction, tint: tone, size: size)
                 case nil:
                     AmbientCycle(period: metrics.indeterminateTrackPeriod, rest: metrics.indeterminateTrackRestPhase) { phase in
-                        let markWidth = min(size.width, max(size.width * metrics.indeterminateTrackSegmentScale, size.height))
-                        MeterFill(form: options.form, currency: .live, fraction: 1, tint: tone, size: CGSize(width: markWidth, height: size.height)).offset(
-                            x: ((size.width + markWidth) * phase - markWidth) * (layoutDirection == .rightToLeft ? -1 : 1))
+                        IndeterminateMark(form: options.form, tint: tone, size: size, scale: metrics.indeterminateTrackSegmentScale, phase: phase)
+                    } still: {
+                        MeterFill(form: options.form, currency: .live, fraction: 1, tint: tone, size: size)
                     }
                 }
             }
@@ -332,7 +312,7 @@ private struct MeterFill: View {
     let tint: AdaptiveColor
     let size: CGSize
 
-    @Environment(\.progressMetrics) private var metrics
+    @Environment(\.theme.progress) private var metrics
     @Environment(\.pixelLength) private var pixelLength
 
     var body: some View {
@@ -340,6 +320,19 @@ private struct MeterFill: View {
         let dash = currency == .previous ? metrics.previousDash : []
         HorizontalLine().stroke(tint, style: StrokeStyle(lineWidth: size.height, lineCap: form == .track && dash.isEmpty ? .round : .butt, dash: dash)).clipShape(form.outline).frame(
             width: fraction == 1 ? size.width : min(edge, size.width))
+    }
+}
+
+struct IndeterminateMark: View {
+    let form: MeterForm
+    let tint: AdaptiveColor
+    let size: CGSize
+    let scale: CGFloat
+    let phase: Double
+
+    var body: some View {
+        let width = min(size.width, max(size.width * scale, size.height))
+        MeterFill(form: form, currency: .live, fraction: 1, tint: tint, size: CGSize(width: width, height: size.height)).offset(x: (size.width + width) * phase - width)
     }
 }
 
@@ -399,7 +392,7 @@ private struct MeterTrack<Fill: View>: View {
     @ContentBuilder let fill: (CGSize) -> Fill
 
     @Environment(\.theme) private var theme
-    @Environment(\.progressMetrics) private var metrics
+    @Environment(\.theme.progress) private var metrics
     @Environment(\.meterTrackStyle) private var trackStyle
     @Environment(\.controlSize) private var controlSize
     @Environment(\.fontResolutionContext) private var fontContext
@@ -428,7 +421,7 @@ private struct ProgressRing: View {
     let tone: Palette.Role
 
     @Environment(\.theme) private var theme
-    @Environment(\.progressMetrics) private var metrics
+    @Environment(\.theme.progress) private var metrics
     @Environment(\.meterTrackStyle) private var trackStyle
     @Environment(\.pixelLength) private var pixelLength
 
@@ -439,7 +432,12 @@ private struct ProgressRing: View {
             Circle().strokeBorder(trackStyle, lineWidth: strokeWidth)
             switch fraction {
             case let fraction?: arc(length: fraction, turn: 0).motionAnimation(.snappy, value: fraction, fallback: .cut)
-            case nil: AmbientCycle(period: metrics.indeterminateRingPeriod, rest: 0) { phase in arc(length: metrics.indeterminateRingArcFraction, turn: phase) }
+            case nil:
+                AmbientCycle(period: metrics.indeterminateRingPeriod, rest: 0) { phase in
+                    arc(length: metrics.indeterminateRingArcFraction, turn: phase)
+                } still: {
+                    arc(length: 1, turn: 0)
+                }
             }
         }.frame(width: diameter, height: diameter)
     }
@@ -449,32 +447,34 @@ private struct ProgressRing: View {
     }
 }
 
-private struct AmbientCycle<Content: View>: View {
+private struct AmbientCycle<Content: View, Still: View>: View {
+    @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.renderActivity) private var renderActivity
+    @Environment(\.theme.progress.reducedOpacity) private var reducedOpacity
+
     let period: TimeInterval
     let rest: Double
     @ContentBuilder let content: (Double) -> Content
-
-    @Environment(\.motionPolicy) private var motionPolicy
-    @Environment(\.renderActivity) private var renderActivity
-    @Environment(\.windowObserver) private var windowObserver
-    @State private var start = ContinuousClock.now
+    @ContentBuilder let still: () -> Still
 
     var body: some View {
-        let windowPaused = windowObserver.map { observer in !observer.isVisible || observer.isOccluded || observer.isMiniaturized } ?? false
-        let paused = renderActivity.isPaused || windowPaused || !motionPolicy.permitsMotion
-        TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: paused)) { _ in
-            let elapsed = start.duration(to: .now) / .seconds(1)
-            content(paused ? rest : (elapsed / period + rest).truncatingRemainder(dividingBy: 1))
-        }.onChange(of: paused) { start = .now }
+        switch (motionPolicy, renderActivity.isPaused) {
+        case (.system, false): PhaseAnimator([0.0, 1.0], content: content) { phase in phase == 1 ? .linear(duration: period) : nil }.id(period)
+        case (.reduced, false):
+            PhaseAnimator([1.0, reducedOpacity]) { opacity in
+                still().opacity(opacity)
+            } animation: { _ in
+                .easeInOut(duration: period / 2)
+            }.id(period)
+        case (.system, true): content(rest)
+        case (.reduced, true), (.disabled, _): still()
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues {
-    @Entry public var meterTrackStyle: AnyShapeStyle = .init(.fill.tertiary)
-    @Entry public var progressMetrics: ProgressMetrics = .standard
-}
+extension EnvironmentValues { @Entry public var meterTrackStyle: AnyShapeStyle = .init(.fill.tertiary) }
 
 extension BinaryFloatingPoint {
     fileprivate var nonnegative: Self { isFinite ? max(0, self) : 0 }

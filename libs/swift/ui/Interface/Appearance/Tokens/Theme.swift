@@ -18,6 +18,12 @@ public import SwiftUI
     public var surface: SurfaceStyle = .init()
     public var controls: ControlMetrics = .init()
     public var panels: PanelMetrics = .init()
+    public var avatar: AvatarMetrics = .init()
+    public var badge: BadgeMetrics = .init()
+    public var marquee: Marquee = .init()
+    public var notice: NoticeMetrics = .init()
+    public var progress: ProgressMetrics = .init()
+    public var steps: StepProgressMetrics = .init()
     public var glyphSize: CGFloat? = nil
 
     public mutating func apply(_ density: Density) { (spacing, radii) = density.metrics }
