@@ -160,7 +160,7 @@ internal actor PipelinedSession {
         let reused = Set(known.joined().map { ObjectIdentifier($0) })
         let created = prior.allocations.filter { !reused.contains(ObjectIdentifier($0)) }
         known = known.suffix(ring.depth.rawValue - 1) + [prior.allocations]
-        return Sample(gpuNs: gpuNs, encodeNs: prior.encodeNs, gpuBytes: allocatedBytes(of: prior.allocations), createdBytes: allocatedBytes(of: created), argumentTables: prior.argumentTables)
+        return Sample(gpuNs: gpuNs, encodeNs: prior.encodeNs, gpuBytes: totalSize(of: prior.allocations), createdBytes: totalSize(of: created), argumentTables: prior.argumentTables)
     }
 
     internal func finish() async throws(any Error) {
@@ -185,7 +185,7 @@ internal func gpuNanoseconds(_ metrics: GPUCommitMetrics, after previousEnd: CFT
     }
 }
 
-private func allocatedBytes(of allocations: [any MTLAllocation]) -> Int { allocations.reduce(0) { total, allocation in total + allocation.allocatedSize } }
+private func totalSize(of allocations: [any MTLAllocation]) -> Int { allocations.reduce(0) { total, allocation in total + allocation.allocatedSize } }
 
 internal func requireWorkload(_ holds: Bool, or failure: @autoclosure () -> WorkloadFailure) throws(WorkloadFailure) {
     let outcome: Result<Void, WorkloadFailure> = holds ? .success(()) : .failure(failure())
