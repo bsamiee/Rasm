@@ -58,6 +58,13 @@ public enum FrameWriteMode: Sendable {
     case applied(CGRect)
     case superseded
     case failure(WindowServerError)
+
+    var shown: CGRect? {
+        switch self {
+        case .applied(let frame), .failure(.readBack(.rect(let frame)?)): frame
+        case .superseded, .failure: nil
+        }
+    }
 }
 
 @MemberwiseInit(.public) public struct FrameWriteReport: Sendable {
@@ -77,6 +84,7 @@ public enum FrameWriteMode: Sendable {
     public var verifiesReadBack: Bool = true
     public var readBackTolerance: CGFloat = 2
     public var settlingDelays: [Duration] = [.milliseconds(150), .milliseconds(150)]
+    public var dockRetryOffset: CGFloat = 4
 }
 
 @MemberwiseInit(.package) package final class FrameWriter: Sendable {
@@ -160,8 +168,9 @@ public enum FrameWriteMode: Sendable {
                 }
             }
             let settled = await awaitSizes(of: requests, pid: pid, in: batch, from: frames, after: outcomes, within: batch.policy.settlingDelays[...], clock: clock)
+            let cleared = await narrow(requests, of: pid, in: batch, after: settled)
             let failure = isSuspended ? await withTaskCancellationShield { await self.resume(pid, through: batch.accessor) } : nil
-            return FrameWriteReport(outcomes: settled, restorationFailures: failure.map { failure in [pid: failure] } ?? [:])
+            return FrameWriteReport(outcomes: cleared, restorationFailures: failure.map { failure in [pid: failure] } ?? [:])
         }
     }
 
@@ -218,11 +227,7 @@ public enum FrameWriteMode: Sendable {
     }
 
     private func isLate(_ outcome: FrameWriteOutcome?, for request: FrameWriteRequest, from frames: [CGWindowID: CGRect], in batch: Batch) -> Bool {
-        let shown: CGSize? =
-            switch outcome {
-            case .applied(let frame)?, .failure(.readBack(.rect(let frame)?))?: frame.size
-            case .failure?, .superseded?, nil: nil
-            }
+        let shown = outcome?.shown?.size
         let isShown = { (size: CGSize) -> Bool in shown.map { shown in max(abs(shown.width - size.width), abs(shown.height - size.height)) <= batch.policy.readBackTolerance } ?? false }
         let keepsItsSize = frames[request.windowID].map { frame in isShown(frame.size) } ?? true
         return batch.policy.verifiesReadBack && shown != nil && keepsItsSize && !isShown(request.targetFrame.size)
@@ -234,6 +239,43 @@ public enum FrameWriteMode: Sendable {
             try batch.accessor.writeFrameAttribute(.position, .rect(frame), request.windowID, request.pid)
             return (try read(), false)
         }
+    }
+
+    // --- [SIDE_DOCK]
+
+    private func narrow(_ requests: [FrameWriteRequest], of pid: pid_t, in batch: Batch, after outcomes: [CGWindowID: FrameWriteOutcome]) async -> [CGWindowID: FrameWriteOutcome] {
+        let wide = requests.filter { request in isWideBesideDock(outcomes[request.windowID]?.shown, for: request.targetFrame, in: batch) }
+        switch wide.isEmpty {
+        case true: return outcomes
+        case false:
+            let retried = await exclusively(on: pid) { () async throws(WindowServerError) in
+                try await batch.accessor.perform(pid: pid) { [self] in self.outcomes(of: wide, in: batch) { request throws(WindowServerError) in try place(request, asideIn: batch) } }
+            }
+            return switch retried {
+            case .success(let read): outcomes.merging(read) { prior, latest in latest.shown == nil ? prior : latest }
+            case .failure: outcomes
+            }
+        }
+    }
+
+    private func place(_ request: FrameWriteRequest, asideIn batch: Batch) throws(WindowServerError) -> CGRect {
+        let (target, offset) = (request.targetFrame, -batch.policy.dockRetryOffset)
+        let writes: [(attribute: NSAccessibility.Attribute, frame: CGRect)] = [(.position, target.offsetBy(dx: offset, dy: offset)), (.size, target), (.position, target)]
+        _ = try writes.map { attribute, frame throws(WindowServerError) in
+            try WindowServerError.checkCancellation()
+            try batch.accessor.writeFrameAttribute(attribute, .rect(frame), request.windowID, request.pid)
+        }
+        return try confirm(request, in: batch)
+    }
+
+    private func isWideBesideDock(_ shown: CGRect?, for target: CGRect, in batch: Batch) -> Bool {
+        let tolerance = batch.policy.readBackTolerance
+        let isBeside =
+            batch.displays.display(holding: target).map { (area: Display) -> Bool in
+                let (whole, usable) = (area.bounds, area.usableBounds)
+                return (usable.minX > whole.minX && target.minX - usable.minX <= tolerance) || (usable.maxX < whole.maxX && usable.maxX - target.maxX <= tolerance)
+            } ?? false
+        return batch.policy.verifiesReadBack && batch.policy.dockRetryOffset > 0 && isBeside && shown.map { shown in shown.width.rounded() > target.width.rounded() } ?? false
     }
 
     // --- [WRITES]

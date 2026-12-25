@@ -41,6 +41,7 @@ private final class TestAXWindowState: Sendable {
         var enhancedToggleCalls: [(pid: pid_t, enabled: Bool)] = []
         var frameReads = 0
         var heldSizes: [CGWindowID: CGSize] = [:]
+        var refusedAt: [CGWindowID: CGPoint] = [:]
     }
 
     let state = Mutex(State())
@@ -65,7 +66,9 @@ private final class TestAXWindowState: Sendable {
                     }
                 state.withLock { current in
                     current.writeCalls.append(WriteCall(windowID: windowID, pid: pid, attribute: attribute, frame: rect))
-                    current.framesByWindow[windowID] = CGRect(origin: rect.origin, size: current.heldSizes[windowID] ?? rect.size)
+                    let held = current.framesByWindow[windowID] ?? rect
+                    let taken = current.heldSizes[windowID] ?? (current.refusedAt[windowID] == held.origin ? held.size : rect.size)
+                    current.framesByWindow[windowID] = attribute == .position ? CGRect(origin: rect.origin, size: held.size) : CGRect(origin: held.origin, size: taken)
                 }
             }, enhancedUserInterface: { [self] pid in state.withLock { current in current.enhancedByPID[pid] ?? false } },
             setEnhancedUserInterface: { [self] enabled, pid throws(WindowServerError) in
@@ -524,6 +527,16 @@ struct AccessibilityTests {
             clock: clock)
         expectNoDifference(report.outcomes, [1: .failure(.readBack(.rect(CGRect(x: 200, y: 0, width: 292, height: 100))))])
         expectNoDifference(pauses.withLock { count in count }, 0)
+    }
+
+    @Test(arguments: [(CGFloat(4), true), (0, false)]) func aWindowKeptTooWideBesideADockTakesItsWidthFromAPlaceAside(offset: CGFloat, isApplied: Bool) async {
+        let double = TestAXWindowState()
+        let display = Display(configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900)), usableBounds: CGRect(x: 0, y: 24, width: 1380, height: 876))
+        let (start, target) = (CGRect(x: 690, y: 24, width: 750, height: 876), CGRect(x: 690, y: 24, width: 690, height: 876))
+        double.state.withLock { current in (current.framesByWindow, current.refusedAt) = ([1: start], [1: target.origin]) }
+        let report = await FrameWriter(accessor: double.makeAccess(), isAssistiveTechnologyActive: { false }).write(
+            [FrameWriteRequest(windowID: 1, pid: 50, targetFrame: target)], from: [1: start], policy: FrameWritePolicy(settlingDelays: [], dockRetryOffset: offset), displays: [display])
+        expectNoDifference(report.outcomes, [1: isApplied ? .applied(target) : .failure(.readBack(.rect(start)))])
     }
 
     @Test func anAppThatStallsDuringAnAnimationGetsItsEnhancedInterfaceBack() async {

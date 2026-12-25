@@ -107,7 +107,10 @@ package struct FocusDriver: Sendable {
             try await access.perform(pid: pid, priority: .high) { [focusKeyWindow] () throws(WindowServerError) in
                 try withTaskCancellationShield { () throws(WindowServerError) in
                     try focusKeyWindow(serial, windowID, options, clicking)
-                    try raises ? access.performRaise(windowID, pid) : ()
+                    switch raises {
+                    case true: try access.performRaise(windowID, pid)
+                    case false: ()
+                    }
                 }
             }
         }
