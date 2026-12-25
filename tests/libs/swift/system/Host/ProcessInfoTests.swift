@@ -1,4 +1,5 @@
 internal import CustomDump
+internal import Darwin
 internal import Foundation
 internal import Host
 internal import Testing
@@ -19,5 +20,13 @@ struct ProcessInfoTests {
         let levels = try process.performanceLevels
         expectNoDifference(levels.reduce(0) { count, level in count + level.logicalCPUMax }, process.processorCount)
         expectNoDifference(levels.reduce(0) { count, level in count + level.logicalCPU }, process.activeProcessorCount)
+    }
+
+    @Test func readsTheNameOfTheMachineWithoutTheNetwork() throws {
+        var machine = utsname()
+        let read = unsafe uname(&machine)
+        try #require(read == 0)
+        let name = withUnsafeBytes(of: machine.nodename) { bytes in unsafe String(decoding: bytes.prefix { byte in byte != 0 }, as: UTF8.self) }
+        expectNoDifference(try process.nodeName, name)
     }
 }
