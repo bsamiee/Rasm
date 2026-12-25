@@ -35,23 +35,23 @@ const locate = (root: string, cache: string) => {
     };
 };
 
-const browserOutputs = (artifacts: string, declared: TestProjectInlineConfiguration): TestProjectInlineConfiguration =>
-    declared.test?.browser === undefined
-        ? declared
+const withBrowserDefaults = (artifacts: string, project: TestProjectInlineConfiguration): TestProjectInlineConfiguration =>
+    project.test?.browser === undefined
+        ? project
         : mergeConfig(
               {
                   test: {
                       browser: {
                           provider: playwright(),
                           headless: true,
-                          instances: declared.test.browser.instances === undefined ? [{ browser: 'chromium' }] : [],
+                          instances: project.test.browser.instances === undefined ? [{ browser: 'chromium' }] : [],
                           commands: { emulateMedia: (({ page }, features) => page.emulateMedia(features)) satisfies BrowserCommand<Parameters<Page['emulateMedia']>> },
                           locators: { errorFormat: 'aria' },
                           screenshotDirectory: join(artifacts, 'screenshots'),
                       },
                   },
               },
-              declared,
+              project,
           );
 
 const suiteProjects = ({ root, name, cacheDir, startsContainers }: ReturnType<typeof locate>, { node = {}, browser: page = {}, workers, ...others }: Readonly<Record<string, TestProjectInlineConfiguration>> = {}): readonly TestProjectInlineConfiguration[] => {
@@ -79,7 +79,7 @@ const suiteProjects = ({ root, name, cacheDir, startsContainers }: ReturnType<ty
     return [
         ...(suites.length > 0 ? [shared] : []),
         ...(sources.some((file) => RENDERS.test(readFileSync(join(root, file), 'utf-8'))) ? [mergeConfig(shared, { test: { name: `${name} rendering last`, include: suites, env: { EFFECT_UI_TEST_FLUSH: 'last' } } })] : []),
-        ...Record.collect(hosted, (label, declared) => mergeConfig(declared, { test: { name: `${name} ${label}` } })),
+        ...Record.collect(hosted, (label, project) => mergeConfig(project, { test: { name: `${name} ${label}` } })),
     ];
 };
 
@@ -96,10 +96,7 @@ const vitestConfig = (folder: string, suites: { readonly packages: string; reado
                   .map((root) => locate(root, cache))
                   .filter(({ supported }) => supported)
             : [suite];
-    const projects = members.flatMap((member) => {
-        const declared = 'packages' in suites ? (suites.projects?.(member) ?? suiteProjects(member)) : suiteProjects(member, suites.projects);
-        return declared.map((project) => browserOutputs(join(artifacts, member.name), project));
-    });
+    const projects = members.flatMap((member) => ('packages' in suites ? (suites.projects?.(member) ?? suiteProjects(member)) : suiteProjects(member, suites.projects)).map((project) => withBrowserDefaults(join(artifacts, member.name), project)));
     return {
         root: suite.root,
         cacheDir: suite.cacheDir,

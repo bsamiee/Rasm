@@ -132,7 +132,7 @@ Each check compiles the files one project owns under each runtime listing them:
 
 ## [04]-[TESTING]
 
-`@rasm/testing/vitest` declares projects, and `@rasm/nx-vitest` infers targets from Vitest's resolved config.
+`@rasm/testing/vitest/config` declares projects, and `@rasm/nx-vitest` infers targets from Vitest's resolved config.
 
 [PROJECTS]:
 - Root `vitest.config.ts` discovers packages with `*.test.ts` under `tests/{libs,products,tools,support,e2e}/`

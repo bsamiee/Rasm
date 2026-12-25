@@ -1,6 +1,6 @@
 import { globSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { vitestConfig } from '@rasm/testing/vitest';
+import { vitestConfig } from '@rasm/testing/vitest/config';
 import { Duration } from 'effect';
 import { defaultExclude, mergeConfig, type TestProjectInlineConfiguration, type ViteUserConfig } from 'vitest/config';
 

@@ -1,5 +1,5 @@
 import theme from '@rasm/portfolio/theme.config';
-import { vitestConfig } from '@rasm/testing/vitest';
+import { vitestConfig } from '@rasm/testing/vitest/config';
 import { uiVite } from '@rasm/web-ui/vite.node';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

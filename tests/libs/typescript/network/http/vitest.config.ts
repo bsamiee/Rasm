@@ -1,5 +1,5 @@
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
-import { vitestConfig } from '@rasm/testing/vitest';
+import { vitestConfig } from '@rasm/testing/vitest/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

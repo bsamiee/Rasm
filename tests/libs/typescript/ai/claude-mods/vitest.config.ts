@@ -1,4 +1,4 @@
-import { vitestConfig } from '@rasm/testing/vitest';
+import { vitestConfig } from '@rasm/testing/vitest/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

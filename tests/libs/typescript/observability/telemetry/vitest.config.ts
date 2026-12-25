@@ -1,6 +1,6 @@
 import { buffer } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
-import { vitestConfig } from '@rasm/testing/vitest';
+import { vitestConfig } from '@rasm/testing/vitest/config';
 import { Array, Effect, Formatter, MutableHashMap, Option, Result, Schema, Struct } from 'effect';
 import { ProtobufDescriptor, ProtobufMessage } from 'effect/protobuf';
 import type { Plugin } from 'vite';

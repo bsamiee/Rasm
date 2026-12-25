@@ -1,4 +1,4 @@
-import { vitestConfig } from '@rasm/testing/vitest';
+import { vitestConfig } from '@rasm/testing/vitest/config';
 import { Theme } from '@rasm/web-ui/theme';
 import { uiVite } from '@rasm/web-ui/vite.node';
 

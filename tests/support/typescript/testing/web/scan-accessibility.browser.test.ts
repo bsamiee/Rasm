@@ -1,14 +1,8 @@
 import { expect, it } from '@effect/vitest';
-import { attachElement } from '@rasm/testing/web/attach-element';
-import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Effect } from 'effect';
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const frame = Effect.callback<void>((resume) => {
-    const id = requestAnimationFrame(() => resume(Effect.void));
-    return Effect.sync(() => cancelAnimationFrame(id));
-});
+import { attachElement } from '#/web/attach-element';
+import { nextFrame } from '#/web/next-frame';
+import { scanAccessibility } from '#/web/scan-accessibility';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -18,7 +12,7 @@ it.live(
         const dialog = yield* attachElement('dialog', { ariaLabel: 'Remove sheet?', open: true, textContent: 'This cannot be undone' });
         dialog.setAttribute('style', 'background: white; color: silver; opacity: 0; transition: opacity 200ms');
         dialog.toggleAttribute('data-starting-style', true);
-        yield* frame.pipe(
+        yield* nextFrame.pipe(
             Effect.repeat({ times: 29 }),
             Effect.andThen(
                 Effect.sync(() => {
@@ -44,7 +38,7 @@ it.live(
         );
         const [fading, late] = page.querySelector('div')?.shadowRoot?.querySelector('div')?.shadowRoot?.querySelectorAll('p') ?? [];
         fading?.animate({ opacity: [0, 1] }, { delay: -30_000, duration: 60_000 });
-        yield* frame.pipe(Effect.repeat({ times: 29 }), Effect.andThen(Effect.sync(() => late?.toggleAttribute('data-starting-style', false))), Effect.forkChild);
+        yield* nextFrame.pipe(Effect.repeat({ times: 29 }), Effect.andThen(Effect.sync(() => late?.toggleAttribute('data-starting-style', false))), Effect.forkChild);
 
         const found = yield* Effect.promise(() => scanAccessibility(page));
 
