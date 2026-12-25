@@ -28,7 +28,7 @@ const readBeside = Effect.fnUntraced(function* (source: string, carapace?: { rea
     });
     const placed = ChildProcessSpawner.make((command) => spawner.spawn(ChildProcess.isStandardCommand(command) ? ChildProcess.setEnv(command, { PATH: folder, HOME: folder }) : command));
     const shell = yield* Effect.provideService(Shell.make({ processor }), ChildProcessSpawner.ChildProcessSpawner, placed);
-    const found = yield* shell.parse(source, { dialect: Dialect.posix('sh', {}), cwd: '/' }).pipe(Effect.flatMap(Struct.get('invocations')), Effect.result);
+    const found = yield* shell.parse(source, { dialect: Dialect.of('sh', { environment: {} }), cwd: '/' }).pipe(Effect.flatMap(Struct.get('invocations')), Effect.map(Array.filter(({ contexts }) => contexts.length === 0)), Effect.result);
     const calls = yield* fs.readFileString(path.join(folder, 'calls')).pipe(Effect.orElseSucceed(() => ''));
     return { found, calls: calls.split('\n').slice(0, -1).toSorted() };
 }, Effect.scoped);
@@ -68,6 +68,7 @@ it.layer(layer, { excludeTestServices: true })('carapace', (suite) => {
             expected: Result.succeed([[['-Y'], ['-Z'], ['--mode'], ['--mode']], ['x']]),
             calls: ['--list', '--version', 'rm export'],
         },
+        { name: 'reads the carried catalog for a program the installed carapace does not list', carapace: { program: 'mv', body: 'exit 3' }, source: 'env -C /srv rm x', expected: Result.succeed([[['--chdir', '-C']], ['rm', 'x'], ['rm', 'x']]), calls: ['--list', '--version'] },
         { name: 'keeps the built-in signature under an empty export', carapace: { program: 'rm', body: 'echo' }, source: 'rm -r x', expected: Result.succeed([[['--recursive', '-R', '-r']], ['x']]), calls: ['--list', '--version', 'rm export'] },
         { name: 'fails naming an export that exits nonzero', carapace: { program: 'rm', body: 'echo refused >&2; exit 3' }, source: 'rm x', expected: Result.fail('Unavailable carapace rm export'), calls: ['--list', '--version', 'rm export'] },
         { name: 'fails naming an export of malformed JSON', carapace: { program: 'rm', body: "echo '{not json'" }, source: 'rm x', expected: Result.fail('Unavailable carapace rm export'), calls: ['--list', '--version', 'rm export'] },
@@ -124,7 +125,7 @@ it.layer(layer, { excludeTestServices: true })('carapace', (suite) => {
 });
 
 it.layer(InstalledDialects.layer, { excludeTestServices: true })('signatures', (suite) => {
-    suite.layer(Shell.layer({ processor, programs: [{ name: 'nx', flags: [['one', '--outputs']], values: { '--outputs': { roles: ['write'] } } }] }))('with a caller row', (extended) => {
+    suite.layer(Shell.layer({ processor, programs: [{ name: 'nx', flags: '--outputs=', values: { '--outputs': { roles: ['write'] } } }] }))('with a caller row', (extended) => {
         extended.effect.each([
             { source: 'rm -r a', reads: [], writes: [], deletes: ['/a', '/a/**'] },
             { source: 'cp -t d a', reads: ['/a'], writes: ['/d'], deletes: [] },
@@ -134,6 +135,7 @@ it.layer(InstalledDialects.layer, { excludeTestServices: true })('signatures', (
             { source: 'nx run a --outputs o', reads: [], writes: ['/o'], deletes: [] },
             { source: '{ :; } > o', reads: [], writes: ['/o'], deletes: [] },
             { source: '> o', reads: [], writes: ['/o'], deletes: [] },
+            { source: 'cat a >& o 2>&1', reads: ['/a'], writes: ['/o'], deletes: [] },
             { source: 'while :; do break; done < i', reads: ['/i'], writes: [], deletes: [] },
         ])(
             '$source reads $reads, writes $writes, deletes $deletes',

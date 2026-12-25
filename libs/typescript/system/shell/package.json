@@ -15,6 +15,7 @@
     },
     "exports": {
         "./analysis/arguments": "./analysis/arguments.ts",
+        "./analysis/command-word": "./analysis/command-word.ts",
         "./analysis/invocation": "./analysis/invocation.ts",
         "./errors": "./errors.ts",
         "./evaluation/expansion": "./evaluation/expansion.ts",

@@ -1,6 +1,6 @@
-import { Array, Data, Effect, Glob, HashSet, Option, Path, Predicate, Redacted, String, Struct } from 'effect';
+import { Array, Data, Effect, Formatter, Glob, HashSet, Option, Path, Predicate, Redacted, String, Struct } from 'effect';
 import { Origin } from '#/evaluation/origin';
-import type { Token } from '#/evaluation/token';
+import type { splitFields } from '#/evaluation/split-fields';
 import type { Dialect } from '#/syntax/dialect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -28,7 +28,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         return new Field({ pieces: [Piece.Unknown({ origins: HashSet.fromIterable(origins) })], matching: Option.none() });
     }
 
-    static of(tokens: readonly Extract<Token, { readonly _tag: 'Text' | 'Unknown' }>[], { options, isZsh }: Dialect, target: Option.Option<Matching['_tag']>): Field {
+    static of(tokens: ReturnType<typeof splitFields>['fields'][number], { options, isZsh }: Dialect, target: Option.Option<Matching['_tag']>): Field {
         const paths = Option.contains(target, 'Paths');
         const active = tokens.flatMap((token) => (token._tag === 'Text' && token.glob ? [token.text] : [])).join('');
         const bracket = active.indexOf('[');
@@ -53,14 +53,6 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         return new Field({ pieces, matching: globbed || (options.nocasematch && Option.contains(target, 'Strings')) ? Option.some(compiled()) : Option.none() });
     }
 
-    static substitute(text: string, found: readonly RegExpExecArray[], origin: Origin): readonly Piece[] {
-        const [end, cut] = Array.mapAccum(found, 0, (at, { index, 0: whole, groups }) => {
-            const literal = groups?.['literal'];
-            return [index + whole.length, [Piece.Text({ text: text.slice(at, index) }), literal === undefined ? Piece.Unknown({ origins: HashSet.make(origin) }) : Piece.Text({ text: literal })]] as const;
-        });
-        return [...cut.flat(), Piece.Text({ text: text.slice(end) })].filter((piece) => piece._tag !== 'Text' || piece.text !== '');
-    }
-
     // --- [READING]
 
     get text(): Option.Option<string> {
@@ -68,7 +60,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
     }
 
     get origins(): HashSet.HashSet<Origin> {
-        return this.pieces.reduce((held, piece) => (piece._tag === 'Unknown' ? HashSet.union(held, piece.origins) : HashSet.add(held, Origin.Literal())), HashSet.empty<Origin>());
+        return this.pieces.reduce((origins, piece) => (piece._tag === 'Unknown' ? HashSet.union(origins, piece.origins) : HashSet.add(origins, Origin.Literal())), HashSet.empty<Origin>());
     }
 
     get prefix(): string {
@@ -84,7 +76,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
     }
 
     get globError(): Option.Option<Origin> {
-        return Option.exists(this.matching, (held) => held._tag === 'Paths' && held.unmatched === 'Failed') ? Option.some(Origin.Glob({ text: this.pieces.filter(isWritten).map(Struct.get('text')).join('') })) : Option.none();
+        return Option.exists(this.matching, (matching) => matching._tag === 'Paths' && matching.unmatched === 'Failed') ? Option.some(Origin.Glob({ text: this.pieces.filter(isWritten).map(Struct.get('text')).join('') })) : Option.none();
     }
 
     matches(candidate: string): Option.Option<boolean> {
@@ -94,9 +86,25 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
                   onNone: () => Option.map(this.text, (text) => text === candidate),
                   onSome: Matching.$match({
                       Paths: ({ glob }) => Option.map(glob, Glob.match(candidate)),
-                      Strings: ({ glob }) => (/^\.\.?$/v.test(candidate) || candidate.includes(SEPARATOR) ? Option.none() : Option.map(glob, (held) => (candidate === '' ? /^\**$/v.test(held.pattern) : Glob.match(held, candidate.replaceAll('/', SEPARATOR))))),
+                      Strings: ({ glob }) => (/^\.\.?$/v.test(candidate) || candidate.includes(SEPARATOR) ? Option.none() : Option.map(glob, (compiled) => (candidate === '' ? /^\**$/v.test(compiled.pattern) : Glob.match(compiled, candidate.replaceAll('/', SEPARATOR))))),
                   }),
               });
+    }
+
+    override toString(): string {
+        return this.pieces
+            .map(
+                Piece.$match({
+                    Text: ({ text }) => text,
+                    Glob: ({ text }) => text,
+                    Secret: ({ text }) => Formatter.format(text),
+                    Unknown: ({ origins }) =>
+                        `<${Array.fromIterable(origins)
+                            .map(({ _tag }) => _tag)
+                            .join('|')}>`,
+                }),
+            )
+            .join('');
     }
 
     // --- [TREES]
@@ -106,7 +114,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         return this.matching.pipe(
             Option.filter(Matching.$is('Paths')),
             Option.flatMap(Struct.get('glob')),
-            Option.filter(({ pattern: held, dot }) => dot && prefix.endsWith('/') && held === `${Glob.escape(prefix)}**`),
+            Option.filter((glob) => glob.dot && prefix.endsWith('/') && glob.pattern === `${Glob.escape(prefix)}**`),
             Option.map(() => prefix.replace(trailing, '') || '/'),
         );
     }
@@ -122,6 +130,19 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
     }
 
     // --- [TRANSFORMING]
+
+    fill(pattern: RegExp, origin: Origin): { readonly field: Field; readonly isFed: boolean } {
+        const found = this.pieces.map((piece) => (piece._tag === 'Text' ? Array.fromIterable(piece.text.matchAll(pattern)) : []));
+        const pieces = Array.zipWith(this.pieces, found, (piece, matches): readonly Piece[] => {
+            const text = piece._tag === 'Text' ? piece.text : '';
+            const [end, cut] = Array.mapAccum(matches, 0, (at, { index, 0: whole, groups }) => {
+                const literal = groups?.['literal'];
+                return [index + whole.length, [Piece.Text({ text: text.slice(at, index) }), literal === undefined ? Piece.Unknown({ origins: HashSet.make(origin) }) : Piece.Text({ text: literal })]] as const;
+            });
+            return matches.length === 0 ? [piece] : [...cut.flat(), Piece.Text({ text: text.slice(end) })].filter((part) => part._tag !== 'Text' || part.text !== '');
+        });
+        return { field: found.every(Array.isReadonlyArrayEmpty) ? this : new Field({ pieces: pieces.flat(), matching: Option.none() }), isFed: found.flat().some(({ groups }) => groups?.['literal'] === undefined) };
+    }
 
     drop(count: number): Field {
         const [, pieces] = Array.mapAccum(this.pieces, count, (left, piece): readonly [number, readonly Piece[]] => (isWritten(piece) ? [Math.max(0, left - piece.text.length), piece.text.length > left ? [Piece[piece._tag]({ text: piece.text.slice(left) })] : []] : [0, [piece]]));
@@ -139,7 +160,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         const matching = Option.map(
             this.matching,
             Matching.$match({
-                Paths: ({ glob, unmatched }) => Matching.Paths({ glob: rooted || directory.pieces.every(Piece.$is('Text')) ? Option.map(glob, (held) => Glob.make(`${Glob.escape(text)}${held.pattern.slice(own.map(pattern).join('').length)}`, { dot: held.dot })) : Option.none(), unmatched }),
+                Paths: ({ glob, unmatched }) => Matching.Paths({ glob: rooted || directory.pieces.every(Piece.$is('Text')) ? Option.map(glob, (written) => Glob.make(`${Glob.escape(text)}${written.pattern.slice(own.map(pattern).join('').length)}`, { dot: written.dot })) : Option.none(), unmatched }),
                 Strings: (strings) => strings,
             }),
         );

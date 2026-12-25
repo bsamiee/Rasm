@@ -1,4 +1,4 @@
-import { Array, Cache, Combiner, Duration, Effect, Equal, Exit, type FileSystem, Option, Record, Schema } from 'effect';
+import { Cache, Combiner, Duration, Effect, Equal, Exit, type FileSystem, Option, Record, Schema } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import type { ShellError } from '#/errors';
 import { Carapace } from '#/programs/carapace';
@@ -30,17 +30,14 @@ const lookup = Effect.fnUntraced(function* (rows: readonly (typeof Usage.Encoded
     const usages = yield* Cache.makeWith(
         Effect.fnUntraced(function* (program: string) {
             const release = yield* installed;
-            const variants = Option.flatMap(release, ({ completers }) => Record.get(completers, program));
-            const isCarried =
-                Option.isNone(release) ||
-                Option.exists(release, ({ isBundled }) => isBundled) ||
-                Option.exists(
-                    variants,
-                    Array.every(({ group }) => group === 'bridge'),
-                );
-            const described = isCarried ? bundled(program) : Carapace.describe(program);
-            const builtin = Option.isSome(release) && Option.isNone(variants) ? Option.none<Usage>() : yield* described;
-            const userSpecs = yield* Carapace.userSpecs(Option.getOrElse(variants, () => []));
+            const variants = Option.getOrElse(
+                Option.flatMap(release, ({ completers }) => Record.get(completers, program)),
+                () => [],
+            );
+            const isCarried = Option.exists(release, ({ isBundled }) => isBundled) || variants.every(({ group }) => group === 'bridge');
+            const described = yield* isCarried ? Effect.succeedNone : Carapace.describe(program);
+            const builtin = yield* Option.match(described, { onNone: () => bundled(program), onSome: Effect.succeedSome });
+            const userSpecs = yield* Carapace.userSpecs(variants);
             return merged.combineAll([builtin, ...userSpecs.map(Option.some), ...(named.get(program) ?? []).map(({ usage }) => Option.some(usage))]);
         }, Effect.provide(services)),
         { capacity: Infinity, timeToLive: lasting },

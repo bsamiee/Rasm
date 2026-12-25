@@ -1,8 +1,7 @@
 import { run } from '@rasm/process/child/run';
 import { Shell } from '@rasm/shell/shell';
 import type { Script } from '@rasm/shell/syntax/script';
-import { Tree } from '@rasm/shell/syntax/tree';
-import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, Filter, Glob, Layer, Option, Order, Path, PlatformError, Predicate, Record, Redacted, String } from 'effect';
+import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, Filter, Glob, Layer, Option, Order, Path, PlatformError, Record, Redacted, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import 'sh-syntax/vendors/wasm_exec';
@@ -53,12 +52,12 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
         const probes = yield* Cache.makeWith(
             (sources: readonly { readonly file: string; readonly mtime: Option.Option<Date> }[]) =>
                 Array.match(sources, {
-                    onEmpty: () => Effect.map(shell.dialect({ shell: binary, environment: variables }), (dialect) => ({ source: Option.none<string>(), dialect })),
+                    onEmpty: () => Effect.map(shell.dialect({ binary, environment: variables }), (dialect) => ({ source: Option.none<string>(), dialect })),
                     onNonEmpty: Effect.fnUntraced(function* (entries) {
                         const text = (yield* Effect.forEach(entries, ({ file }) => Effect.fromResult(CommandLine.join(['.', file])))).join('\n');
                         const source = path.join(dialects, `${yield* random.uuidV7()}.sh`);
                         yield* fs.writeFileString(source, text);
-                        return { source: Option.some(source), dialect: yield* shell.dialect({ shell: binary, environment: variables, source }) };
+                        return { source: Option.some(source), dialect: yield* shell.dialect({ binary, environment: variables, startup: source }) };
                     }),
                 }),
             { capacity: 1, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) },
@@ -85,14 +84,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
             const cwd = agents[agentId ?? '']?.cwd ?? (yield* engine.session.cwd);
             const environment = Effect.map(probed, ({ dialect }) => ({ dialect, cwd }));
             const command = Effect.fnUntraced(function* (script: Script) {
-                const { stmts } = script.tree.syntax;
-                const stmt = yield* Effect.fromOption(
-                    Option.liftPredicate(stmts, Predicate.isTupleOf(1)).pipe(
-                        Option.map(([first]) => first),
-                        Option.filter((first) => !Tree.isAsynchronous(first) && !first.negated && first.cmd?.type === 'CallExpr' && Array.isReadonlyArrayEmpty(first.cmd.assigns) && Array.isReadonlyArrayNonEmpty(first.cmd.args)),
-                    ),
-                    () => PlatformError.badArgument({ module: 'Bash', method: 'command', description: 'one simple command is taken, with no list, pipeline, &, negation, leading assignment or compound statement' }),
-                );
+                const stmt = yield* Effect.fromOption(script.simpleCommand, () => PlatformError.badArgument({ module: 'Bash', method: 'command', description: 'one simple command is taken, with no list, pipeline, &, negation, leading assignment or compound statement' }));
                 const { source } = yield* probed;
                 const prelude = yield* Option.match(source, { onNone: () => Effect.succeed(Array.empty<string>()), onSome: (file) => CommandLine.join(['.', file]).pipe(Effect.fromResult, Effect.map(Array.of)) });
                 const text = [...prelude, `exec ${script.source.slice(script.tree.start(stmt))}`].join('\n');
@@ -117,10 +109,9 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
                     Effect.flatMap(shellOf(agentId), ({ parse }) => parse(command)),
                     (script) => script.invocations,
                 );
-                const leaves = invocations.flatMap((invocation) => invocation.leaves);
                 return {
-                    programs: leaves.flatMap(({ name, path: found, arguments: { operands }, cwd }) => Option.toArray(Option.map(name, (program) => ({ program, path: found, operands: texts(operands.map(({ word }) => word)), cwd })))),
-                    changes: leaves.flatMap(({ writes, deletes }) => [...texts(writes).map((file) => ({ path: file, removed: false })), ...texts(deletes).map((file) => ({ path: file, removed: true }))]),
+                    programs: invocations.flatMap(({ name, path: found, arguments: { operands }, cwd }) => Option.toArray(Option.map(name, (program) => ({ program, path: found, operands: texts(operands.map(({ word }) => word)), cwd })))),
+                    changes: invocations.flatMap(({ writes, deletes }) => [...texts(writes).map((file) => ({ path: file, removed: false })), ...texts(deletes).map((file) => ({ path: file, removed: true }))]),
                 };
             }),
         };

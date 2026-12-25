@@ -24,10 +24,10 @@ class InstalledDialects extends Context.Service<InstalledDialects>()('@rasm/test
         const installed = Record.map(inject('dialects'), (group) => Record.map(group, (payload) => new Dialect({ ...payload, variables: new Map(payload.variables.entries().map(([key, held]) => [key, { ...held, value: Option.fromUndefinedOr(held.value) }])) })));
         return {
             ...installed,
-            start: Effect.fnUntraced(function* (program: string, { startup, environment, source }: { readonly startup?: string | undefined; readonly environment?: Readonly<Record<string, string>> | undefined; readonly source?: string }) {
+            start: Effect.fnUntraced(function* (program: string, { startup, environment, sourced }: { readonly startup?: string | undefined; readonly environment?: Readonly<Record<string, string>> | undefined; readonly sourced?: string }) {
                 const given = { ...(startup !== undefined && (yield* installedShell.startup(program, startup))), ...environment };
-                const ready = Array.findFirst(PROGRAMS, (name) => name === program && source === undefined && Record.isEmptyRecord(given));
-                return { environment: given, dialect: yield* Option.match(ready, { onNone: () => probe(shell, installedShell, program, given, source), onSome: (name) => Effect.succeed(installed.named[name]) }) };
+                const ready = Array.findFirst(PROGRAMS, (name) => name === program && sourced === undefined && Record.isEmptyRecord(given));
+                return { environment: given, dialect: yield* Option.match(ready, { onNone: () => probe(shell, installedShell, program, given, sourced), onSome: (name) => Effect.succeed(installed.named[name]) }) };
             }),
         };
     }),
@@ -51,10 +51,10 @@ class InstalledDialects extends Context.Service<InstalledDialects>()('@rasm/test
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const dehydrate = (dialect: Dialect) => ({ ...Struct.pick(dialect, ['binary', 'variant', 'environment', 'features', 'settings', 'options', 'builtins', 'aliases', 'suffixes']), variables: new Map(dialect.variables.entries().map(([key, held]) => [key, { ...held, value: Option.getOrUndefined(held.value) }])) });
+const dehydrate = (dialect: Dialect) => ({ ...Struct.pick(dialect, ['binary', 'variant', 'environment', 'features', 'settings', 'builtins', 'aliases', 'suffixes', 'complete']), variables: new Map(dialect.variables.entries().map(([key, held]) => [key, { ...held, value: Option.getOrUndefined(held.value) }])) });
 
-const probe = (shell: Shell['Service'], installedShell: InstalledShell['Service'], program: string, given: Readonly<Record<string, string>>, source?: string) =>
-    installedShell.locate(program).pipe(Effect.flatMap((binary) => shell.dialect({ shell: binary, environment: { ...installedShell.environment, ...given }, timeout: '2 minutes', ...(source !== undefined && { source }) })));
+const probe = (shell: Shell['Service'], installedShell: InstalledShell['Service'], program: string, given: Readonly<Record<string, string>>, startup?: string) =>
+    installedShell.locate(program).pipe(Effect.flatMap((binary) => shell.dialect({ binary, environment: { ...installedShell.environment, ...given }, timeout: '2 minutes', ...(startup !== undefined && { startup }) })));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

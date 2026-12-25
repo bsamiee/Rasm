@@ -2,8 +2,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { Workload } from '@rasm/bench/workload';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
-import { Array, Context, Effect, Layer, Option, Record, Struct } from 'effect';
-import { LangVariant } from 'sh-syntax';
+import { Array, Context, Effect, Layer, Option, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';
 import { assert, describe, it } from 'vitest';
 
@@ -15,15 +14,14 @@ const ENVIRONMENT = { HOME: '/Users/bench', PATH: '/usr/bin:/bin', WORKSPACE: '/
 
 describe('@rasm/shell', () => {
     it.for([
-        { shell: 'POSIX', binary: '/bin/sh', variant: LangVariant.LangPOSIX, braceexpand: false, tail: '"${artifact##*/}"' },
-        { shell: 'Zsh', binary: '/bin/zsh', variant: LangVariant.LangZsh, braceexpand: true, tail: '"${artifact:t}"' },
-    ])('$shell parse, command resolution, and word expansion', ({ shell: name, binary, variant, braceexpand, tail }, { bench }) =>
+        { shell: 'POSIX', binary: '/bin/sh', speaks: 'sh', braceexpand: false, tail: '"${artifact##*/}"' },
+        { shell: 'Zsh', binary: '/bin/zsh', speaks: 'zsh', braceexpand: true, tail: '"${artifact:t}"' },
+    ] as const)('$shell parse, command resolution, and word expansion', ({ shell: name, binary, speaks, braceexpand, tail }, { bench }) =>
         Effect.gen(function* () {
             const context = yield* Shell.layer({ processor }).pipe(Layer.provide(layer), Layer.build);
             const run = Effect.runPromiseWith(context);
             const shell = Context.get(context, Shell);
-            const posix = Dialect.posix(binary, ENVIRONMENT);
-            const dialect = new Dialect(Struct.assign(posix, { variant, options: { ...posix.options, braceexpand }, builtins: new Set(['printf']), variables: new Map(Record.toEntries(Record.map(ENVIRONMENT, (value) => ({ value: Option.some(value), exported: true, list: false })))) }));
+            const dialect = Dialect.of(speaks, { binary, environment: ENVIRONMENT });
             const scripts = [10, 100].map((lines) => {
                 const blocks = Array.makeBy(lines / 5, (index) => ({ project: `component-${index}`, groups: index + 10, extra: index * 3 }));
                 return [
@@ -52,13 +50,7 @@ describe('@rasm/shell', () => {
             yield* Effect.promise(async () => {
                 await Workload.measure(bench, scripts, (workload) => [
                     workload(`shell.parse+script.invocations ${name} lines`, {
-                        work: ({ source }) =>
-                            run(
-                                shell.parse(source, { dialect }).pipe(
-                                    Effect.flatMap(({ invocations }) => invocations),
-                                    Effect.map(Array.flatMap(Struct.get('leaves'))),
-                                ),
-                            ),
+                        work: ({ source }) => run(Effect.flatMap(shell.parse(source, { dialect }), Struct.get('invocations'))),
                         verify: (invocations, { argv }) => {
                             const copies = invocations.filter((invocation) => invocation.runs('cp'));
                             assert.deepStrictEqual(Array.getSomes(invocations.map(Struct.get('argv'))), argv);
