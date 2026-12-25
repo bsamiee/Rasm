@@ -76,6 +76,7 @@ package struct UnmanagedSpaceClient: Sendable {
     }
 
     var session: @Sendable () throws(WindowServerError) -> Int32
+    var hasExited: @Sendable (ParkedWindowEntry.Identity) -> Bool
     var window: @Sendable (CGWindowID) throws(WindowServerError) -> Window?
     var membership: @Sendable (CGWindowID, SkyLightSpaceBackend) -> [UInt64]?
     var spaceExists: @Sendable (UInt64, SkyLightSpaceBackend) -> Bool?
@@ -92,7 +93,7 @@ package struct UnmanagedSpaceClient: Sendable {
     package static func live(_ connection: ServerConnection) -> Self {
         let session = Result { () throws(WindowServerError) -> Int32 in try WindowServerError.catching { try audit_token_to_asid(ProcessInstance.current().auditToken()) } }
         return Self(
-            session: { () throws(WindowServerError) in try session.get() },
+            session: { () throws(WindowServerError) in try session.get() }, hasExited: { identity in ProcessInstance(pid: identity.pid, started: identity.processStart).hasExited },
             window: { windowID throws(WindowServerError) in
                 let record = connection.window(id: windowID, reading: [])
                 return switch (record, record?.ownerConnection) {
@@ -188,6 +189,9 @@ public final class UnmanagedSpaceRegistry: Sendable {
                 default: try confirmParking(prior, pid: window.identity.pid)
                 }
                 return prior
+            case (let window?, let prior?) where client.hasExited(prior.identity):
+                _ = try settle([prior], to: nil, in: &current, includingOrphans: false)
+                return try park(windowID, window: window, display: displayBounds, requiringSpace: requiringSpace, in: &current)
             case (.some, .some): throw WindowServerError.refused
             case (let window?, nil): return try park(windowID, window: window, display: displayBounds, requiringSpace: requiringSpace, in: &current)
             }
@@ -320,7 +324,10 @@ public final class UnmanagedSpaceRegistry: Sendable {
         let results = pending.map { entry in
             Result { () throws(WindowServerError) -> ParkedWindowEntry? in
                 switch entry.phase {
-                case _ where entry.identity.session != session: throw .refused
+                case _ where isForeign(entry, to: session): throw .refused
+                case _ where entry.identity.session != session && entry.parkingSpace.map(client.owns) != true:
+                    try update(in: &state) { entries in entries[id: entry.id] = nil }
+                    return nil
                 case .cleanupPending: return nil
                 case .prepared, .parked, .restoring, .restoringFrame:
                     let restored = try restore(entry, to: destination, in: &state)
@@ -432,7 +439,7 @@ public final class UnmanagedSpaceRegistry: Sendable {
         let failures = candidates.sorted().compactMap { id -> WindowServerError? in
             let rows = grouped[id] ?? []
             let related = current.flatMap { $0.id == id ? $0 : nil }
-            let blocking = rows.first { $0.phase != .cleanupPending || $0.identity.session != session }
+            let blocking = rows.first { row in row.phase != .cleanupPending || isForeign(row, to: session) }
             do throws(WindowServerError) {
                 switch blocking {
                 case .some: ()
@@ -458,6 +465,8 @@ public final class UnmanagedSpaceRegistry: Sendable {
     }
 
     // --- [VERIFICATION]
+
+    private func isForeign(_ entry: ParkedWindowEntry, to session: Int32?) -> Bool { entry.identity.session != session && !client.hasExited(entry.identity) }
 
     private func requireIdentity(of entry: ParkedWindowEntry) throws(WindowServerError) {
         switch try client.window(entry.id)?.identity {

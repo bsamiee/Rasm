@@ -39,6 +39,8 @@ public struct ProcessInstance: Codable, Hashable, Sendable {
     public let pid: pid_t
     public let started: UInt64
 
+    public init(pid: pid_t, started: UInt64) { (self.pid, self.started) = (pid, started) }
+
     public var startDate: Date { Date(timeIntervalSince1970: Duration.microseconds(started) / .seconds(1)) }
 }
 

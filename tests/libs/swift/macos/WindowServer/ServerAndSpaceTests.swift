@@ -76,15 +76,16 @@ private final class TestSpaceState: Sendable {
         var memberships: [CGWindowID: [UInt64]] = [:]
         var switchedSpaces: [(displayUUID: UUID, spaceID: UInt64)] = []
         var visibilityUpdates: [(spaceIDs: [UInt64], visible: Bool)] = []
+        var endedSessions: Set<Int32> = []
     }
 
     let state = Mutex(State())
 
-    func makeUnmanagedClient() -> UnmanagedSpaceClient {
+    func makeUnmanagedClient(session: Int32 = 1) -> UnmanagedSpaceClient {
         UnmanagedSpaceClient(
-            session: { 1 },
+            session: { session }, hasExited: { [self] process in state.withLock { $0.endedSessions.contains(process.session) } },
             window: { [self] windowID in
-                state.withLock { current in current.frames[windowID].map { frame in .init(identity: .init(session: 1, pid: 23, processStart: 456, connection: 42), frame: frame) } }
+                state.withLock { current in current.frames[windowID].map { frame in .init(identity: .init(session: session, pid: 23, processStart: 456, connection: 42), frame: frame) } }
             }, membership: { [self] windowID, _ in state.withLock { $0.memberships[windowID] } },
             spaceExists: { [self] spaceID, _ in
                 state.withLock { $0.memberships.values.contains { $0.contains(spaceID) } || ($0.createdSpaces.contains { $0.id == spaceID } && !$0.destroyedSpaces.contains(spaceID)) } || spaceID == 5
@@ -148,6 +149,8 @@ private final class TestSpaceState: Sendable {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ServerAndSpaceTests {
+    private static let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    private static let window = display.insetBy(dx: 100, dy: 100)
 
     // --- [CONNECTIONS]
 
@@ -330,6 +333,41 @@ struct ServerAndSpaceTests {
         expectNoDifference(restoredAfterRelaunch.map(\.id), [77])
         expectNoDifference(spaceDouble.state.withLock(\.memberships)[77], [5])
         expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [900, 901])
+    }
+
+    private func loggingOut(ended: Bool = true, spaceSurvives: Bool = false, _ body: (UnmanagedSpaceRegistry, TestSpaceState) throws -> Void) throws {
+        let directory = try TemporaryFolder.current.path
+        let double = TestSpaceState()
+        double.state.withLock { state in (state.frames, state.memberships) = ([77: Self.window], [77: [5]]) }
+        let earlier = UnmanagedSpaceRegistry(client: double.makeUnmanagedClient(), stateDirectory: directory)
+        _ = try earlier.park(windowID: 77, displayBounds: Self.display)
+        try withExtendedLifetime(earlier) {
+            double.state.withLock { state in
+                (state.memberships, state.endedSessions) = ([77: [5]], ended ? [1] : [])
+                state.createdSpaces.removeAll { _ in !spaceSurvives }
+            }
+            try body(UnmanagedSpaceRegistry(client: double.makeUnmanagedClient(session: 2), stateDirectory: directory), double)
+        }
+    }
+
+    @Test(.temporaryFolder, arguments: [(false, [UInt64]()), (true, [900])]) func aWindowParkedBeforeALogoutIsForgottenOnceItsProcessHasEnded(spaceSurvives: Bool, destroyed: [UInt64]) throws {
+        try loggingOut(spaceSurvives: spaceSurvives) { registry, double in
+            expectNoDifference(try registry.recoverPendingJournal(), [])
+            expectNoDifference(double.state.withLock(\.destroyedSpaces), destroyed)
+            try registry.shutdown()
+        }
+    }
+
+    @Test(.temporaryFolder) func aWindowOfAProcessThatStillRunsInAnotherLoginStaysPending() throws {
+        try loggingOut(ended: false) { registry, _ in #expect(throws: WindowServerError.self) { try registry.recoverPendingJournal() } }
+    }
+
+    @Test(.temporaryFolder) func aNumberThatAnEndedProcessLeftParkedCanBeParkedAgain() throws {
+        try loggingOut { registry, double in
+            expectNoDifference(try registry.park(windowID: 77, displayBounds: Self.display).placement, .space(id: 900, restore: 5))
+            try registry.shutdown()
+            expectNoDifference(double.state.withLock(\.memberships), [77: [5]])
+        }
     }
 
     @Test func nativeSpaceSwitchRequiresAnUnambiguousDisplay() async throws {
