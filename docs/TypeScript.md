@@ -151,6 +151,7 @@ Each check compiles the files one project owns under each runtime listing them:
 - Shared settings restrict snapshot writes and restore mocks, stubs, and randomness. Integration suites own exceptions to the default timeout
 - Direct Vitest runs write attachments under `.artifacts/vitest/<config owner>/`. Nx assigns attachments per project
 - Hybrid Vitest and Playwright projects run both under `test`, each in its own task
+- Projects with a `metadata.host` other than `browser` run their suite as `test-host`, uncached
 - `playwrightConfig` of `@rasm/testing/playwright/config` retries no test and fails a run where a retried test passes
 - `@rasm/nx-vitest` infers `bench` where `*.bench.ts` files match and runs benchmarks serially without task caching
 - `@rasm/nx-typescript` infers `bench` on dependents of `benchHarness.package`, running `entry`

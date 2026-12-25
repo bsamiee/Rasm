@@ -6,7 +6,7 @@ import process from 'node:process';
 import plugin from '@rasm/nx-vitest';
 import { run } from '@rasm/nx-vitest/executors/run/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
-import { Formatter, Record, Schema } from 'effect';
+import { Formatter, Record, Schema, Struct } from 'effect';
 import { applyDaemonEnvFromClient } from 'nx/src/daemon/client/daemon-environment';
 import { expect, vi } from 'vitest';
 import { test } from '#/vitest-workspace';
@@ -149,6 +149,17 @@ test('gives Vitest its own row of the test target beside a playwright config', a
     const graph = await workspace.write({ ...ROOT, ...A, 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/playwright.config.ts': 'export default {};\n' }).graph(plugin);
 
     expect(graph.nodes['a']?.data.targets).toMatchObject({ test: { executor: 'nx:noop', dependsOn: [{ target: 'test--*', params: 'forward' }] }, 'test--vitest': { executor: '@rasm/nx-vitest:test', options: { config: 'libs/a/vitest.config.ts', projects: [''] } } });
+});
+
+test.for([
+    { host: 'an installed application', metadata: { host: 'adobe' }, runs: { 'test-host': false } },
+    { host: 'a browser', metadata: { host: 'browser' }, runs: { test: true } },
+    { host: 'none', metadata: {}, runs: { test: true } },
+])('runs the suite of a package whose host is $host under the target and with the caching of $runs', async ({ metadata, runs }, { workspace }) => {
+    const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': Formatter.formatJson({ name: 'a', type: 'module', nx: { metadata } }), 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/a.test.ts': '' }).graph(plugin);
+    const suites = Struct.pick(graph.nodes['a']?.data.targets ?? {}, ['test', 'test-host']);
+
+    expect(Record.map(suites, Struct.get('cache'))).toStrictEqual(runs);
 });
 
 test.for([
