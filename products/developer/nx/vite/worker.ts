@@ -7,7 +7,7 @@ import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const decodeDeclared = Schema.decodeUnknownEffect(Schema.Struct({ inputs: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey), readySignal: Schema.optionalKey(Schema.Boolean) }));
+const decodeDeclared = Schema.decodeUnknownEffect(Schema.Struct({ inputs: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey), readySignal: Schema.optionalKey(Schema.Boolean) }), { onExcessProperty: 'error' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -22,6 +22,7 @@ const PackageBrand = Schema.fromJsonString(Schema.Struct({ config: Schema.Struct
 
 class BuildManifest extends ExtensionManifest.extend<BuildManifest>('BuildManifest')({
     icons: Schema.Record(Schema.String, Path).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    default_locale: Schema.optionalKey(Schema.NonEmptyString),
     minimum_chrome_version: Schema.optionalKey(Schema.NonEmptyString),
     message_serialization: Schema.optionalKey(Schema.Literals(['json', 'structured_clone'])),
     background: Schema.optionalKey(Schema.Struct({ service_worker: Path, type: Schema.Literal('module') })),
@@ -118,7 +119,7 @@ const extensionVite = Object.assign(
         plugins: [
             checks(),
             workspace(),
-            emitFiles({ files: { include: [ExtensionManifest.file, posix.join(LOCALES, '*', 'messages.json')] } }),
+            emitFiles({ files: (root) => Effect.map(BuildManifest.read(root), ({ default_locale }) => ({ include: [ExtensionManifest.file, ...Array.fromNullishOr(default_locale).flatMap((locale) => ['*', locale].map((folder) => posix.join(LOCALES, folder, 'messages.json')))] })) }),
             ...plugins,
             {
                 name: '@rasm/web-extension/vite.node:scripts',

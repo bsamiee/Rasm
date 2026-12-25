@@ -10,7 +10,7 @@ import { Array, Cache, Effect, Glob, Option, Predicate, Record, Schema, Struct, 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Exports = Schema.Struct({ exports: Schema.Unknown });
-const Input = Schema.Union([Schema.Struct({ runtime: Schema.String }), Schema.Struct({ env: Schema.String }), Schema.Struct({ fileset: Schema.String, includeIgnored: Schema.optionalKey(Schema.Boolean) }), Schema.Struct({ externalDependencies: Schema.Array(Schema.String).pipe(Schema.mutable) })]);
+const Input = Schema.declare((input): input is NonNullable<TargetConfiguration['inputs']>[number] => Predicate.isString(input) || Predicate.isObject(input));
 const Environment = Schema.Struct(Struct.Record(['files', 'prefixes', 'keys'], Schema.Array(Schema.String)));
 const Reply = Schema.Struct({
     page: Schema.String,

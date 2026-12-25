@@ -248,7 +248,9 @@ it.effect.prop(
 - `pnpm-workspace.yaml` sets public access. Keep `publishConfig` for package-specific behavior such as `executableFiles` on the Swift analyzer
 - Import `defineConfig` from `vite` for inline configs and presets so TypeScript names `UserConfig` through the local package
 - `@rasm/vite/checks` fails a build on any warning its `allow` does not accept
-- Configs add `@rasm/vite/workspace` for a cache under `CACHE_DIR` and map sources named from the workspace root
-- `@rasm/vite/single-executable` sets `noExternal: true`, and `mangle: false` where the config states no `minify`
-- `@rasm/vite/nx-task` states what Nx cannot read from a config (inputs, outputs, ready signal)
+- `@rasm/vite/emit-files` fails a build where one pattern of a selection matches no file
+- Configs add `@rasm/vite/workspace` for a cache under `CACHE_DIR`
+- Its source maps name workspace files from the root and installed files from their `node_modules`, so every machine writes one map
+- `@rasm/vite/single-executable` sets `noExternal: true`, and defaults to `target: 'esnext'` and `mangle: false`
+- `@rasm/vite/nx-task` states what Nx cannot read from a config: any input Nx takes, outputs and the ready signal
 - VFS assets use `Zip`, and external source maps use `--enable-source-maps`

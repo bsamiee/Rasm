@@ -15,7 +15,7 @@ declare module 'vitest' {
 
 const setup = async (project: TestProject) => {
     const outDir = join(project.tmpDir, 'unpacked');
-    await build(mergeConfig(extensionVite(), { configFile: false, root: join(import.meta.dirname, 'drawing-tools'), logLevel: 'silent', build: { outDir } }));
+    await build(mergeConfig(extensionVite(), { configFile: false, root: join(import.meta.dirname, 'drawing-tools'), logLevel: 'silent', build: { outDir, emptyOutDir: true } }));
     project.provide('unpackedExtension', outDir);
 };
 

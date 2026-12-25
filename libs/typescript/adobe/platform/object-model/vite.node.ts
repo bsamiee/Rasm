@@ -32,14 +32,13 @@ const objectModelVite = (packages: Record.ReadonlyRecord<string, readonly string
         apply: 'build',
         sharedDuringBuild: true,
         writeBundle({ dir }) {
-            const target = dir ?? this.environment.config.root;
-            return Effect.all([compiler(), FileSystem.FileSystem]).pipe(
-                Effect.flatMap(([root, fs]) =>
-                    Effect.all([fs.copyFile(join(root, 'tsc.original'), join(target, 'tsc')), fs.makeDirectory(join(target, 'typescript'), { recursive: true }).pipe(Effect.andThen(fs.copyFile(join(root, 'lib.d.ts'), join(target, 'typescript', 'lib.d.ts'))))], { concurrency: 'unbounded', discard: true }),
-                ),
-                Effect.provide(layer),
-                Effect.runPromise,
-            );
+            return Effect.gen(function* () {
+                const fs = yield* FileSystem.FileSystem;
+                const [source, target] = yield* Effect.all([compiler(), Effect.fromNullishOr(dir)]);
+                yield* fs.makeDirectory(join(target, 'typescript'), { recursive: true });
+                yield* fs.copyFile(join(source, 'tsc.original'), join(target, 'tsc'));
+                yield* fs.copyFile(join(source, 'lib.d.ts'), join(target, 'typescript', 'lib.d.ts'));
+            }).pipe(Effect.provide(layer), Effect.runPromise);
         },
     },
 ];

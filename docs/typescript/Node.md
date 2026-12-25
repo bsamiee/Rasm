@@ -73,7 +73,8 @@ Built-in usage rules:
 - `node:fs` `mkdtempDisposableSync` integrates with `using` and `Effect.acquireDisposable` to delete temporary test directories automatically
 - `node:module` `findPackageJSON` and `node:crypto` `hash` replace custom manifest walks and third-party hashing packages on Node
 - `@rasm/vite/single-executable` packs VFS via `effect/encoding` `Zip`, builds via `--build-sea`, and signs macOS binaries
-- `@rasm/vite/single-executable` outputs embed V8 code cache for each VFS module (`useCodeCache`, `useVfs`), `execArgv` holding `--enable-source-maps`
+- `useCodeCache` with `useVfs` embeds compiled code Node never reads at startup, so `@rasm/vite/single-executable` leaves it out
+- Its executables call `enableCompileCache()` first, keeping compiled code between starts in `NODE_COMPILE_CACHE` or the temporary folder
 
 ## [05]-[FLAGS_AND_DIAGNOSTICS]
 

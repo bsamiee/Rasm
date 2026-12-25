@@ -1,3 +1,6 @@
+import { mkdtempDisposableSync } from 'node:fs';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { workspace } from '@rasm/vite/workspace';
 import type { Record } from 'effect';
@@ -18,6 +21,20 @@ test('names sources of a source map from the workspace root and leaves their tex
 
     expect(map?.sources).toStrictEqual(['packages/page/entry.js']);
     expect(map?.sourcesContent).toBeUndefined();
+});
+
+test('names sources of a package linked from a store outside the workspace by the package', async ({ project: { root, add, bundle }, onTestFinished }) => {
+    const store = mkdtempDisposableSync(join(tmpdir(), 'store-'));
+    onTestFinished(() => store.remove());
+    const library = join(store.path, 'links', 'node_modules', 'library');
+    await mkdir(library, { recursive: true });
+    await writeFile(join(library, 'index.js'), "console.log('library');");
+    await add({ 'entry.js': "import 'library/index.js'; console.log(1);" });
+    await mkdir(join(root, 'node_modules'));
+    await symlink(library, join(root, 'node_modules', 'library'), 'dir');
+    const [{ map }] = await bundle({}, { plugins: [workspace()], build: { sourcemap: true } });
+
+    expect(map?.sources).toStrictEqual(['node_modules/library/index.js', 'packages/page/entry.js']);
 });
 
 test('keeps source map options the build sets itself', async ({ project: { bundle } }) => {

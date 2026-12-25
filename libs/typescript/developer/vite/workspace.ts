@@ -15,7 +15,7 @@ const workspace = ({ cacheDir = process.env['CACHE_DIR'] ?? '.cache' }: { readon
     options: (options) => ({ ...options, experimental: { lazyBarrel: true, importAttributes: true, ...options.experimental } }),
     outputOptions(options) {
         const top = searchForWorkspaceRoot(this.environment.config.root);
-        return { sourcemapExcludeSources: true, sourcemapPathTransform: (source, map) => normalizePath(relative(top, resolve(dirname(map), source))), ...options };
+        return { sourcemapExcludeSources: true, sourcemapPathTransform: (source, map) => normalizePath(relative(top, resolve(dirname(map), source))).replace(/^\.\.\/.*\/(?=node_modules\/)/v, ''), ...options };
     },
     resolveId: {
         order: 'pre',

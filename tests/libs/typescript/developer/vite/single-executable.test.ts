@@ -12,8 +12,8 @@ import { test } from '#/project';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const FILES = {
-    'main.js': "import { readFileSync } from 'node:fs'; import { join } from 'node:path'; const { greet } = await import('./greet.js'); greet(readFileSync(join(import.meta.dirname, 'assets/message.txt'), 'utf8'), readFileSync(join(import.meta.dirname, 'assets/icon[2].bin')).toString('hex'));",
-    'greet.js': 'export const greet = (...words) => console.log(...words);',
+    'main.js': "import { readFileSync } from 'node:fs'; import { join } from 'node:path'; const { greet } = await import('./greet.js'); import.meta.main && greet(readFileSync(join(import.meta.dirname, 'assets/message.txt'), 'utf8'), readFileSync(join(import.meta.dirname, 'assets/icon[2].bin')).toString('hex'));",
+    'greet.js': "const RegExp = 'a name of its own'; export const greet = (...words) => /[a-z]/v.test(words.at(0)) && console.log(...words);",
     'assets/message.txt': 'a packaged message',
     'assets/icon[2].bin': Uint8Array.of(0, 128, 255),
     'assets/icon2.bin': Uint8Array.of(1, 2),
@@ -25,9 +25,9 @@ const ASSETS = emitFiles({ files: { include: ['assets/message.txt', Glob.escape(
 // --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
-    { stated: 'nothing', build: {}, packed: ['assets/icon[2].bin', 'assets/message.txt', 'greeting.mjs.map'] },
-    { stated: 'no source map', build: { sourcemap: false }, packed: ['assets/icon[2].bin', 'assets/message.txt'] },
-    { stated: 'a chunk per lazy import', build: { rolldownOptions: { output: { codeSplitting: true, chunkFileNames: '[name].js' } } }, packed: ['assets/icon[2].bin', 'assets/message.txt', 'greet.js', 'greet.js.map', 'greeting.mjs.map'] },
+    { stated: 'nothing', build: {}, packed: ['assets/icon[2].bin', 'assets/message.txt', 'greeting.mjs', 'greeting.mjs.map'] },
+    { stated: 'no source map', build: { sourcemap: false }, packed: ['assets/icon[2].bin', 'assets/message.txt', 'greeting.mjs'] },
+    { stated: 'a chunk per lazy import', build: { rolldownOptions: { output: { codeSplitting: true, chunkFileNames: '[name].js' } } }, packed: ['assets/icon[2].bin', 'assets/message.txt', 'greet.js', 'greet.js.map', 'greeting.mjs', 'greeting.mjs.map'] },
 ])('archives the files its entry reads beside it, and no other, where the project states $stated', async ({ build, packed }, { project: { bundle } }) => {
     const output = await bundle(FILES, { plugins: [singleExecutable(PROGRAM), ASSETS], build });
     const archive = output.find(({ fileName }) => fileName === 'greeting.zip');
@@ -47,7 +47,7 @@ test('refuses hidden source maps', async ({ project: { bundle } }) => {
     await expect(bundle(FILES, { plugins: [singleExecutable(PROGRAM)], build: { sourcemap: 'hidden' } })).rejects.toThrow('sourcemap hidden');
 });
 
-test('builds an executable from the Node named, finished by the given commands, that reads its packaged files far from the project', { timeout: 90_000 }, async ({ project: { top, root, add, bundle } }) => {
+test('builds an executable from the Node named, finished by the given commands, that runs current syntax as written, reads its packaged files far from the project and keeps its compiled code for the next start', { timeout: 90_000 }, async ({ project: { top, root, add, bundle } }) => {
     await add(FILES);
     await writeFile(join(root, 'node.exe'), `#!/bin/sh\necho started > "$0.log"\nexec "${execPath}" "$@"\n`, { mode: 0o755 });
     await bundle({}, { plugins: [singleExecutable({ ...PROGRAM, node: join(root, 'node.exe'), finish: [['chmod', '700']] }), ASSETS], build: { write: true, rolldownOptions: { output: { codeSplitting: true } } } });
@@ -58,9 +58,12 @@ test('builds an executable from the Node named, finished by the given commands, 
     const log = await readFile(join(root, 'node.exe.log'), 'utf-8');
     await copyFile(executable, elsewhere);
     await rm(root, { recursive: true });
+    const printed = execFileSync(elsewhere, { cwd: top, env: { TMPDIR: top }, encoding: 'utf-8', timeout: 15_000 });
+    const compiled = await readdir(join(top, 'node-compile-cache'), { recursive: true, withFileTypes: true });
 
     expect(log).toBe('started\n');
     expect(written).toStrictEqual(['greeting.exe']);
     expect(mode & 0o777).toBe(0o700);
-    expect(execFileSync(elsewhere, { cwd: top, encoding: 'utf-8', timeout: 15_000 }).trim()).toBe('a packaged message 0080ff');
+    expect(printed).toBe('a packaged message 0080ff\n');
+    expect(compiled.filter((held) => held.isFile())).toHaveLength(2);
 });
