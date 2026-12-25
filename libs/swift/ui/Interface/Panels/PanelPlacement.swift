@@ -205,7 +205,7 @@ extension Edge {
         let screen = offscreen == nil ? screen(for: placement, referenceScreen: referenceScreen) : nil
         let bounds = offscreen?.screenVisibleFrame ?? screen?.visibleFrame ?? .zero
         let scale = offscreen?.backingScaleFactor ?? screen?.backingScaleFactor ?? 1
-        let limit = constrained && bounds.isFiniteNonEmpty ? bounds : nil
+        let limit = constrained ? bounds : nil
         let point: CGPoint
         let alignment: CGPoint
         let fittingBounds: CGRect?
@@ -213,7 +213,7 @@ extension Edge {
         case .frame(let rect): return rect.isFiniteNonEmpty ? Fitting(availableSize: rect.size) { _ in rect.pixelAligned(scale: scale) } : nil
 
         case .notch, .beside: return nil
-        case _ where offscreen == nil && !bounds.isFiniteNonEmpty: return nil
+        case _ where !bounds.isFiniteNonEmpty: return nil
 
         case .screen(let unit, let inset, _):
             let x = direction == .rightToLeft ? 1 - unit.x : unit.x
@@ -238,7 +238,7 @@ extension Edge {
                 return size.isPositiveFinite ? size : bounds.size
             }
             return Fitting(availableSize: available) { size in
-                resolveAnchored(anchorRect: anchorRect, size: size, edge: edge, alignment: alignment, margin: margin, flipIfOverflow: flipIfOverflow, visibleBounds: bounds, constrained: limit != nil)
+                resolveAnchored(anchorRect: anchorRect, size: size, edge: edge, alignment: alignment, margin: margin, flipIfOverflow: flipIfOverflow, visibleBounds: bounds, constrained: constrained)
                     .pixelAligned(scale: scale)
             }
         }

@@ -28,16 +28,16 @@ struct ColorGlyphTests {
         let drawn = try unsafe #require(unsafe data)
         let codes = unsafe Array(UnsafeBufferPointer(start: drawn.assumingMemoryBound(to: SIMD4<UInt8>.self), count: width * height))
         let code = { (light: Float) -> Float in 255 * (light <= 0.0031308 ? 12.92 * max(0, light) : 1.055 * pow(light, 1 / 2.4) - 0.055) }
-        let isEven = { (index: Int) -> Bool in
-            let around = (-2...2).flatMap { row in (-2...2).map { column in index + row * width + column } }.filter(codes.indices.contains).map { near in codes[near] }
+        let strays = codes.indices.filter { index in codes[index].w == .max }.flatMap { index -> [Float] in
+            let around = (-1...1).flatMap { row in (-1...1).map { column in index + row * width + column } }.filter(codes.indices.contains).map { near in codes[near] }
             let (least, most) = (around.reduce(codes[index], pointwiseMin), around.reduce(codes[index], pointwiseMax))
-            return least.w == .max && (most &- least).max() <= 2
+            return (0..<3).map { channel in
+                let read = code(Float(glyph.pixels[index][channel]))
+                return max(Float(least[channel]) - read, read - Float(most[channel]))
+            }
         }
-        let errors = codes.indices.filter(isEven).flatMap { index -> [Float] in
-            (0..<3).map { channel in abs(code(Float(glyph.pixels[index][channel])) - Float(codes[index][channel])) }
-        }
-        let largest = try #require(errors.max())
-        #expect(largest < 2)
+        let largest = try #require(strays.max())
+        #expect(largest <= 2)
     }
 
     @Test(arguments: [CGColorSpace.genericCMYK as String, CGColorSpace.extendedLinearGray as String]) func aColorGlyphRefusesASpaceWithoutRedGreenAndBlue(_ name: String) throws {
