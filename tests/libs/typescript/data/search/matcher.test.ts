@@ -2,6 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { Grammar } from '@rasm/search/grammar';
 import { SearchMatcher } from '@rasm/search/matcher';
 import { Array, Option, Order, Record, Schema, Struct } from 'effect';
+import { vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -262,4 +263,17 @@ it.prop('finds every item holding the word, best score first, with the word insi
     );
     assert.deepStrictEqual(scores, Array.sort(scores, Order.flip(Order.Number)));
     assert.deepStrictEqual(missed, []);
+});
+
+it('reads an item once for every list that holds it', () => {
+    const names = ['Curtain Wall', 'Thermal Bridge', 'Steel Column'].map((name) => ({ name }));
+    const value = vi.fn<(item: { readonly name: string }) => string>(Struct.get('name'));
+    const rank = SearchMatcher.default.rank({ fields: { name: { value } } });
+    const found = (items: readonly { readonly name: string }[], query: string) => rank(items, query).map(({ item }) => item.name);
+    assert.deepStrictEqual(found(names, 'column'), ['Steel Column']);
+    assert.deepStrictEqual(found([{ name: 'Steel Beam' }, ...names.toReversed()], 'steel'), ['Steel Beam', 'Steel Column']);
+    assert.deepStrictEqual(
+        value.mock.calls.map(([{ name }]) => name),
+        ['Curtain Wall', 'Thermal Bridge', 'Steel Column', 'Steel Beam'],
+    );
 });

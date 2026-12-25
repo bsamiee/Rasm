@@ -2,7 +2,8 @@ import { assert, it } from '@effect/vitest';
 import { assertSome } from '@effect/vitest/utils';
 import { CloudEvent } from '@rasm/cloudevents/event';
 import { JsonFormat } from '@rasm/cloudevents/formats/json';
-import { DateTime, Effect, Option, Result, Schema, Stream } from 'effect';
+import { DateTime, Effect, Option, Result, Schema, Stream, Struct } from 'effect';
+import { TestClock } from 'effect/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -103,6 +104,15 @@ it.effect(
         );
         const output = yield* JsonFormat.encodeStream(Stream.fromIterable(events)).pipe(Stream.runCollect);
         assert.deepStrictEqual(yield* Schema.decodeEffect(Json)(output.map((bytes) => decoder.decode(bytes)).join('')), payload);
+    }),
+);
+
+it.effect(
+    'emits an event once its own bytes arrive, before the array ends',
+    Effect.fnUntraced(function* () {
+        const opening = encoder.encode(`[${yield* Schema.encodeEffect(Json)(minimal)},`);
+        const arrived = yield* JsonFormat.decodeStream(Stream.concat(Stream.make(opening), Stream.never)).pipe(Stream.runHead, Effect.timeoutOption('2 seconds'), TestClock.withLive);
+        assertSome(arrived.pipe(Option.flatten, Option.map(Struct.get('id'))), minimal.id);
     }),
 );
 

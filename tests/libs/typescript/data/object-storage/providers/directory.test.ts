@@ -3,7 +3,7 @@ import { assert, it } from '@effect/vitest';
 import { assertNone } from '@effect/vitest/utils';
 import { DirectoryProvider } from '@rasm/object-storage/providers/directory';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Effect, FileSystem, Latch, Layer, Path, Predicate, Stream } from 'effect';
+import { Array, Effect, FileSystem, Latch, Layer, Path, Predicate, Ref, Stream } from 'effect';
 import { storageCases } from '#/storage-cases';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -107,6 +107,25 @@ it.layer(platform)('DirectoryProvider over files it did not write', (files) => {
                 assertNone(yield* storage.head('unfinished.txt'));
                 assert.deepStrictEqual(yield* Stream.runCollect(storage.list()), []);
             }).pipe(Effect.provide(DirectoryProvider.layer({ root })));
+        }),
+    );
+
+    files.effect(
+        'lists a prefix from the folders it leads through and those under it alone',
+        Effect.fnUntraced(function* () {
+            const [fs, path, read] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Ref.make(Array.empty<string>())]);
+            const root = yield* fs.makeTempDirectoryScoped();
+            const recorded = { ...fs, readDirectoryEntries: (folder: string) => Effect.andThen(Ref.update(read, Array.append(path.relative(root, folder))), fs.readDirectoryEntries(folder)) };
+            const keys = yield* Effect.gen(function* () {
+                const storage = yield* ObjectStorage;
+                yield* Effect.forEach(['plans/level-1/a.svg', 'plans/level-1/rooms/b.svg', 'plans/level-2/c.svg', 'photos/2026/d.jpg', 'plans.txt'], (key) => storage.put(key, key), { discard: true });
+                return yield* storage.list({ prefix: 'plans/level-1' }).pipe(
+                    Stream.map((entry) => (Predicate.isString(entry) ? entry : entry.key)),
+                    Stream.runCollect,
+                );
+            }).pipe(Effect.provide(DirectoryProvider.layer({ root })), Effect.provideService(FileSystem.FileSystem, recorded));
+            assert.deepStrictEqual(keys, ['plans/level-1/a.svg', 'plans/level-1/rooms/b.svg']);
+            assert.deepStrictEqual(yield* Ref.get(read), ['', 'plans', 'plans/level-1', 'plans/level-1/rooms']);
         }),
     );
 
