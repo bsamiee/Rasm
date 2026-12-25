@@ -50,10 +50,8 @@ extension RecognizeDocumentsRequest: TextRecognitionRequest {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Locale.Language {
-    private var writtenScript: Locale.Script? { script ?? Self(identifier: maximalIdentifier).script }
-
     public func bestMatch(among supported: [Self]) -> Self? {
-        let equivalent = supported.filter { candidate in candidate.languageCode == languageCode && candidate.writtenScript == writtenScript }
+        let equivalent = supported.filter { candidate in candidate.languageCode == languageCode && candidate.script == script }
         let identifiers = equivalent.map(\.minimalIdentifier)
         return Bundle.preferredLocalizations(from: identifiers, forPreferences: [minimalIdentifier]).first.flatMap(identifiers.firstIndex).map { index in equivalent[index] }
     }
