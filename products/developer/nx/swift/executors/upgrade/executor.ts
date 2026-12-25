@@ -3,7 +3,7 @@ import { executor } from '@rasm/nx/executor';
 import { newestRelease } from '@rasm/nx/release/newest-release';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Cache, Cause, Console, DateTime, Effect, FileSystem, Formatter, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
+import { Array, Cache, Cause, Console, DateTime, Effect, FileSystem, Formatter, Option, Predicate, Record, Schema, Semaphore, SemVer, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 import { SwiftPackage } from '#/swift-package';
@@ -49,33 +49,41 @@ const upgrade = executor(
         description:
             'Moves each remote requirement of Package.swift with a range up to the next major or minor to the highest semver tag of its repository inside the ranges every other package of the resolved graph states for it, holding and reporting a requirement whose newer tags a dependent excludes, updates Package.resolved via swift package update, and resolves Xcode container package dependencies',
     }),
-    function* ({ packages, requirements, containers, dryRun }, { root, nxJsonConfiguration }) {
+    function* ({ packages, requirements, containers, dryRun }, { root, parallel, nxJsonConfiguration }) {
         const fs = yield* FileSystem.FileSystem;
+        const lookups = Semaphore.makeUnsafe(16);
         const scratch = (folder: string) => SwiftPackage.scratch(NxWorkspace.cacheRoot(root, nxJsonConfiguration), folder);
         const uniqueRequirements = Array.dedupeWith(requirements, (left, right) => left.package === right.package && left.url === right.url && SemVer.equals(left.from, right.from));
         const tagCache = yield* Cache.make({
             capacity: Number.POSITIVE_INFINITY,
-            lookup: Effect.fnUntraced(function* (url: string) {
-                const bare = yield* fs.makeTempDirectoryScoped();
-                yield* runProcess(['git', 'init', '--quiet', '--bare', bare], { cwd: root });
-                yield* runProcess(['git', '-C', bare, 'fetch', '--quiet', '--depth=1', '--filter=tree:0', '--no-tags', url, 'refs/tags/*:refs/tags/*'], { cwd: root });
-                const { stdout } = yield* runProcess(['git', '-C', bare, 'for-each-ref', '--format=%(refname:strip=2)%09%(creatordate:iso-strict)', 'refs/tags'], { cwd: root });
-                return Array.filterMap(stdout.matchAll(/^(?<tag>v?(?<version>\S+))\t(?<published>\S+)$/gmv), ({ groups }) => decodeTag(groups));
-            }, Effect.scoped),
+            lookup: Effect.fnUntraced(
+                function* (url: string) {
+                    const bare = yield* fs.makeTempDirectoryScoped();
+                    yield* runProcess(['git', 'init', '--quiet', '--bare', bare], { cwd: root });
+                    yield* runProcess(['git', '-C', bare, 'fetch', '--quiet', '--depth=1', '--filter=tree:0', '--no-tags', url, 'refs/tags/*:refs/tags/*'], { cwd: root });
+                    const { stdout } = yield* runProcess(['git', '-C', bare, 'for-each-ref', '--format=%(refname:strip=2)%09%(creatordate:iso-strict)', 'refs/tags'], { cwd: root });
+                    return Array.filterMap(stdout.matchAll(/^(?<tag>v?(?<version>\S+))\t(?<published>\S+)$/gmv), ({ groups }) => decodeTag(groups));
+                },
+                lookups.withPermit,
+                Effect.scoped,
+            ),
         });
         const graphCache = yield* Cache.make({
             capacity: Number.POSITIVE_INFINITY,
             lookup: Effect.fnUntraced(function* (folder: string) {
                 const work = yield* fs.makeTempDirectoryScoped();
-                const graph = yield* runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), 'show-dependencies', '--format', 'json'], { cwd: root }).pipe(Effect.flatMap(({ stdout }) => decodeGraph(stdout)));
-                const remotes = ({ identity, path }: Node) => SwiftPackage.remoteDependencies(path, { cwd: root, scratch: join(work, identity) });
+                const graph = yield* runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), 'show-dependencies', '--format', 'json'], { cwd: root }).pipe(
+                    lookups.withPermit,
+                    Effect.flatMap(({ stdout }) => decodeGraph(stdout)),
+                );
+                const remotes = ({ identity, path }: Node) => lookups.withPermit(SwiftPackage.remoteDependencies(path, { cwd: root, scratch: join(work, identity) }));
                 const [stated, dependents] = yield* Effect.all(
                     [
                         remotes(graph),
                         Effect.forEach(
                             Array.dedupeWith(graph.dependencies.flatMap(descendants), (left, right) => left.identity === right.identity),
                             (node) => Effect.map(remotes(node), (held) => held.flatMap(({ identity, requirement: { range, exact } }) => [...range, ...exact.map((version) => ({ lowerBound: version, upperBound: version }))].map((bound) => ({ ...bound, identity, dependent: `${node.identity} ${node.version}` })))),
-                            { concurrency: 16 },
+                            { concurrency: 'unbounded' },
                         ),
                     ],
                     { concurrency: 'unbounded' },
@@ -109,7 +117,7 @@ const upgrade = executor(
                     }),
                 };
             }),
-            { concurrency: 16 },
+            { concurrency: 'unbounded' },
         );
         const moves = Array.getSomes(plans.map(Struct.get('move')));
         const sources = yield* Effect.forEach(Record.toEntries(Array.groupBy(moves, Struct.get('file'))), ([file, moved]) => Effect.map(fs.readFileString(file), (text) => ({ file, text, moved })));
