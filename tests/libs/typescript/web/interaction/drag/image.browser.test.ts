@@ -117,8 +117,11 @@ it.live(
         yield* pointer(to(150, 20), to(250, 40), { keys: '[/MouseLeft]' });
         yield* waitUntil(() => hosts().length === 2 && hosts().every((host) => host.getAnimations().length > 0));
         const animations = yield* Effect.forEach(hosts(), (host) => animationsOf(host).seek({ progress: 1 }));
-        const countLanded = (id: string) => hosts().filter((host) => maxDistance(boxes(cardOf(id)), boxes(host.firstElementChild)) < 0.6).length;
-        assert.deepStrictEqual(['Section', 'Schedule'].map(countLanded), [1, 1]);
+        const landings = hosts().map(({ textContent, firstElementChild }) => ({ id: textContent, isLanded: maxDistance(boxes(cardOf(textContent)), boxes(firstElementChild)) < 0.6 }));
+        assert.deepStrictEqual(landings, [
+            { id: 'Section', isLanded: true },
+            { id: 'Schedule', isLanded: true },
+        ]);
         animations.flat().forEach((animation) => {
             animation.finish();
         });
