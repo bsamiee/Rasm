@@ -137,6 +137,30 @@ private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream
         #expect(await stream.first { _ in true } == nil)
     }
 
+    private static let endings: [@Sendable (inout Broadcast<Int>?) -> Void] = [{ broadcast in broadcast?.finish() }, { broadcast in broadcast = nil }]
+
+    @Test(arguments: endings) func aBroadcastThatFinishesOrGoesStopsItsSourceAndEndsItsStreams(end: @Sendable (inout Broadcast<Int>?) -> Void) async throws {
+        let stops = Atomic(0)
+        var broadcast: Broadcast<Int>? = Broadcast()
+        let stream = try #require(broadcast?.stream(initial: [1], bufferingPolicy: .bufferingOldest(1)) { { stops.add(1, ordering: .relaxed) } })
+        broadcast?.yield(2)
+        end(&broadcast)
+        #expect(stops.load(ordering: .relaxed) == 1)
+        #expect(await elements(of: stream) == [1])
+    }
+
+    // --- [RELEASES]
+
+    @Test func elementsUnreadInAReleasedStreamCanReachTheBroadcastAsTheyGo() async {
+        let broadcast = Broadcast<Snapshot>()
+        let (answers, answer) = AsyncStream<Bool>.makeStream()
+        var stream: AsyncStream<Snapshot>? = broadcast.stream()
+        broadcast.yield(Snapshot { answer.yield(broadcast.hasSubscribers) })
+        withExtendedLifetime(stream) {}
+        stream = nil
+        #expect(await answers.first { _ in true } == false)
+    }
+
     @Test func anElementDroppedFromAFullBufferCanReachTheBroadcastAsItGoes() async {
         let broadcast = Broadcast<Snapshot>()
         let seen = Mutex<[Bool]>([])

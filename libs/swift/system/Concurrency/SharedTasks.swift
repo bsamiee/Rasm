@@ -14,9 +14,13 @@ public final class SharedTasks<Key: Hashable & Sendable, Value: Sendable, Failur
     public init() {}
 
     public func outcome(for key: Key, _ work: @escaping @Sendable () async throws(Failure) -> Value) async -> Result<Value, Failure>? {
-        let outcome = join(key, work)
-        defer { leave(key, outcome) }
-        return await outcome.outcome()
+        switch Task.isCancelled {
+        case true: return nil
+        case false:
+            let outcome = join(key, work)
+            defer { leave(key, outcome) }
+            return await outcome.outcome()
+        }
     }
 
     public func value(for key: Key, _ work: @escaping @Sendable () async throws(Failure) -> Value) async throws(Failure) -> Value where Failure: CancellableError {

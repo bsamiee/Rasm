@@ -65,13 +65,12 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
     }
 
     @available(*, noasync, message: "Await outcome() from asynchronous code") public func wait() -> Result<Success, Failure> {
-        switch state.withLock({ held in held.outcome }) {
-        case let outcome?: return outcome
-        case nil:
-            let resolved = DispatchSemaphore(value: 0)
-            notify { _ in resolved.signal() }
-            resolved.wait()
-            return wait()
+        let resolved = DispatchSemaphore(value: 0)
+        notify { _ in resolved.signal() }
+        resolved.wait()
+        return switch state.withLock({ held in held.outcome }) {
+        case let outcome?: outcome
+        case nil: preconditionFailure("A waiter hears of a stored outcome alone")
         }
     }
 

@@ -1,4 +1,6 @@
 internal import Concurrency
+internal import Synchronization
+internal import TestSupport
 internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -31,6 +33,45 @@ private func read(_ stream: ThrowingStream<Int, Refusal>) async -> (elements: [I
             })
         #expect(received.elements == [1])
         #expect(received.failure == Refusal(field: "producer"))
+    }
+
+    @Test func aFailureIsItsLastResult() async {
+        let steps = Atomic(0)
+        let stream = ThrowingStream<Int, Refusal> { () async throws(Refusal) in
+            switch steps.add(1, ordering: .relaxed).newValue {
+            case 1: 1
+            default: throw Refusal(field: "source")
+            }
+        }
+        let results = await stream.results().prefix(3).reduce(into: []) { results, result in results.append(result) }
+        #expect(results == [.success(1), .failure(Refusal(field: "source"))])
+    }
+
+    @Test func cancellingTheReaderOfAnUnfoldedStreamReachesItsSource() async {
+        let cancelled = Deferred<Void, Never>()
+        let stream = ThrowingStream<Int, Refusal>(unfolding: { await Deferred<Int, Never>().outcome()?.get() }, onCancel: { cancelled.resolve() })
+        let reader = Task.immediate { await read(stream) }
+        reader.cancel()
+        #expect(await reader.value.elements == [])
+        #expect(cancelled.isResolved)
+    }
+
+    private static let endings: [@Sendable (Refusal) -> (stream: ThrowingStream<Int, Refusal>, finish: @Sendable () -> Void)] = [
+        { failure in
+            let (stream, continuation) = ThrowingStream<Int, Refusal>.makeStream()
+            return (stream, { continuation.finish(throwing: failure) })
+        },
+        { failure in
+            let broadcast = ThrowingStream<Int, Refusal>.Broadcast()
+            return (broadcast.stream(), { broadcast.finish(throwing: failure) })
+        }
+    ]
+
+    @Test(arguments: endings) func aReaderWokenByTheEndFindsItsFailure(end: @Sendable (Refusal) -> (stream: ThrowingStream<Int, Refusal>, finish: @Sendable () -> Void)) async {
+        let (stream, finish) = end(Refusal(field: "end"))
+        let reader = Task(executorPreference: InlineExecutor()) { await read(stream) }
+        finish()
+        #expect(await reader.value.failure == Refusal(field: "end"))
     }
 
     @Test func releasingTheStreamCancelsItsProducer() async {

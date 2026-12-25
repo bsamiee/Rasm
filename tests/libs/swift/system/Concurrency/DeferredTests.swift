@@ -1,4 +1,5 @@
 internal import Dispatch
+internal import TestSupport
 internal import Testing
 
 @testable internal import Concurrency
@@ -44,6 +45,17 @@ struct Refusal: CancellableError, Equatable {
             return await group.next(isolation: #isolation).flatMap(\.self)
         }
         #expect(outcome == nil)
+    }
+
+    @Test func aWaiterCancelledBeforeItReadsItsAnswerGetsNoValue() async {
+        let deferred = Deferred<Int, Never>()
+        let executor = ManualExecutor()
+        let waiter = Task(executorPreference: executor) { await deferred.outcome() }
+        executor.runUntilIdle()
+        deferred.resolve(7)
+        waiter.cancel()
+        executor.runUntilIdle()
+        #expect(await waiter.value == nil)
     }
 
     @Test func wakesEveryBlockedThread() async {

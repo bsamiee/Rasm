@@ -50,12 +50,13 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
 
         public init() {}
 
-        public func stream(
-            initial: [Element] = [], bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded, source start: (() throws(Failure) -> @Sendable () -> Void)? = nil
-        ) throws(Failure) -> ThrowingStream {
-            let shared = try start.map { start throws(Failure) in try elements.stream(initial: initial, bufferingPolicy: bufferingPolicy, source: start) }
-            return ThrowingStream(elements: shared ?? elements.stream(initial: initial, bufferingPolicy: bufferingPolicy), ending: ending)
+        public func stream(initial: [Element] = [], bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded) -> ThrowingStream {
+            ThrowingStream(elements: elements.stream(initial: initial, bufferingPolicy: bufferingPolicy), ending: ending)
         }
+
+        public func stream(
+            initial: [Element] = [], bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded, source start: () throws(Failure) -> @Sendable () -> Void
+        ) throws(Failure) -> ThrowingStream { ThrowingStream(elements: try elements.stream(initial: initial, bufferingPolicy: bufferingPolicy, source: start), ending: ending) }
 
         public func yield(_ element: Element) { elements.yield(element) }
 

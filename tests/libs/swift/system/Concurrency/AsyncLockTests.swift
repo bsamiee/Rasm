@@ -1,5 +1,6 @@
 internal import Concurrency
 internal import Synchronization
+internal import TestSupport
 internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -26,31 +27,26 @@ internal import Testing
         #expect(log.withLock(\.self) == ["alpha 1 starts", "beta", "alpha 1 ends", "alpha 2", "alpha 3"])
     }
 
-    @Test func passesOverCancelledWaiters() async throws {
+    @Test func cancelledWaitersGiveUpTheirTurnAndLetNobodyInEarly() async throws {
         let lock = AsyncLock()
         let held = Deferred<Void, Never>()
         let log = Mutex<[Int]>([])
+        let executor = ManualExecutor()
         let holder = Task.immediate { try await lock.withLock { () async throws(CancellationError) in try await held.value() } }
         let waiting = (0..<5).map { turn in
-            Task.immediate {
-                await Result { () async throws(Refusal) in
-                    try await lock.withLock { () async throws(Refusal) in
-                        log.withLock { entries in entries.append(turn) }
-                        return turn
-                    }
-                }
+            Task(executorPreference: executor) {
+                await Result { () async throws(Refusal) in try await lock.withLock { () async throws(Refusal) in log.withLock { entries in entries.append(turn) } } }
             }
         }
-        let cancelled = [0, 2, 4].map { turn in waiting[turn] }
-        cancelled.forEach { task in task.cancel() }
-        #expect(await cancelled[0].value == .failure(.cancelled))
-        #expect(await cancelled[1].value == .failure(.cancelled))
-        #expect(await cancelled[2].value == .failure(.cancelled))
+        executor.runUntilIdle()
+        [0, 2, 4].forEach { turn in waiting[turn].cancel() }
+        executor.runUntilIdle()
+        #expect(log.withLock(\.self) == [])
         held.resolve()
         try await holder.value
-        #expect(await waiting[1].value == .success(1))
-        #expect(await waiting[3].value == .success(3))
+        executor.runUntilIdle()
         #expect(log.withLock(\.self) == [1, 3])
+        await #expect(throws: Refusal.cancelled) { try await waiting[0].value.get() }
     }
 
     @Test func aFailingBodyPassesTheLockOn() async throws {
