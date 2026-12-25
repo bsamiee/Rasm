@@ -1,13 +1,12 @@
 {
     "name": "@rasm/bench-data",
     "private": true,
-    "description": "Benchmarks of database planning and statements, search, formatting, directory object storage, and Quran corpus decoding",
+    "description": "Benchmarks of database planning and statements, search, directory object storage, and Quran corpus decoding",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/bench": "workspace:*",
         "@rasm/database": "workspace:*",
-        "@rasm/format": "workspace:*",
         "@rasm/object-storage": "workspace:*",
         "@rasm/quran": "workspace:*",
         "@rasm/search": "workspace:*",

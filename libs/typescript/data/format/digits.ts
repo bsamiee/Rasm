@@ -1,29 +1,44 @@
-import { Array, Option, Record, Schema, SchemaGetter, Tuple, UndefinedOr } from 'effect';
+import { Effect, Iterable, Option, Schema, SchemaGetter, SchemaIssue, SchemaTransformation } from 'effect';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DECIMAL_DIGIT = /^\p{Nd}$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Digits extends Schema.Class<Digits, { readonly brand: unique symbol }>('Digits')({ system: Schema.String, table: Schema.Array(Schema.String.check(Schema.isPattern(/^\p{Nd}$/v))).check(Schema.isBetweenLength(10, 10)) }) {
-    static readonly #bySystem = (() => {
-        const decode = Schema.decodeResult(Digits);
-        const tables = Record.fromIterableWith(Intl.supportedValuesOf('numberingSystem'), (system) => [system, Array.makeBy(10, new Intl.NumberFormat(undefined, { numberingSystem: system }).format)]);
-        return Record.filterMap(tables, (table, system) => decode({ system, table }));
-    })();
-    static readonly #values = new Map(Record.values(Digits.#bySystem).flatMap(({ table }) => table.map((digit, value) => Tuple.make(digit, value))));
-    static readonly of = (system: string): Option.Option<Digits> => Record.get(Digits.#bySystem, system);
+class Digits extends Schema.Class<Digits, { readonly brand: unique symbol }>('Digits')({ system: Schema.String, zero: Schema.Int }) {
+    static readonly of = (system: string): Option.Option<Digits> =>
+        numberFormatIn(system).pipe(
+            Option.filter((formatter) => formatter.resolvedOptions().numberingSystem === system),
+            Option.map((formatter) => formatter.format(0)),
+            Option.filter((zero) => DECIMAL_DIGIT.test(zero)),
+            Option.flatMapNullishOr((zero) => zero.codePointAt(0)),
+            Option.map((zero) => new Digits({ system, zero })),
+        );
 
     // --- [REWRITE]
 
-    static readonly fold = (text: string): string => text.replaceAll(/\p{Nd}/gv, (digit) => UndefinedOr.map(Digits.#values.get(digit), String) ?? digit);
+    static readonly fold = (text: string): string =>
+        text.replaceAll(/[\p{Nd}--\d]/gv, (digit) => {
+            const preceding = Iterable.unfold((digit.codePointAt(0) ?? 0) - 1, (point) => Option.liftPredicate([String.fromCodePoint(point), point - 1] as const, ([held]) => DECIMAL_DIGIT.test(held)));
+            return `${Iterable.size(preceding) % 10}`;
+        });
 
     format(text: string): string {
-        return text.replaceAll(/\p{Nd}/gv, (digit) => UndefinedOr.map(Digits.#values.get(digit), (value) => this.table[value]) ?? digit);
+        return Digits.fold(text).replaceAll(/\d/gv, (digit) => String.fromCodePoint(this.zero + Number(digit)));
     }
 
     // --- [CODECS]
 
-    static readonly System = Schema.Literals(Record.keys(Digits.#bySystem)).pipe(Schema.decodeTo(Schema.instanceOf(Digits), { decode: SchemaGetter.transformOptional(Option.flatMap(Digits.of)), encode: SchemaGetter.transform((digits) => digits.system) }));
+    static readonly System = Schema.Literals(Intl.supportedValuesOf('numberingSystem')).pipe(
+        Schema.decodeTo(Schema.instanceOf(Digits), SchemaTransformation.transformEffect({ decode: (system, options) => Effect.fromOption(Digits.of(system), () => new SchemaIssue.InvalidValue({ expected: 'a numbering system of ten decimal digits' }, system, options)), encode: ({ system }) => Effect.succeed(system) })),
+    );
     static readonly Numeral = Schema.String.check(Schema.isPattern(/^\s*[+\-]?\p{Nd}+\s*$/v)).pipe(Schema.decodeTo(Schema.NumberFromString.check(Schema.isInt()), { decode: SchemaGetter.transform(Digits.fold), encode: SchemaGetter.passthrough() }));
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const numberFormatIn = Option.liftThrowable((numberingSystem: string) => new Intl.NumberFormat('en', { numberingSystem }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

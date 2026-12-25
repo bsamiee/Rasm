@@ -4297,9 +4297,6 @@ importers:
       '@rasm/database':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/data/database
-      '@rasm/format':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/data/format
       '@rasm/object-storage':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/data/object-storage

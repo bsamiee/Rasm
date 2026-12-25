@@ -1,6 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { Format } from '@rasm/format/format';
 import { BigDecimal, ByteSize, DateTime, Duration, Option } from 'effect';
+import { vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -35,9 +36,35 @@ it.each([
 });
 
 it.each([
+    { place: 11, suffix: 'th' },
+    { place: 22, suffix: 'nd' },
+])('takes $suffix for place $place by ordinal rules', ({ place, suffix }) => {
+    assert.strictEqual(english.plural(place, { one: 'st', two: 'nd', few: 'rd', other: 'th' }, 'ordinal'), suffix);
+});
+
+it('splits a number into the parts it shows whole', () => {
+    const amount = BigDecimal.fromStringUnsafe('-1234.567');
+    const options = { style: 'currency', currency: 'EUR' } as const;
+    assert.strictEqual(
+        english
+            .parts(amount, options)
+            .map(({ value }) => value)
+            .join(''),
+        english.number(amount, options),
+    );
+});
+
+it.each([
+    { low: 3, high: BigDecimal.fromStringUnsafe('5.001'), options: undefined, shown: '3–5' },
+    { low: 1000, high: 2_500_000, options: { notation: 'compact' as const }, shown: '1K – 2.5M' },
+])('shows the range from $low to $high as $shown', ({ low, high, options, shown }) => {
+    assert.strictEqual(english.range(low, high, options), shown);
+});
+
+it.each([
     { locales: 'en', value: 7, total: 9, shown: '7' },
     { locales: 'en', value: 7, total: 10, shown: '07' },
-    { locales: 'en', value: 1200, total: 1500, shown: '1200' },
+    { locales: 'en', value: 1234, total: 1500, shown: '1234' },
     { locales: 'en-u-nu-mathmono', value: 9, total: 10, shown: '𝟶𝟿' },
 ])('pads $value of $total in $locales to $shown without grouping', ({ locales, value, total, shown }) => {
     assert.strictEqual(new Format({ locales }).numeral(value, total), shown);
@@ -48,6 +75,13 @@ it.each([
     { amount: BigDecimal.make(900_719_925_474_099_312_345n, 2), options: { maximumFractionDigits: 2, maximumSignificantDigits: undefined, roundingPriority: undefined }, shown: '9,007,199,254,740,993,123.45' },
 ])('shows the number $shown with no negative zero and no digit lost', ({ amount, options, shown }) => {
     assert.strictEqual(english.number(amount, options), shown);
+});
+
+it('builds one formatter for each set of options, however many calls ask for it', () => {
+    const built = vi.spyOn(Intl, 'NumberFormat');
+    const format = new Format({ locales: 'en' });
+    const shown = [undefined, { style: 'percent' as const }, undefined, { style: 'percent' as const }].map((options) => format.number(0.5, options));
+    assert.deepStrictEqual({ shown, built: built.mock.calls.length }, { shown: ['0.5', '50%', '0.5', '50%'], built: 2 });
 });
 
 it('keeps formatters of two locale objects apart', () => {
@@ -94,11 +128,10 @@ it.each([
     assert.strictEqual(new Format({ locales: 'en-US', dateTimeFormat: { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric' } }).date(start, end), shown);
 });
 
-it.each([
-    { code: 'US', type: 'region' as const, name: 'United States' },
-    { code: 'EUR', type: 'currency' as const, name: 'Euro' },
-])('names the $type $code $name', ({ code, type, name }) => {
-    assert.deepStrictEqual(english.displayName(code, type), Option.some(name));
+it('shows a date under the options of one call over those of the format', () => {
+    const format = new Format({ locales: 'en-US', dateTimeFormat: { timeZone: 'UTC', dateStyle: 'long' } });
+    const start = DateTime.makeUnsafe('2026-03-10T00:00:00Z');
+    assert.deepStrictEqual([format.date(start), format.date(start, start, { dateStyle: 'short' })], ['March 10, 2026', '3/10/26']);
 });
 
 it.each([

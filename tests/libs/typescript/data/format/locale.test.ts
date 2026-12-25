@@ -1,23 +1,16 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { Locale } from '@rasm/format/locale';
-import { Schema } from 'effect';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Tag = Schema.toCodecJson(Locale);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decode = Schema.decodeUnknownSync(Tag);
+import { Option, Struct } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it('decodes a BCP 47 tag whose canonical form it encodes', () => {
-    const locale = decode('ar-eg-u-nu-arab');
-    assert.strictEqual(locale.numberingSystem, 'arab');
-    assert.strictEqual(Schema.encodeSync(Tag)(locale), 'ar-EG-u-nu-arab');
-});
-
-it('refuses the underscore of a POSIX locale name', () => {
-    expect(() => decode('en_US')).toThrow(Schema.SchemaError);
+it.each([
+    { wanted: ['fr', 'fa'], held: ['en', 'fa'], matched: 'fa', rule: 'the first language asked for that is held' },
+    { wanted: ['zh-TW'], held: ['zh-Hans', 'zh-Hant'], matched: 'zh-Hant', rule: 'the script a region writes in' },
+    { wanted: ['en-GB'], held: ['en-US', 'en'], matched: 'en', rule: 'a language without region over another region' },
+    { wanted: ['pt-PT'], held: ['en', 'pt-BR'], matched: 'pt-BR', rule: 'another region of the language' },
+    { wanted: ['sr-Latn', 'xx'], held: ['sr', 'en'], matched: undefined, rule: 'nothing for another script or language' },
+])('matches $wanted against $held as $matched, $rule', ({ wanted, held, matched }) => {
+    const locales = (tags: readonly string[]) => tags.map((tag) => new Intl.Locale(tag));
+    assert.strictEqual(Locale.match(locales(wanted), locales(held)).pipe(Option.map(Struct.get('baseName')), Option.getOrUndefined), matched);
 });

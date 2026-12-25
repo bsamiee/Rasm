@@ -1,31 +1,31 @@
-import { Array, BigDecimal, type ByteSize, Data, DateTime, Duration, Function, Iterable, Match, Option, Predicate, type Record, Result, Schema, UndefinedOr } from 'effect';
+import { Array, BigDecimal, type ByteSize, Data, DateTime, Duration, Iterable, Match, MutableHashMap, Option, Predicate, type Record, Schema } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RELATIVE_UNITS = Array.map(
-    [
-        ['year', Duration.days(365)],
-        ['month', Duration.days(30)],
-        ['week', Duration.weeks(1)],
-        ['day', Duration.days(1)],
-        ['hour', Duration.hours(1)],
-        ['minute', Duration.minutes(1)],
-        ['second', Duration.seconds(1)],
-    ] as const,
-    ([unit, size]) => [unit, Duration.toMillis(size)] as const,
-);
-const DURATION_PRECISION = [
-    [Duration.nanos(1n), { secondsDisplay: 'always' }],
-    [Duration.millis(1), {}],
-    [Duration.seconds(1), { microseconds: 'numeric', fractionalDigits: 0 }],
-    [Duration.minutes(1), { milliseconds: 'numeric', fractionalDigits: 1 }],
-    [Duration.infinity, { milliseconds: 'numeric', fractionalDigits: 0 }],
-] as const satisfies Array.NonEmptyReadonlyArray<readonly [Duration.Duration, Intl.DurationFormatOptions]>;
+const BYTE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'] as const;
+const NUMERAL = { useGrouping: false, maximumFractionDigits: 0, maximumSignificantDigits: undefined, roundingPriority: undefined } as const satisfies Intl.NumberFormatOptions;
+const RELATIVE_UNITS: Array.NonEmptyReadonlyArray<{ readonly unit: Intl.RelativeTimeFormatUnit; readonly size: number }> = [
+    { unit: 'year', size: Duration.toMillis('365 days') },
+    { unit: 'month', size: Duration.toMillis('30 days') },
+    { unit: 'week', size: Duration.toMillis('1 week') },
+    { unit: 'day', size: Duration.toMillis('1 day') },
+    { unit: 'hour', size: Duration.toMillis('1 hour') },
+    { unit: 'minute', size: Duration.toMillis('1 minute') },
+    { unit: 'second', size: Duration.toMillis('1 second') },
+];
+const DURATION_PRECISION: readonly { readonly below: Duration.Duration; readonly options: Intl.DurationFormatOptions }[] = [
+    { below: Duration.nanos(1n), options: { secondsDisplay: 'always' } },
+    { below: Duration.millis(1), options: {} },
+    { below: Duration.seconds(1), options: { microseconds: 'numeric', fractionalDigits: 0 } },
+    { below: Duration.minutes(1), options: { milliseconds: 'numeric', fractionalDigits: 1 } },
+    { below: Duration.infinity, options: { milliseconds: 'numeric', fractionalDigits: 0 } },
+];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Amount = number | bigint | BigDecimal.BigDecimal;
 type Instant = DateTime.DateTime | Intl.FormattableTemporalObject;
+type PluralForms<A> = Partial<Record.ReadonlyRecord<Intl.LDMLPluralRule, A>> & { readonly other: A };
 
 class Format extends Data.Class<{
     readonly locales?: Intl.LocalesArgument;
@@ -35,59 +35,60 @@ class Format extends Data.Class<{
     readonly relativeTimeFormat?: Intl.RelativeTimeFormatOptions;
     readonly dateTimeFormat?: Intl.DateTimeFormatOptions;
 }> {
-    static readonly #defaultNumber = Function.memoize((format: Format) => format.#number());
-    static readonly #plural = Function.memoize((format: Format) => new Intl.PluralRules(format.locales, Format.#defaultNumber(format).resolvedOptions()));
-    static readonly #ungrouped = Function.memoize(({ locales }: Format) => new Intl.NumberFormat(locales, { useGrouping: false }));
-    static readonly #relative = Function.memoize(({ locales, relativeTimeFormat }: Format) => new Intl.RelativeTimeFormat(locales, relativeTimeFormat));
-    static readonly #date = Function.memoize(({ locales, dateTimeFormat }: Format) => new Intl.DateTimeFormat(locales, dateTimeFormat));
-    readonly #durations = Function.memoize((options: Intl.DurationFormatOptions) => new Intl.DurationFormat(this.locales, { ...this.durationFormat, ...options }));
+    readonly #numbers = memoize((options?: Intl.NumberFormatOptions) => new Intl.NumberFormat(this.locales, { maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: 'morePrecision', signDisplay: 'negative', ...this.numberFormat, ...options }));
+    readonly #plurals = memoize((type: Intl.PluralRuleType) => new Intl.PluralRules(this.locales, { ...this.#numbers(undefined).resolvedOptions(), type }));
+    readonly #lists = memoize((options?: Intl.ListFormatOptions) => new Intl.ListFormat(this.locales, { ...this.listFormat, ...options }));
+    readonly #durations = memoize((options?: Intl.DurationFormatOptions) => new Intl.DurationFormat(this.locales, { ...this.durationFormat, ...options }));
+    readonly #offsets = memoize((options?: Intl.RelativeTimeFormatOptions) => new Intl.RelativeTimeFormat(this.locales, { ...this.relativeTimeFormat, ...options }));
+    readonly #dates = memoize((options?: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(this.locales, { ...this.dateTimeFormat, ...options }));
+    readonly #names = memoize((type: Intl.DisplayNamesType) => new Intl.DisplayNames(this.locales, { type, fallback: 'none' }));
+
+    // --- [NUMBERS]
 
     number(amount: Amount, options?: Intl.NumberFormatOptions) {
-        return (options === undefined ? Format.#defaultNumber(this) : this.#number(options)).format(toNumeric(amount));
+        return this.#numbers(options).format(toNumeric(amount));
     }
 
-    count(amount: Amount, noun: Partial<Record.ReadonlyRecord<Intl.LDMLPluralRule, string>> & { readonly other: string }) {
-        return `${this.number(amount)} ${noun[Format.#plural(this).select(Number(toNumeric(amount)))] ?? noun.other}`;
+    parts(amount: Amount, options?: Intl.NumberFormatOptions) {
+        return this.#numbers(options).formatToParts(toNumeric(amount));
+    }
+
+    range(low: Amount, high: Amount, options?: Intl.NumberFormatOptions) {
+        return this.#numbers(options).formatRange(toNumeric(low), toNumeric(high));
+    }
+
+    plural<A>(amount: Amount, forms: PluralForms<A>, type: Intl.PluralRuleType = 'cardinal') {
+        return forms[this.#plurals(type).select(Number(toNumeric(amount)))] ?? forms.other;
+    }
+
+    count(amount: Amount, noun: PluralForms<string>) {
+        return `${this.number(amount)} ${this.plural(amount, noun)}`;
     }
 
     numeral(value: number | bigint, total: number | bigint = value) {
-        return new Intl.NumberFormat(this.locales, {
-            useGrouping: false,
-            minimumIntegerDigits: UndefinedOr.map(
-                Format.#ungrouped(this)
-                    .formatToParts(total)
-                    .find(({ type }) => type === 'integer'),
-                (part) => Iterable.size(part.value),
-            ),
-        }).format(value);
+        const widest = this.parts(total, NUMERAL).find(({ type }) => type === 'integer')?.value ?? '';
+        return this.number(value, { ...NUMERAL, minimumIntegerDigits: Iterable.size(widest) });
     }
 
-    bytes(size: ByteSize.ByteSize) {
-        const exponent = Number(
-            this.#number({ notation: 'engineering', numberingSystem: 'latn' })
-                .formatToParts(size)
-                .find(({ type }) => type === 'exponentInteger')?.value,
-        );
-        const reached = Array.take(['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'], exponent / 3 + 1);
-        return this.number(BigDecimal.make(size, (reached.length - 1) * 3), { style: 'unit', unit: reached.at(-1), unitDisplay: 'narrow' });
+    bytes(size: ByteSize.ByteSize, options?: Intl.NumberFormatOptions) {
+        const exponent = this.parts(size, { ...options, notation: 'engineering', numberingSystem: 'latn' }).find(({ type }) => type === 'exponentInteger')?.value;
+        const reached = Array.take(BYTE_UNITS, Number(exponent) / 3 + 1);
+        return this.number(BigDecimal.make(size, (reached.length - 1) * 3), { style: 'unit', unit: reached.at(-1), unitDisplay: 'narrow', ...options });
     }
 
-    list(items: Iterable<string>, type = this.listFormat?.type) {
-        return new Intl.ListFormat(this.locales, { ...this.listFormat, type }).format(items);
-    }
+    // --- [TIMES]
 
     duration(elapsed: Duration.Input | Temporal.Duration): string {
         return Match.value(elapsed).pipe(
             Match.when(
-                (value: Duration.Input | Temporal.Duration): value is Temporal.Duration => Predicate.hasProperty(value, 'blank') && !value.blank,
-                (span) => new Intl.DurationFormat(this.locales, this.durationFormat).format(span),
+                (span: Duration.Input | Temporal.Duration): span is Temporal.Duration => Predicate.hasProperty(span, 'blank') && !span.blank,
+                (span) => this.#durations(undefined).format(span),
             ),
             Match.orElse((input) => {
                 const span = Duration.fromInputUnsafe(input);
                 const { days, hours, minutes, seconds, millis, nanos } = Duration.parts(span);
-                const absolute = Duration.abs(span);
-                return Array.findFirst(DURATION_PRECISION, ([below]) => Duration.isLessThan(absolute, below)).pipe(
-                    Option.map(([, options]) => this.#durations(options).format({ days, hours, minutes, seconds, milliseconds: millis, microseconds: Math.trunc(nanos / 1000), nanoseconds: nanos % 1000 })),
+                return Array.findFirst(DURATION_PRECISION, ({ below }) => Duration.isLessThan(Duration.abs(span), below)).pipe(
+                    Option.map(({ options }) => this.#durations(options).format({ days, hours, minutes, seconds, milliseconds: millis, microseconds: Math.trunc(nanos / 1000), nanoseconds: nanos % 1000 })),
                     Option.getOrElse(() => this.number(Duration.toMillis(span))),
                 );
             }),
@@ -98,26 +99,38 @@ class Format extends Data.Class<{
         const millis = Duration.toMillis(offset);
         const nearest = roundToUnit(millis);
         const { unit, count } = roundToUnit(nearest.count * nearest.size);
-        return Number.isFinite(millis) ? Format.#relative(this).format(count, unit) : this.number(millis);
+        return Number.isFinite(millis) ? this.#offsets(undefined).format(count, unit) : this.number(millis);
     }
 
-    date(start: Instant, end = start) {
-        return Format.#date(this).formatRange(toFormattable(start), toFormattable(end));
+    date(start: Instant, end = start, options?: Intl.DateTimeFormatOptions) {
+        return this.#dates(options).formatRange(toFormattable(start), toFormattable(end));
+    }
+
+    // --- [WORDS]
+
+    list(items: Iterable<string>, type?: Intl.ListFormatType) {
+        return this.#lists(type === undefined ? undefined : { type }).format(items);
     }
 
     displayName(code: string, type: Intl.DisplayNamesType) {
-        return Result.try(() => new Intl.DisplayNames(this.locales, { type, fallback: 'none' }).of(code)).pipe(Result.getOrUndefined, Option.fromUndefinedOr);
-    }
-
-    #number(options?: Intl.NumberFormatOptions) {
-        return new Intl.NumberFormat(this.locales, { maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: 'morePrecision', signDisplay: 'negative', ...this.numberFormat, ...options });
+        return Option.liftThrowable(() => this.#names(type).of(code))().pipe(Option.flatMap(Option.fromUndefinedOr));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const memoize = <Options, Formatter>(make: (options: Options) => Formatter) => {
+    const held = MutableHashMap.empty<Options, Formatter>();
+    return (options: Options) =>
+        MutableHashMap.get(held, options).pipe(
+            Option.getOrElse(() => {
+                const formatter = make(options);
+                MutableHashMap.set(held, options, formatter);
+                return formatter;
+            }),
+        );
+};
 const decodeNumericLiteral = Schema.decodeUnknownOption(Schema.TemplateLiteral([Schema.Finite]));
-
 const toNumeric = (amount: Amount) =>
     BigDecimal.isBigDecimal(amount)
         ? amount.pipe(
@@ -127,9 +140,9 @@ const toNumeric = (amount: Amount) =>
           )
         : amount;
 const roundToUnit = (millis: number) =>
-    Array.findFirst(RELATIVE_UNITS, ([, size]) => Math.abs(millis) >= size).pipe(
+    Array.findFirst(RELATIVE_UNITS, ({ size }) => Math.abs(millis) >= size).pipe(
         Option.getOrElse(() => Array.lastNonEmpty(RELATIVE_UNITS)),
-        ([unit, size]) => ({ unit, count: Math.sign(millis) * Math.round(Math.abs(millis) / size), size }),
+        ({ unit, size }) => ({ unit, count: Math.sign(millis) * Math.round(Math.abs(millis) / size), size }),
     );
 const toFormattable = (value: Instant) => (DateTime.isDateTime(value) ? DateTime.toEpochMillis(value) : value);
 

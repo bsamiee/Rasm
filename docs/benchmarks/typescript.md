@@ -238,7 +238,6 @@ Each suite or case group names the production change that turns it red and the m
 - `bench-ai` `@rasm/mcp` tool calls: decode, encode, or queueing added per call to server dispatch (`wall_ns`, `alloc_bytes`)
 - `bench-data` `@rasm/database` index plans: `Catalog.plan` comparing more of each table than the new index reads (`wall_ns`)
 - `bench-data` `@rasm/database` insert and range select: `Table.insert` preparing per row, or `Table.select` decoding twice (`wall_ns`, `alloc_bytes`)
-- `bench-data` `@rasm/format`: formatter built per call in place of once per locale and option set (`wall_ns`, `alloc_bytes`)
 - `bench-data` `@rasm/object-storage`: extra copy of object bytes in `put` or `get`, or a read per key in `list` (`wall_ns`, `alloc_bytes`)
 - `bench-data` `@rasm/quran`: slower row decoding in `Corpus.decode`, or text rebuilt per ayah in `corpus.text` (`wall_ns`, `alloc_bytes`)
 - `bench-data` `@rasm/search`: index build or match doing more work per name or tab (a second pass, a copy of the index) (`wall_ns`, `alloc_bytes`)
