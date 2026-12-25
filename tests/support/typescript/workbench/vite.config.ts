@@ -7,9 +7,13 @@ import { Theme } from '@rasm/web-ui/theme';
 import { ThemePlugin } from '@rasm/web-ui/theme.node';
 import { defineConfig, type Plugin, type PluginOption } from 'vite';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CASES = '../../../libs/typescript/web/**/*.cases.ts';
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const devTools: PluginOption = DevToolsVite.plugin({ dispatch: true, port: 4775, workbench: { cases: '/../../../libs/typescript/web/**/*.cases.ts', setup: [fileURLToPath(import.meta.resolve('#/root-attributes')), 'virtual:@rasm/web-ui/theme.css', '@rasm/web-ui/styles/index.css'] } });
+const devTools: PluginOption = DevToolsVite.plugin({ dispatch: true, port: 4775, workbench: { cases: `/${CASES}`, setup: [fileURLToPath(import.meta.resolve('#/root-attributes')), 'virtual:@rasm/web-ui/theme.css', '@rasm/web-ui/styles/index.css'] } });
 
 const home: Plugin = {
     name: 'workbench-home',
@@ -25,4 +29,4 @@ const home: Plugin = {
     },
 };
 
-export default defineConfig({ plugins: [checks(), workspace(), home, ThemePlugin(Theme.default), devTools, nxTask({ readySignal: true })], optimizeDeps: { include: ['@effect/ui-devtools', 'effect/ui/html', 'effect/ui/testing'] }, server: { port: 5174 } });
+export default defineConfig({ plugins: [checks(), workspace(), home, ThemePlugin(Theme.default), devTools, nxTask({ readySignal: true })], optimizeDeps: { entries: [CASES], include: ['@effect/ui-devtools'] }, server: { port: 5174 } });
