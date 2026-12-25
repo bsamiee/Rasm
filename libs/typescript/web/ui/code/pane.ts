@@ -514,7 +514,11 @@ const CodePane = (
             const documentTexts = yield* Queue.sliding<Text>(1);
             const emit = (event: Event) => Queue.offerUnsafe(events, event);
             const { value, documentId, paneId = '', language: initialLanguage } = initial;
-            const document = documentId === undefined ? new CodeDocument(value, history) : documents.getOrInsertComputed(documentId, () => new CodeDocument(value, history));
+            const document = Option.fromUndefinedOr(documentId).pipe(
+                Option.flatMap((id) => Option.fromUndefinedOr(documents.get(id))),
+                Option.getOrElse(() => new CodeDocument(value, history)),
+            );
+            Option.map(Option.fromUndefinedOr(documentId), (id) => documents.set(id, document));
             const field = node.querySelector<HTMLTextAreaElement>('textarea:focus');
             const settings = new Compartment();
             const languageSupport = new Compartment();

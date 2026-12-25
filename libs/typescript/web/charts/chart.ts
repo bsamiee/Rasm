@@ -2,7 +2,7 @@ import { translate } from '@rasm/intl/translate';
 import { Move } from '@rasm/web-interaction/pointer/move';
 import { resolveFocusPresentation, resolveMarkStateScene } from '@tanstack/charts/cursor/host';
 import type { ChartDefinition, ChartFocusState, ChartPoint, ChartScene, ChartValue } from '@tanstack/charts/types';
-import { Array, DateTime, Effect, Equal, Function, Number, Option, Predicate, Queue, Record, Schema, SchemaGetter, Stream, UndefinedOr } from 'effect';
+import { Array, DateTime, Effect, Equal, Function, MutableHashMap, Number, Option, Predicate, Queue, Record, Schema, SchemaGetter, Stream, UndefinedOr } from 'effect';
 import { Command, Renderer, Subscription, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlKeyboard, HtmlSubscription } from 'effect/ui/html';
 import { ChartControl } from '#/control';
@@ -201,8 +201,15 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                         const range = new ChartWindow(whole.scene);
                         return { whole, range, drawWindow: Function.memoize((window: typeof WHOLE) => (Equal.equals(window, WHOLE) ? whole : draw(hidden, window, (scales) => range.over(scales, window)))) };
                     };
-                    const drawings = new Map<string, ReturnType<typeof drawWindows>>();
-                    return (hidden: readonly string[] = []) => drawings.getOrInsertComputed(hidden.join('\n'), () => drawWindows(hidden));
+                    const drawings = MutableHashMap.empty<readonly string[], ReturnType<typeof drawWindows>>();
+                    return (hidden: readonly string[] = []) =>
+                        MutableHashMap.get(drawings, hidden).pipe(
+                            Option.getOrElse(() => {
+                                const drawing = drawWindows(hidden);
+                                MutableHashMap.set(drawings, hidden, drawing);
+                                return drawing;
+                            }),
+                        );
                 }),
             ),
         ),

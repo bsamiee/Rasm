@@ -152,9 +152,9 @@ const clampInside = (value: number, start: number, end: number): number => Numbe
 
 // --- [PAGE]
 
-const pages = new WeakMap<Document, Page>();
+const openPage = Function.memoize((_document: Document): Page => ({ hosts: new Map(), drag: MutableRef.make<RunningDrag | undefined>(undefined) }));
 
-const getPage = ({ ownerDocument }: Element): Page => pages.getOrInsertComputed(ownerDocument, () => ({ hosts: new Map(), drag: MutableRef.make<RunningDrag | undefined>(undefined) }));
+const getPage = ({ ownerDocument }: Element): Page => openPage(ownerDocument);
 
 const listHosts = (source: Host): readonly Host[] => [...getPage(source.node).hosts.values()].filter((host) => host === source || host.args().disabled !== true).toSorted((one, other) => ((one.node.compareDocumentPosition(other.node) & Node.DOCUMENT_POSITION_PRECEDING) === 0 ? -1 : 1));
 
@@ -846,8 +846,6 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
         Effect.fnUntraced(function* (events) {
             const latest = MutableRef.make(args);
             const { hosts } = getPage(node);
-            const spaces = new WeakMap<HTMLElement, CoordinateSpace>();
-            const elements = new Map<HTMLElement, readonly HTMLElement[]>();
             const host: Host = {
                 node,
                 args: () => MutableRef.get(latest),
@@ -857,11 +855,13 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                         return event;
                     });
                 },
-                spaceOf: (element) => spaces.getOrInsertComputed(element, () => new CoordinateSpace(element)),
-                rowsOf: (area) => elements.getOrInsertComputed(area, () => query(host, item, { root: area }).filter((element) => element.parentElement?.closest(`[${zone}]`) === area)),
+                spaceOf: Function.memoize((element: HTMLElement) => new CoordinateSpace(element)),
+                rowsOf: (area) => MutableRef.get(rowsByArea)(area),
                 zones: () => MutableRef.get(zones) ?? MutableRef.setAndGet(zones, query(host, zone)) ?? [],
             };
             const zones = MutableRef.make<readonly HTMLElement[] | undefined>(undefined);
+            const memoizeRows = () => Function.memoize((area: HTMLElement) => query(host, item, { root: area }).filter((element) => element.parentElement?.closest(`[${zone}]`) === area));
+            const rowsByArea = MutableRef.make(memoizeRows());
             yield* Effect.acquireRelease(
                 Effect.sync(() => hosts.set(node, host)),
                 () =>
@@ -874,7 +874,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
             );
             yield* Renderer.onFlush({
                 after: () => {
-                    elements.clear();
+                    MutableRef.set(rowsByArea, memoizeRows());
                     MutableRef.set(zones, undefined);
                 },
             });

@@ -1,8 +1,8 @@
-import { assert, it } from '@effect/vitest';
+import { assert, it, vi } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
 import { Format } from '@rasm/intl/format';
 import { Locale } from '@rasm/intl/locale';
-import { Option, Schema, Struct } from 'effect';
+import { Array, Option, Schema, Struct } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -17,6 +17,26 @@ it.each([
 ])('matches $wanted against $held as $matched, $rule', ({ wanted, held, matched }) => {
     const locales = (tags: readonly string[]) => tags.map((tag) => new Intl.Locale(tag));
     assert.strictEqual(Locale.match(locales(wanted), locales(held)).pipe(Option.map(Struct.get('baseName')), Option.getOrUndefined), matched);
+});
+
+it('reads the direction of a language, in an engine that states it and in one that does not', () => {
+    const rightToLeft = ['ar', 'arc', 'ckb', 'dv', 'fa', 'ff-Adlm', 'he', 'ks', 'nqo', 'pa-PK', 'ps', 'rhg', 'sd', 'syr', 'ug', 'ur', 'uz-AF', 'yi'].map((tag) => new Intl.Locale(tag));
+    const leftToRight = ['az', 'en', 'fa-Latn', 'hi', 'ja', 'ku', 'pa', 'sr', 'tr', 'zh-Hant'].map((tag) => new Intl.Locale(tag));
+    const readDirections = () => [rightToLeft, leftToRight].map((locales) => Array.dedupe(locales.map(Locale.directionOf)));
+    const stated = readDirections();
+    vi.stubGlobal('Intl', { Locale: { prototype: {} } });
+    const derived = readDirections();
+    vi.unstubAllGlobals();
+    assert.deepStrictEqual({ stated, derived }, { stated: [['rtl'], ['ltr']], derived: [['rtl'], ['ltr']] });
+});
+
+it('starts a week where a region does, and on Monday in an engine that does not state it', () => {
+    const locales = ['en-US', 'fa-IR', 'de-DE'].map((tag) => new Intl.Locale(tag));
+    const stated = locales.map(Locale.firstDayOf);
+    vi.stubGlobal('Intl', { Locale: { prototype: {} } });
+    const derived = locales.map(Locale.firstDayOf);
+    vi.unstubAllGlobals();
+    assert.deepStrictEqual({ stated, derived }, { stated: [7, 6, 1], derived: [1, 1, 1] });
 });
 
 it('carries the digits of a locale through JSON, and refuses a malformed tag as an issue', () => {

@@ -1,3 +1,4 @@
+import { Locale } from '@rasm/intl/locale';
 import { type Array, Schema, Struct } from 'effect';
 import type { Component } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -39,7 +40,7 @@ const OverlayDrawer = <Msg, R = never>(h: Localized<Msg>, { key, id, trigger, si
         view: ({ heading }) =>
             DrawerPopup(h, {
                 key,
-                props: { id, open, blockedReason, confirmBeforeClose, swipeDirection: getSwipeDirection(side, h.reads.locale?.getTextInfo().direction === 'rtl'), snapPoints },
+                props: { id, open, blockedReason, confirmBeforeClose, swipeDirection: getSwipeDirection(side, h.reads.locale !== undefined && Locale.directionOf(h.reads.locale) === 'rtl'), snapPoints },
                 onEmit: { RequestedOpen: () => onOpen?.(true, 'trigger-press'), RequestedClose: ({ reason }) => onOpen?.(false, reason), Settled: ({ open: isOpen }) => onSettled?.(isOpen), Snapped: () => undefined },
                 view: (drawer) =>
                     h.div

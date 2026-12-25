@@ -1,4 +1,5 @@
 import type { Format } from '@rasm/intl/format';
+import { Locale } from '@rasm/intl/locale';
 import { isResponsiveChartDefinition } from '@tanstack/charts/runtime';
 import { createChartScene, defaultChartTheme } from '@tanstack/charts/scene';
 import type { ChartBounds, ChartDefinition, ChartPoint, ChartScene, ChartTextMeasurer, ChartValue, InitializedMark, MarkRenderContext, MarkResolvedLayoutContext, ResolvedScale, SceneFocusGuideAxis, SceneGroup, SceneLabel, SceneNode, StaticChartDefinition } from '@tanstack/charts/types';
@@ -167,7 +168,7 @@ const reader = Function.memoize((format: Format) => {
             return format.date(instant, hasDateFields ? undefined : { dateStyle: 'medium', ...(!zoned.equals(zoned.startOfDay()) && { timeStyle: 'medium' }) });
         }),
     );
-    return { text, zone: { timeZone, calendar, firstDay: new Intl.Locale(locale).getWeekInfo().firstDay } };
+    return { text, zone: { timeZone, calendar, firstDay: Locale.firstDayOf(new Intl.Locale(locale)) } };
 });
 
 const shareOf = (anchor: NonNullable<Style['anchor']>, direction: Style['direction']) => {

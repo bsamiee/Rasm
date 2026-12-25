@@ -26,7 +26,7 @@ function localize(h: object, locale: Intl.Locale): object {
 const Provider = Html.component({ name: 'Locale', props: Schema.Struct({ locale: Locale }), model: Schema.Null, message: Schema.Never, shares: { key: LocaleKey, value: ({ props }) => props.locale, schema: Locale } }).make({
     init: () => null,
     update: ($) => $.model,
-    parts: (p) => p.child(DirectionProvider, { props: { direction: p.props.locale.getTextInfo().direction }, parts: ({ direction }) => ({ lang: p.props.locale.baseName, dir: direction }) }),
+    parts: (p) => p.child(DirectionProvider, { props: { direction: Locale.directionOf(p.props.locale) }, parts: ({ direction }) => ({ lang: p.props.locale.baseName, dir: direction }) }),
 });
 
 const LocaleProvider = Object.assign(Provider, {

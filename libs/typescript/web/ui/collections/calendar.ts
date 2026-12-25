@@ -1,4 +1,5 @@
 import { Format } from '@rasm/intl/format';
+import { Locale } from '@rasm/intl/locale';
 import { translate } from '@rasm/intl/translate';
 import { Move } from '@rasm/web-interaction/pointer/move';
 import { Array, DateTime, Duration, Effect, Equal, Match, Number, Order, Predicate, Record, Schedule, Schema, Stream, Tuple, UndefinedOr } from 'effect';
@@ -228,7 +229,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
     const locale = h.reads.locale ?? messages.locale;
     const format = Format.of(locale);
     const { calendar } = new Intl.DateTimeFormat(locale).resolvedOptions();
-    const { firstDay } = locale.getWeekInfo();
+    const firstDay = Locale.firstDayOf(locale);
     const slotMinutes = Number.max(1, Duration.toMinutes(slotDuration));
     const events = collection.rows.flatMap(({ id, item }) =>
         Array.fromNullishOr(span(item)).map((interval): CalendarEvent => {

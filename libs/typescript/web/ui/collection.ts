@@ -1,4 +1,5 @@
 import { Format } from '@rasm/intl/format';
+import { Locale } from '@rasm/intl/locale';
 import { translate } from '@rasm/intl/translate';
 import { RecordFields } from '@rasm/records/fields';
 import { RecordQuery } from '@rasm/records/query';
@@ -771,7 +772,7 @@ const Collection = {
                 const readDisabled = (item: Item) => disabled?.(item) ?? false;
                 const isInteractive = props.isSelectable || props.hasItemAction;
                 const isTree = props.roles.root === 'treegrid';
-                const isRightToLeft = messages.locale.getTextInfo().direction === 'rtl';
+                const isRightToLeft = Locale.directionOf(messages.locale) === 'rtl';
                 const getLabel = (id: string) => UndefinedOr.match(arrangement.entriesById.get(id), { onUndefined: () => arrangement.lists.find((list) => list.id === id)?.title ?? '', onDefined: ({ item }) => formatField(item, titleField, messages) });
                 const lists = arrangement.lists.map((list) => ({ ...list, rows: list.rows.map(({ item, ...row }): CollectionRow<Item> => ({ item, ...row, selected: isSelected(row.id), disabled: readDisabled(item) })) }));
                 const readBranchKey = (id: string) => (event: Html.KeyPayload) => {
