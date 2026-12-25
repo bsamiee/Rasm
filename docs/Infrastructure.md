@@ -91,7 +91,7 @@ Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EX
 - Machines key compiles alike: Rust profiles set `trim-paths = "all"`, and Linux builders name Cargo's home `/usr/local/cargo`
 - Compiling shells name Cargo's home, Rust toolchain and checkout root as sccache base directories, and Forge's sccache adds the build folder
 - Repositories share Rust results with Rasm once their profiles, `rustflags` and Forge pin equal Rasm's, wherever each keeps its `build-dir`
-- `--message-format` leaves the keys of dependencies equal, as rustc prints no lint of a crate under `--cap-lints allow`
+- `--message-format short` leaves keys equal, and a compile that printed a warning in that form is not stored, so a hit always shows the full warning
 - Boat sandboxes read these caches without a secret, the base builder included. Members write with the token their Boat environment holds
 - Objects from the former writer need separate accounting because they predate the niks3 database. R2 aborts incomplete multipart uploads
 
