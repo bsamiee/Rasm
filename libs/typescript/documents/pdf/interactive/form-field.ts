@@ -1,11 +1,18 @@
 import type { CheckboxOptions, DropdownOptions, ListboxOptions, RadioGroupOptions, SignatureFieldOptions, TextFieldOptions } from '@libpdf/core';
 import { Box } from '@rasm/vector/primitives/box';
 import { Array, Data, Effect, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
-import type { PDFDocument, PDFObject, PDFWidget } from 'mupdf';
+import type { Color, ColorSpace, PDFDocument, PDFObject, PDFWidget } from 'mupdf';
 import type { Document } from '#/document';
 import { Libpdf } from '#/engines/libpdf';
+import type { Mupdf } from '#/engines/mupdf';
 import { PdfObject } from '#/engines/pdf-object';
 import { PdfError } from '#/errors';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const AUTOMATIC_SIZE = 12;
+const LEADING = 1.2;
+const SELECTED: [number, number, number] = [0.6, 0.757, 0.855];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,7 +56,14 @@ const FormField = Object.assign(Fields, {
                 ({ field, widgets }) => Effect.mapBoth(Schema.decodeEffect(accepted(field))(entry), { onFailure: PdfError.from({ _tag: 'Invalid' }, `field ${name}`), onSuccess: (value) => ({ field, widgets, value }) }),
             ),
         );
-        yield* document.use('form filling', (pdf) => writes.forEach(({ field, widgets, value }) => assign(pdf, field, widgets, value)));
+        yield* document.use('form filling', (pdf, library, own) =>
+            writes.forEach(({ field, widgets, value }) => {
+                assign(pdf, field, widgets, value);
+                [field].filter(Fields.guards.ListBox).forEach(({ options }) => {
+                    widgets.forEach((widget) => drawChoices(widget, options, new Set(Array.ensure(value)), library, own));
+                });
+            }),
+        );
     }, Effect.scoped),
     reset: Effect.fn('FormField.reset')(function* (document: Document, names?: Array.NonEmptyReadonlyArray<string>) {
         const held = yield* collected(document);
@@ -197,10 +211,60 @@ const assign = (pdf: PDFDocument, field: typeof Fields.Type, widgets: Array.NonE
             Checkbox: ({ checked }) => checked === value || lead.toggle(),
             Radio: ({ selected }) => widgets.filter((widget) => states(widget).includes(text) && !Option.contains(selected, text)).map((widget) => widget.toggle()),
             ComboBox: () => lead.setChoiceValue(text),
-            ListBox: ({ options, multiple }) => (multiple ? PdfObject.put(terminal(lead), { V: Array.dedupe(chosen).map((option) => pdf.newString(option)), I: options.flatMap((option, index) => (chosen.includes(option.value) ? [index] : [])) }) : lead.setChoiceValue(text)),
+            ListBox: ({ options, multiple }) => PdfObject.put(terminal(lead), { V: multiple ? Array.dedupe(chosen).map((option) => pdf.newString(option)) : pdf.newString(text), I: options.flatMap((option, index) => (chosen.includes(option.value) ? [index] : [])) }),
         },
         () => undefined,
     );
+};
+
+const drawChoices = (widget: PDFWidget, options: typeof Choices.Type, chosen: ReadonlySet<unknown>, { ColorSpace: spaces, DisplayList, DisplayListDevice, Font, Matrix, Path, StrokeState, Text }: Mupdf['library'], own: Parameters<Parameters<Document['use']>[1]>[2]): void => {
+    const object = widget.getObject();
+    const [left = 0, bottom = 0, right = 0, top = 0] = PdfObject.elements(object.get('Rect')).map((edge) => edge.asNumber());
+    const [width, height] = [Math.abs(right - left), Math.abs(top - bottom)];
+    const { size, color } = widget.getDefaultAppearance();
+    const em = size === 0 ? AUTOMATIC_SIZE : size;
+    const inks = new Map<number, (parts: readonly number[]) => readonly [ColorSpace, Color]>([
+        [1, ([gray = 0]) => [spaces.DeviceGray, [gray]]],
+        [3, ([red = 0, green = 0, blue = 0]) => [spaces.DeviceRGB, [red, green, blue]]],
+        [4, ([cyan = 0, magenta = 0, yellow = 0, black = 0]) => [spaces.DeviceCMYK, [cyan, magenta, yellow, black]]],
+    ]);
+    const first = options.findIndex(({ value }) => chosen.has(value));
+    const visible = Math.max(1, Math.floor(height / (em * LEADING)));
+    const start = Math.max(0, Math.min(Math.max(first, 0), options.length - visible));
+    const list = own(new DisplayList([0, 0, width, height]));
+    const device = own(new DisplayListDevice(list));
+    const area = (from: number, to: number) => {
+        const path = own(new Path());
+        path.rect(0, from, width, to);
+        return path;
+    };
+    const tinted = (key: 'BG' | 'BC') => {
+        const parts = PdfObject.elements(object.get('MK', key)).map((part) => part.asNumber());
+        return Array.fromNullishOr(inks.get(parts.length)?.(parts));
+    };
+    const [space, ink] = inks.get(color.length)?.(color) ?? [spaces.DeviceGray, [0]];
+    tinted('BG').forEach(([behind, tint]) => {
+        device.fillPath(area(0, height), false, Matrix.identity, behind, tint, 1);
+    });
+    device.clipPath(area(0, height), false, Matrix.identity);
+    options.slice(start, start + visible).forEach(({ value, label }, row) => {
+        const at = row * em * LEADING;
+        const text = own(new Text());
+        text.showString(own(new Font('Helvetica')), [em, 0, 0, -em, em / 4, at + em], label);
+        [value]
+            .filter((option) => chosen.has(option))
+            .forEach(() => {
+                device.fillPath(area(at, at + em * LEADING), false, Matrix.identity, spaces.DeviceRGB, SELECTED, 1);
+            });
+        device.fillText(text, Matrix.identity, space, ink, 1);
+    });
+    device.popClip();
+    tinted('BC').forEach(([edge, tint]) => {
+        device.strokePath(area(0, height), own(new StrokeState({ lineCap: 'Butt', lineJoin: 'Miter', lineWidth: 1, miterLimit: 10 })), Matrix.identity, edge, tint, 1);
+    });
+    device.close();
+    object.put('TI', start);
+    widget.setAppearanceFromDisplayList(null, null, Matrix.identity, list);
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
