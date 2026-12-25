@@ -61,6 +61,7 @@ const MoveCases = Case.make(SheetBoard, {
     mirrored: { props: { dir: 'rtl', velocityWindow: Duration.minutes(1) } },
     rested: { props: { velocityWindow: Duration.millis(40) } },
     hover: { props: { hover: true, threshold: 5 } },
+    gripped: { props: { hold: Duration.seconds(10), grip: 'button' } },
     held: { props: { hold: Duration.millis(200), threshold: 5 } },
     disabled: { props: { disabled: true } },
     reach: { props: { reach: 60 } },

@@ -127,7 +127,7 @@ const textOf = (node: Node): string => {
 
 const keepsKey = (field: HTMLElement, { key, shiftKey }: KeyboardEvent): boolean => {
     const { selectionStart, selectionEnd, value } = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : { selectionStart: null, selectionEnd: null, value: '' };
-    const back = field.matches(':dir(rtl)') ? 'ArrowRight' : 'ArrowLeft';
+    const back = getComputedStyle(field).direction === 'rtl' ? 'ArrowRight' : 'ArrowLeft';
     const outward = key === back || key === 'ArrowUp' ? 0 : value.length;
     return field.matches(keepsArrows) && (shiftKey || !key.startsWith('Arrow') || selectionStart !== selectionEnd || selectionStart !== outward);
 };
@@ -189,7 +189,7 @@ const beside = ({ node, row, event: { ctrlKey }, key, args: { wrap = false } }: 
             const { left } = node.getBoundingClientRect();
             const { top, bottom } = row.getBoundingClientRect();
             const start = left - node.scrollLeft;
-            const reached = step({ boxes: rows.map((element) => element.getBoundingClientRect()), origin: { top, bottom, left: lane.left + start, right: lane.right + start }, view: viewOf(node), rtl: node.matches(':dir(rtl)'), wrap });
+            const reached = step({ boxes: rows.map((element) => element.getBoundingClientRect()), origin: { top, bottom, left: lane.left + start, right: lane.right + start }, view: viewOf(node), rtl: getComputedStyle(node).direction === 'rtl', wrap });
             return Option.flatMap(reached, (index) => Array.get(rows, index));
         }),
         Option.filter((reached) => reached !== row),
@@ -222,7 +222,7 @@ const pressOf = (node: HTMLElement, { stop }: State, event: KeyboardEvent, args:
 const outcomeOf = (press: Press, { sought }: State, lane: Lane): Option.Option<HTMLElement | typeof Event.Type> => {
     const { node, row, focused, event, key, args } = press;
     const holds = focused === focusTargetOf(row) && !keepsKey(focused, event);
-    const moves = () => Option.orElse(lineOf(node, sought ?? idOf(row), event, args, lane.column), () => beside(press, lane));
+    const moves = () => Option.orElse(lineOf(node, sought ?? idOf(row), event, args, lane.column), () => (sought === undefined ? beside(press, lane) : Option.none()));
     const own = () =>
         Option.orElse(
             Option.flatMap(Record.get(acts, key), (act) => act(press)),

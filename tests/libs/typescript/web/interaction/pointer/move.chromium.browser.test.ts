@@ -1,13 +1,11 @@
-import { assert, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
 import { DeviceInput } from '@rasm/testing/web/device-input';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Effect, Stream } from 'effect';
+import { Effect } from 'effect';
 import { page } from 'vitest/browser';
 import { MoveCases } from '#/pointer/move.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const settled = Stream.runHead(Stream.fromEventListener(document, 'scrollend'));
 
 const finger = DeviceInput.touch(page.getByTestId('board'));
 
@@ -18,13 +16,13 @@ const scroll = Effect.all([finger.press, finger.travel({ x: 0, y: -90 }), Effect
 it.live.each([
     { finger: 'moving across the axis of every pointer', state: MoveCases.inline },
     { finger: 'moving across the axis of a finger alone', state: MoveCases.touchInline },
-    { finger: 'that moves at once, where a drag asks it to rest', state: MoveCases.held },
+    { finger: 'that moves at once, where a drag asks it to rest', state: MoveCases.gripped },
 ])('leaves a finger $finger to the page', ({ state }) =>
     Effect.gen(function* () {
         const { reads } = yield* openCase(state);
-        yield* Effect.all([settled, scroll], { concurrency: 'unbounded' });
+        yield* scroll;
 
-        assert.isAbove(window.scrollY, 0);
+        yield* Effect.promise(() => expect.poll(() => window.scrollY).toBeGreaterThan(0));
         yield* reads('Reports', '');
     }),
 );
@@ -39,6 +37,17 @@ it.live.each([
         yield* finger.swipe(offset, rested);
 
         yield* reads('Reports', new RegExp(`^from .* to ${offset.x},${offset.y}$`, 'v'));
+        assert.strictEqual(window.scrollY, 0);
+    }),
+);
+
+it.live(
+    'drags at once by the grip of an element that asks a finger to rest elsewhere',
+    Effect.fnUntraced(function* () {
+        const { reads } = yield* openCase(MoveCases.gripped);
+        yield* DeviceInput.touch(page.getByRole('button', { name: 'Rotate sheet' })).swipe({ x: 0, y: 60 });
+
+        yield* reads('Reports', /^from .* to 0,60$/v);
         assert.strictEqual(window.scrollY, 0);
     }),
 );

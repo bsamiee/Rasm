@@ -34,6 +34,31 @@ it.effect(
     }),
 );
 
+it.effect(
+    'names the same month in a viewport that is zoomed and turned, for the pointer and for its press',
+    Effect.fnUntraced(function* () {
+        const { act, container, middle, point, surface, tooltips } = yield* drawChart(StackedBarCases.sales);
+        const { offsetWidth, offsetHeight } = surface;
+        const june = { x: middle('Jun'), y: offsetHeight - 40 };
+        yield* point(june.x, june.y);
+        const upright = tooltips();
+        yield* act(() => userEvent.hover(container.querySelector('figcaption') ?? container));
+        const transform = 'rotate(30deg) scale(0.5)';
+        container.style.transform = transform;
+        const { left, right, top, bottom } = surface.getBoundingClientRect();
+        const turned = new DOMMatrix(transform).transformPoint({ x: june.x - offsetWidth / 2, y: june.y - offsetHeight / 2 });
+        const at = { x: (left + right) / 2 + turned.x, y: (top + bottom) / 2 + turned.y };
+        yield* act(() => userEvent.pointer([{ coords: { x: at.x - 3, y: at.y } }, { coords: at }]));
+
+        assert.match(upright[0] ?? '', /^Jun /v);
+        assert.deepStrictEqual(tooltips(), upright);
+
+        yield* act(() => userEvent.pointer([{ coords: at, keys: '[MouseLeft]' }, { coords: { x: at.x - 120, y: at.y } }]));
+
+        assert.deepStrictEqual(tooltips(), upright);
+    }),
+);
+
 it.effect.each([
     { reading: 'left to right', drawn: drawChart(StackedBarCases.sales) },
     { reading: 'right to left', drawn: drawChart(StackedBarCases.persian, { dir: 'rtl', lang: 'fa' }) },
