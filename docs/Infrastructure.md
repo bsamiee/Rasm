@@ -82,7 +82,7 @@ Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EX
 - Cloudflare refuses entries above 100 MB, which `nx-cache` accepts
 - Reads of the Nx cache take no token. Writes take `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`, and Nx uploads nothing without it
 - Compilers, clang-tidy and vcpkg share results at `compiler-cache` on Derby's disk, behind every machine's own disk cache
-- Reads of `compiler-cache` take no token, writes take the Nx cache token as `SCCACHE_WEBDAV_PASSWORD`, and results leave 14 days after upload
+- Reads of `compiler-cache` take no token, writes take the Nx cache token as `SCCACHE_WEBDAV_PASSWORD`, and results leave 3 days after their last read
 - Machines key compiles alike: Rust profiles set `trim-paths = "all"`, and Linux builders name Cargo's home `/usr/local/cargo`
 - Each compiling shell names Cargo's home, its Rust toolchain and the checkout root as sccache base directories
 - Repositories share Rust results with Rasm once their profiles, `rustflags`, Forge pin and Cargo `build-dir` below the checkout root equal Rasm's
