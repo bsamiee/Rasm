@@ -8,9 +8,9 @@ import { Effect } from 'effect';
 
 const guestOf = (host: Element) => {
     const guest = document.createElement('div');
-    guest.toggleAttribute('data-arrival', true);
+    guest.toggleAttribute('data-entrance', true);
     host.append(guest);
-    return () => globalThis.Number(getComputedStyle(guest).getPropertyValue('--arrival'));
+    return () => globalThis.Number(getComputedStyle(guest).getPropertyValue('--entrance'));
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------

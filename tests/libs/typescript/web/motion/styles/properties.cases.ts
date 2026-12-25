@@ -23,7 +23,7 @@ const Dial = Html.component({ name: 'Dial', props: Options, model: Schema.Null, 
                             .attrs({ 'data-phase': h.props.phase, role: 'img', 'aria-label': 'Dial' })
                             .style({
                                 ...(h.props.duration !== undefined && { '--phase-duration': h.props.duration }),
-                                ...(h.props.rest !== undefined && { '--phase-rest': `${h.props.rest}` }),
+                                ...(h.props.rest !== undefined && { '--phase-offset': `${h.props.rest}` }),
                                 blockSize: '100px',
                                 inlineSize: '100px',
                                 borderRadius: '50%',
@@ -35,7 +35,7 @@ const Dial = Html.component({ name: 'Dial', props: Options, model: Schema.Null, 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const SignalCases = Case.make(Dial, {
+const PropertiesCases = Case.make(Dial, {
     infinite: { props: Options.make({ phase: 'infinite' }) },
     alternate: { props: Options.make({ phase: 'alternate' }) },
     once: { props: Options.make({ phase: 'once' }) },
@@ -46,4 +46,4 @@ const SignalCases = Case.make(Dial, {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { SignalCases };
+export { PropertiesCases };

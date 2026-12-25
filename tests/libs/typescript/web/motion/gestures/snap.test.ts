@@ -33,5 +33,5 @@ it.each([
         { x: 400, y: 0 },
     ] as const;
 
-    assert.deepStrictEqual(Snap.land({ points, ...reach }, landing, { x: limits, y: {} }), place);
+    assert.deepStrictEqual(Snap.resolvePoint({ points, ...reach }, landing, { x: limits, y: {} }), place);
 });

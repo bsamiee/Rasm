@@ -15,9 +15,9 @@ class Momentum extends Schema.Class<Momentum, { readonly brand: unique symbol }>
 
     get duration(): Duration.Duration {
         const { velocity, deceleration, targetDistance = velocity } = this;
-        const natural = this.targetDistance === undefined ? Math.abs(velocity) / deceleration : (4 * targetDistance) / velocity;
-        const ahead = targetDistance * velocity > 0 ? natural : 0;
-        return Duration.max(this.minimumDuration, Duration.min(this.maximumDuration, Duration.seconds(ahead)));
+        const freeDuration = this.targetDistance === undefined ? Math.abs(velocity) / deceleration : (4 * targetDistance) / velocity;
+        const duration = targetDistance * velocity > 0 ? freeDuration : 0;
+        return Duration.max(this.minimumDuration, Duration.min(this.maximumDuration, Duration.seconds(duration)));
     }
 
     get distance(): number {

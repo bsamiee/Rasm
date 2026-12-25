@@ -9,7 +9,7 @@ const Options = Schema.Struct({ presses: Presses.Args, motion: Schema.optionalKe
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const glow = 'radial-gradient(circle at calc(50% + var(--press-x) * 50%) calc(50% + var(--press-y) * 50%), color-mix(in oklab, white calc(var(--press) * 60%), var(--color-accent-fill, teal)), var(--color-accent-fill, teal) calc(20% + var(--press-progress) * 80%))';
+const glow = 'radial-gradient(circle at calc(50% + var(--press-x) * 50%) calc(50% + var(--press-y) * 50%), color-mix(in oklab, white calc(var(--press-depth) * 60%), var(--color-accent-fill, teal)), var(--color-accent-fill, teal) calc(20% + var(--press-progress) * 80%))';
 
 const plate = { color: 'var(--color-neutral-text, black)', background: 'var(--color-panel, whitesmoke)' };
 
@@ -39,11 +39,11 @@ const PressesCases = Case.make(Pad, {
     few: { props: { presses: { limit: 3 } } },
     everywhere: { props: { presses: { ignore: '' } } },
     trail: { props: { presses: { limit: 7, trail: { spacing: 50, strength: 0.3 } } } },
-    pulse: { props: Options.make({ presses: { lifetime: Duration.minutes(1), repeat: { every: Duration.seconds(2), at: [0, -1], strength: 0.5 } } }) },
-    chance: { props: { presses: { lifetime: Duration.minutes(1), repeat: { every: Duration.seconds(2) } } } },
+    pulse: { props: Options.make({ presses: { lifetime: Duration.minutes(1), repeat: { interval: Duration.seconds(2), at: [0, -1], strength: 0.5 } } }) },
+    chance: { props: { presses: { lifetime: Duration.minutes(1), repeat: { interval: Duration.seconds(2) } } } },
     progress: { props: { presses: { progress: Duration.seconds(1) } } },
-    reduced: { props: Options.make({ motion: 'reduced', presses: { trail: { spacing: 50 }, repeat: { every: Duration.seconds(2) } } }) },
-    paused: { props: Options.make({ ambient: 'paused', presses: { repeat: { every: Duration.seconds(2) } } }) },
+    reduced: { props: Options.make({ motion: 'reduced', presses: { trail: { spacing: 50 }, repeat: { interval: Duration.seconds(2) } } }) },
+    paused: { props: Options.make({ ambient: 'paused', presses: { repeat: { interval: Duration.seconds(2) } } }) },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

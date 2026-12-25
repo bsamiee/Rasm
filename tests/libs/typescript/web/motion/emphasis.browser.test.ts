@@ -26,7 +26,7 @@ const open = Effect.fnUntraced(function* (state: (typeof EmphasisCases)[keyof ty
 
 const runs = (badge: Element) => badge.getAnimations().map(({ effect }) => effect?.getComputedTiming().iterations);
 
-const settles = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read).toStrictEqual(value));
+const expectEventually = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read).toStrictEqual(value));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ it.effect.each([
         const rest = read(badge);
         assert.deepStrictEqual(runs(badge), []);
         yield* press;
-        yield* settles(() => runs(badge).length, 1);
+        yield* expectEventually(() => runs(badge).length, 1);
         const shown = yield* Effect.forEach(state === EmphasisCases.flash ? [0, 0.25, 0.75] : [0, 0.5, 0.9999], (progress) => Effect.map(moves.seek({ progress }), () => Math.round(read(badge))));
         yield* moves.finish;
 
@@ -56,7 +56,7 @@ it.effect(
         const { badge, moves, press } = yield* open(EmphasisCases.shake, 'system');
         const { left } = badge.getBoundingClientRect();
         yield* press;
-        yield* settles(() => runs(badge), [1]);
+        yield* expectEventually(() => runs(badge), [1]);
         const swings = yield* Effect.forEach(
             Array.makeBy(6, (half) => (half + 0.5) / 6),
             (progress) => Effect.map(moves.seek({ progress }), () => badge.getBoundingClientRect().left - left),
@@ -73,14 +73,14 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { badge, press } = yield* open(EmphasisCases.cooled, 'system');
         yield* press;
-        yield* settles(() => runs(badge), [1]);
+        yield* expectEventually(() => runs(badge), [1]);
         yield* TestClock.adjust('4999 millis');
         yield* press;
-        yield* settles(() => runs(badge), [1]);
+        yield* expectEventually(() => runs(badge), [1]);
         yield* TestClock.adjust('1 millis');
         yield* press;
 
-        yield* settles(() => runs(badge), [1, 1]);
+        yield* expectEventually(() => runs(badge), [1, 1]);
     }),
 );
 
@@ -89,7 +89,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { badge, moves, press } = yield* open(EmphasisCases.endless, 'system');
         yield* press;
-        yield* settles(() => runs(badge), [1]);
+        yield* expectEventually(() => runs(badge), [1]);
         const first = badge.getAnimations();
         yield* moves.finish;
         yield* Effect.promise(() => vi.waitUntil(() => badge.getAnimations().some((animation) => !first.includes(animation))));
@@ -98,7 +98,7 @@ it.effect(
         assert.deepStrictEqual(runs(badge), [1]);
         yield* moves.finish;
 
-        yield* settles(() => runs(badge), []);
+        yield* expectEventually(() => runs(badge), []);
     }),
 );
 
@@ -126,6 +126,6 @@ it.effect(
         yield* emulateMedia({ reducedMotion: 'reduce' });
         yield* moves.finish;
 
-        yield* settles(() => runs(badge), []);
+        yield* expectEventually(() => runs(badge), []);
     }),
 );

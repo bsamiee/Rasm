@@ -24,7 +24,7 @@ const open = Effect.fnUntraced(function* (state: (typeof PhaseCases)[keyof typeo
         up: point({ keys: '[/MouseLeft]' }),
         moves: animationsOf(chip.element()),
         phase: () => number(chip.element(), '--phase'),
-        slices: () => Array.fromIterable(chip.element().querySelectorAll('[data-part]')).map((part) => number(part, '--slice')),
+        slices: () => Array.fromIterable(chip.element().querySelectorAll('[data-part]')).map((part) => number(part, '--staggered-phase')),
     };
 });
 

@@ -3,7 +3,7 @@ import { Transition } from '#/transition';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const scale = { 'spatial-fast': { travels: true, step: -1 }, spatial: { travels: true, step: 0 }, 'spatial-slow': { travels: true, step: 1 }, 'effects-fast': { travels: false, step: -1 }, effects: { travels: false, step: 0 }, 'effects-slow': { travels: false, step: 1 } } as const;
+const scale = { 'spatial-fast': { hasTravel: true, step: -1 }, spatial: { hasTravel: true, step: 0 }, 'spatial-slow': { hasTravel: true, step: 1 }, 'effects-fast': { hasTravel: false, step: -1 }, effects: { hasTravel: false, step: 0 }, 'effects-slow': { hasTravel: false, step: 1 } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

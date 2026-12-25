@@ -1,5 +1,5 @@
 import '@rasm/web-effects/styles/effects.css';
-import '@rasm/web-motion/styles/signal.css';
+import '@rasm/web-motion/styles/properties.css';
 import { Paint } from '@rasm/web-effects/paint';
 import { Blobs } from '@rasm/web-effects/programs/blobs';
 import { Cells } from '@rasm/web-effects/programs/cells';

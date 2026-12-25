@@ -80,8 +80,8 @@
         --scatter-far: calc(var(--scatter-radius, 0) + var(--scatter-travel, 0) * var(--scatter-coasted));
         --scatter-bearing: calc((var(--scatter-heading, 0) + var(--scatter-sweep, 0) * var(--scatter-age)) * 1deg);
         --scatter-fall: calc(var(--scatter-gravity, 0) * (var(--scatter-free) * var(--scatter-age) * var(--scatter-age) / 2 + (var(--scatter-age) - var(--scatter-coasted)) / (var(--scatter-drag, 0) + var(--scatter-free))));
-        --scatter-across: calc(var(--pointer-x, 0) * var(--pointer-present, 1) * var(--scatter-pull, 0) + var(--scatter-far) * cos(var(--scatter-bearing)));
-        --scatter-down: calc(var(--pointer-y, 0) * var(--pointer-present, 1) * var(--scatter-pull, 0) + var(--scatter-far) * sin(var(--scatter-bearing)) + var(--scatter-fall));
+        --scatter-across: calc(var(--pointer-x, 0) * var(--pointer-presence, 1) * var(--scatter-pull, 0) + var(--scatter-far) * cos(var(--scatter-bearing)));
+        --scatter-down: calc(var(--pointer-y, 0) * var(--pointer-presence, 1) * var(--scatter-pull, 0) + var(--scatter-far) * sin(var(--scatter-bearing)) + var(--scatter-fall));
         --scatter-hopped: calc(var(--scatter-hop, 0) * var(--scatter-past));
         --scatter-column: calc(var(--scatter-x, 0.5) + abs(sign(var(--scatter-hopped))) * (mod(var(--scatter-x, 0.5) + var(--scatter-hopped), 1) - var(--scatter-x, 0.5)));
         --scatter-left: calc(var(--scatter-column) * 100% - var(--scatter-size, 8) * 0.5px);

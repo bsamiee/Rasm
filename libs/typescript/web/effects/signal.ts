@@ -14,7 +14,7 @@ const CURVES = {
 
 class Signal extends Schema.Opaque<Signal>()(
     Schema.Struct({
-        follows: Schema.Union([Schema.Literals(['phase', 'arrival', 'press', 'pointer-x', 'pointer-y', 'pointer-near', 'pointer-present']), Schema.TemplateLiteral(['--', Schema.String])]),
+        follows: Schema.Union([Schema.Literals(['phase', 'entrance', 'press-depth', 'pointer-x', 'pointer-y', 'pointer-proximity', 'pointer-presence']), Schema.TemplateLiteral(['--', Schema.String])]),
         from: Schema.Finite,
         to: Schema.Finite,
         over: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])),

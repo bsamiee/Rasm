@@ -6,7 +6,7 @@ import { pixelsOf } from '@rasm/testing/web/pixels-of';
 import { Paint } from '@rasm/web-effects/paint';
 import { PaintLayer } from '@rasm/web-effects/paint-layer';
 import { Pattern } from '@rasm/web-effects/pattern';
-import { Arrival } from '@rasm/web-motion/arrival';
+import { Entrance } from '@rasm/web-motion/entrance';
 import { MotionScheme } from '@rasm/web-motion/scheme';
 import { Array, Effect, Schema } from 'effect';
 import { Component, Mount } from 'effect/ui';
@@ -45,8 +45,8 @@ const Card = Html.component({ name: 'Card', model: Schema.Null, message: Schema.
     view: (h) =>
         h.section
             .style({ blockSize: '200px' })
-            .onMount(Arrival({}).pipe(Mount.map(() => Component.noop)))
-            .children(PaintLayer.view(h, { arrival: true, opacity: { follows: 'arrival', from: 0, to: 1 }, paint: [red] })),
+            .onMount(Entrance({}).pipe(Mount.map(() => Component.noop)))
+            .children(PaintLayer.view(h, { entrance: true, opacity: { follows: 'entrance', from: 0, to: 1 }, paint: [red] })),
 });
 
 const text = { area: PaintLayer.Area.Text(), paint: [red] } as const;

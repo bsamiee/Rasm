@@ -31,12 +31,12 @@ const Badge = Html.component({ name: 'Badge', props: Props, model: Schema.Struct
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const EmphasisCases = Case.make(Badge, {
-    pulse: { props: Props.make({ offset: { scale: 1.2 } }) },
-    shake: { props: Props.make({ offset: { x: '6px' }, cycles: 3 }) },
-    flash: { props: Props.make({ offset: { opacity: 0.4 }, repetitions: 2 }) },
+    pulse: { props: Props.make({ keyframe: { scale: 1.2 } }) },
+    shake: { props: Props.make({ keyframe: { x: '6px' }, cycles: 3 }) },
+    flash: { props: Props.make({ keyframe: { opacity: 0.4 }, iterations: 2 }) },
     fill: { props: Props.make({}) },
-    cooled: { props: Props.make({ offset: { scale: 1.2 }, duration: Duration.minutes(10), cooldown: Duration.seconds(5) }) },
-    endless: { props: Props.make({ offset: { rotate: '6deg' }, cycles: 2, endless: true }) },
+    cooled: { props: Props.make({ keyframe: { scale: 1.2 }, duration: Duration.minutes(10), cooldown: Duration.seconds(5) }) },
+    endless: { props: Props.make({ keyframe: { rotate: '6deg' }, cycles: 2, endless: true }) },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

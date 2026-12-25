@@ -12,10 +12,10 @@ const Message = UiSchema.TaggedEnum({ Reported: { event: Drag.Event }, Returned:
 
 const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="48"><rect width="100" height="48" fill="teal"/></svg>')}`;
 
-const Card = Html.component({ name: 'Card', props: Drag.Args, model: Schema.Struct({ offset: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }), heard: Schema.String }), message: Message }).make({
-    init: () => ({ heard: '', offset: { x: 0, y: 0 } }),
-    update: { Reported: ($, { event }) => $.set({ heard: `${$.model.heard} ${event._tag}`.trim(), offset: event._tag === 'Settled' ? event.offset : $.model.offset }), Returned: ($) => $.set({ heard: '', offset: { x: 0, y: 0 } }), Lifted: ($) => $.evolve({ offset: { x: 0, y: 80 } }) },
-    view: (h, { offset, heard }) =>
+const Card = Html.component({ name: 'Card', props: Drag.Args, model: Schema.Struct({ offset: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }), reports: Schema.String }), message: Message }).make({
+    init: () => ({ reports: '', offset: { x: 0, y: 0 } }),
+    update: { Reported: ($, { event }) => $.set({ reports: `${$.model.reports} ${event._tag}`.trim(), offset: event._tag === 'Settled' ? event.offset : $.model.offset }), Returned: ($) => $.set({ reports: '', offset: { x: 0, y: 0 } }), Lifted: ($) => $.evolve({ offset: { x: 0, y: 80 } }) },
+    view: (h, { offset, reports }) =>
         h.div.children(
             h.div
                 .attr('data-frame', '')
@@ -32,7 +32,7 @@ const Card = Html.component({ name: 'Card', props: Drag.Args, model: Schema.Stru
                 ),
             h.button.on('click', Message.Returned()).children('Return the card'),
             h.button.on('click', Message.Lifted()).children('Lower the card'),
-            h.output(heard),
+            h.output(reports),
         ),
 });
 

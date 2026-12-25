@@ -59,7 +59,7 @@ const LayoutTransitionCases = Case.make(Board, {
     reorder: { props: { pin: true } },
     surface: { props: LayoutTransition.Args.make({ size: 'surface' }) },
     clip: { props: LayoutTransition.Args.make({ size: 'clip' }) },
-    soft: { props: LayoutTransition.Args.make({ size: 'clip', soft: 20 }) },
+    feather: { props: LayoutTransition.Args.make({ size: 'clip', feather: 20 }) },
     arc: { props: { arc: { strength: 0.4 } } },
     idle: { props: LayoutTransition.Args.make({ when: ':not([aria-busy="true"])' }) },
 });

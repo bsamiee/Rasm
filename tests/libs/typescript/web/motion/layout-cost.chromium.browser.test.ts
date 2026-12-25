@@ -10,9 +10,9 @@ import { Array, Effect, Record } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
 import type { Case } from 'effect/ui/testing';
 import { page, userEvent } from 'vitest/browser';
+import { ArrangementCases } from '#/arrangement.cases';
 import { DisclosureCases } from '#/disclosure.cases';
 import { EmphasisCases } from '#/emphasis.cases';
-import { FormationCases } from '#/formation.cases';
 import { LayoutTransitionCases } from '#/layout-transition.cases';
 import { MarqueeCases } from '#/marquee.cases';
 import { PresenceCases } from '#/presence.cases';
@@ -30,10 +30,10 @@ const cases: readonly { readonly move: string; readonly state: Case.Case<Case.An
     { move: 'an endless band', state: MarqueeCases.held, press: 'Start' },
     { move: 'a badge that swells', state: EmphasisCases.pulse, press: 'Count up' },
     { move: 'a tile that grows as a surface', state: LayoutTransitionCases.surface, press: 'Grow the plan' },
-    { move: 'a tile that grows behind a soft edge', state: LayoutTransitionCases.soft, press: 'Grow the plan' },
+    { move: 'a tile that grows behind a soft edge', state: LayoutTransitionCases.feather, press: 'Grow the plan' },
     { move: 'text that changes', state: TextTransitionCases.wrapped, press: 'Next' },
     { move: 'a number that rolls', state: TextTransitionCases.price, press: 'Next' },
-    { move: 'a wheel that turns to its next card', state: FormationCases.wheel, press: 'Next' },
+    { move: 'a wheel that turns to its next card', state: ArrangementCases.wheel, press: 'Next' },
 ];
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -2,13 +2,13 @@ import '@rasm/web-motion/styles/motion.css';
 import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Follow } from '@rasm/web-motion/follow';
+import { PropertyTransition } from '@rasm/web-motion/property-transition';
 import { Transition } from '@rasm/web-motion/transition';
 import { Array, Effect, Queue, Stream } from 'effect';
 import { HtmlSubscription } from 'effect/ui/html';
 import { TestAnimationFrames } from 'effect/ui/html/testing';
 import { page, userEvent } from 'vitest/browser';
-import { FollowCases } from '#/follow.cases';
+import { PropertyTransitionCases } from '#/property-transition.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -24,14 +24,14 @@ const critical = ({ from, to, velocity, visual }: { readonly from: number; reado
     return { value: to + (offset + rate * seconds) * decay, velocity: (rate - omega * (offset + rate * seconds)) * decay };
 };
 
-const follow = Effect.fnUntraced(function* (first: typeof Follow.Args.Type, travel: string) {
+const startTransition = Effect.fnUntraced(function* (first: typeof PropertyTransition.Args.Type, travel: string) {
     const node = yield* attachElement('div');
     node.style.setProperty('--motion-travel', travel);
     const frames = TestAnimationFrames.make();
     const listening = new Set<symbol>();
-    const goals = yield* Queue.unbounded<typeof Follow.Args.Type>();
-    yield* Queue.offer(goals, first);
-    yield* Follow.stream(node, first, Stream.fromQueue(goals)).pipe(
+    const argsQueue = yield* Queue.unbounded<typeof PropertyTransition.Args.Type>();
+    yield* Queue.offer(argsQueue, first);
+    yield* PropertyTransition.stream(node, first, Stream.fromQueue(argsQueue)).pipe(
         Stream.runDrain,
         Effect.provideService(HtmlSubscription.AnimationFrames, {
             now: frames.now,
@@ -52,7 +52,7 @@ const follow = Effect.fnUntraced(function* (first: typeof Follow.Args.Type, trav
         node,
         idle: () => listening.size === 0,
         fire: (delta: number) => Effect.sync(() => frames.fire(delta)),
-        aim: (next: typeof Follow.Args.Type) => Effect.andThen(Queue.offer(goals, next), Effect.repeat(Effect.yieldNow, { times: 10 })),
+        retarget: (next: typeof PropertyTransition.Args.Type) => Effect.andThen(Queue.offer(argsQueue, next), Effect.repeat(Effect.yieldNow, { times: 10 })),
         read: (name: string) => ({ value: Number.parseFloat(node.style.getPropertyValue(name)), velocity: Number.parseFloat(node.style.getPropertyValue(`${name}-velocity`)) }),
     };
 });
@@ -67,7 +67,7 @@ const near = (actual: { readonly value: number; readonly velocity: number }, exp
 it.effect(
     'stands at its first goal, carries each value to its next one by a transition of its own, and rests there',
     Effect.fnUntraced(function* () {
-        const { aim, fire, idle, read } = yield* follow({ values: { '--level': { to: 10 }, '--lean': { to: 0, transition: quick } }, transition: slow }, '1');
+        const { retarget, fire, idle, read } = yield* startTransition({ properties: { '--level': { to: 10 }, '--lean': { to: 0, transition: quick } }, transition: slow }, '1');
         assert.deepStrictEqual(
             [read('--level'), read('--lean')],
             [
@@ -77,7 +77,7 @@ it.effect(
         );
         yield* fire(16);
         assert.isTrue(idle());
-        yield* aim({ values: { '--level': { to: 60 }, '--lean': { to: 1, transition: quick } }, transition: slow });
+        yield* retarget({ properties: { '--level': { to: 60 }, '--lean': { to: 1, transition: quick } }, transition: slow });
         yield* fire(80);
         near(read('--level'), critical({ from: 10, to: 60, velocity: 0, visual: 0.6 }, 0.08));
         near(read('--lean'), critical({ from: 0, to: 1, velocity: 0, visual: 0.1 }, 0.08));
@@ -97,11 +97,11 @@ it.effect(
 it.effect(
     'turns back from where it is and at the speed it has, on a transition of another length',
     Effect.fnUntraced(function* () {
-        const { aim, fire, read } = yield* follow({ values: { '--level': { to: 0 } }, transition: slow }, '1');
-        yield* aim({ values: { '--level': { to: 100 } }, transition: slow });
+        const { retarget, fire, read } = yield* startTransition({ properties: { '--level': { to: 0 } }, transition: slow }, '1');
+        yield* retarget({ properties: { '--level': { to: 100 } }, transition: slow });
         yield* fire(200);
         const passed = critical({ from: 0, to: 100, velocity: 0, visual: 0.6 }, 0.2);
-        yield* aim({ values: { '--level': { to: 0 } }, transition: quick });
+        yield* retarget({ properties: { '--level': { to: 0 } }, transition: quick });
         near(read('--level'), passed);
         yield* fire(30);
 
@@ -112,10 +112,10 @@ it.effect(
 it.effect(
     'passes the end of a cycle the short way, step after step',
     Effect.fnUntraced(function* () {
-        const goals = [8, 9, 0, 1];
-        const { aim, fire, read } = yield* follow({ values: { '--position': { to: 7, cycle: 10 } }, transition: quick }, '1');
-        const reached = yield* Effect.forEach(goals, (to) =>
-            aim({ values: { '--position': { to, cycle: 10 } }, transition: quick }).pipe(
+        const argsQueue = [8, 9, 0, 1];
+        const { retarget, fire, read } = yield* startTransition({ properties: { '--position': { to: 7, period: 10 } }, transition: quick }, '1');
+        const reached = yield* Effect.forEach(argsQueue, (to) =>
+            retarget({ properties: { '--position': { to, period: 10 } }, transition: quick }).pipe(
                 Effect.andThen(fire(5000)),
                 Effect.map(() => read('--position').value),
             ),
@@ -128,8 +128,8 @@ it.effect(
 it.effect(
     'jumps to its goal in a region that reduces motion',
     Effect.fnUntraced(function* () {
-        const { aim, read } = yield* follow({ values: { '--level': { to: 0 } }, transition: slow }, '0');
-        yield* aim({ values: { '--level': { to: 100 } }, transition: slow });
+        const { retarget, read } = yield* startTransition({ properties: { '--level': { to: 0 } }, transition: slow }, '0');
+        yield* retarget({ properties: { '--level': { to: 100 } }, transition: slow });
 
         assert.deepStrictEqual(read('--level'), { value: 100, velocity: 0 });
     }),
@@ -138,10 +138,10 @@ it.effect(
 it.effect(
     'takes back a value it is no longer given and leaves the others on their way',
     Effect.fnUntraced(function* () {
-        const { aim, fire, node, read } = yield* follow({ values: { '--level': { to: 0 }, '--lean': { to: 0 } }, transition: slow }, '1');
-        yield* aim({ values: { '--level': { to: 100 }, '--lean': { to: 1 } }, transition: slow });
+        const { retarget, fire, node, read } = yield* startTransition({ properties: { '--level': { to: 0 }, '--lean': { to: 0 } }, transition: slow }, '1');
+        yield* retarget({ properties: { '--level': { to: 100 }, '--lean': { to: 1 } }, transition: slow });
         yield* fire(100);
-        yield* aim({ values: { '--level': { to: 100 } }, transition: slow });
+        yield* retarget({ properties: { '--level': { to: 100 } }, transition: slow });
         yield* fire(100);
 
         assert.deepStrictEqual(
@@ -155,7 +155,7 @@ it.effect(
 it.effect(
     'carries what a component states to its element, frame by frame',
     Effect.fnUntraced(function* () {
-        const { container } = yield* openCase(FollowCases.gauge);
+        const { container } = yield* openCase(PropertyTransitionCases.gauge);
         container.style.setProperty('--motion-travel', '1');
         const gauge = page.getByRole('meter', { name: 'Tank' }).element();
         const level = () => Number.parseFloat(getComputedStyle(gauge).getPropertyValue('--level'));

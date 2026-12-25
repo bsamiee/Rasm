@@ -268,7 +268,7 @@ class Shader extends Schema.Opaque<Shader>()(Schema.Struct(fields)) {
                 { follows: 'pointer-x', from: 0, to: 1 },
                 { follows: 'pointer-y', from: 0, to: 1 },
             ] as const,
-            presence: { follows: 'pointer-present', from: 0, to: 1 } as const,
+            presence: { follows: 'pointer-presence', from: 0, to: 1 } as const,
             ...influence,
         };
         const properties = Array.dedupe(['--shader-ramp', '--motion-ambient', ...(stirring === undefined ? [] : ['--presses']), ...followed([stirring, first.speed, layers.map(({ params, domain, toneMap, ramp, records }) => [params, domain, toneMap, ramp, records])])]).filter(

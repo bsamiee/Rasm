@@ -15,12 +15,12 @@ const Chip = Html.component({ name: 'Chip', props: Props, model: Schema.Null, me
         h.div.style({ padding: '100px' }).children(
             h.button
                 .attrs({ 'data-phase': h.props.states, ...h.props.attributes })
-                .style({ inlineSize: '200px', blockSize: '60px', ...(h.props.transition !== undefined && { '--phase-in': h.props.transition, '--phase-out': h.props.transition }) })
+                .style({ inlineSize: '200px', blockSize: '60px', ...(h.props.transition !== undefined && { '--phase-enter': h.props.transition, '--phase-exit': h.props.transition }) })
                 .children(
                     h.span
-                        .attrs({ 'data-slice': '', 'data-stagger': h.props.stagger })
+                        .attrs({ 'data-staggered-phase': '', 'data-stagger': h.props.stagger })
                         .style({ display: 'flex' })
-                        .children(Array.makeBy(3, (index) => h.span.attr('data-part', `${index}`).style({ color: 'color-mix(in oklab, var(--color-accent-text, mediumblue) calc(100% * var(--slice)), var(--color-neutral-text, black))' }).children('Save'))),
+                        .children(Array.makeBy(3, (index) => h.span.attr('data-part', `${index}`).style({ color: 'color-mix(in oklab, var(--color-accent-text, mediumblue) calc(100% * var(--staggered-phase)), var(--color-neutral-text, black))' }).children('Save'))),
                 ),
         ),
 });

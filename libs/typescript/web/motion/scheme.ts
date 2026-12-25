@@ -10,18 +10,18 @@ class MotionScheme extends Schema.Class<MotionScheme, { readonly brand: unique s
     cycle: Schema.Duration.pipe(Schema.withConstructorDefault(Effect.succeed(Duration.seconds(4)))),
 }) {
     static readonly of = ({ visualDuration, ratio, bounce, ...rest }: { readonly visualDuration: Duration.Input; readonly ratio: number; readonly bounce: number; readonly stagger?: Duration.Duration; readonly cycle?: Duration.Duration }): MotionScheme =>
-        MotionScheme.make({ ...rest, transitions: Record.map(MotionToken.scale, ({ travels, step }) => Transition.spring(Duration.times(Duration.fromInputUnsafe(visualDuration), ratio ** step), travels ? bounce : 0)) });
+        MotionScheme.make({ ...rest, transitions: Record.map(MotionToken.scale, ({ hasTravel, step }) => Transition.spring(Duration.times(Duration.fromInputUnsafe(visualDuration), ratio ** step), hasTravel ? bounce : 0)) });
 
     static get default(): MotionScheme {
         return MotionScheme.of({ visualDuration: '150 millis', ratio: 1.5, bounce: 0.2 });
     }
 
     toCss({ selector = ':root', declarations = 'registered', layer = 'tokens' }: { readonly selector?: string | undefined; readonly declarations?: 'registered' | 'unregistered' | undefined; readonly layer?: string | null | undefined } = {}): string {
-        const tokens = MotionToken.literals.map((token) => ({ name: `--motion-${token}`, travels: MotionToken.scale[token].travels, ...this.transitions[token].timing() }));
-        const stopped = (names: typeof tokens) => names.map(({ name }) => [`${name}-duration`, '0s'] as const);
-        const still = [...stopped(tokens.filter(({ travels }) => travels)), ['--motion-travel', '0'], ['--motion-stagger', '0s'], ['--motion-ambient', 'paused'], ['--motion-scroll', 'auto']] as const;
+        const tokens = MotionToken.literals.map((token) => ({ name: `--motion-${token}`, hasTravel: MotionToken.scale[token].hasTravel, ...this.transitions[token].timing() }));
+        const zeroDurations = (names: typeof tokens) => names.map(({ name }) => [`${name}-duration`, '0s'] as const);
+        const still = [...zeroDurations(tokens.filter(({ hasTravel }) => hasTravel)), ['--motion-travel', '0'], ['--motion-stagger', '0s'], ['--motion-ambient', 'paused'], ['--motion-scroll', 'auto']] as const;
         const rules = [
-            block(selector, [
+            formatRule(selector, [
                 ...tokens.flatMap(({ name, duration, easing }) => Record.toEntries({ [`${name}-duration`]: `${duration / 1000}s`, [`${name}-easing`]: easing })),
                 ['--motion-travel', '1'],
                 ['--motion-stagger', `${Duration.toSeconds(this.stagger)}s`],
@@ -29,16 +29,16 @@ class MotionScheme extends Schema.Class<MotionScheme, { readonly brand: unique s
                 ['--motion-ambient', 'running'],
                 ['--motion-scroll', 'smooth'],
             ]),
-            `@media (prefers-reduced-motion: reduce) { ${block(selector, still)} }`,
-            block("[data-motion='reduced']", still),
-            block("[data-motion='disabled']", [...still, ...stopped(tokens)]),
-            block(
+            `@media (prefers-reduced-motion: reduce) { ${formatRule(selector, still)} }`,
+            formatRule("[data-motion='reduced']", still),
+            formatRule("[data-motion='disabled']", [...still, ...zeroDurations(tokens)]),
+            formatRule(
                 `${selector}, [data-motion]`,
                 tokens.map(({ name }) => [name, `var(${name}-duration) var(${name}-easing)`]),
             ),
         ].join('\n');
-        const registered = Record.collect(Record.fromEntries([...stopped(tokens), ['--motion-stagger', '0s'], ['--motion-cycle', '4s'], ['--motion-travel', '1']]), (name, initial) =>
-            block(`@property ${name}`, [
+        const registered = Record.collect(Record.fromEntries([...zeroDurations(tokens), ['--motion-stagger', '0s'], ['--motion-cycle', '4s'], ['--motion-travel', '1']]), (name, initial) =>
+            formatRule(`@property ${name}`, [
                 ['syntax', initial.endsWith('s') ? "'<time>'" : "'<number>'"],
                 ['inherits', 'true'],
                 ['initial-value', initial],
@@ -50,7 +50,7 @@ class MotionScheme extends Schema.Class<MotionScheme, { readonly brand: unique s
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const block = (header: string, declarations: readonly (readonly [name: string, value: string])[]) => `${header} { ${declarations.map(([name, value]) => `${name}: ${value};`).join(' ')} }`;
+const formatRule = (header: string, declarations: readonly (readonly [name: string, value: string])[]) => `${header} { ${declarations.map(([name, value]) => `${name}: ${value};`).join(' ')} }`;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

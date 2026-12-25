@@ -14,7 +14,7 @@ class RubberBand extends Schema.Class<RubberBand, { readonly brand: unique symbo
         return pull === edge ? { value: edge, derivative: 1 } : { value: edge + given / tired, derivative: this.resistance / tired ** 2 };
     }
 
-    pull(value: number, limits: typeof Limits.Type, extent: number): number {
+    invert(value: number, limits: typeof Limits.Type, extent: number): number {
         const edge = Number.clamp(value, { minimum: -Infinity, maximum: Infinity, ...limits });
         const share = Math.min(Math.abs(value - edge) / extent, 1 - globalThis.Number.EPSILON);
         return value === edge || extent === 0 ? edge : edge + (value - edge) / (this.resistance * (1 - share));

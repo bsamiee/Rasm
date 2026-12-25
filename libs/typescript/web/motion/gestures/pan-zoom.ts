@@ -10,7 +10,7 @@ import { MotionToken } from '#/token';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const QUIET = Duration.millis(150);
+const SCROLL_END_DELAY = Duration.millis(150);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ const Args = Schema.Struct({
     rotate: Schema.optionalKey(Schema.Boolean),
     scroll: Schema.optionalKey(Schema.Struct({ x: RubberBand.Limits, y: RubberBand.Limits })),
     wheelSpeed: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
-    quiet: Schema.optionalKey(Schema.Duration),
+    scrollEndDelay: Schema.optionalKey(Schema.Duration),
     momentum: Schema.optionalKey(Momentum.Options),
 });
 
@@ -102,7 +102,7 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
             pinches,
             holds: () => Option.isSome(MutableRef.get(pending)) && Option.isNone(MutableRef.get(coasting)),
             dropped: () => {
-                MutableRef.update(pinching, (held) => (held === 'running' ? 'halted' : held));
+                MutableRef.update(pinching, (previous) => (previous === 'running' ? 'halted' : previous));
                 drop();
             },
         });
@@ -124,7 +124,7 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
                         return {
                             onPinch: pinch,
                             onComplete: ({ type }) => {
-                                MutableRef.update(pinching, (held) => (held === 'running' ? 'idle' : held));
+                                MutableRef.update(pinching, (previous) => (previous === 'running' ? 'idle' : previous));
                                 settle(type === 'pointercancel');
                             },
                         };
@@ -134,7 +134,7 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
             (remove) => Effect.sync(remove),
         );
         const rest = () => {
-            MutableRef.update(pinching, (held) => (held === 'halted' ? 'idle' : held));
+            MutableRef.update(pinching, (previous) => (previous === 'halted' ? 'idle' : previous));
         };
         const zoom = (event: WheelEvent) => {
             const { deltaX, deltaY, deltaMode, clientX, clientY, ctrlKey, metaKey } = event;
@@ -150,8 +150,8 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
             const unit = deltaMode === WheelEvent.DOM_DELTA_PAGE ? node.clientHeight : 1;
             const delta = Pan.toLocal(space, { x: -deltaX * unit, y: -deltaY * unit, w: 0 });
             const { origin, delta: before } = Option.getOrElse(MutableRef.get(pending), () => Change.make({ origin: Pan.toLocal(space, { x: clientX, y: clientY }) }));
-            const starts = !disabled && Option.isNone(MutableRef.get(pending)) && (inside(scroll.x)(delta.x) !== 0 || inside(scroll.y)(delta.y) !== 0);
-            const taken = !ctrlKey && !metaKey && scrolling.pipe(MutableRef.updateAndGet(Option.orElseSome(() => starts)), Option.contains(true));
+            const isScrollable = !disabled && Option.isNone(MutableRef.get(pending)) && (inside(scroll.x)(delta.x) !== 0 || inside(scroll.y)(delta.y) !== 0);
+            const taken = !ctrlKey && !metaKey && scrolling.pipe(MutableRef.updateAndGet(Option.orElseSome(() => isScrollable)), Option.contains(true));
             if (taken) {
                 event.preventDefault();
                 preview(Change.make({ origin, delta: { x: before.x + delta.x, y: before.y + delta.y } }));
@@ -165,7 +165,7 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
             }
         });
         const wait = () => {
-            schedule(Effect.delay(ended, latest().quiet ?? QUIET));
+            schedule(Effect.delay(ended, latest().scrollEndDelay ?? SCROLL_END_DELAY));
         };
         const refuse = (event: TouchEvent) => {
             if (event.cancelable && event.touches.length > 1 && pinches() && latest().disabled !== true) {
@@ -180,7 +180,7 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
         node.addEventListener(
             'click',
             (event) => {
-                if (event.detail > 0 && Pan.lands(node, event, latest())) {
+                if (event.detail > 0 && Pan.canStart(node, event, latest())) {
                     emit(Event.cases.Tapped.make({ point: Pan.toLocal(space, { x: event.clientX, y: event.clientY }), count: event.detail }));
                 }
             },

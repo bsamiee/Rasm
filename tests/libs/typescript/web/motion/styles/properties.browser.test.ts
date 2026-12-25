@@ -6,11 +6,11 @@ import { MotionScheme } from '@rasm/web-motion/scheme';
 import { Duration, Effect } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { page } from 'vitest/browser';
-import { SignalCases } from '#/styles/signal.cases';
+import { PropertiesCases } from '#/styles/properties.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const open = Effect.fnUntraced(function* (state: (typeof SignalCases)[keyof typeof SignalCases], policy: string) {
+const open = Effect.fnUntraced(function* (state: (typeof PropertiesCases)[keyof typeof PropertiesCases], policy: string) {
     yield* attachElement('style', { textContent: MotionScheme.of({ visualDuration: '200 millis', ratio: 2, bounce: 0, cycle: Duration.seconds(10) }).toCss() });
     const container = yield* attachElement('main');
     container.dataset['motion'] = policy;
@@ -22,8 +22,8 @@ const open = Effect.fnUntraced(function* (state: (typeof SignalCases)[keyof type
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
-    { mode: 'infinite', state: SignalCases.infinite, phases: [0.25, 0.5, 0.875] },
-    { mode: 'alternate', state: SignalCases.alternate, phases: [0.5, 1, 0.25] },
+    { mode: 'infinite', state: PropertiesCases.infinite, phases: [0.25, 0.5, 0.875] },
+    { mode: 'alternate', state: PropertiesCases.alternate, phases: [0.5, 1, 0.25] },
 ])(
     'runs through one $mode cycle of the theme ',
     Effect.fnUntraced(function* ({ state, phases }) {
@@ -36,7 +36,7 @@ it.effect.each([
 it.effect(
     'runs once and stays at its end',
     Effect.fnUntraced(function* () {
-        const { phase, moves } = yield* open(SignalCases.once, 'system');
+        const { phase, moves } = yield* open(PropertiesCases.once, 'system');
         const read = yield* Effect.forEach([0, 0.25, 1, 2], (share) => Effect.map(moves.seek({ progress: share }), phase));
         assert.deepStrictEqual(read, [0, 0.25, 1, 1]);
     }),
@@ -45,7 +45,7 @@ it.effect(
 it.effect(
     'follows the element through the frame it scrolls in',
     Effect.fnUntraced(function* () {
-        const { phase } = yield* open(SignalCases.progress, 'system');
+        const { phase } = yield* open(PropertiesCases.progress, 'system');
         const frame = page.getByRole('region', { name: 'Frame' }).element();
         yield* Effect.forEach(
             [
@@ -63,11 +63,11 @@ it.effect(
 );
 
 it.effect.each([
-    { state: SignalCases.infinite, held: ['paused', 0] },
-    { state: SignalCases.alternate, held: ['paused', 0] },
-    { state: SignalCases.once, held: ['finished', 1] },
-    { state: SignalCases.timed, held: ['finished', 1] },
-    { state: SignalCases.resting, held: ['paused', 0.4] },
+    { state: PropertiesCases.infinite, held: ['paused', 0] },
+    { state: PropertiesCases.alternate, held: ['paused', 0] },
+    { state: PropertiesCases.once, held: ['finished', 1] },
+    { state: PropertiesCases.timed, held: ['finished', 1] },
+    { state: PropertiesCases.resting, held: ['paused', 0.4] },
 ])(
     'stands $held.0 at $held.1 under reduced motion',
     Effect.fnUntraced(function* ({ state, held }) {

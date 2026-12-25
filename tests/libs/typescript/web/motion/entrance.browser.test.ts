@@ -6,11 +6,11 @@ import { Effect } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { vi } from 'vitest';
 import { page } from 'vitest/browser';
-import { ArrivalCases } from '#/arrival.cases';
+import { EntranceCases } from '#/entrance.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const open = Effect.fnUntraced(function* (state: (typeof ArrivalCases)[keyof typeof ArrivalCases]) {
+const open = Effect.fnUntraced(function* (state: (typeof EntranceCases)[keyof typeof EntranceCases]) {
     yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
     yield* BrowserCase.mount(state, yield* attachElement('main'));
     const frame = page.getByRole('region', { name: 'Frame' }).element();
@@ -28,7 +28,7 @@ const open = Effect.fnUntraced(function* (state: (typeof ArrivalCases)[keyof typ
 it.effect(
     'lets each card arrive once, as half of it comes into view, and hides nothing a reader saw first',
     Effect.fnUntraced(function* () {
-        const { opacity, waits, reports, scroll } = yield* open(ArrivalCases.once);
+        const { opacity, waits, reports, scroll } = yield* open(EntranceCases.once);
         yield* waits(['Second', 'Third']);
         assert.strictEqual(opacity('First'), 1);
         yield* scroll(160);
@@ -46,7 +46,7 @@ it.effect(
 it.effect(
     'lets a card arrive that has to be whole in view, although it waits below its place',
     Effect.fnUntraced(function* () {
-        const { waits, scroll } = yield* open(ArrivalCases.whole);
+        const { waits, scroll } = yield* open(EntranceCases.whole);
         yield* waits(['Second', 'Third']);
         yield* scroll(290);
         yield* waits(['Second', 'Third']);
@@ -59,7 +59,7 @@ it.effect(
 it.effect(
     'takes a card back once it has left the view for good, where it repeats',
     Effect.fnUntraced(function* () {
-        const { waits, reports, scroll } = yield* open(ArrivalCases.repeated);
+        const { waits, reports, scroll } = yield* open(EntranceCases.repeated);
         yield* waits(['Second', 'Third']);
         yield* scroll(260);
         yield* waits(['First', 'Third']);

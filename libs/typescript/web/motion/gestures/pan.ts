@@ -27,7 +27,7 @@ interface Press {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const lands = (node: HTMLElement, event: PointerEvent, { handle, ignore, pointerTypes = Pointer.literals, disabled = false }: typeof Args.Type) => {
+const canStart = (node: HTMLElement, event: PointerEvent, { handle, ignore, pointerTypes = Pointer.literals, disabled = false }: typeof Args.Type) => {
     const path = event.composedPath();
     const inside = path.slice(0, path.indexOf(node) + 1).filter((element) => element instanceof Element);
     const on = (selector: string) => inside.some((element) => element.matches(selector));
@@ -47,7 +47,7 @@ const toLocal = (space: CoordinateSpace, point: DOMPointInit): typeof Point.Type
 
 const Pan = Object.assign(Args, {
     Point,
-    lands,
+    canStart,
     toLocal,
     listen: Effect.fnUntraced(function* ({
         node,
@@ -162,7 +162,7 @@ const Pan = Object.assign(Args, {
         node.addEventListener(
             'pointerdown',
             (down) => {
-                if (down.isPrimary && latest().pan !== false && lands(node, down, latest())) {
+                if (down.isPrimary && latest().pan !== false && canStart(node, down, latest())) {
                     cancel();
                     start(down);
                 }

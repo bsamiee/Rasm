@@ -29,13 +29,13 @@ const Presence = {
     of: <A, I>({ item, key }: { readonly item: Schema.Codec<A, I>; readonly key: (item: A) => string }) => {
         const Items = Schema.Array(item);
         const Leaving = Schema.Struct({ key: Schema.String, item, after: Schema.NullOr(Schema.String) });
-        const Message = UiSchema.TaggedEnum({ Changed: { previous: Items }, Left: { key: Schema.String } });
+        const Message = UiSchema.TaggedEnum({ Changed: { previous: Items }, Exited: { key: Schema.String } });
         const draw = (items: readonly A[], held: readonly (typeof Leaving.Type)[], waits: boolean) => {
             const followers = Map.groupBy(held, ({ after }) => after);
-            const behind = (anchor: string | null) => (followers.get(anchor) ?? []).map((entry) => ({ key: entry.key, item: entry.item, leaving: true }));
+            const followersOf = (anchor: string | null) => (followers.get(anchor) ?? []).map((entry) => ({ key: entry.key, item: entry.item, leaving: true }));
             const staying = items.map((each) => ({ key: key(each), item: each, leaving: false }));
-            const shown = [...behind(null), ...staying.flatMap((entry) => [entry, ...behind(entry.key)])];
-            return waits && held.length > 0 ? shown.filter((entry) => entry.leaving) : shown;
+            const arranged = [...followersOf(null), ...staying.flatMap((entry) => [entry, ...followersOf(entry.key)])];
+            return waits && held.length > 0 ? arranged.filter((entry) => entry.leaving) : arranged;
         };
         return Html.component({
             name: 'Presence',
@@ -51,14 +51,14 @@ const Presence = {
                     const { items, wait = false } = $.props;
                     const present = new Set(items.map(key));
                     const known = new Set($.model.leaving.map((entry) => entry.key));
-                    const shown = draw(previous, $.model.leaving, wait);
-                    const anchors = Array.scan<(typeof shown)[number], string | null>(shown, null, (anchor, entry) => (present.has(entry.key) ? entry.key : anchor));
-                    const leaving = Array.zip(shown, anchors).flatMap(([entry, after]) => (present.has(entry.key) ? [] : [{ key: entry.key, item: entry.item, after }]));
-                    const kept = new Set(wait && leaving.length > 0 ? [] : shown.map((entry) => entry.key));
-                    const exits = leaving.filter((entry) => !known.has(entry.key)).map((entry) => Command.map(HtmlCommand.WaitForAnimations.make({ ref: Item.at(entry.key) }), () => Message.Left({ key: entry.key })));
+                    const arranged = draw(previous, $.model.leaving, wait);
+                    const anchors = Array.scan<(typeof arranged)[number], string | null>(arranged, null, (anchor, entry) => (present.has(entry.key) ? entry.key : anchor));
+                    const leaving = Array.zip(arranged, anchors).flatMap(([entry, after]) => (present.has(entry.key) ? [] : [{ key: entry.key, item: entry.item, after }]));
+                    const kept = new Set(wait && leaving.length > 0 ? [] : arranged.map((entry) => entry.key));
+                    const exits = leaving.filter((entry) => !known.has(entry.key)).map((entry) => Command.map(HtmlCommand.WaitForAnimations.make({ ref: Item.at(entry.key) }), () => Message.Exited({ key: entry.key })));
                     return $.set({ entered: [...present].filter((each) => !kept.has(each)), leaving }).run(...exits);
                 },
-                Left: ($, { key: left }) => {
+                Exited: ($, { key: left }) => {
                     const leaving = $.model.leaving.filter((entry) => entry.key !== left);
                     return $.evolve({ leaving }).emit(...(leaving.length === 0 && $.model.leaving.length > 0 ? [Events.Settled()] : []));
                 },

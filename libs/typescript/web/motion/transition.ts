@@ -57,7 +57,7 @@ class Transition extends Schema.Class<Transition, { readonly brand: unique symbo
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const responseOf = Function.memoize((curve: typeof Curve.Type) => {
-    const vibrating = (frequency: number, options: SpringOptions) => {
+    const makeSpring = (frequency: number, options: SpringOptions) => {
         const { damping, mass } = getSpringOptions(options);
         const step = spring({ ...options, ...PRECISE, keyframes: [0, 1] });
         const impulse = spring({ ...options, ...PRECISE, keyframes: [0, 0], velocity: 1 });
@@ -70,8 +70,8 @@ const responseOf = Function.memoize((curve: typeof Curve.Type) => {
         return { at, decay: damping / (2 * mass) };
     };
     return Curve.match(curve, {
-        Spring: ({ visualDuration, bounce }) => vibrating((2 * Math.PI) / Duration.toSeconds(visualDuration), { visualDuration: Duration.toSeconds(visualDuration), bounce }),
-        Physical: ({ stiffness, damping, mass }) => vibrating(Math.sqrt(stiffness / mass), { stiffness, damping, mass }),
+        Spring: ({ visualDuration, bounce }) => makeSpring((2 * Math.PI) / Duration.toSeconds(visualDuration), { visualDuration: Duration.toSeconds(visualDuration), bounce }),
+        Physical: ({ stiffness, damping, mass }) => makeSpring(Math.sqrt(stiffness / mass), { stiffness, damping, mass }),
         Bezier: ({ duration, points }) => {
             const end = Duration.toMillis(duration);
             const ease = cubicBezier(...points);

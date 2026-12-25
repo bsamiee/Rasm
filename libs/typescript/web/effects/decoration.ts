@@ -10,7 +10,7 @@ import { SvgFilter } from '#/svg-filter';
 
 const fields = {
     phase: Schema.optionalKey(Quantity.Cycle),
-    arrival: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))),
+    entrance: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))),
     stack: Schema.Literals(['under', 'over']).pipe(Schema.withConstructorDefault(Effect.succeed('under'))),
     blend: Schema.Literals(['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity', 'plus-lighter']).pipe(Schema.withConstructorDefault(Effect.succeed('normal'))),
     opacity: Quantity.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
@@ -39,9 +39,9 @@ const Decoration = {
     withGlow: <Msg, R>(h: Pick<Html.Tags<Msg>, 'span'>, glow: typeof Glow.Type | undefined, shape: View.Content<Msg, R>) => [glow !== undefined && h.span.style({ filter: `blur(${glow.blur}px) saturate(${glow.saturation})`, opacity: `calc(${Quantity.toCss(glow.opacity)})` }).children(shape), shape] as const,
     light: <Msg>(h: Pick<Html.Tags<Msg>, 'span'>, paint: readonly (typeof Paint.Type)[], { size, at }: typeof Along.Type, offsetPath: string) =>
         h.span.style({ background: paint.map(Paint.toCss).join(', '), inlineSize: `${size}px`, aspectRatio: '1', inset: 'auto', offsetPath, offsetDistance: Quantity.toPercentage(at) }),
-    view: <Msg, C extends View.Children<Msg>>(h: Pick<Html.Tags<Msg>, 'span'>, operation: string, { phase, arrival, stack, blend, opacity, bleed, ...cuts }: Schema.Struct.Type<typeof fields>, style: Html.Style, content: C) =>
+    view: <Msg, C extends View.Children<Msg>>(h: Pick<Html.Tags<Msg>, 'span'>, operation: string, { phase, entrance, stack, blend, opacity, bleed, ...cuts }: Schema.Struct.Type<typeof fields>, style: Html.Style, content: C) =>
         h.span
-            .attrs({ inert: '', 'data-effect': operation, 'data-stack': stack, 'data-arrival': arrival ? '' : undefined })
+            .attrs({ inert: '', 'data-effect': operation, 'data-stack': stack, 'data-entrance': entrance ? '' : undefined })
             .style({ '--effect-bleed': `${bleed}px`, mixBlendMode: blend, ...style })
             .children(
                 h.span

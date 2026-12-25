@@ -8,7 +8,7 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Props = Schema.Struct({ policy: MotionPolicy.Policy, travels: Schema.optionalKey(Schema.Boolean) });
+const Props = Schema.Struct({ policy: MotionPolicy.Policy, hasTravel: Schema.optionalKey(Schema.Boolean) });
 
 const Message = UiSchema.TaggedEnum({ Counted: {}, Settled: {} });
 
@@ -35,7 +35,7 @@ const Counter = Html.component({ name: 'Counter', props: Props, model: Schema.St
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ValueAnimationCases = Case.make(Counter, { counting: { props: Props.make({ policy: 'system' }) }, reduced: { props: Props.make({ policy: 'reduced' }) }, fading: { props: Props.make({ policy: 'reduced', travels: false }) } });
+const ValueAnimationCases = Case.make(Counter, { counting: { props: Props.make({ policy: 'system' }) }, reduced: { props: Props.make({ policy: 'reduced' }) }, fading: { props: Props.make({ policy: 'reduced', hasTravel: false }) } });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
