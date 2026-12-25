@@ -31,11 +31,11 @@ struct DiagramTests {
 
     @Test func aRouteSearchThroughACrowdedGraphEndsAtItsLimit() {
         let boxes = (0..<12).flatMap { column in (0..<12).map { row in CGRect(x: 100 + 60 * column, y: 60 * row, width: 40, height: 40) } }
-        func route(_ limits: GraphStyle.Edge) -> GraphRouteOutcome {
+        func route(_ limits: GraphStyle.Edge) -> Result<GraphEdgeRoute, GraphRouteFailure> {
             GraphEdgeRouter.route(GraphRouteRequest(start: CGPoint(x: 0, y: 20), end: CGPoint(x: 900, y: 680), style: .obstacleAware(clearance: 8), obstacles: boxes, edgeStyle: limits))
         }
-        expectNoDifference(route(GraphStyle.Edge(maximumRouteSteps: 10)).failure, .stepLimitReached)
-        #expect(route(.standard).route != nil)
+        #expect(throws: GraphRouteFailure.stepLimitReached) { try route(GraphStyle.Edge(maximumRouteSteps: 10)).get() }
+        #expect(throws: Never.self) { try route(.standard).get() }
     }
 
     @Test func aRoundedCornerOfAnEdgeIsAnArcOfItsRadius() {

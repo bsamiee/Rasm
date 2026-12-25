@@ -61,32 +61,6 @@ public struct GraphEdgeRoute: Equatable, Sendable {
     }
 }
 
-public enum GraphRouteOutcome: Equatable, Sendable {
-    case routed(GraphEdgeRoute)
-    case noRoute(GraphRouteFailure)
-
-    public var route: GraphEdgeRoute? {
-        switch self {
-        case .routed(let route): route
-        case .noRoute: nil
-        }
-    }
-
-    public var failure: GraphRouteFailure? {
-        switch self {
-        case .routed: nil
-        case .noRoute(let reason): reason
-        }
-    }
-
-    public func applying(_ transform: CGAffineTransform) -> Self {
-        switch self {
-        case .routed(let route): .routed(route.applying(transform))
-        case .noRoute(let failure): .noRoute(failure)
-        }
-    }
-}
-
 public struct GraphRouteRequest: Equatable, Hashable, Sendable {
     public let start: CGPoint
     public let end: CGPoint
@@ -279,7 +253,7 @@ struct GraphEdgeGeometry: Equatable, Sendable {
 public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable {
     private struct Entry: Equatable, Sendable {
         let request: GraphRouteRequest
-        let outcome: GraphRouteOutcome
+        let outcome: Result<GraphEdgeRoute, GraphRouteFailure>
     }
 
     private var entries: [EdgeID: Entry] = [:]
@@ -288,13 +262,13 @@ public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable 
 
     public var count: Int { entries.count }
 
-    public func cachedOutcome(for edgeID: EdgeID) -> GraphRouteOutcome? { entries[edgeID]?.outcome }
+    public func cachedOutcome(for edgeID: EdgeID) -> Result<GraphEdgeRoute, GraphRouteFailure>? { entries[edgeID]?.outcome }
 
-    public func cachedRoute(for edgeID: EdgeID) -> GraphEdgeRoute? { entries[edgeID]?.outcome.route }
+    public func cachedRoute(for edgeID: EdgeID) -> GraphEdgeRoute? { entries[edgeID].flatMap { try? $0.outcome.get() } }
 
-    func cachedOutcome(for edgeID: EdgeID, request: GraphRouteRequest) -> GraphRouteOutcome? { entries[edgeID].flatMap { $0.request == request ? $0.outcome : nil } }
+    func cachedOutcome(for edgeID: EdgeID, request: GraphRouteRequest) -> Result<GraphEdgeRoute, GraphRouteFailure>? { entries[edgeID].flatMap { $0.request == request ? $0.outcome : nil } }
 
-    public mutating func resolve(edgeID: EdgeID, request: GraphRouteRequest) -> GraphRouteOutcome {
+    public mutating func resolve(edgeID: EdgeID, request: GraphRouteRequest) -> Result<GraphEdgeRoute, GraphRouteFailure> {
         switch cachedOutcome(for: edgeID, request: request) {
         case let outcome?: return outcome
         case nil:
@@ -326,7 +300,7 @@ public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable 
 public struct GraphEdge<Label: View>: View {
     private enum Source {
         case endpoints(start: CGPoint, end: CGPoint, startEdge: Edge, endEdge: Edge, style: GraphEdgeStyle, clearance: CGFloat?)
-        case precomputed(GraphRouteOutcome, fallbackStart: CGPoint, fallbackEnd: CGPoint)
+        case precomputed(Result<GraphEdgeRoute, GraphRouteFailure>, fallbackStart: CGPoint, fallbackEnd: CGPoint)
     }
 
     @Environment(\.graphStyle) private var graphStyle
@@ -365,8 +339,8 @@ public struct GraphEdge<Label: View>: View {
     }
 
     public init(
-        outcome: GraphRouteOutcome, fallbackStart: CGPoint = .zero, fallbackEnd: CGPoint = .zero, isSelected: Bool = false, lineWidth: CGFloat? = nil, dash: [CGFloat] = [], color: Color? = nil,
-        accessibilityLabel: LocalizedStringResource? = nil, isViewportScaled: Bool = false, action: (() -> Void)? = nil, @ContentBuilder label: () -> Label = { EmptyView() }
+        outcome: Result<GraphEdgeRoute, GraphRouteFailure>, fallbackStart: CGPoint = .zero, fallbackEnd: CGPoint = .zero, isSelected: Bool = false, lineWidth: CGFloat? = nil, dash: [CGFloat] = [],
+        color: Color? = nil, accessibilityLabel: LocalizedStringResource? = nil, isViewportScaled: Bool = false, action: (() -> Void)? = nil, @ContentBuilder label: () -> Label = { EmptyView() }
     ) {
         source = .precomputed(outcome, fallbackStart: fallbackStart, fallbackEnd: fallbackEnd)
         self.isSelected = isSelected
@@ -388,8 +362,8 @@ public struct GraphEdge<Label: View>: View {
                     let geometry = GraphEdgeGeometry(start: start, end: end, startEdge: startEdge, endEdge: endEdge, style: style, clearance: clearance, edgeStyle: edgeStyle)
                     return (geometry.path, geometry.isValid ? geometry.midpoint : nil, nil)
                 }()
-            case .precomputed(.routed(let route), _, _): (route.path, route.labelAnchor, nil)
-            case .precomputed(.noRoute(let failure), let fallbackStart, let fallbackEnd):
+            case .precomputed(.success(let route), _, _): (route.path, route.labelAnchor, nil)
+            case .precomputed(.failure(let failure), let fallbackStart, let fallbackEnd):
                 {
                     let fallbackPath =
                         fallbackStart.isFinite && fallbackEnd.isFinite
@@ -462,22 +436,22 @@ public enum GraphEdgeRouter: Sendable {
         }
     }
 
-    public static func route(_ request: GraphRouteRequest, previous: GraphEdgeRoute? = nil) -> GraphRouteOutcome {
+    public static func route(_ request: GraphRouteRequest, previous: GraphEdgeRoute? = nil) -> Result<GraphEdgeRoute, GraphRouteFailure> {
         switch request.start.isFinite && request.end.isFinite {
-        case false: return .noRoute(.invalidEndpoints)
+        case false: return .failure(.invalidEndpoints)
         case true:
             switch request.style {
             case .straight:
                 let waypoints = collapseCollinear([request.start] + request.relays + [request.end])
-                return .routed(buildRoute(waypoints: waypoints, request: request, cornerRadius: 0, curvature: 0, smooth: false))
+                return .success(buildRoute(waypoints: waypoints, request: request, cornerRadius: 0, curvature: 0, smooth: false))
             case .bezier(let curvature):
                 let resolvedCurvature = curvature.flatMap { $0.isFinite ? max(request.edgeStyle.minimumCurvature, $0) : nil } ?? request.edgeStyle.curvature
                 let waypoints = collapseCollinear([request.start] + request.relays + [request.end])
-                return .routed(buildRoute(waypoints: waypoints, request: request, cornerRadius: 0, curvature: resolvedCurvature, smooth: true))
+                return .success(buildRoute(waypoints: waypoints, request: request, cornerRadius: 0, curvature: resolvedCurvature, smooth: true))
             case .orthogonal(let cornerRadius):
                 let resolvedRadius = cornerRadius.flatMap { $0.isFinite ? max(0, $0) : nil } ?? request.edgeStyle.orthogonalCornerRadius
                 let waypoints = routeOrthogonalThroughRelays(request: request)
-                return .routed(buildRoute(waypoints: waypoints, request: request, cornerRadius: resolvedRadius, curvature: 0, smooth: false))
+                return .success(buildRoute(waypoints: waypoints, request: request, cornerRadius: resolvedRadius, curvature: 0, smooth: false))
             case .obstacleAware(let cornerRadius, let requestedClearance, let smooth):
                 let resolvedRadius = cornerRadius.flatMap { $0.isFinite ? max(0, $0) : nil } ?? request.edgeStyle.orthogonalCornerRadius
                 let clearance = GraphRouteRequest.clearance(requestedClearance ?? request.clearance, default: request.edgeStyle.obstacleClearance)
@@ -486,10 +460,10 @@ public enum GraphEdgeRouter: Sendable {
         }
     }
 
-    static func preview(_ request: GraphRouteRequest) -> GraphRouteOutcome {
+    static func preview(_ request: GraphRouteRequest) -> Result<GraphEdgeRoute, GraphRouteFailure> {
         switch request.style {
         case .obstacleAware where request.start.isFinite && request.end.isFinite:
-            .routed(buildRoute(waypoints: routeOrthogonalThroughRelays(request: request), request: request, cornerRadius: 0, curvature: 0, smooth: false))
+            .success(buildRoute(waypoints: routeOrthogonalThroughRelays(request: request), request: request, cornerRadius: 0, curvature: 0, smooth: false))
         default: route(request)
         }
     }
@@ -515,7 +489,8 @@ public enum GraphEdgeRouter: Sendable {
         }
     }
 
-    private static func routeObstacleAware(request: GraphRouteRequest, previous: GraphEdgeRoute?, cornerRadius: CGFloat, clearance: CGFloat, smooth: Bool) -> GraphRouteOutcome {
+    private static func routeObstacleAware(request: GraphRouteRequest, previous: GraphEdgeRoute?, cornerRadius: CGFloat, clearance: CGFloat, smooth: Bool) -> Result<GraphEdgeRoute, GraphRouteFailure>
+    {
         let obstacles = request.obstacles
         let clearanceBand = clearance / 2
         func offset(_ point: CGPoint, normal: CGVector) -> CGPoint { CGPoint(x: point.x.addingProduct(normal.dx, clearance), y: point.y.addingProduct(normal.dy, clearance)) }
@@ -524,9 +499,9 @@ public enum GraphEdgeRouter: Sendable {
         let inflated = obstacles.map { $0.insetBy(dx: -clearanceBand, dy: -clearanceBand) }.filter(\.isFiniteNonEmpty)
         let legs = ([exit] + request.relays + [entry]).adjacentPairs()
         switch (exit.isFinite && entry.isFinite, segmentBlocked(request.start, exit, by: inflated), segmentBlocked(entry, request.end, by: inflated)) {
-        case (false, _, _): return .noRoute(.invalidEndpoints)
-        case (_, true, _): return .noRoute(.endpointObstructed(isSource: true))
-        case (_, _, true): return .noRoute(.endpointObstructed(isSource: false))
+        case (false, _, _): return .failure(.invalidEndpoints)
+        case (_, true, _): return .failure(.endpointObstructed(isSource: true))
+        case (_, _, true): return .failure(.endpointObstructed(isSource: false))
         case (true, false, false):
             do throws(GraphRouteFailure) {
                 let completed = try legs.map { leg throws(GraphRouteFailure) in
@@ -539,14 +514,14 @@ public enum GraphEdgeRouter: Sendable {
                 let candidate =
                     (smooth || cornerRadius > 0) && intersects(styled.path, obstacles: obstacles, clearance: clearanceBand)
                     ? buildRoute(waypoints: waypoints, request: request, cornerRadius: 0, curvature: 0, smooth: false) : styled
-                return .routed(
+                return .success(
                     previous.flatMap { prior in
                         let sameAttachment = prior.start == request.start && prior.end == request.end && prior.startEdge == request.startEdge && prior.endEdge == request.endEdge
                         let sameShape = prior.style == request.style && prior.cornerRadius == candidate.cornerRadius && request.relays.allSatisfy(prior.waypoints.contains)
                         let closeCost = prior.cost <= candidate.cost + request.edgeStyle.hysteresisMargin
                         return sameAttachment && sameShape && closeCost && !intersects(prior.path, obstacles: obstacles, clearance: clearanceBand) ? prior : nil
                     } ?? candidate)
-            } catch { return .noRoute(error) }
+            } catch { return .failure(error) }
         }
     }
 

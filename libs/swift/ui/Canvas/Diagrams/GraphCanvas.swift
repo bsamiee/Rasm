@@ -266,14 +266,15 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
         }.buttonStyle(.plain).accessibilityValue(Text(state)).accessibilityHint(Text(action)).padding(theme.spacing.xs)
     }
 
-    private func placedEdge(_ request: GraphRouteRequest, outcome: GraphRouteOutcome, viewport: CanvasViewport, isSelected: Bool, action: (() -> Void)? = nil) -> some View {
-        let bounds = outcome.route?.boundingBox ?? request.extent
+    private func placedEdge(_ request: GraphRouteRequest, outcome: Result<GraphEdgeRoute, GraphRouteFailure>, viewport: CanvasViewport, isSelected: Bool, action: (() -> Void)? = nil) -> some View {
+        let bounds = (try? outcome.get().boundingBox) ?? request.extent
         let edgeStyle = graphStyle.edge
         let padding = max(edgeStyle.minimumHitWidth, edgeStyle.lineWidth * edgeStyle.hitWidthMultiplier) / viewport.scale
         let envelope = bounds.insetBy(dx: -padding, dy: -padding)
         let local = CGAffineTransform(translationX: -envelope.minX, y: -envelope.minY).concatenating(CGAffineTransform(scaleX: viewport.scale, y: viewport.scale))
         return GraphEdge(
-            outcome: outcome.applying(local), fallbackStart: request.start.applying(local), fallbackEnd: request.end.applying(local), isSelected: isSelected, isViewportScaled: true, action: action
+            outcome: outcome.map { $0.applying(local) }, fallbackStart: request.start.applying(local), fallbackEnd: request.end.applying(local), isSelected: isSelected, isViewportScaled: true,
+            action: action
         ).canvasPlacement(.bounds(envelope))
     }
 

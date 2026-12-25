@@ -230,7 +230,9 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
             ? []
             : edgeStorage.values.compactMap { edge in
                 let isSelected = selectedEdges.contains(edge.id)
-                let box: CGRect? = requests[edge.id].map { request in routeCache.cachedOutcome(for: edge.id, request: request)?.route?.boundingBox ?? request.extent.insetBy(dx: -margin, dy: -margin) }
+                let box: CGRect? = requests[edge.id].map { request in
+                    routeCache.cachedOutcome(for: edge.id, request: request).flatMap { try? $0.get().boundingBox } ?? request.extent.insetBy(dx: -margin, dy: -margin)
+                }
                 return isSelected || (box?.intersects(worldRect) == true) ? edge.id : nil
             }
     }
