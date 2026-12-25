@@ -336,121 +336,57 @@ private struct PointerLockModifier: ViewModifier {
     @Environment(\.renderActivity) private var renderActivity
     @Environment(\.theme) private var theme
     @State private var lock = PointerLock()
-    @State private var host = LockHostBox()
+    @State private var host = LockHost()
 
     private var wantsLock: Bool { isLocked && isEnabled && !isSuppressed }
 
     func body(content: Content) -> some View {
-        content.background { LockHostRepresentable(lock: lock, host: host) { syncLock(wantsLock, on: lock) }.allowsHitTesting(false).accessibilityHidden(true) }.overlay(alignment: .top) {
+        content.windowAnchor { view, window in
+            let arrives = host.view == nil
+            host.view = window == nil ? nil : view
+            switch (window, arrives) {
+            case (.some, true): sync()
+            case (.some, false): ()
+            case (nil, _): lock.unlock(reason: (unsafe view.window) == nil ? .viewDetached : .occluded)
+            }
+        }.background {
+            Color.clear.observeWindow(onEvent: { event, _ in
+                switch event {
+                case .becameKey, .changedOcclusion, .deminiaturized, .activeSpaceChanged: sync()
+                default: ()
+                }
+            }).allowsHitTesting(false).accessibilityHidden(true)
+        }.overlay(alignment: .top) {
             switch (hint, lock.isLocked) {
             case (let hint?, true):
                 hint.font(theme.typography.caption).foregroundStyle(theme.colors.primary).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(.panel, in: Capsule())
                     .padding(theme.spacing.sm).allowsHitTesting(false).accessibilityHidden(true).transition(.scale(theme.motion.scaleFadeFactor).combined(with: .opacity).respectingPolicy())
             default: EmptyView()
             }
-        }.animation(theme.motion.animation(.micro, policy: motionPolicy), value: lock.isLocked).onChange(of: wantsLock, initial: true) { _, shouldLock in syncLock(shouldLock, on: lock) }.onChange(
-            of: renderActivity
-        ) { _, activity in lock.updateActivity(activity) }.onDisappear {
+        }.animation(theme.motion.animation(.micro, policy: motionPolicy), value: lock.isLocked).onChange(of: wantsLock, initial: true) { sync() }.onChange(of: renderActivity) { _, activity in
+            lock.updateActivity(activity)
+        }.onDisappear {
             lock.unlock(reason: .viewDetached)
             isLocked = false
         }
     }
 
-    private func syncLock(_ shouldLock: Bool, on lock: PointerLock) {
-        enum Transition {
-            case acquire(LockHostView)
-            case release
-        }
-        let action: Transition? =
-            switch (shouldLock, lock.isLocked, host.view) {
-            case (true, false, let view?)
-            where !view.isHiddenOrHasHiddenAncestor && (unsafe view.window).map({ window in window.isVisible && window.isOnActiveSpace && window.occlusionState.contains(.visible) }) == true:
-                .acquire(view)
-            case (false, true, _): .release
-            default: nil
-            }
-        switch action {
-        case .acquire(let view)?:
+    private func sync() {
+        switch (wantsLock, lock.isLocked, host.view) {
+        case (true, false, let view?) where (unsafe view.window).map({ window in window.isVisible && window.isOnActiveSpace && window.occlusionState.contains(.visible) }) == true:
             lock.lock(
                 on: view, activity: renderActivity, onDelta: onDelta,
                 onRelease: { reason in
                     isLocked = false
                     onRelease?(reason)
                 })
-        case .release?: lock.unlock(reason: .userAction)
-        case nil: ()
+        case (false, true, _): lock.unlock(reason: .userAction)
+        case (true, _, _), (false, false, _): ()
         }
     }
 }
 
-@MainActor private final class LockHostBox { weak var view: LockHostView? }
-
-private final class LockHostView: NSView {
-    weak var lock: PointerLock?
-    var onWindowAvailable: (@MainActor () -> Void)?
-    private var observation: WindowObservation?
-
-    override func hitTest(_: NSPoint) -> NSView? { nil }
-
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        switch observation {
-        case .some where newWindow !== (unsafe window):
-            observation = nil
-            lock?.unlock(reason: .viewDetached)
-        default: break
-        }
-        super.viewWillMove(toWindow: newWindow)
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        observation = (unsafe window).map { window in
-            WindowObservation(for: window) { [weak self] event, _ in
-                switch event {
-                case .becameKey, .changedOcclusion, .deminiaturized, .activeSpaceChanged: self?.onWindowAvailable?()
-                default: break
-                }
-            }
-        }
-        onWindowAvailable?()
-    }
-
-    override func viewDidUnhide() {
-        super.viewDidUnhide()
-        onWindowAvailable?()
-    }
-
-    override func viewDidHide() {
-        lock?.unlock(reason: .occluded)
-        super.viewDidHide()
-    }
-}
-
-private struct LockHostRepresentable: NSViewRepresentable {
-    let lock: PointerLock
-    let host: LockHostBox
-    let onWindowAvailable: @MainActor () -> Void
-
-    func makeNSView(context _: Context) -> LockHostView {
-        let view = LockHostView()
-        view.lock = lock
-        view.onWindowAvailable = onWindowAvailable
-        host.view = view
-        return view
-    }
-
-    func updateNSView(_ view: LockHostView, context _: Context) {
-        view.lock = lock
-        view.onWindowAvailable = onWindowAvailable
-        host.view = view
-    }
-
-    static func dismantleNSView(_ view: LockHostView, coordinator _: Void) {
-        view.onWindowAvailable = nil
-        view.lock?.unlock(reason: .viewDetached)
-        view.lock = nil
-    }
-}
+@MainActor private final class LockHost { weak var view: NSView? }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
