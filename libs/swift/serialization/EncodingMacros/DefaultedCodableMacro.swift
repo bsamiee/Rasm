@@ -16,13 +16,10 @@ public struct DefaultedCodableMacro: ExtensionMacro, Sendable {
         in context: some MacroExpansionContext
     ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] {
         let (target, access, members) = try declaration.members(as: StructDeclSyntax.self, kind: "a struct", annotatedBy: attribute, in: context)
-        let stored = members.compactMap { $0.as(VariableDeclSyntax.self) }.filter { !$0.modifiers.contains { [.keyword(.static), .keyword(.lazy)].contains($0.name.tokenKind) } }.flatMap { variable in
-            variable.bindings.filter { !($0.initializer != nil && variable.bindingSpecifier.tokenKind == .keyword(.let)) && isStored($0) }
-        }
+        let stored = members.all(VariableDeclSyntax.self).filter { !$0.modifiers.contains { [.keyword(.static), .keyword(.lazy)].contains($0.name.tokenKind) } }.flatMap(storedFields)
         let grouped = stored.filter { !$0.pattern.is(IdentifierPatternSyntax.self) }
-        let declared = members.compactMap { $0.as(EnumDeclSyntax.self) }.first { unescape($0.name) == "CodingKeys" }.map { keys in
-            Set(keys.memberBlock.members.compactMap { $0.decl.as(EnumCaseDeclSyntax.self) }.flatMap(\.elements).map { unescape($0.name) })
-        }
+        let keys = members.all(EnumDeclSyntax.self).first { unescape($0.name) == "CodingKeys" }
+        let declared = keys.map { keys in Set(keys.memberBlock.members.map(\.decl).all(EnumCaseDeclSyntax.self).flatMap(\.elements).map { unescape($0.name) }) }
         let fields = stored.compactMap { binding in
             binding.pattern.as(IdentifierPatternSyntax.self).map { Field(name: $0.identifier.trimmed, type: binding.typeAnnotation?.type, isDefaulted: binding.initializer != nil) }
         }.filter { field in declared?.contains(unescape(field.name)) ?? true }
@@ -51,6 +48,10 @@ public struct DefaultedCodableMacro: ExtensionMacro, Sendable {
                     """
                 ])
         }
+    }
+
+    private static func storedFields(of variable: VariableDeclSyntax) -> [PatternBindingSyntax] {
+        variable.bindings.filter { binding in !(binding.initializer != nil && variable.bindingSpecifier.tokenKind == .keyword(.let)) && isStored(binding) }
     }
 
     private static func isStored(_ binding: PatternBindingSyntax) -> Bool {

@@ -28,15 +28,17 @@ struct AnnotatedEnum {
 extension AnnotatedEnum {
     init(_ declaration: some DeclGroupSyntax, annotatedBy attribute: AttributeSyntax, in context: some MacroExpansionContext) throws(DiagnosticsError) {
         let (target, access, active) = try declaration.members(as: EnumDeclSyntax.self, kind: "an enum", annotatedBy: attribute, in: context)
+        let cases = active.all(EnumCaseDeclSyntax.self).flatMap(\.elements).map { element -> Case in
+            let parameters = element.parameterClause.map { clause in Array(clause.parameters) } ?? []
+            return Case(
+                syntax: element,
+                parameters: parameters.map { parameter in
+                    (parameter.firstName.flatMap { $0.tokenKind == .wildcard ? nil : unescape($0) }, parameter.type.trimmed, context.makeUniqueName("value").text)
+                })
+        }
+        let patterns = active.all(VariableDeclSyntax.self).flatMap(\.bindings).compactMap { $0.pattern.as(IdentifierPatternSyntax.self) }
         self.init(
-            name: unescape(target.name), access: access,
-            cases: active.compactMap { $0.as(EnumCaseDeclSyntax.self) }.flatMap(\.elements).map { element in
-                Case(
-                    syntax: element,
-                    parameters: element.parameterClause.map(\.parameters).map(Array.init)?.map { parameter in
-                        (parameter.firstName.flatMap { $0.tokenKind == .wildcard ? nil : unescape($0) }, parameter.type.trimmed, context.makeUniqueName("value").text)
-                    } ?? [])
-            }, properties: Set(active.compactMap { $0.as(VariableDeclSyntax.self) }.flatMap(\.bindings).compactMap { $0.pattern.as(IdentifierPatternSyntax.self).map { unescape($0.identifier) } }),
+            name: unescape(target.name), access: access, cases: cases, properties: Set(patterns.map { unescape($0.identifier) }),
             genericNames: target.genericParameterClause?.parameters.map { unescape($0.name) } ?? [])
     }
 
@@ -61,6 +63,8 @@ extension DeclGroupSyntax {
         return (target, access.map { [.keyword(.public), .keyword(.package)].contains($0.name.tokenKind) ? "\($0.trimmed) " : "" } ?? "", members.as(MemberBlockItemListSyntax.self)?.map(\.decl) ?? [])
     }
 }
+
+extension [DeclSyntax] { func all<Declaration: DeclSyntaxProtocol>(_: Declaration.Type) -> [Declaration] { compactMap { $0.as(Declaration.self) } } }
 
 extension Diagnostic { init(at node: some SyntaxProtocol, _ text: String) { self.init(node: node, message: MacroExpansionErrorMessage(text)) } }
 
