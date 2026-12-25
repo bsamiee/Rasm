@@ -1,5 +1,5 @@
-import type { Format } from '@rasm/format/format';
-import { translate } from '@rasm/format/translate';
+import type { Format } from '@rasm/intl/format';
+import { translate } from '@rasm/intl/translate';
 import { Array, Equivalence, Function, Number, Option, Record, Result, Schema, Struct } from 'effect';
 import { type Component, UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';

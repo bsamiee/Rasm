@@ -1,4 +1,4 @@
-import { translate } from '@rasm/format/translate';
+import { translate } from '@rasm/intl/translate';
 import { Array, Effect, Equal, Function, Option, pipe, Ref, Result, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';

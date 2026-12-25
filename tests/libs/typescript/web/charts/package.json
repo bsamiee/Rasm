@@ -9,7 +9,7 @@
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@rasm/color": "workspace:*",
-        "@rasm/format": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/web-charts": "workspace:*",
         "@rasm/web-effects": "workspace:*",

@@ -1,5 +1,5 @@
 import { assert, it, vi } from '@effect/vitest';
-import { Format } from '@rasm/format/format';
+import { Format } from '@rasm/intl/format';
 import { Chart } from '@rasm/web-charts/chart';
 import { ChartContext } from '@rasm/web-charts/context';
 import { ChartTheme } from '@rasm/web-charts/theme';

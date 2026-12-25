@@ -1,5 +1,5 @@
-import { Locale } from '@rasm/format/locale';
-import { translate } from '@rasm/format/translate';
+import { Locale } from '@rasm/intl/locale';
+import { translate } from '@rasm/intl/translate';
 import { Drag } from '@rasm/web-motion/gestures/drag';
 import { Snap } from '@rasm/web-motion/gestures/snap';
 import { Presence } from '@rasm/web-motion/presence';

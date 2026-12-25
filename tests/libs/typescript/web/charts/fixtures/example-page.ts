@@ -1,7 +1,7 @@
 import '@rasm/web-charts/charts.css';
 import '@rasm/web-ui/styles/ui.css';
-import { Format } from '@rasm/format/format';
-import { Locale } from '@rasm/format/locale';
+import { Format } from '@rasm/intl/format';
+import { Locale } from '@rasm/intl/locale';
 import type { Chart } from '@rasm/web-charts/chart';
 import { ChartContext } from '@rasm/web-charts/context';
 import { ChartInspection } from '@rasm/web-charts/inspection';

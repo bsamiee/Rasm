@@ -32,7 +32,7 @@
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
-        "@rasm/format": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/vector": "workspace:*"
     },

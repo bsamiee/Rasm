@@ -32,7 +32,7 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@rasm/format": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rasm/web-effects": "workspace:*",
         "@rasm/web-interaction": "workspace:*",
         "@rasm/web-motion": "workspace:*",

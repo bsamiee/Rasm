@@ -1,5 +1,5 @@
-import type { Format } from '@rasm/format/format';
-import { translate } from '@rasm/format/translate';
+import type { Format } from '@rasm/intl/format';
+import { translate } from '@rasm/intl/translate';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Option, Predicate, Record, Schema, Struct } from 'effect';

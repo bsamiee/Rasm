@@ -1,5 +1,5 @@
 {
-    "name": "@rasm/format",
+    "name": "@rasm/intl",
     "version": "0.1.0",
     "description": "BCP 47 locale codec and locale-aware formatting of counts, byte sizes, units, lists, durations, dates, names, numbering systems, and texts per language through Intl",
     "files": [

@@ -42,7 +42,7 @@
     "dependencies": {
         "@rasm/color": "workspace:*",
         "@rasm/errors": "workspace:*",
-        "@rasm/format": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/vector": "workspace:*",
         "@solana/codecs": "catalog:",

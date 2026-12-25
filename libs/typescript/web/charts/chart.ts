@@ -1,4 +1,4 @@
-import { translate } from '@rasm/format/translate';
+import { translate } from '@rasm/intl/translate';
 import { Move } from '@rasm/web-interaction/pointer/move';
 import type { ChartDefinition, ChartFocusState, ChartPoint, ChartScene, ChartValue } from '@tanstack/charts/types';
 import { resolveFocusPresentation } from '@tanstack/charts/universal';

@@ -57,8 +57,8 @@
     },
     "dependencies": {
         "@rasm/errors": "workspace:*",
-        "@rasm/format": "workspace:*",
         "@rasm/iconography": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rasm/web-interaction": "workspace:*",
         "@rasm/web-motion": "workspace:*",
         "@rolldown/pluginutils": "catalog:",

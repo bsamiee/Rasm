@@ -1,4 +1,4 @@
-import { translate } from '@rasm/format/translate';
+import { translate } from '@rasm/intl/translate';
 import { Schema } from 'effect';
 import { Html } from 'effect/ui/html';
 import { LocaleProvider } from '#/localization';

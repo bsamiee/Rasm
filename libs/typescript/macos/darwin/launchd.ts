@@ -2,7 +2,7 @@ import { closeSync } from 'node:fs';
 import { constants } from 'node:os';
 import { dirname, extname, isAbsolute, join } from 'node:path';
 import process from 'node:process';
-import { Format } from '@rasm/format/format';
+import { Format } from '@rasm/intl/format';
 import { Array, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, Function, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, String, Struct, flow } from 'effect';
 import { Host } from 'effect/net';
 import { Ffi } from '#/ffi';

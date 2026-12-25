@@ -1,4 +1,4 @@
-import { translate } from '@rasm/format/translate';
+import { translate } from '@rasm/intl/translate';
 import { TransitionPattern } from '@rasm/web-motion/transition-pattern';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Icon } from '@rasm/web-ui/display/icon';

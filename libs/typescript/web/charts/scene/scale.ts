@@ -1,4 +1,4 @@
-import type { Format } from '@rasm/format/format';
+import type { Format } from '@rasm/intl/format';
 import type { ChartAxisPresentationOptions, ChartGuideLineStyle, ChartPositionScaleOptions, ChartValue, ConfiguredScaleLike } from '@tanstack/charts/types';
 import { Array, Match, Number, Option, Order, Predicate } from 'effect';
 import { dateOf } from '#/date-of';

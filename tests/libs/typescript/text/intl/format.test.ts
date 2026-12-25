@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { Format } from '@rasm/format/format';
+import { Format } from '@rasm/intl/format';
 import { BigDecimal, ByteSize, DateTime, Duration, Option, Schema } from 'effect';
 import { vi } from 'vitest';
 

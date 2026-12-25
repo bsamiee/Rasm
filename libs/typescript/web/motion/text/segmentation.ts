@@ -1,4 +1,4 @@
-import { Digits } from '@rasm/format/digits';
+import { Digits } from '@rasm/intl/digits';
 import { Array, Data, MutableHashMap, Number, Option, pipe, TextDiff } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------

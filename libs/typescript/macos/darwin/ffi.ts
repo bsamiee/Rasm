@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, relative } from 'node:path';
 import { execPath } from 'node:process';
 import { isSea } from 'node:sea';
 import { getSystemErrorMap } from 'node:util';
-import { Format } from '@rasm/format/format';
+import { Format } from '@rasm/intl/format';
 import { systemError } from '@rasm/process/posix/errno';
 import { Context, Effect, Function, Layer, Match, Option, PlatformError, Record, Struct, UndefinedOr } from 'effect';
 import { sdk } from '#/sdk';

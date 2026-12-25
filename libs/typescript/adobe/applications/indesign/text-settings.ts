@@ -1,4 +1,4 @@
-import { Digits } from '@rasm/format/digits';
+import { Digits } from '@rasm/intl/digits';
 import { CharacterStyle } from '@rasm/typography/style/character';
 import { ParagraphStyle } from '@rasm/typography/style/paragraph';
 import { TextDirection } from '@rasm/typography/text/direction';

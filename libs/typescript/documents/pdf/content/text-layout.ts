@@ -1,4 +1,4 @@
-import { Locale } from '@rasm/format/locale';
+import { Locale } from '@rasm/intl/locale';
 import { BidiLevels } from '@rasm/typography/text/bidi-levels';
 import { TextDirection } from '@rasm/typography/text/direction';
 import { Span } from '@rasm/typography/text/span';

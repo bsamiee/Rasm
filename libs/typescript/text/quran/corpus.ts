@@ -1,6 +1,6 @@
 import type { Label, Corpus as RuleCorpus, Scheme, SchemeSpan, Span, Tajweed, TajweedOptions } from '@quran.ws/tajweed';
 import { AYAH_MARK, ayahMark, type MarkKind, Mushaf } from '@quran.ws/text';
-import { Digits } from '@rasm/format/digits';
+import { Digits } from '@rasm/intl/digits';
 import { SearchError } from '@rasm/search/errors';
 import { lookup } from '@rasm/search/lookup';
 import { SearchMatcher } from '@rasm/search/matcher';

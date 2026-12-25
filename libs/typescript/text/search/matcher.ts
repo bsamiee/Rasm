@@ -1,5 +1,5 @@
 import UFuzzy from '@leeoniya/ufuzzy';
-import { Digits } from '@rasm/format/digits';
+import { Digits } from '@rasm/intl/digits';
 import { Array, Data, Equivalence, Function, MutableRef, Number, Option, Order, Predicate, Record, RegExp, Result, String, Struct, UndefinedOr } from 'effect';
 import { Grammar } from '#/grammar';
 

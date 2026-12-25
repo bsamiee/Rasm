@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
-import { Format } from '@rasm/format/format';
-import { Locale } from '@rasm/format/locale';
+import { Format } from '@rasm/intl/format';
+import { Locale } from '@rasm/intl/locale';
 import { Option, Schema, Struct } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------

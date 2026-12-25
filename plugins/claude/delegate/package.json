@@ -12,7 +12,7 @@
     },
     "devDependencies": {
         "@rasm/claude-mods": "workspace:*",
-        "@rasm/format": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rasm/process": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

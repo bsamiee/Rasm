@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { Locale } from '@rasm/format/locale';
+import { Locale } from '@rasm/intl/locale';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';

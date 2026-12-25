@@ -1,4 +1,4 @@
-import { translate } from '@rasm/format/translate';
+import { translate } from '@rasm/intl/translate';
 import { PanZoom } from '@rasm/web-motion/gestures/pan-zoom';
 import { Effect, MutableRef, Number, Option, Record, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema, View } from 'effect/ui';

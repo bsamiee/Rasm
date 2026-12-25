@@ -1,4 +1,4 @@
-import { Locale } from '@rasm/format/locale';
+import { Locale } from '@rasm/intl/locale';
 import { Array, DateTime, Effect, Optic, Option, pipe, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import type { PDFDocument } from 'mupdf';

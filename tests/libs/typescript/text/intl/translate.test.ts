@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
-import type { Format } from '@rasm/format/format';
-import { translate } from '@rasm/format/translate';
+import type { Format } from '@rasm/intl/format';
+import { translate } from '@rasm/intl/translate';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

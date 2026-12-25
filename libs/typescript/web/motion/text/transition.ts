@@ -1,4 +1,4 @@
-import { Digits } from '@rasm/format/digits';
+import { Digits } from '@rasm/intl/digits';
 import { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
 import { Array, Data, Effect, FiberHandle, Function, Iterable, MutableRef, Number, Option, Result, Schema, Stream, UndefinedOr } from 'effect';
 import { Mount, Renderer } from 'effect/ui';

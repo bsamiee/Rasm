@@ -1,4 +1,4 @@
-import { translate } from '@rasm/format/translate';
+import { translate } from '@rasm/intl/translate';
 import { MotionPolicy } from '@rasm/web-motion/policy';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Array, Cause, Effect, Function, Match, Number, Option, Order, Queue, Schema, Stream, Struct } from 'effect';

@@ -1,11 +1,11 @@
 {
-    "name": "@rasm/test-format",
+    "name": "@rasm/test-intl",
     "private": true,
-    "description": "@rasm/format suites over numbers, sizes, durations, dates, names, digits, locale tags, and texts per language",
+    "description": "@rasm/intl suites over numbers, sizes, durations, dates, names, digits, locale tags, and texts per language",
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
-        "@rasm/format": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

@@ -5,7 +5,7 @@ import type { ColorError } from '@rasm/color/errors';
 import type { AdaptiveColor } from '@rasm/color/theme/adaptive';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Terminal } from '@rasm/color/theme/terminal';
-import { Format } from '@rasm/format/format';
+import { Format } from '@rasm/intl/format';
 import { Array, Data, Effect, Layer, Match, Number, Option, Predicate, Record, Ref, Result, Schema, ScopedRef, Struct, UndefinedOr } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
 import { Atom, AtomRegistry } from 'effect/reactivity';

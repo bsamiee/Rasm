@@ -1,5 +1,5 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { Format } from '@rasm/format/format';
+import { Format } from '@rasm/intl/format';
 import { Effect, Function, Schema, SchemaGetter, Struct } from 'effect';
 import { SearchMatcher } from '#/matcher';
 

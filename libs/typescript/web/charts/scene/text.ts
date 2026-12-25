@@ -1,4 +1,4 @@
-import type { Format } from '@rasm/format/format';
+import type { Format } from '@rasm/intl/format';
 import type { ChartValue } from '@tanstack/charts/types';
 import { Function, Match } from 'effect';
 

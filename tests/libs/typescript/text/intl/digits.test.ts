@@ -1,6 +1,6 @@
 import { assert, expect, it } from '@effect/vitest';
 import { assertNone } from '@effect/vitest/utils';
-import { Digits } from '@rasm/format/digits';
+import { Digits } from '@rasm/intl/digits';
 import { Effect, Option, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------

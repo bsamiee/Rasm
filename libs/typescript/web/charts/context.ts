@@ -1,5 +1,5 @@
-import { Format } from '@rasm/format/format';
-import { Locale } from '@rasm/format/locale';
+import { Format } from '@rasm/intl/format';
+import { Locale } from '@rasm/intl/locale';
 import { MotionPolicy } from '@rasm/web-motion/policy';
 import { MotionScheme } from '@rasm/web-motion/scheme';
 import { Transition } from '@rasm/web-motion/transition';

@@ -1,4 +1,4 @@
-import { translate } from '@rasm/format/translate';
+import { translate } from '@rasm/intl/translate';
 import { Hover } from '@rasm/web-interaction/pointer/hover';
 import { Array, Equal, Equivalence, Function, Number, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Command, Component, Mount, UiSchema } from 'effect/ui';

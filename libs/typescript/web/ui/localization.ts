@@ -1,7 +1,7 @@
-import type { Format } from '@rasm/format/format';
-import { Locale } from '@rasm/format/locale';
-import { LocaleKey } from '@rasm/format/locale-key';
-import { translate } from '@rasm/format/translate';
+import type { Format } from '@rasm/intl/format';
+import { Locale } from '@rasm/intl/locale';
+import { LocaleKey } from '@rasm/intl/locale-key';
+import { translate } from '@rasm/intl/translate';
 import { Schema } from 'effect';
 import { Html } from 'effect/ui/html';
 import { DirectionProvider } from 'effect/ui/kit';

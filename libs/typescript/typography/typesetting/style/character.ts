@@ -1,4 +1,4 @@
-import { Digits } from '@rasm/format/digits';
+import { Digits } from '@rasm/intl/digits';
 import { type Array, Effect, Function, Option, Predicate, Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
 import { Tag } from '#/font/tag';
 import { TextDirection } from '#/text/direction';

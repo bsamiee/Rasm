@@ -52,7 +52,7 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@rasm/format": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rasm/web-interaction": "workspace:*",
         "motion-dom": "catalog:",
         "motion-utils": "catalog:"
