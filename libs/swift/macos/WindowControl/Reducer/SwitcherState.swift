@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import CasePaths
 internal import Desktop
 internal import Foundation
 internal import MemberwiseInit
@@ -52,7 +53,7 @@ struct SwitcherApplication: Equatable, Sendable {
     var launchDate: Date?
 }
 
-enum SwitcherCandidate: Identifiable, Equatable, Sendable {
+@CasePathable @dynamicMemberLookup enum SwitcherCandidate: Identifiable, Equatable, Sendable {
     enum ID: Hashable, Sendable {
         case window(WindowSnapshot.ID)
         case application(pid_t)
@@ -73,13 +74,6 @@ enum SwitcherCandidate: Identifiable, Equatable, Sendable {
         }
     }
 
-    var window: WindowSnapshot? {
-        switch self {
-        case .window(let window): window
-        case .application: nil
-        }
-    }
-
     var target: Target {
         switch self {
         case .window(let window): .window(window.id, pid: window.pid, creationRank: window.creationRank)
@@ -94,11 +88,11 @@ enum SwitcherCandidate: Identifiable, Equatable, Sendable {
         }
     }
 
-    var recency: Int { window?.mruRank ?? .max }
-    var arrival: Int { window?.creationRank ?? .max }
-    var space: UInt64 { window?.spaceID.rawValue ?? .max }
-    var title: String { window?.title ?? "" }
-    var isMinimized: Bool { window?.isMinimized ?? false }
+    var recency: Int { self.window?.mruRank ?? .max }
+    var arrival: Int { self.window?.creationRank ?? .max }
+    var space: UInt64 { self.window?.spaceID.rawValue ?? .max }
+    var title: String { self.window?.title ?? "" }
+    var isMinimized: Bool { self.window?.isMinimized ?? false }
     var appName: String {
         switch self {
         case .window(let window): window.appName

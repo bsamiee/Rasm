@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import AppKit
+internal import CasePathsCore
 internal import Color
 public import CoreGraphics
 internal import Desktop
