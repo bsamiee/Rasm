@@ -20,14 +20,14 @@ class SearchError extends ReasonError.tagged<SearchError>()(
     },
 ) {
     static override readonly format = ({ _tag }: SearchError['reason'], subject: string, { query = '', candidates = [], limits }: Partial<Pick<SearchError, 'query' | 'candidates' | 'limits'>> = {}) => {
-        const wanted = query.trim();
-        const headline = `${{ Missing: 'No', Ambiguous: 'Multiple' }[_tag]} ${subject}${wanted && ` matching ${wanted}`}`;
-        const near = wanted === '' ? [] : nearestTo(candidates, wanted).map(Struct.get('item'));
-        const [kind, listed] = near.length === 0 ? (['candidates', candidates] as const) : (['nearest', near] as const);
+        const trimmedQuery = query.trim();
+        const headline = `${{ Missing: 'No', Ambiguous: 'Multiple' }[_tag]} ${subject}${trimmedQuery && ` matching ${trimmedQuery}`}`;
+        const nearMatches = trimmedQuery === '' ? [] : nearestTo(candidates, trimmedQuery).map(Struct.get('item'));
+        const [kind, names] = nearMatches.length === 0 ? (['candidates', candidates] as const) : (['nearest', nearMatches] as const);
         const limit = limits?.[kind] ?? LIMITS[kind];
-        const unlisted = listed.length > limit ? [english.count(listed.length - limit, { other: 'more' })] : [];
-        const isFar = wanted !== '' && near.length === 0 && candidates.length > (limits?.nearest ?? LIMITS.nearest);
-        const listing = isFar ? `none of ${english.count(candidates.length, { other: 'candidates' })} is near` : `${kind}: ${english.list([...listed.slice(0, limit), ...unlisted])}`;
+        const remainder = names.length > limit ? [english.count(names.length - limit, { other: 'more' })] : [];
+        const isFar = trimmedQuery !== '' && nearMatches.length === 0 && candidates.length > (limits?.nearest ?? LIMITS.nearest);
+        const listing = isFar ? `none of ${english.count(candidates.length, { other: 'candidates' })} is near` : `${kind}: ${english.list([...names.slice(0, limit), ...remainder])}`;
         return candidates.length === 0 ? headline : `${headline}, ${listing}`;
     };
 

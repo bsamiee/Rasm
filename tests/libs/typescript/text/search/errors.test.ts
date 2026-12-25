@@ -19,12 +19,12 @@ it('lists a hundred candidates and counts the others when there was no query', (
 });
 
 it.each([
-    { limits: { candidates: 2 }, query: undefined, listed: 'candidates: entry-0, entry-1, and 7 more' },
-    { limits: { nearest: 1 }, query: 'entry', listed: 'nearest: entry-0 and 8 more' },
-    { limits: { nearest: 9 }, query: 'zzz', listed: 'candidates: entry-0, entry-1, entry-2, entry-3, entry-4, entry-5, entry-6, entry-7, and entry-8' },
-])('lists as many names as $limits allows, for a query of $query', ({ limits, query, listed }) => {
+    { limits: { candidates: 2 }, query: undefined, listing: 'candidates: entry-0, entry-1, and 7 more' },
+    { limits: { nearest: 1 }, query: 'entry', listing: 'nearest: entry-0 and 8 more' },
+    { limits: { nearest: 9 }, query: 'zzz', listing: 'candidates: entry-0, entry-1, entry-2, entry-3, entry-4, entry-5, entry-6, entry-7, and entry-8' },
+])('lists as many names as $limits allows, for a query of $query', ({ limits, query, listing }) => {
     const error = SearchError.of({ _tag: 'Missing' }, 'entry', undefined, { query, candidates: Array.makeBy(9, (index) => `entry-${index}`), limits });
-    assert.isTrue(error.message.endsWith(`, ${listed}`), error.message);
+    assert.isTrue(error.message.endsWith(`, ${listing}`), error.message);
 });
 
 it('words an error stated without a message as it decodes', () => {
