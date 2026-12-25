@@ -7,6 +7,7 @@ import { ProductRegistry } from '@rasm/adobe-installation/product-registry';
 import { AutomationToolkit } from '@rasm/automation-tools/toolkit';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import { InterfaceRpcs } from '@rasm/macos-automation/interface/rpcs';
 import { Cli } from '@rasm/mcp/cli.node';
 import { Upstream } from '@rasm/mcp/client/upstream';
 import { PeerTools } from '@rasm/mcp/protocol/peer-tools';
@@ -44,7 +45,7 @@ Cli.run(
             Layer.unwrap(
                 Effect.gen(function* () {
                     const [path, applications] = yield* Effect.all([Path.Path, Applications]);
-                    const links = yield* Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceDescription.Rpcs, PeerTools.Rpcs)), UxpPeer.listener()).pipe(Effect.provide(RpcSerialization.layerJson));
+                    const links = yield* Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceRpcs, PeerTools.Rpcs)), UxpPeer.listener()).pipe(Effect.provide(RpcSerialization.layerJson));
                     type Connected = Effect.Success<typeof links.peers>[number];
                     yield* Upstream.serve(
                         [Upstream.fromPeers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }), AppServers.upstreams],
@@ -72,7 +73,7 @@ Cli.run(
                         logs: applications.logs,
                         source: (row) =>
                             Effect.map(links.peers, (peers) =>
-                                Option.map(Array.findFirst(peers, matching(row, InterfaceDescription.Rpcs)), ({ client }) => ({
+                                Option.map(Array.findFirst(peers, matching(row, InterfaceRpcs)), ({ client }) => ({
                                     describe: (payload) => Effect.map(Effect.all([client.describe(payload), applications.toolbar(row)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)),
                                     operate: client.operate,
                                 })),

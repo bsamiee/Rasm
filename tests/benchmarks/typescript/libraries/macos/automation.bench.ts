@@ -1,7 +1,10 @@
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Workload } from '@rasm/bench/workload';
+import { Instance } from '@rasm/macos-automation/application/instance';
+import { InterfaceElement } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
+import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import { InterfaceSnapshot } from '@rasm/macos-automation/interface/snapshot';
 import { Array, DateTime, Formatter, Option, Record, Schema, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
@@ -83,6 +86,38 @@ describe('@rasm/macos-automation/interface/map', () => {
                 workload('interfaceMap.observe first scan controls', { work: ({ first }) => InterfaceMap.empty.observe(first.observation, USER), verify: (output, { first }) => verify(output, first, 1) }),
                 workload('interfaceMap.observe later scan controls', { work: ({ known, later }) => known.observe(later.observation, USER), verify: (output, { later }) => verify(output, later, 2) }),
                 workload('interfaceMap.observe scan after application update controls', { work: ({ known, updated }) => known.observe(updated.observation, USER), verify: (output, { updated }) => verify(output, updated, 2) }),
+            ],
+        ));
+});
+
+describe('@rasm/macos-automation/interface/outline', () => {
+    it('looks a locator up over a captured interface', ({ bench }) =>
+        Workload.measure(
+            bench,
+            [1000, 10_000].map((count) => {
+                const elements = Array.makeBy(count, (index) => InterfaceElement.cases.control.make({ ref: index + 2, locator: `live-${index}`, kind: 'text', label: { text: `Field ${index}` }, section: `Panel ${Math.floor(index / 50)}` }));
+                return [
+                    count,
+                    {
+                        sought: Array.lastNonEmpty(elements),
+                        captured: InterfaceOutline.make({
+                            instance: Instance.fields.instance.make('4242@1'),
+                            tree: { sequence: 0, elements: [InterfaceElement.cases.container.make({ ref: 1, locator: 'inspector', title: 'Object inspector', kind: 'panel', children: elements })] },
+                            map: InterfaceMap.empty.observe(scan(count, FIRST).observation, USER)[1],
+                        }),
+                    },
+                ] as const;
+            }),
+            (workload) => [
+                workload('InterfaceOutline.locate elements', {
+                    work: ({ sought, captured }) => new InterfaceOutline(captured).locate(sought.locator),
+                    verify: (nodes, { sought }) =>
+                        assert.deepStrictEqual(
+                            nodes.map(({ live, element, path }) => [live, element, Option.getOrNull(path)]),
+                            [[true, sought, `Object inspector > ${sought.section} > ${sought.label?.text}`]],
+                        ),
+                    digest: (nodes) => nodes.map(({ path }) => Option.getOrNull(path)),
+                }),
             ],
         ));
 });

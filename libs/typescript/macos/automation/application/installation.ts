@@ -28,7 +28,7 @@ class Installation extends Schema.Opaque<Installation>()(
         unread: AutomationError.Json.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
     }),
 ) {
-    static readonly ScriptingDictionary = Schema.Struct({ ...Struct.Record(['suite', 'command', 'class', 'record-type', 'value-type', 'enumeration'], Schema.Array(Term)), command: Schema.Array(Command), ...Struct.Record(['script', 'open'], optional(Command)) });
+    static readonly ScriptingDictionary = Schema.Struct({ ...Struct.Record(['suite', 'class', 'record-type', 'value-type', 'enumeration'], Schema.Array(Term)), command: Schema.Array(Command), ...Struct.Record(['script', 'open'], optional(Command)) });
     static readonly Listing = Schema.Struct({ installations: Schema.Array(Installation), unreadable: Schema.Array(AutomationError.Json) });
 }
 

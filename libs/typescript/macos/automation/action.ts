@@ -14,23 +14,11 @@ const DEADLINE = Duration.minutes(2);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Pacing {
-    readonly hold?: Duration.Duration;
-    readonly count?: number;
-    readonly every?: Duration.Duration;
-    readonly jitter?: Duration.Duration;
-}
-interface PointerFields extends Pick<Pacing, 'count'> {
+interface PointerFields extends Pick<Schema.Struct.Type<typeof pacing>, 'count'> {
     readonly pointer?: unknown;
     readonly path?: readonly unknown[];
     readonly button?: unknown;
     readonly by?: readonly [horizontal: number, vertical: number];
-}
-interface KeyFields extends Pick<Pacing, 'hold'> {
-    readonly key?: unknown;
-    readonly text?: string;
-    readonly modifiers?: readonly (typeof Shortcut.Modifier.Type)[];
-    readonly edge?: string;
 }
 
 // --- [INPUT]
@@ -43,9 +31,9 @@ const Sample = Schema.Union([Schema.Tuple([Schema.Finite, Schema.Finite]), ...Pe
 const isPen = Schema.is(Schema.Union(Pen));
 const isSample = Schema.is(Sample);
 const pacingChecks = [
-    Schema.makeFilter(({ hold = Duration.zero, count = 1, every = Duration.zero }: Pacing) => every.pipe(Duration.times(count - 1), Duration.sum(hold), Duration.isLessThanOrEqualTo(DEADLINE)), { expected: `run within ${Duration.format(DEADLINE)}` }),
-    Schema.makeFilter(({ every, jitter = Duration.zero }: Pacing) => every !== undefined || Duration.isZero(jitter), { expected: 'jitter only with every' }),
-    Schema.makeFilter(({ hold = Duration.zero, every = Duration.infinity, jitter = Duration.zero }: Pacing) => Duration.isGreaterThanOrEqualTo(every, Duration.sum(hold, jitter)), { expected: 'every at least hold plus jitter' }),
+    Schema.makeFilter(({ hold = Duration.zero, count = 1, every = Duration.zero }: Schema.Struct.Type<typeof pacing>) => every.pipe(Duration.times(count - 1), Duration.sum(hold), Duration.isLessThanOrEqualTo(DEADLINE)), { expected: `run within ${Duration.format(DEADLINE)}` }),
+    Schema.makeFilter(({ every, jitter = Duration.zero }: Schema.Struct.Type<typeof pacing>) => every !== undefined || Duration.isZero(jitter), { expected: 'jitter only with every' }),
+    Schema.makeFilter(({ hold = Duration.zero, every = Duration.infinity, jitter = Duration.zero }: Schema.Struct.Type<typeof pacing>) => Duration.isGreaterThanOrEqualTo(every, Duration.sum(hold, jitter)), { expected: 'every at least hold plus jitter' }),
 ] as const;
 const pointerChecks = [
     Schema.makeFilter(({ pointer, path = [] }: PointerFields) => [pointer, ...path].filter(isSample).every(([x, y]) => Math.abs(x) <= PLANE && Math.abs(y) <= PLANE), { expected: 'coordinates within 32 bits' }),
@@ -71,11 +59,12 @@ const pointerInput = <Position extends Schema.Top>(position: Position) =>
 const RouteKind = Schema.Literals(['source', 'accessibility', 'window', 'focused']);
 const from = Schema.optionalKey(RouteKind.pick(['accessibility', 'window', 'focused']));
 const Target = Schema.Union([InterfaceElement.Ref, InterfaceQuery.ElementReference]);
+const keyFields = { key: Schema.optionalKey(Shortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(Target), ...pacing, from };
 const Step = Schema.Union([
-    Schema.TaggedStruct('key', { key: Schema.optionalKey(Shortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(Target), ...pacing, from }).check(
+    Schema.TaggedStruct('key', keyFields).check(
         ...pacingChecks,
-        Schema.makeFilter(({ key, text }: KeyFields) => (key === undefined) !== (text === undefined), { expected: 'key or text' }),
-        Schema.makeFilter(({ text, modifiers: held = [], hold = Duration.zero, edge }: KeyFields) => text === undefined || isCharacter(text) || (Duration.isZero(hold) && edge === undefined && !held.some(isCommanding)), { expected: 'multi-character text without hold, edge, command, or control' }),
+        Schema.makeFilter(({ key, text }: Schema.Struct.Type<typeof keyFields>) => (key === undefined) !== (text === undefined), { expected: 'key or text' }),
+        Schema.makeFilter(({ text, modifiers: held, hold = Duration.zero, edge }: Schema.Struct.Type<typeof keyFields>) => text === undefined || isCharacter(text) || (Duration.isZero(hold) && edge === undefined && !held.some(isCommanding)), { expected: 'multi-character text without hold, edge, command, or control' }),
     ),
     pointerInput(Schema.Union([Target, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: InterfaceElement.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }), { unsafePreserveChecks: true }),
     Schema.TaggedStruct('press', { at: Target, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(InterfaceElement.Scalar), range: Schema.optionalKey(Schema.Union([InterfaceElement.TextRange, Schema.String])), from }).check(

@@ -1,4 +1,5 @@
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import { InterfaceSource } from '@rasm/macos-automation/interface/source';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
@@ -14,33 +15,32 @@ const roots = InDesign.useSync(({ app }): readonly [typeof InterfaceDescription.
 const rendered = (node: DefaultTreeAdapterMap['childNode']): string =>
     Option.match(Option.liftPredicate(node, defaultTreeAdapter.isElementNode), { onNone: () => (defaultTreeAdapter.isTextNode(node) ? node.value : ''), onSome: ({ tagName, childNodes }) => (html.getTagID(tagName) === html.TAG_ID.BR ? '\n' : childNodes.map(rendered).join('')) });
 
-const InDesignInterface = InterfaceDescription.merge(
-    InterfaceDescription.fromToolbar({
-        current: Effect.map(InDesign.activeTool, ({ hint, ...tool }) => {
-            const help = String.trim(
-                parseFragment(hint)
-                    .childNodes.map(rendered)
-                    .join('')
-                    .split('\n')
-                    .map((line) => line.replaceAll(/\s+/gv, ' ').trim())
-                    .join('\n'),
-            );
-            return { ...tool, ...(String.isNonEmpty(help) && { help }) };
-        }),
-        listed: InDesign.tools,
-        select: InDesign.selectTool,
-        changes: InDesign.useSync(({ app, Application, Document, PageItem, ToolBox }) => Stream.merge(InDesign.listen(app.toolBoxTools, [ToolBox.AFTER_ATTRIBUTE_CHANGED]), InDesign.listen(app, [Application.AFTER_CONTEXT_CHANGED, Document.AFTER_IMPORT, PageItem.AFTER_PLACE]))).pipe(Stream.unwrap),
-        pointer: Effect.gen(function* () {
-            const document = yield* Effect.option(InDesign.currentDocument);
-            return yield* Effect.try({
-                try: () => ({ holding: document.pipe(Option.map(Struct.get('placeGuns')), Option.filter(Struct.get('loaded')), Option.match({ onNone: Array.empty<string>, onSome: ({ pageItems }) => Array.map(pageItems.everyItem().getElements(), (item) => item.toSpecifier()) })) }),
-                catch: ObjectModelError.refused('place gun'),
-            });
-        }),
+const InDesignInterface = InterfaceSource.toolbar({
+    current: Effect.map(InDesign.activeTool, ({ hint, ...tool }) => {
+        const help = String.trim(
+            parseFragment(hint)
+                .childNodes.map(rendered)
+                .join('')
+                .split('\n')
+                .map((line) => line.replaceAll(/\s+/gv, ' ').trim())
+                .join('\n'),
+        );
+        return { ...tool, ...(String.isNonEmpty(help) && { help }) };
     }),
-    {
+    listed: InDesign.tools,
+    select: InDesign.selectTool,
+    changes: InDesign.useSync(({ app, Application, Document, PageItem, ToolBox }) => Stream.merge(InDesign.listen(app.toolBoxTools, [ToolBox.AFTER_ATTRIBUTE_CHANGED]), InDesign.listen(app, [Application.AFTER_CONTEXT_CHANGED, Document.AFTER_IMPORT, PageItem.AFTER_PLACE]))).pipe(Stream.unwrap),
+    pointer: Effect.gen(function* () {
+        const document = yield* Effect.option(InDesign.currentDocument);
+        return yield* Effect.try({
+            try: () => ({ holding: document.pipe(Option.map(Struct.get('placeGuns')), Option.filter(Struct.get('loaded')), Option.match({ onNone: Array.empty<string>, onSome: ({ pageItems }) => Array.map(pageItems.everyItem().getElements(), (item) => item.toSpecifier()) })) }),
+            catch: ObjectModelError.refused('place gun'),
+        });
+    }),
+}).merge(
+    new InterfaceSource({
         roots,
-        describe: Effect.fn('describe')(function* ({ within }: Parameters<Parameters<typeof InterfaceDescription.serve>[0]['describe']>[0]) {
+        describe: Effect.fn('describe')(function* ({ within }: { readonly within?: typeof InterfaceDescription.LocatorPath.Type }) {
             const [{ app }, [menuRoot, panelRoot]] = yield* Effect.all([InDesign, roots]);
             const { panels, menuActions } = app;
             const areaAt = (named: string) => Array.append(menuRoot, [menuActions.constructorName, named] as const);
@@ -130,7 +130,7 @@ const InDesignInterface = InterfaceDescription.merge(
                 Match.orElse(() => SearchError.from({ _tag: 'Missing' }, 'control of the workspace', { query: text })()),
             );
         }),
-    },
+    }),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

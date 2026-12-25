@@ -237,7 +237,6 @@ Pass a generic function to `work` through an arrow (`(program) => run(program)`)
 Each suite or case group names the production change that turns it red and the metric that change moves:
 
 - `bench-adobe` `@rasm/extendscript` lowering and bundling: pass added to `ScriptEngine.compile` or `bundleScript` (`wall_ns`, `alloc_bytes`)
-- `bench-ai` `@rasm/automation-tools` locate: `InterfaceOutline.locate` indexing every element (`wall_ns`, `alloc_bytes`)
 - `bench-ai` `@rasm/mcp` tool calls: decode, encode, or queueing added per call to server dispatch (`wall_ns`, `alloc_bytes`)
 - `bench-data` `@rasm/database` index plans: `Catalog.plan` comparing more of each table than the new index reads (`wall_ns`)
 - `bench-data` `@rasm/database` insert and range select: `Table.insert` preparing per row, or `Table.select` decoding twice (`wall_ns`, `alloc_bytes`)
@@ -256,6 +255,7 @@ Each suite or case group names the production change that turns it red and the m
 - `bench-graphics` `@rasm/vector` booleans, offsets, Minkowski sums: sweep testing extra segment pairs, or offsets flattening kept curves (`wall_ns`)
 - `bench-graphics` `@rasm/vector` triangulation and medial axis: extra work per vertex (`wall_ns`)
 - `bench-macos` `@rasm/macos-automation` interface map: `interfaceMap.observe` matching each control against every other (`wall_ns`, `instructions`)
+- `bench-macos` `@rasm/macos-automation` interface outline: `InterfaceOutline.locate` indexing every element (`wall_ns`, `instructions`)
 - `bench-messaging` `@rasm/cloudevents`: batch codecs coding an event twice, or the stream decoder buffering all input (`wall_ns`, `alloc_bytes`)
 - `bench-messaging` `@rasm/webhooks`: signature or body decoded more than once in `receiver.verify` (`wall_ns`, `alloc_bytes`)
 - `bench-network` `@rasm/http`: `decodeEvents` copying its buffer per chunk (`wall_ns`, `alloc_bytes`)

@@ -111,3 +111,26 @@ it.effect('refuses a remembered opener when its locator identifies multiple live
         assert.deepStrictEqual(new Set(error.candidates), new Set(['Canvas > Tools', 'Canvas > More tools']));
     }),
 );
+
+it.effect('keeps an open container a late read shows beneath a parent read again since', () =>
+    Effect.gen(function* () {
+        const layers = container(2, 'layers', { title: 'Layers', children: [control(3, 'eye', { text: 'Visibility' })] });
+        const first = index([]).merge({ sequence: 5, elements: [container(1, 'main', { title: 'Canvas', children: [] }), layers] }, { _tag: 'application' });
+        const newer = first.merge({ sequence: 9, elements: [container(1, 'main', { title: 'Canvas', children: [] })] }, { _tag: 'container', ref: 1 });
+        const late = newer.merge({ sequence: 7, elements: [container(1, 'main', { title: 'Canvas', children: [layers] })] }, { _tag: 'application' });
+        const found = yield* resolved(late, 'Layers > Visibility');
+        assert.deepStrictEqual([found.live, locator(found.element)], [true, 'eye']);
+    }),
+);
+
+it('serves the menu of this build where an earlier build had another under the same opener', () => {
+    const menuOf = (lastBuild: string) => {
+        const { container: menu, controls } = entry('File', {}, { openers: [{ container: 'main', control: 'file' }] });
+        return { controls, container: { ...menu, kind: 'menu' as const, stats: { ...menu.stats, lastBuild: Option.some(lastBuild) } } };
+    };
+    const map = new InterfaceMap({ application: { ...InterfaceMap.empty.application, builds: ['2', '1'] }, containers: { current: menuOf('2'), earlier: menuOf('1') } });
+    assert.deepStrictEqual(
+        Option.map(map.menu('file'), (menu) => menu.locator),
+        Option.some('current'),
+    );
+});

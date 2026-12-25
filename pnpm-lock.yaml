@@ -4350,15 +4350,9 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
-      '@rasm/automation-tools':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/ai/automation-tools
       '@rasm/bench':
         specifier: workspace:*
         version: link:../../../../support/typescript/bench
-      '@rasm/macos-automation':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/macos/automation
       '@rasm/mcp':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/ai/mcp

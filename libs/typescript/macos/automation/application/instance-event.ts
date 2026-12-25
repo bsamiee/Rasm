@@ -22,11 +22,11 @@ class InstanceEvent extends Schema.Opaque<InstanceEvent>()(
             value: { ...control, value: InterfaceElement.AttributeValue },
             selection: { ...control, evidence: InterfaceElement.cases.control.fields.selected.schema },
             hidden: { hidden: Schema.Boolean },
-            status: { status: Instance.State.Status },
+            status: { status: Instance.State.cases.running.fields.status },
             announced: { text: Schema.String, priority: Schema.optionalKey(Schema.Literals(['low', 'medium', 'high'])) },
             reported: { report: Instance.CrashReport },
             sampled: { report: Schema.URL },
-            exited: { termination: Instance.State.Termination },
+            exited: { termination: Instance.State.cases.exited.fields.termination },
         }),
     }),
 ) {}

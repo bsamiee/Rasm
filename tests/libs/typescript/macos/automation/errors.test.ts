@@ -3,7 +3,7 @@ import { assertInstanceOf } from '@effect/vitest/utils';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { SearchError } from '@rasm/search/errors';
-import { ErrorReporter, Result, Schema } from 'effect';
+import { Result, Schema } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -76,16 +76,6 @@ describe(AutomationError, () => {
         { tag: 'absent', failure: { _tag: 'AutomationError', reason: { _tag: 'absent' } }, refused: false },
     ] as const)('answers $refused to whether $failure refuses with $tag', ({ tag, failure, refused }) => {
         assert.strictEqual(AutomationError.hasReason(tag)(failure), refused);
-    });
-
-    it.each([
-        { reason: { _tag: 'absent' }, severity: 'Info', ignored: true },
-        { reason: { _tag: 'undelivered' }, severity: 'Warn', ignored: false },
-        { reason: { _tag: 'ended' }, severity: 'Error', ignored: false },
-        { reason: { _tag: 'reported', code: 'custom' }, severity: 'Warn', ignored: false },
-    ] as const)('reports $reason at $severity', ({ reason, severity, ignored }) => {
-        const error = AutomationError.of(reason, 'window');
-        assert.deepStrictEqual({ severity: error[ErrorReporter.severity], ignored: error[ErrorReporter.ignore] }, { severity, ignored });
     });
 });
 

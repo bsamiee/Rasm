@@ -3,6 +3,8 @@ import { WebSocket } from '@effect/platform-node/NodeWS';
 import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import { InterfaceRpcs } from '@rasm/macos-automation/interface/rpcs';
+import { InterfaceSource } from '@rasm/macos-automation/interface/source';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { preserve } from '@rasm/object-model/preserve';
 import { Peer } from '@rasm/rpc/transport/peer';
@@ -35,7 +37,7 @@ class HostSocket extends WebSocket {
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const native = vi.hoisted(() => ({ manifest: vi.fn<() => string>(), setup: vi.fn<(entrypoints: Entrypoints) => void>() }));
-const linked = Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs)), UxpPeer.listener()).pipe(Effect.provide(RpcSerialization.layerJson));
+const linked = Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(InterfaceRpcs)), UxpPeer.listener()).pipe(Effect.provide(RpcSerialization.layerJson));
 const served = Effect.fnUntraced(function* (
     domains: Array.NonEmptyReadonlyArray<string>,
     stated: Partial<Pick<Parameters<typeof UxpPlugin.serve<SuiteHost, SuiteHost['Service'], never, never, never, ObjectModelError>>[0], 'suppressDialogs' | 'events'>> = {},
@@ -57,7 +59,7 @@ const served = Effect.fnUntraced(function* (
             application: Effect.succeed('Suite Host'),
             execute: () => Effect.asSome(observe),
             suppressDialogs: SuiteHost.use((host) => preserve(host, { level: 'suppressed' })),
-            interface: {
+            interface: new InterfaceSource({
                 roots: Effect.succeed([]),
                 describe: () => Effect.map(observe, (level) => InterfaceDescription.make({ containers: [], pointer: { tool: level } })),
                 operate: () => Effect.void,
@@ -65,7 +67,7 @@ const served = Effect.fnUntraced(function* (
                     Effect.map((tool) => ({ tool })),
                     Stream.fromEffect,
                 ),
-            },
+            }),
             ...stated,
         }),
         { panels },

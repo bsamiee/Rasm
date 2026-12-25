@@ -1,7 +1,7 @@
 {
     "name": "@rasm/bench-macos",
     "private": true,
-    "description": "Benchmarks of macOS interface map observation and pairing",
+    "description": "Benchmarks of macOS interface map observation and element lookup",
     "os": [
         "darwin"
     ],

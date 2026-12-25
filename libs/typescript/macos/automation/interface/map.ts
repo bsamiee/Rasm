@@ -73,67 +73,54 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
 
     // --- [LOOKUPS]
 
-    static readonly #current = Function.memoize(({ application, containers }: InterfaceMap) => {
-        const build = Array.head(application.builds);
-        return { build, entries: Record.filter(containers, ({ container }) => Equal.equals(container.stats.lastBuild, build)) };
-    });
-    static readonly #menus = Function.memoize((map: InterfaceMap) => Record.filter(InterfaceMap.#current(map).entries, ({ container }) => container.kind === 'menu'));
-    static readonly #known = Function.memoize((map: InterfaceMap) => {
-        const { build, entries } = InterfaceMap.#current(map);
-        const controls = Record.values(InterfaceMap.#menus(map)).flatMap((menu) => Record.values(menu.controls));
-        const labels = controls.flatMap(({ label, retired }) => (Option.isSome(retired) ? [] : Option.toArray(label).flatMap(({ text, source }) => (source === 'recognized' ? [] : [text]))));
-        return Record.isEmptyRecord(map.containers) ? Option.none() : Option.some({ build, containers: Record.keys(entries), labels: Array.dedupe(labels) });
-    });
-    static readonly #survey = Function.memoize((map: InterfaceMap) => {
-        const { containers } = map;
-        const { entries } = InterfaceMap.#current(map);
-        const unopened = Record.toEntries(entries).flatMap(([container, { controls }]) =>
-            Record.keys(
-                Record.filter(
-                    controls,
-                    ({ retired, opens, label, kind, options }) => Option.isNone(retired) && ((kind === 'choice' && Option.isNone(options)) || Option.match(opens, { onSome: (target) => !Record.has(containers, target), onNone: () => Option.exists(label, ({ text }) => text.endsWith('…') || text.endsWith('...')) })),
-                ),
-            ).map((control) => ({ container, control })),
-        );
-        const coverage: typeof InterfaceMap.Coverage.Type = {
-            containers: Record.map(
-                Array.groupBy(Record.values(entries), ({ container }): string => container.kind),
-                Array.length,
-            ),
-            earlier: Record.size(containers) - Record.size(entries),
-            unopened: unopened.length,
-        };
-        return { coverage, unopened };
-    });
-    static readonly #byOpener = Function.memoize((map: InterfaceMap) => Record.fromEntries(Record.toEntries(map.containers).flatMap(([locator, stored]) => (stored.container.kind === 'menu' ? stored.container.openers.map(({ control }) => [control, { locator, entry: stored }] as const) : []))));
-
-    get known() {
-        return InterfaceMap.#known(this);
+    get #build() {
+        return Array.head(this.application.builds);
     }
 
-    get coverage() {
-        return InterfaceMap.#survey(this).coverage;
+    get #entries() {
+        return Record.filter(this.containers, ({ container }) => Equal.equals(container.stats.lastBuild, this.#build));
+    }
+
+    get known() {
+        const entries = this.#entries;
+        const controls = Record.values(entries).flatMap(({ container, controls: held }) => (container.kind === 'menu' ? Record.values(held) : []));
+        const labels = controls.filter(({ retired }) => Option.isNone(retired)).flatMap(({ label }) => Option.toArray(label));
+        return Record.isEmptyRecord(this.containers) ? Option.none() : Option.some({ build: this.#build, containers: Record.keys(entries), labels: Array.dedupe(labels.flatMap(({ text, source }) => (source === 'recognized' ? [] : [text]))) });
     }
 
     get unopened() {
-        return InterfaceMap.#survey(this).unopened;
+        return Record.toEntries(this.#entries).flatMap(([container, { controls }]) =>
+            Record.toEntries(controls).flatMap(([control, { retired, opens, label, kind, options }]) => {
+                const isUnread = (kind === 'choice' && Option.isNone(options)) || Option.match(opens, { onSome: (target) => !Record.has(this.containers, target), onNone: () => Option.exists(label, ({ text }) => text.endsWith('…') || text.endsWith('...')) });
+                return Option.isNone(retired) && isUnread ? [{ container, control }] : [];
+            }),
+        );
+    }
+
+    get coverage(): typeof InterfaceMap.Coverage.Type {
+        const entries = Record.values(this.#entries);
+        const containers = Record.map(
+            Array.groupBy(entries, ({ container }): string => container.kind),
+            Array.length,
+        );
+        return { containers, earlier: Record.size(this.containers) - entries.length, unopened: this.unopened.length };
     }
 
     menu(opener: string) {
-        const build = Array.head(this.application.builds);
-        return Record.get(InterfaceMap.#byOpener(this), opener).pipe(Option.filter((menu) => Equal.equals(build, menu.entry.container.stats.lastBuild)));
+        const found = Record.findFirst(this.#entries, ({ container }) => container.kind === 'menu' && container.openers.some(({ control }) => control === opener));
+        return Option.map(found, ([locator, entry]) => ({ locator, entry }));
     }
 
     route({ container, control }: typeof Opener.Type) {
         return Record.get(this.containers, container).pipe(
             Option.flatMap(({ controls }) => Record.get(controls, control)),
-            Option.flatMap(({ route }) => Option.filter(route, ({ build }) => Equal.equals(Array.head(this.application.builds), build))),
+            Option.flatMap(({ route }) => Option.filter(route, ({ build }) => Equal.equals(this.#build, build))),
             Option.flatMap(Struct.get('passed')),
         );
     }
 
     cursor(digest: string) {
-        return Option.flatMap(Array.head(this.application.builds), (build) => Option.flatMap(Record.get(this.application.cursors, build), Record.get(digest)));
+        return Option.flatMap(this.#build, (build) => Option.flatMap(Record.get(this.application.cursors, build), Record.get(digest)));
     }
 
     // --- [OBSERVING]
@@ -191,7 +178,7 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
         const hide = InterfaceMap.#redact(read, user);
         const hideValue = (value: typeof InterfaceElement.Scalar.Type) => (Predicate.isString(value) ? hide(value) : value);
         const scope: InterfaceSnapshot['conditions'] = read.conditions.map(Condition.matchOrElse({ value: (condition) => ({ ...condition, value: hideValue(condition.value) }) }, Function.identity));
-        const isKnownBuild = Option.isNone(build) || Equal.equals(Array.head(this.application.builds), build);
+        const isKnownBuild = Option.isNone(build) || Equal.equals(this.#build, build);
         const application = isKnownBuild ? this.application : { ...this.application, builds: Array.take(Array.union(Option.toArray(build), this.application.builds), HISTORY.builds) };
         const held = Record.get(this.containers, container);
         const { controls: stored, container: last } = Option.getOrElse(held, () => ({ controls: {}, container: { openers: [], readings: [], stats: undefined } }));
@@ -264,7 +251,7 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
 
     learn(described: InterfaceDescription): readonly [InterfaceDescription, InterfaceMap] {
         const { builds } = this.application;
-        const build = Array.head(builds);
+        const build = this.#build;
         const held = Option.flatMap(build, (at) => Record.get(this.application.options, at)).pipe(Option.getOrElse(Array.empty), HashMap.fromIterable);
         const seen = described.containers
             .flatMap(Struct.get('controls'))
@@ -280,7 +267,7 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
     }
 
     prove({ at, from, outcome }: { readonly at: typeof Opener.Type; readonly from: typeof StartingRoute.Type; readonly outcome: (typeof Action.Outcome.Type)['outcomes'][number] }): InterfaceMap {
-        const build = Array.head(this.application.builds);
+        const build = this.#build;
         const path = controlAt(at).key('route');
         return Option.match(
             Option.all({
@@ -312,7 +299,7 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
 
     observePointer(pointer: typeof InterfaceTree.Pointer.Type | undefined): InterfaceMap {
         const { builds, cursors } = this.application;
-        return Option.match(Option.all({ build: Array.head(builds), tool: Option.fromUndefinedOr(pointer?.tool), cursor: Option.filterMap(Option.fromUndefinedOr(pointer?.cursor), Filter.tagged('custom')) }), {
+        return Option.match(Option.all({ build: this.#build, tool: Option.fromUndefinedOr(pointer?.tool), cursor: Option.filterMap(Option.fromUndefinedOr(pointer?.cursor), Filter.tagged('custom')) }), {
             onNone: () => this,
             onSome: ({ build, tool, cursor: { digest } }) =>
                 new InterfaceMap({

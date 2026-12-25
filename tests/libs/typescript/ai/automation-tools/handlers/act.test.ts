@@ -7,9 +7,9 @@ import { Target } from '@rasm/automation-tools/target';
 import { Tools } from '@rasm/automation-tools/tools';
 import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
+import { InterfaceSource } from '@rasm/macos-automation/interface/source';
 import { Array, DateTime, Effect, Number, Option, Ref, Result, Schema, Struct } from 'effect';
 import { FakeApplication } from '#/fake-application';
 
@@ -161,7 +161,7 @@ it.effect.each([
 ])('delivers a canvas pointer only once and returns the linked source’s outcome: $reply', ({ answer, expected }) =>
     Effect.gen(function* () {
         const [operated, acted] = yield* Effect.all([Ref.make(0), Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([])]);
-        const toolbar = InterfaceDescription.fromToolbar({
+        const toolbar = InterfaceSource.toolbar({
             current: Effect.succeed({ id: 'brush', label: 'Brush' }),
             listed: Effect.succeed([{ id: 'brush', label: 'Brush' }]),
             select: () => Effect.void,

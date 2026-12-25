@@ -59,20 +59,17 @@ const Status = Schema.TaggedUnion({
     responding: {},
     unresponsive: { thread: Schema.optionalKey(Schema.Literals(['running', 'runnable', 'throttled', 'uninterruptible', 'sleeping', 'stopped', 'traced'])), threadFailure: Schema.optionalKey(AutomationError.Json), source: Schema.Literals(['windowServer', 'accessibility']) },
 });
-const State = Object.assign(
-    Schema.TaggedUnion({
-        running: {
-            active: Schema.Boolean,
-            status: Status,
-            usage: Schema.optionalKey(AutomationError.Result(Schema.Struct({ cause: Schema.Literals(['running', 'runnable', 'paging', 'reading', 'writing', 'idle']), duration: Schema.DurationFromMillis, ...usageFields, end: ResourceUsage }))),
-            windows: Schema.Array(Window),
-            statusItems: Schema.optionalKey(AutomationError.Result(Schema.Natural)),
-        },
-        failed: { failure: AutomationError.Json },
-        exited: { termination: Termination },
-    }),
-    { Status, Termination },
-);
+const State = Schema.TaggedUnion({
+    running: {
+        active: Schema.Boolean,
+        status: Status,
+        usage: Schema.optionalKey(AutomationError.Result(Schema.Struct({ cause: Schema.Literals(['running', 'runnable', 'paging', 'reading', 'writing', 'idle']), duration: Schema.DurationFromMillis, ...usageFields, end: ResourceUsage }))),
+        windows: Schema.Array(Window),
+        statusItems: Schema.optionalKey(AutomationError.Result(Schema.Natural)),
+    },
+    failed: { failure: AutomationError.Json },
+    exited: { termination: Termination },
+});
 class Instance extends Schema.Opaque<Instance>()(
     Schema.Struct({
         instance: Schema.String.check(Schema.isPattern(/^\d+@\d+$/v)).pipe(Schema.brand('ProcessInstance')),

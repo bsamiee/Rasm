@@ -1,7 +1,7 @@
 import type { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import type { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import type { InterfaceRpcs } from '@rasm/macos-automation/interface/rpcs';
 import type { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { SearchError } from '@rasm/search/errors';
 import { Context, Effect, Option, Struct } from 'effect';
@@ -17,7 +17,7 @@ const Integration = Context.Reference<{
     readonly script: { readonly description: string; readonly run: (target: { readonly row: Application; readonly live: typeof Instance.Watched.Type }, code: string) => Effect.Effect<Tool.Success<typeof Tools.execute_script>, Error, AutomationClient> };
     readonly render?: (application: Application, id: string) => Effect.Effect<{ readonly image: Uint8Array; readonly title: string }, Error>;
     readonly logs: (application: Application) => Effect.Effect<(typeof AutomationRpcs.Diagnostics.payloadSchema.Type)['folders'], Error>;
-    readonly source: (application: Application) => Effect.Effect<Option.Option<{ readonly [Request in RpcGroup.Rpcs<typeof InterfaceDescription.Rpcs> as Request['_tag']]: (payload: Rpc.Payload<Request>) => Effect.Effect<Rpc.Success<Request>, Error> }>, Error>;
+    readonly source: (application: Application) => Effect.Effect<Option.Option<{ readonly [Request in RpcGroup.Rpcs<typeof InterfaceRpcs> as Request['_tag']]: (payload: Rpc.Payload<Request>) => Effect.Effect<Rpc.Success<Request>, Error> }>, Error>;
 }>('@rasm/automation-tools/integration/Integration', {
     defaultValue: () => ({
         script: {

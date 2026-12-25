@@ -1,13 +1,11 @@
 {
     "name": "@rasm/bench-ai",
     "private": true,
-    "description": "Benchmarks of interface locators and in-memory MCP tool calls",
+    "description": "Benchmarks of in-memory MCP tool calls",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
-        "@rasm/automation-tools": "workspace:*",
         "@rasm/bench": "workspace:*",
-        "@rasm/macos-automation": "workspace:*",
         "@rasm/mcp": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

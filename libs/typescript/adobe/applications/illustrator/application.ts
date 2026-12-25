@@ -1,4 +1,4 @@
-import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import { InterfaceSource } from '@rasm/macos-automation/interface/source';
 import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
@@ -58,7 +58,7 @@ class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/appl
         ),
         select: (id: string) => Illustrator.use(({ app }) => Effect.try({ try: (): unknown => app.selectTool(id), catch: ObjectModelError.refused(`tool ${id}`) })),
     };
-    static readonly interface = InterfaceDescription.fromToolbar(Illustrator.toolbar);
+    static readonly interface = InterfaceSource.toolbar(Illustrator.toolbar);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -1,4 +1,4 @@
-import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import type { InterfaceSource } from '@rasm/macos-automation/interface/source';
 import type { PeerTools } from '@rasm/mcp/protocol/peer-tools';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
@@ -7,7 +7,7 @@ import type { Specifier } from '@rasm/object-model/specifier';
 import { Telemetry } from '@rasm/telemetry/telemetry';
 import fs from 'adobe:fs';
 import uxp, { entrypoints, type File } from 'adobe:uxp';
-import { Array, Cause, Clock, Context, Duration, Effect, Fiber, FiberMap, Layer, Logger, ManagedRuntime, Option, Path, PlatformError, Predicate, Record, Schema, Scope, ScopedRef, Semaphore, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Context, Duration, Effect, Fiber, FiberMap, Layer, Logger, ManagedRuntime, Option, Path, PlatformError, Predicate, Record, Schema, Scope, ScopedRef, Semaphore, Stream, Struct } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import type { Rpc, RpcGroup } from 'effect/rpc';
 import { Socket } from 'effect/socket';
@@ -23,7 +23,6 @@ const MANIFEST = `plugin:/${UxpManifest.file}`;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Services<S = never> = Layer.Success<typeof platform> | UxpPlugin | NoInfer<S>;
-type Described<R> = Parameters<typeof InterfaceDescription.serve<Error, R, Error, R>>[0];
 
 const platform = Layer.mergeAll(
     Effect.map(Clock.Clock, (base) => {
@@ -58,7 +57,7 @@ class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin
                 readonly render?: (target: Specifier, file: File) => Effect.Effect<void, Error, Services<I | S>>;
                 readonly events?: Stream.Stream<typeof UxpPeer.Event.Type, Error, Services<I | S>>;
                 readonly suppressDialogs?: Effect.Effect<unknown, ObjectModelError, Scope.Scope | Services<I | S>>;
-                readonly interface?: Described<Services<I | S>>;
+                readonly interface?: InterfaceSource<Error, Services<I | S>, Error, Services<I | S>>;
             },
             {
                 layer,
@@ -68,7 +67,7 @@ class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin
                 panels = {},
             }: {
                 readonly layer?: Layer.Layer<S, EL, I | Services>;
-                readonly interface?: Described<Services<I | S>> | undefined;
+                readonly interface?: InterfaceSource<Error, Services<I | S>, Error, Services<I | S>> | undefined;
                 readonly tools?: readonly [typeof PeerTools.Rpcs, Layer.Layer<Rpc.ToHandler<RpcGroup.Rpcs<typeof PeerTools.Rpcs>>, Error, Services<I | S>>];
                 readonly commands?: Record.ReadonlyRecord<string, Effect.Effect<void, F, Services<I | S>>>;
                 readonly panels?: Record.ReadonlyRecord<string, (root: HTMLElement, exclusive: Effect.Effect<void, ObjectModelError, Scope.Scope>) => Effect.Effect<void, F, Scope.Scope | Services<I | S>>>;
@@ -77,7 +76,7 @@ class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin
             const [manifest, hostEntrypoints, hostServices, permit] = yield* Effect.all([UxpPlugin.make, decodeEntrypoints(entrypoints), Effect.context<Layer.Success<typeof platform>>().pipe(Effect.map(Context.pick(UxpHost, Path.Path, Socket.WebSocketConstructor, Clock.Clock, Logger.LogToStderr))), Semaphore.make(1)]);
             const { execute, render, events = Stream.empty, suppressDialogs = Effect.void } = application;
             const exclusive = Semaphore.takeScoped(permit, 1).pipe(Effect.andThen(suppressDialogs), Effect.asVoid);
-            const described = UndefinedOr.map(source, (stated) => InterfaceDescription.serve(stated));
+            const described = source?.protocol();
             const linked = Option.match(UxpManifest.endpoint(manifest), {
                 onNone: () => Effect.void,
                 onSome: (endpoint) =>
@@ -86,11 +85,11 @@ class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin
                         plugin: manifest.id,
                         application: application.application ?? UxpHost.application,
                         exclusive,
-                        events: Stream.merge(events, described?.pointer ?? Stream.empty),
+                        events: Stream.merge(events, described?.events ?? Stream.empty),
                         protocol: [
                             ...Array.map(Array.fromNullishOr(execute), (run) => [UxpPeer.Evaluate, UxpPeer.Evaluate.toLayer({ evaluate: ({ code, label }) => Effect.map(run(code, label), (result) => ({ result })) })] as const),
                             ...Array.map(Array.fromNullishOr(render), (write) => [UxpPeer.Render, UxpPeer.Render.toLayer({ render: ({ target }) => UxpHost.renderFile((file) => write(target, file)) })] as const),
-                            ...Array.map(Array.fromNullishOr(described), ({ handlers }) => [InterfaceDescription.Rpcs, handlers] as const),
+                            ...Array.map(Array.fromNullishOr(described), ({ group, handlers }) => [group, handlers] as const),
                             ...Array.fromNullishOr(tools),
                         ],
                     }),
