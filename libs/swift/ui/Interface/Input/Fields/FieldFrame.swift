@@ -103,7 +103,7 @@ public struct SearchField<Suggestions: View>: View {
     @Environment(\.theme) private var theme
     @FocusState private var isFocused: Bool
 
-    public init(_ prompt: LocalizedStringResource? = nil, text: Binding<String>, recents: Binding<RecentSearches>? = nil, clearsOnEscape: Bool = true, @ViewBuilder suggestions: () -> Suggestions) {
+    public init(_ prompt: LocalizedStringResource? = nil, text: Binding<String>, recents: Binding<RecentSearches>? = nil, clearsOnEscape: Bool = true, @ContentBuilder suggestions: () -> Suggestions) {
         (self.prompt, _text, self.recents, self.clearsOnEscape, self.suggestions) = (prompt ?? .search, text, recents, clearsOnEscape, suggestions())
     }
 

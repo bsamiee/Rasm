@@ -1,5 +1,5 @@
 internal import Foundation
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
