@@ -68,6 +68,13 @@ test('accepts the warnings a project allows and no other', async ({ project: { b
     await expect(bundle({ 'entry.js': "import './other.js';", 'other.js': EVAL['entry.js'] }, { plugins: [allowing] })).rejects.toMatchObject({ errors: [{ code: 'EVAL' }] });
 });
 
+test('refuses a warning Vite prints itself, and passes the one a project allows', async ({ project: { bundle } }) => {
+    const files = { 'entry.js': "console.log(new URL('./absent.png', import.meta.url).href);" };
+
+    await expect(bundle(files, { plugins: [checks()] })).rejects.toThrow('./absent.png');
+    await expect(bundle(files, { plugins: [checks({ allow: ({ message }) => message.includes('./absent.png') })] })).resolves.toHaveLength(1);
+});
+
 test.for([
     { level: 'the build', config: { build: UNCHECKED } },
     { level: 'one environment', config: { environments: { client: { build: UNCHECKED } } } },

@@ -15,7 +15,7 @@ declare module 'vitest' {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const setup = async (project: TestProject) => {
-    const configure = (plugin: string) => ({ configFile: false, root: join(import.meta.dirname, plugin), logLevel: 'silent', build: { outDir: join(project.tmpDir, plugin) } }) as const;
+    const configure = (plugin: string) => ({ configFile: false, root: join(import.meta.dirname, plugin), logLevel: 'silent', build: { outDir: join(project.tmpDir, plugin), emptyOutDir: true } }) as const;
     const cases = globSync('sample-plugin/tests/*.test.ts', { cwd: import.meta.dirname }).map((file) => [parse(file).name, join(import.meta.dirname, file)] as const);
     await Promise.all(['sample-plugin', 'shell-plugin'].map((plugin) => build(mergeConfig(modVite(), configure(plugin)))));
     await build(

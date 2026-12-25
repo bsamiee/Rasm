@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util';
 import type { Plugin, Rolldown } from 'vite';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -9,7 +10,15 @@ const NODE_MODULES = /(?:^|[\/\\])node_modules(?:[\/\\]|$)/v;
 
 const checks = ({ allow = () => false }: { readonly allow?: ((log: Rolldown.RolldownLog) => boolean) | undefined } = {}): Plugin => ({
     name: '@rasm/vite/checks',
+    apply: 'build',
     sharedDuringBuild: true,
+    configResolved({ logger }) {
+        const warn = (text: string) => {
+            const message = stripVTControlCharacters(text).trim();
+            return allow({ message }) || this.error(message);
+        };
+        Object.assign(logger, { warn, warnOnce: warn });
+    },
     options: (options) => ({ ...options, checks: { circularDependency: true, bundlerTimings: false, ...options.checks } }),
     onLog: {
         order: 'pre',
