@@ -144,11 +144,73 @@ private struct EditingRegionReader: ViewModifier {
     }
 }
 
+@MainActor private final class Showing: Equatable {
+    struct Anchor {
+        weak var view: NSView?
+        let window: WindowObservation
+        let scroll: NotificationCenter.ObservationToken?
+    }
+
+    struct FocusTarget {
+        weak var window: NSWindow?
+        weak var responder: NSView?
+    }
+
+    var window: WindowObservation?
+    var anchor: Anchor?
+    var focusLoss: NotificationCenter.ObservationToken?
+    var inputs: [EventMonitor] = []
+    var focusCheck: Task<Void, Never>? { didSet { oldValue?.cancel() } }
+    var activity: Task<Void, Never>? { didSet { oldValue?.cancel() } }
+    var returnsFocus: FocusTarget?
+    var returnsTo: NSRunningApplication?
+    var notchPin: NotchSurfacePin?
+    var notchLane: Overlay.Hold?
+    var afterward: [@MainActor () -> Void] = []
+
+    init(after previous: Showing?) { (returnsFocus, returnsTo) = (previous?.returnsFocus, previous?.returnsTo) }
+
+    isolated deinit {
+        focusCheck?.cancel()
+        activity?.cancel()
+    }
+
+    nonisolated static func == (lhs: Showing, rhs: Showing) -> Bool { lhs === rhs }
+
+    func stopInput() { (focusCheck, focusLoss, inputs) = (nil, nil, []) }
+
+    func detach() {
+        (window, anchor) = (nil, nil)
+        stopInput()
+    }
+
+    func holdNotchLane(_ isHeld: Bool, in overlays: OverlayController) {
+        switch (isHeld, notchLane == nil) {
+        case (true, true): notchLane = overlays.reserve(.notch, priority: .max)
+        case (false, false): notchLane = nil
+        case (true, false), (false, true): break
+        }
+    }
+
+    func finish() {
+        let actions = afterward
+        afterward = []
+        actions.forEach { $0() }
+    }
+}
+
 @MainActor @Observable public final class SurfacePanel<Content: View> {
     private enum Phase: Equatable {
         case hidden
-        case presented(UUID)
-        case leaving(UUID, DismissReason)
+        case presented(Showing)
+        case leaving(Showing, DismissReason)
+
+        var showing: Showing? {
+            switch self {
+            case .hidden: nil
+            case .presented(let showing), .leaving(let showing, _): showing
+            }
+        }
     }
 
     private enum Source {
@@ -185,17 +247,6 @@ private struct EditingRegionReader: ViewModifier {
         }
     }
 
-    private struct Follow {
-        weak var view: NSView?
-        let window: WindowObservation
-        let scroll: NotificationCenter.ObservationToken?
-    }
-
-    private struct FocusTarget {
-        weak var window: NSWindow?
-        weak var responder: NSView?
-    }
-
     public let overlays: OverlayController
     private var phase: Phase = .hidden
     public private(set) var panelWindow: SurfacePanelWindow?
@@ -226,19 +277,8 @@ private struct EditingRegionReader: ViewModifier {
     private var source: Source?
     private var fittedSize = FittedSize()
     private let epoch = ContinuousClock.now
-    private var observation: WindowObservation?
-    private var inputMonitors: [EventMonitor] = []
-    private var follow: Follow?
-    private var childFocusObservation: NotificationCenter.ObservationToken?
-    private var focusCheck: Task<Void, Never>?
     private var focusInput: FocusModalityTracker?
     weak var focusOwner: NSWindow?
-    private var pendingFocusRestore: FocusTarget?
-    private var afterDismissal: [@MainActor () -> Void] = []
-    private var previousActiveApplication: NSRunningApplication?
-    private var notchKeyboardPin: NotchSurfacePin?
-    @ObservationIgnored private var notchLane: Overlay.Hold?
-    private var activityTask: Task<Void, Never>?
     private var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
 
     public init(
@@ -254,9 +294,7 @@ private struct EditingRegionReader: ViewModifier {
     }
 
     isolated deinit {
-        activityTask.take()?.cancel()
         transitionAnimator.cancel()
-        tearDownMonitorsAndObservers()
         stopNotchMonitoring()
         switch phase {
         case .presented, .leaving:
@@ -444,7 +482,7 @@ private struct EditingRegionReader: ViewModifier {
         switch contentBox.notchBehavior {
         case let behavior where isPresented && panelWindow != nil && wasNotch != (behavior != nil):
             behavior?.startMonitoring(pointer: .owner)
-            attachLifecycleMonitors()
+            phase.showing.map(attachLifecycleMonitors)
         default: break
         }
         followAnchor()
@@ -452,11 +490,12 @@ private struct EditingRegionReader: ViewModifier {
     }
 
     private func followAnchor() {
-        let view = isPresented ? source?.anchor : nil
+        let showing = isPresented ? phase.showing : nil
+        let view = showing == nil ? nil : source?.anchor
         switch (view, view.flatMap { unsafe $0.window }) {
-        case (let view?, .some) where view === follow?.view: break
+        case (let view?, .some) where view === showing?.anchor?.view: break
         case (let view?, let window?):
-            follow = Follow(
+            showing?.anchor = Showing.Anchor(
                 view: view,
                 window: WindowObservation(for: window) { [weak self] event, _ in
                     switch event {
@@ -465,7 +504,7 @@ private struct EditingRegionReader: ViewModifier {
                     }
                 }, scroll: view.enclosingScrollView.map { scroll in NotificationCenter.default.addObserver(of: scroll.contentView as NSView, for: .boundsDidChange) { [weak self] _ in self?.refit() } }
             )
-        case (_, nil), (nil, _): follow = nil
+        case (_, nil), (nil, _): showing?.anchor = nil
         }
     }
 
@@ -567,18 +606,20 @@ private struct EditingRegionReader: ViewModifier {
             contentBox.notchBehavior?.startMonitoring(pointer: .owner)
         }
 
+        let previous = phase.showing
+        let showing = Showing(after: previous)
         switch panel == nil ? nil : focusOwner ?? NSApp?.keyWindow {
-        case let owner? where profile.keyFocus != .never && pendingFocusRestore == nil && owner !== panel && owner.isKeyWindow:
-            pendingFocusRestore = FocusTarget(window: owner, responder: FocusRestoreStack.unwrapResponder(owner.firstResponder))
+        case let owner? where profile.keyFocus != .never && showing.returnsFocus == nil && owner !== panel && owner.isKeyWindow:
+            showing.returnsFocus = Showing.FocusTarget(window: owner, responder: FocusRestoreStack.unwrapResponder(owner.firstResponder))
         default: break
         }
-        previousActiveApplication = previousActiveApplication ?? (profile.activatesApplication ? host.activateApplication() : nil)
+        showing.returnsTo = showing.returnsTo ?? (profile.activatesApplication ? host.activateApplication() : nil)
 
-        let id = UUID()
         let transition = resolvedTransition
-        phase = .presented(id)
-        runAfterDismissal()
-        attachLifecycleMonitors()
+        phase = .presented(showing)
+        previous?.finish()
+        attachLifecycleMonitors(of: showing)
+        showing.holdNotchLane(foldingNotch?.stage == .open, in: overlays)
         panel.map { transitionAnimator.stage($0, for: transition) }
 
         var presentationProfile = activeProfile
@@ -586,22 +627,22 @@ private struct EditingRegionReader: ViewModifier {
         host.present(panel, presentationProfile)
         panel?.refreshShadow()
         switch phase {
-        case .presented(id):
+        case .presented(showing):
             hostingView.map { host in
                 let observer = host.rootView.windowObserver
                 observer.synchronize()
                 sleepGate.attach(to: observer)
                 sleepGate.startMonitoring()
             }
-            startActivityObservation()
+            startActivityObservation(of: showing)
             onPresentationChanged?(true)
         default: break
         }
         switch phase {
-        case .presented(id):
+        case .presented(showing):
             transitionAnimator.animate(window: panel, phase: .opening, configuration: transition, activity: sleepGate.activity, anchorAtTop: anchorsTransitionAtTop) { [weak self] in
                 switch self?.phase {
-                case .presented(id): self?.onPresented?()
+                case .presented(showing): self?.onPresented?()
                 default: break
                 }
             }
@@ -609,18 +650,17 @@ private struct EditingRegionReader: ViewModifier {
         }
     }
 
-    private func startActivityObservation() {
-        activityTask.take()?.cancel()
+    private func startActivityObservation(of showing: Showing) {
         let stream = sleepGate.activities()
-        activityTask = Task { @MainActor [weak self] in await stream.forEach { activity in self?.transitionAnimator.updateActivity(activity) } }
+        showing.activity = Task { @MainActor [weak self] in await stream.forEach { activity in self?.transitionAnimator.updateActivity(activity) } }
     }
 
     public func dismiss(reason: DismissReason = .programmatic, animated: Bool = true) {
         switch phase {
-        case .presented(let id): leave(id: id, reason: reason, animated: animated)
-        case .leaving(let id, let pending) where reason == .closed || !animated:
+        case .presented(let showing): leave(showing, reason: reason, animated: animated)
+        case .leaving(let showing, let pending) where reason == .closed || !animated:
             transitionAnimator.cancel()
-            finishLeaving(id: id, reason: reason == .closed ? .closed : pending)
+            finishLeaving(showing, reason: reason == .closed ? .closed : pending)
         case .hidden where reason == .closed: releaseWindow()
         default: break
         }
@@ -629,45 +669,41 @@ private struct EditingRegionReader: ViewModifier {
     public func dismiss(then next: @escaping @MainActor () -> Void) {
         switch phase {
         case .hidden: next()
-        case .presented, .leaving:
-            afterDismissal.append(next)
+        case .presented(let showing), .leaving(let showing, _):
+            showing.afterward.append(next)
             dismiss()
         }
     }
 
-    private func runAfterDismissal() {
-        let actions = afterDismissal
-        afterDismissal = []
-        actions.forEach { $0() }
-    }
-
-    private func leave(id: UUID, reason: DismissReason, animated: Bool) {
+    private func leave(_ showing: Showing, reason: DismissReason, animated: Bool) {
         let pinChanged = isPinned ? onPinChanged : nil
-        phase = .leaving(id, reason)
+        phase = .leaving(showing, reason)
         contentBox.isPinned = false
         panelWindow?.ignoresMouseEvents = true
-        stopInputMonitors()
+        showing.stopInput()
         stopNotchMonitoring()
         let previous = panelWindow.flatMap { relinquishedActivation(of: $0, reason: reason) }
         onPresentationChanged?(false)
         didChangePin?(false)
         pinChanged?(false)
         switch phase {
-        case .leaving(id, reason): panelWindow.map { restoreFocus(from: $0, reason: reason, returning: previous) }
-        default: previousActiveApplication = previousActiveApplication ?? previous
+        case .leaving(showing, reason): panelWindow.map { restoreFocus(from: $0, reason: reason, returning: previous) }
+        default: inheritActivation(previous)
         }
         switch phase {
-        case .leaving(id, reason):
+        case .leaving(showing, reason):
             let transition = animated ? resolvedTransition : .instant
             transitionAnimator.animate(window: panelWindow, phase: .closing, configuration: transition, activity: sleepGate.activity, anchorAtTop: anchorsTransitionAtTop) { [weak self] in
-                self?.finishLeaving(id: id, reason: reason)
+                self?.finishLeaving(showing, reason: reason)
             }
         default: break
         }
     }
 
+    private func inheritActivation(_ application: NSRunningApplication?) { phase.showing.map { showing in showing.returnsTo = showing.returnsTo ?? application } }
+
     private func relinquishedActivation(of window: SurfacePanelWindow, reason: DismissReason) -> NSRunningApplication? {
-        let previous = previousActiveApplication.take()
+        let previous = phase.showing.flatMap { showing in showing.returnsTo.take() }
         let currentPID = ProcessInfo.processInfo.processIdentifier
         switch reason {
         case .outsideClick, .resignedKey: return nil
@@ -680,7 +716,7 @@ private struct EditingRegionReader: ViewModifier {
     }
 
     private func restoreFocus(from window: SurfacePanelWindow, reason: DismissReason, returning application: NSRunningApplication?) {
-        let focus = pendingFocusRestore.take()
+        let focus = phase.showing.flatMap { showing in showing.returnsFocus.take() }
         var previous = application
         switch focus?.window {
         case let owner?
@@ -711,13 +747,13 @@ private struct EditingRegionReader: ViewModifier {
         }
     }
 
-    private func finishLeaving(id: UUID, reason: DismissReason) {
+    private func finishLeaving(_ showing: Showing, reason: DismissReason) {
         switch phase {
-        case .leaving(id, _):
+        case .leaving(showing, _):
             phase = .hidden
             contentBox.shown = nil
-            activityTask.take()?.cancel()
-            tearDownMonitorsAndObservers()
+            showing.activity = nil
+            showing.detach()
             sleepGate.setOccluded(true)
             sleepGate.stopMonitoring()
             panelWindow?.attachedSheet.map { panelWindow?.endSheet($0, returnCode: .abort) }
@@ -727,7 +763,7 @@ private struct EditingRegionReader: ViewModifier {
             case .programmatic, .escape, .backdrop, .gesture, .outsideClick, .resignedKey: break
             }
             onDismiss?(reason)
-            runAfterDismissal()
+            showing.finish()
         default: break
         }
     }
@@ -817,7 +853,7 @@ private struct EditingRegionReader: ViewModifier {
 
     private func installWindowCallbacks(on panel: SurfacePanelWindow) {
         panel.onClickOutsideTextInput = { [weak self] in self?.onClickOutsideTextInput?() }
-        panel.inheritActivation = { [weak self] application in self?.previousActiveApplication = self?.previousActiveApplication ?? application }
+        panel.inheritActivation = { [weak self] application in self?.inheritActivation(application) }
         panel.acceptsPress = { [weak self] event in self?.foldingNotch?.acceptsPress(event) ?? true }
         panel.onEscapeKey = { [weak self, weak panel] in
             switch (self, panel) {
@@ -836,18 +872,18 @@ private struct EditingRegionReader: ViewModifier {
 
     private func reconfigure() {
         panelWindow.map { window in
-            tearDownMonitorsAndObservers()
+            phase.showing?.detach()
             configure(window)
             switch (window.isKeyWindow, profile.keyFocus != .never) {
             case (true, false):
-                notchKeyboardPin.take()?.invalidate()
+                phase.showing?.notchPin.take()?.invalidate()
                 yieldKeyboard(of: window)
             default: break
             }
             switch phase {
-            case .presented:
+            case .presented(let showing):
                 refit()
-                attachLifecycleMonitors()
+                attachLifecycleMonitors(of: showing)
             case .hidden, .leaving: break
             }
         }
@@ -894,11 +930,11 @@ private struct EditingRegionReader: ViewModifier {
 
     // --- [MONITORING]
 
-    private func attachLifecycleMonitors() {
-        tearDownMonitorsAndObservers()
+    private func attachLifecycleMonitors(of showing: Showing) {
+        showing.detach()
         panelWindow.map { window in
-            observation = WindowObservation(for: window) { [weak self] event, _ in self?.receive(event) }
-            childFocusObservation = NotificationCenter.default.addObserver(for: NSWindow.DidResignKeyMessage.self) { [weak self] message in
+            showing.window = WindowObservation(for: window) { [weak self] event, _ in self?.receive(event) }
+            showing.focusLoss = NotificationCenter.default.addObserver(for: NSWindow.DidResignKeyMessage.self) { [weak self] message in
                 switch self {
                 case let panel? where message.window !== panel.panelWindow && panel.containsWindow(message.window): panel.scheduleFocusCheck()
                 default: break
@@ -915,7 +951,7 @@ private struct EditingRegionReader: ViewModifier {
                     default: panel?.followPointer()
                     }
                 } : []
-            inputMonitors = pointerMonitors + (activeProfile.dismissal.dismissOnOutsideClick ? monitors(matching: clicks) { panel, event in panel?.dismissForOutsideClick(event) } : [])
+            showing.inputs = pointerMonitors + (activeProfile.dismissal.dismissOnOutsideClick ? monitors(matching: clicks) { panel, event in panel?.dismissForOutsideClick(event) } : [])
             admitPointer()
         }
         followAnchor()
@@ -934,9 +970,9 @@ private struct EditingRegionReader: ViewModifier {
     private func receive(_ event: WindowEvent) {
         switch event {
         case .becameKey where isPresented:
-            focusCheck.take()?.cancel()
+            phase.showing?.focusCheck = nil
             switch profile.notchPresentation {
-            case .onHover, .onClick: notchKeyboardPin = notchKeyboardPin ?? contentBox.notchBehavior?.acquirePin()
+            case .onHover, .onClick: phase.showing.map { showing in showing.notchPin = showing.notchPin ?? contentBox.notchBehavior?.acquirePin() }
             case .expanded: break
             }
         case .resignedKey where isPresented: scheduleFocusCheck()
@@ -963,14 +999,12 @@ private struct EditingRegionReader: ViewModifier {
     }
 
     private func scheduleFocusCheck() {
-        focusCheck.take()?.cancel()
-        focusCheck = Task { @MainActor [weak self] in
+        phase.showing?.focusCheck = Task { @MainActor [weak self] in
             switch (self, Task.isCancelled) {
             case (let owner?, false):
-                owner.focusCheck = nil
                 switch (owner.panelWindow, NSApp.keyWindow) {
                 case (let window?, let key) where !window.isKeyWindow && window.attachedSheet == nil && key.map({ $0.isKeyWindow && owner.containsWindow($0) }) != true:
-                    owner.notchKeyboardPin.take()?.invalidate()
+                    owner.phase.showing?.notchPin.take()?.invalidate()
                     switch owner.activeProfile.dismissal {
                     case let policy where policy.dismissOnResignKey: owner.requestInteractiveDismiss(.resignedKey)
                     default: break
@@ -986,7 +1020,7 @@ private struct EditingRegionReader: ViewModifier {
         switch (phase, panelWindow?.attachedSheet, foldingNotch) {
         case (.presented, nil, let notch?):
             let wasExpanded = notch.isExpanded
-            notchKeyboardPin.take()?.invalidate()
+            phase.showing?.notchPin.take()?.invalidate()
             notch.close()
             panelWindow.map(yieldKeyboard)
             return wasExpanded
@@ -1000,24 +1034,13 @@ private struct EditingRegionReader: ViewModifier {
         }
     }
 
-    private func tearDownMonitorsAndObservers() {
-        (observation, follow) = (nil, nil)
-        stopInputMonitors()
-    }
-
-    private func stopInputMonitors() {
-        focusCheck.take()?.cancel()
-        inputMonitors = []
-        childFocusObservation = nil
-    }
-
     // --- [HIT_TESTING]
 
     public func setHitRegion(_ predicate: (@MainActor (CGPoint, CGRect) -> Bool)?) {
         let tracked = tracksPointer
         hitRegion = predicate
         switch phase {
-        case .presented where tracksPointer != tracked: attachLifecycleMonitors()
+        case .presented(let showing) where tracksPointer != tracked: attachLifecycleMonitors(of: showing)
         case .presented, .hidden, .leaving: admitPointer()
         }
     }
@@ -1085,11 +1108,7 @@ private struct EditingRegionReader: ViewModifier {
     }
 
     private func frameNotch() {
-        switch (foldingNotch?.stage, notchLane == nil) {
-        case (.open, true): notchLane = overlays.reserve(.notch, priority: .max)
-        case (.open, false): break
-        case (.closed, _), (.peeking, _), (nil, _): notchLane = nil
-        }
+        phase.showing?.holdNotchLane(foldingNotch?.stage == .open, in: overlays)
         switch (contentBox.notchBehavior, panelWindow?.attachedSheet) {
         case (let behavior?, nil):
             measure(within: behavior.geometry.screenFrame.size)
@@ -1101,8 +1120,8 @@ private struct EditingRegionReader: ViewModifier {
     private func stopNotchMonitoring() {
         contentBox.notchBehavior?.onChange = nil
         dragOverlayView?.finishDrag()
-        notchKeyboardPin.take()?.invalidate()
-        notchLane = nil
+        phase.showing?.notchPin.take()?.invalidate()
+        phase.showing?.holdNotchLane(false, in: overlays)
         contentBox.notchBehavior?.stopMonitoring()
     }
 
