@@ -124,7 +124,10 @@ public enum FieldEffect: DrawnEffect {
         switch self {
         case .reactionDiffusion(_, _, _, _, _, let opacity, let pigment, let wash, let cells, _):
             [
-                .surface(.overlay, pipelines: [.compute("field_reaction_diffusion_seed"), .compute("field_reaction_diffusion"), .compute("field_reaction_diffusion_display")]) {
+                .surface(
+                    .overlay, configuration: .init(drawableAccess: .shaderReadWrite),
+                    pipelines: [.compute("field_reaction_diffusion_seed"), .compute("field_reaction_diffusion"), .compute("field_reaction_diffusion_display")]
+                ) {
                     graph, drawable, _, _, live, budget, session throws(RenderingError) in
                     let output = drawable.texture
                     let scale = min(1, Double(max(1, cells)) / Double(min(output.width, output.height)))

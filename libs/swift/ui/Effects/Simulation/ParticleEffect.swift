@@ -242,7 +242,7 @@ public enum ParticleEffect: DrawnEffect {
             let behavior = dynamics ?? preset.dynamics
             return [
                 .surface(
-                    .overlay, configuration: .init(drawableAccess: .renderAttachment),
+                    .overlay,
                     pipelines: Set(
                         [.compute(Self.stepFunction, constants: behavior.constants), .render(vertex: Self.renderFunctions.vertex, fragment: Self.renderFunctions.fragment, blend: .additive)]
                             + (behavior.flocks == nil ? [] : [.compute(Self.pointsFunction), .compute(Self.neighborsFunction)] + SpatialCellIndex.pipelines))

@@ -40,7 +40,7 @@ public import Rendering
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         lifetime(in: budget)?.contains(context.time) == true
             ? [
-                .surface(.overlay, configuration: .init(drawableAccess: .renderAttachment), cadence: .demand, pipelines: [Self.pipeline]) {
+                .surface(.overlay, cadence: .demand, pipelines: [Self.pipeline]) {
                     graph, drawable, _, _, _, budget, _ throws(RenderingError) in try encode(at: context.time, destination: drawable.texture, context: context, budget: budget, into: &graph)
                 }
             ] : []

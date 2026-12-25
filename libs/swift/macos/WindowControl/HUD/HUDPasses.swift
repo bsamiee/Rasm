@@ -327,7 +327,7 @@ enum HUDPass {
 }
 
 struct HUDMetalCanvas: View {
-    var configuration = MetalSurfaceConfiguration(drawableAccess: .renderAttachment)
+    var configuration = MetalSurfaceConfiguration()
     var cadence = EffectPass.Cadence.demand
     var accent: AdaptiveColor?
     var onPresentation: (@MainActor @Sendable () -> Void)?

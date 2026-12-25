@@ -30,7 +30,7 @@ public import Rendering
     public var presentsWithTransaction: Bool = false
     public var ringDepth: RingDepth = .triple
     public var pacing: FramePacing.Limits = .init()
-    public var drawableAccess: DrawableAccess = .shaderReadWrite
+    public var drawableAccess: DrawableAccess = .renderAttachment
     public var frameLatency: FrameLatency? = nil
     public var maximumFrameDelta: TimeInterval? = 0.1
     public var dynamicRangePreference: SurfaceDynamicRange? = nil

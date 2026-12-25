@@ -367,7 +367,7 @@ struct FocusBorderShaderView: View {
         let ramp = configuration.rampSamples
         let rate = CAFrameRateRange(minimum: min(15, configuration.framesPerSecond), maximum: configuration.framesPerSecond, preferred: configuration.framesPerSecond)
         HUDMetalCanvas(
-            configuration: MetalSurfaceConfiguration(preferredFrameRateRange: rate, drawableAccess: .renderAttachment), cadence: moves ? .display : .demand,
+            configuration: MetalSurfaceConfiguration(preferredFrameRateRange: rate), cadence: moves ? .display : .demand,
             accent: tint.map(AdaptiveColor.init(uniform:))
         ) { _, context, budget in
             let primary = tint?.linearRGBA(.displayP3) ?? context.theme.accent
