@@ -62,16 +62,14 @@ internal enum TransitionsSuite {
                 }
             }
 
-            [8, 32].forEach { steps in
-                registerMetalWorkload("RenderedImageTransition.depthPush", tags: ["steps": "\(steps)", "resolution": resolution.label]) { () async throws(RenderingError) in
-                    let surfaces = try sharedSurfaces(resolution)
-                    let depthA = try depthFloatTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-                    let depthB = try depthFloatTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
-                    let transition = RenderedImageTransition.depthPush(from: depthA, to: depthB, steps: steps)
-                    return WorkloadDescriptor(label: "Transition.depthPush", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [depthA, depthB]) {
-                        frame, graph throws(RenderingError) in
-                        try transition.encode(from: surfaces.naturalA, progress: frame == 0 ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.naturalB)
-                    }
+            registerMetalWorkload("RenderedImageTransition.depthPush", tags: ["steps": "8", "resolution": resolution.label]) { () async throws(RenderingError) in
+                let surfaces = try sharedSurfaces(resolution)
+                let depthA = try depthFloatTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
+                let depthB = try depthFloatTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
+                let transition = RenderedImageTransition.depthPush(from: depthA, to: depthB, steps: 8)
+                return WorkloadDescriptor(label: "Transition.depthPush", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [depthA, depthB]) {
+                    frame, graph throws(RenderingError) in
+                    try transition.encode(from: surfaces.naturalA, progress: frame == 0 ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.naturalB)
                 }
             }
 

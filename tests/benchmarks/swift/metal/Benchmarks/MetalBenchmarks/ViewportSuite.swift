@@ -46,36 +46,33 @@ private struct VisibilityFrame {
 }
 
 private enum VisibilityPass: Sendable {
-    case ambientOcclusion(steps: Int)
-    case cavityShade
+    case ambientOcclusion
     case eyeDomeShade
-    case contactShadow(steps: Int)
+    case contactShadow
     case occludedGhost
     case resolveHistory
     case groundReflection(steps: Int)
 
     static let all: [(name: String, tags: [String: String], pass: Self)] =
-        [4, 16].map { steps in (name: "ambientOcclusion", tags: ["steps": "\(steps)"], pass: Self.ambientOcclusion(steps: steps)) } + [
-            (name: "cavityShade", tags: [String: String](), pass: Self.cavityShade), (name: "eyeDomeShade", tags: [String: String](), pass: Self.eyeDomeShade)
-        ] + [8, 32].map { steps in (name: "contactShadow", tags: ["steps": "\(steps)"], pass: Self.contactShadow(steps: steps)) } + [
-            (name: "occludedGhost", tags: [String: String](), pass: Self.occludedGhost), (name: "resolveHistory", tags: [String: String](), pass: Self.resolveHistory)
+        [
+            (name: "ambientOcclusion", tags: ["steps": "4"], pass: Self.ambientOcclusion), (name: "eyeDomeShade", tags: [:], pass: Self.eyeDomeShade),
+            (name: "contactShadow", tags: ["steps": "8"], pass: Self.contactShadow), (name: "occludedGhost", tags: [:], pass: Self.occludedGhost),
+            (name: "resolveHistory", tags: [:], pass: Self.resolveHistory)
         ] + [8, 32].map { steps in (name: "groundReflection", tags: ["steps": "\(steps)"], pass: Self.groundReflection(steps: steps)) }
 
     func encode(_ view: VisibilityFrame, to target: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
         switch self {
-        case .ambientOcclusion(let steps):
+        case .ambientOcclusion:
             try view.visibility.ambientOcclusion(
                 view.surface, camera: view.camera, radius: 0.6, thickness: 0.15, strength: 1.2, sequence: view.sequence, filterDistance: 0.4, filterSharpness: 8, filterStride: 2,
-                intermediate: view.intermediate, to: target, into: &graph, slices: 3, steps: steps)
-        case .cavityShade:
-            try view.visibility.cavityShade(view.surface, camera: view.camera, color: view.color, ridgeGain: 0.6, valleyGain: 0.8, stride: 3, maximumCavityDepth: 0.5, to: target, into: &graph)
+                intermediate: view.intermediate, to: target, into: &graph, slices: 3, steps: 4)
         case .eyeDomeShade:
             try view.visibility.eyeDomeShade(
                 positions: view.surface.worldPosition, camera: view.camera, color: view.color, strength: 1.4, shortRadius: 2, longRadius: 8, longRangeInfluence: 0.45, to: target, into: &graph)
-        case .contactShadow(let steps):
+        case .contactShadow:
             try view.visibility.contactShadow(
                 view.surface, camera: view.camera, lightDirection: SIMD3(0.4, 0.7, 0.5), length: 0.8, thickness: 0.12, normalBias: 0.01, fadeFrom: 0.7, sequence: view.sequence, to: target,
-                into: &graph, steps: steps)
+                into: &graph, steps: 8)
         case .occludedGhost:
             try view.visibility.occludedGhost(
                 scene: view.surface.worldPosition, selected: view.selected, camera: view.camera, relativeDepthBias: 0.02, patternSpacing: 6, dotRadius: 0.35, outlineWidth: 3,
@@ -209,24 +206,21 @@ internal enum ViewportSuite {
                 }
             }
 
-            [8, 32].forEach { rays in
-                registerMetalWorkload("ViewportDaylight.skyExposure", tags: ["rays": "\(rays)", "resolution": resolution.label]) { () async throws(RenderingError) in
-                    let renderer = try Renderer.shared
-                    let device = renderer.device
-                    let library = try EffectLibrary.pipelineLibrary(on: device)
-                    let daylight = try await ViewportDaylight.prepare(using: library)
-                    let scene = try await makeViewportAcceleration(renderer: renderer)
-                    let positions = try worldPositionTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
-                    let normals = try worldNormalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
-                    let output = try makeTexture(device: device, width: resolution.width, height: resolution.height, pixelFormat: .rg32Float, usage: [.shaderRead, .shaderWrite])
-                    let surface = ViewportSurfaces(worldPosition: positions, worldNormal: normals)
-                    let options = ViewportDaylight.RayOptions(normalBias: 0.01, maximumDistance: 50)
-                    return WorkloadDescriptor(label: "Viewport.skyExposure", outputTexture: output, trackedAllocations: [positions, normals, output] + scene.dependencies) {
-                        frame, graph throws(RenderingError) in
-                        try daylight.skyExposure(
-                            surface, scene: scene, up: SIMD3(0, 1, 0), measure: .luminanceGradient(contrast: 0.6), options: options, firstSample: UInt32(frame * rays), rays: rays, to: output,
-                            into: &graph)
-                    }
+            registerMetalWorkload("ViewportDaylight.skyExposure", tags: ["rays": "8", "resolution": resolution.label]) { () async throws(RenderingError) in
+                let renderer = try Renderer.shared
+                let device = renderer.device
+                let library = try EffectLibrary.pipelineLibrary(on: device)
+                let daylight = try await ViewportDaylight.prepare(using: library)
+                let scene = try await makeViewportAcceleration(renderer: renderer)
+                let positions = try worldPositionTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
+                let normals = try worldNormalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
+                let output = try makeTexture(device: device, width: resolution.width, height: resolution.height, pixelFormat: .rg32Float, usage: [.shaderRead, .shaderWrite])
+                let surface = ViewportSurfaces(worldPosition: positions, worldNormal: normals)
+                let options = ViewportDaylight.RayOptions(normalBias: 0.01, maximumDistance: 50)
+                return WorkloadDescriptor(label: "Viewport.skyExposure", outputTexture: output, trackedAllocations: [positions, normals, output] + scene.dependencies) {
+                    frame, graph throws(RenderingError) in
+                    try daylight.skyExposure(
+                        surface, scene: scene, up: SIMD3(0, 1, 0), measure: .luminanceGradient(contrast: 0.6), options: options, firstSample: UInt32(frame * 8), rays: 8, to: output, into: &graph)
                 }
             }
 

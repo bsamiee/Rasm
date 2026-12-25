@@ -154,7 +154,8 @@ internal actor PipelinedSession {
         defer { releaseResidency(residency, from: ring.commandQueue) }
         _ = try await ring.awaitCompletion(inFlight.submission)
         let last = try await digest(of: inFlight.output, for: workload.label, on: renderer)
-        try requireWorkload(workload.evolves || last == digests[inFlight.frame], or: .frameChanged(workload.label))
+        let isExpected = workload.evolves ? !digests.contains(last) : last == digests[inFlight.frame]
+        try requireWorkload(isExpected, or: .frameChanged(workload.label))
     }
 }
 

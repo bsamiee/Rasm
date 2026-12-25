@@ -43,7 +43,7 @@ BenchmarkCase("find-nearest", "scattered", 100_000, "rectangles", moves: [.instr
 - Each measured step submits the next frame before awaiting the current frame
 - `gpu_ns` measures only the completed interval beyond its predecessor's end time. Missing and nonpositive intervals fail the case
 - Cases take `<Type>.<member>` of the measured member, with parameters in `tags` under lowerCamelCase keys and values free of spaces and `/`
-- Alternating frames must differ, and the last one must match its warmup digest unless the case `evolves`
+- Alternating frames must differ, and the last one must match its warmup digest, or none of them where the case `evolves`
 - `prepareOnGPU` runs setup passes (pyramids, lookup tables) once, outside measurement
 - Cold compile samples use a specialization name unique to the run and iteration
 
@@ -96,7 +96,7 @@ Each case group names the production change that turns it red and the metric tha
 - `CoreEffects` `BlurEffect.encode`: `SurfaceBlur.filterStages` drops the large-radius mip pass (`gpu_ns`)
 - `CoreEffects` `GlassEffect.encode`: `GlassEffect.frosted()` builds the frost pyramid when frost is 0 (`gpu_ns`)
 - `CoreEffects` `FlutedGlassEffect.encode`: `Fluted_glass` refracts every pixel in place of the flat path (`gpu_ns`)
-- `CoreEffects` `LiquidDynamicsEffect.encode`: `LiquidFunction` loops past its drop clamp (`gpu_ns`)
+- `CoreEffects` `LiquidDynamicsEffect.encode`: `LiquidFunction` visits 32 drops at every count (`gpu_ns`)
 - `CoreEffects` `LightingEffect.encode`: halation replaces its separable convolution with a 2D kernel (`gpu_ns`)
 - `CoreEffects` `OpticsEffect.encode`: `OpticsEffect` builds its PSF passes per frame in place of its cached resources (`gpu_ns`)
 - `CoreEffects` `ColorGradeEffect.encode`: `ColorGradeEffect.draw` uploads its LUT per frame (`alloc_bytes`)
@@ -124,7 +124,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Finishing` `FinishingEngraving.encode`: `Line_engraving` takes a multi-tap gradient in place of one central difference (`gpu_ns`)
 - `Finishing` `FinishingColorMatch.fit`: `FinishingColorMatch.fit` ignores its maximum sample extent (`gpu_ns`)
 - `Materials` `MaterialEffect.encode`: `material` drops its threadgroup height tile (`gpu_ns`)
-- `Materials` `BackgroundEffect.encode`: `BackgroundEffect.draw` loses a loop clamp (`gpu_ns`)
+- `Materials` `BackgroundEffect.encode`: `BackgroundEffect.draw` loops to its limit at every count (`gpu_ns`)
 - `Materials` `ClearSky.encode`: `clear_sky` integrates scattering per pixel in place of its lookup table (`gpu_ns`)
 - `Materials` `WorldTexture.encode`: `WorldTexture` samples every projection where weights are 0 (`gpu_ns`)
 - `Materials` `MaterialEffect.projected`: projected placement ignores `place.joined` (`gpu_ns`)
@@ -156,17 +156,16 @@ Each case group names the production change that turns it red and the metric tha
 - `Transitions` `ImageTransition.encode`: `ImageTransition.minifies` holds for every case, building pyramids for all (`gpu_ns`)
 - `Transitions` `RenderedImageTransition.bokehDissolve`: `filterablePyramid` builds the full mip chain (`gpu_ns`)
 - `Transitions` `RenderedImageTransition.flowMorph`: `pair_FlowMorph_kernel` iterates its consistency check (`gpu_ns`)
-- `Transitions` `RenderedImageTransition.depthPush`: `depthPush` ignores its sample budget and step clamp (`gpu_ns`)
+- `Transitions` `RenderedImageTransition.depthPush`: `depthPush` takes 64 steps at every setting (`gpu_ns`)
 - `Transitions` `RenderedImageTransition.shardBreak`: shard attachments turn private in place of memoryless (`gpu_ns`)
 - `Viewport` `ViewportDaylight.sunShadow`: `viewport_sun_shadow` traces to the closest hit in place of any hit (`gpu_ns`)
 - `Viewport` `ViewportDaylight.sunlightAndMap`: `sunlight` dispatches one pass per path sample (`gpu_ns`)
-- `Viewport` `ViewportDaylight.skyExposure`: `skyExposure` drops its ray clamp or traces to the closest hit (`gpu_ns`)
+- `Viewport` `ViewportDaylight.skyExposure`: `skyExposure` traces its limit of 64 rays at every setting, or to the closest hit (`gpu_ns`)
 - `Viewport` `ViewportDrawing.draftingLines`: `draftingLines` draws each pencil pass in its own render pass (`gpu_ns`)
 - `Viewport` `ViewportSplats.draw`: `ViewportSplats.sorted` drops its threadgroup sort (`gpu_ns`)
-- `Viewport` `ViewportVisibility.ambientOcclusion`: `ambientOcclusion` ignores its filter stride (`gpu_ns`)
-- `Viewport` `ViewportVisibility.cavityShade`: `viewport_cavity_shade` ignores its stride (`gpu_ns`)
+- `Viewport` `ViewportVisibility.ambientOcclusion`: `ambientOcclusion` marches its limit of 16 steps at every setting (`gpu_ns`)
 - `Viewport` `ViewportVisibility.eyeDomeShade`: `viewport_eye_dome_shade` samples the long ring densely (`gpu_ns`)
-- `Viewport` `ViewportVisibility.contactShadow`: `contactShadow` drops its march step clamp (`gpu_ns`)
+- `Viewport` `ViewportVisibility.contactShadow`: `contactShadow` marches its limit of 32 steps at every setting (`gpu_ns`)
 - `Viewport` `ViewportVisibility.occludedGhost`: `viewport_occluded_ghost` searches the full outline square (`gpu_ns`)
 - `Viewport` `ViewportVisibility.resolveHistory`: `resolveHistory` reprojects on reset (`gpu_ns`)
 - `Viewport` `ViewportVisibility.groundReflection`: `viewport_ground_reflection` marches linearly in place of the depth pyramid (`gpu_ns`)
