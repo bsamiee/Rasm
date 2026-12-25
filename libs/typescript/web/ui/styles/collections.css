@@ -11,6 +11,12 @@
 
     [part~='Collection-selection'] { position: sticky; inset-block-start: 0; z-index: var(--z-index-sticky); flex-wrap: wrap; padding-inline: var(--space-2xs); background: var(--color-canvas); }
 
+    [part~='Collection-container']:has(> [part~='Collection-scroller']) { position: relative; block-size: 100%; min-block-size: 0; }
+
+    [part~='Collection-scroller'] { flex: 1 1 0; min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
+
+    [part~='Collection-scrollToEnd'] { position: absolute; inset-block-end: var(--space-s); align-self: center; background: var(--color-elevated); box-shadow: var(--shadow-floating); }
+
     [part~='Collection-root'] {
         display: flex;
         flex-direction: column;

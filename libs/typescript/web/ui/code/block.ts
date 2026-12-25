@@ -1,9 +1,10 @@
 import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
-import { Array, Effect, Function, Match, Option, Record, Schema, Stream } from 'effect';
+import { FollowEnd } from '@rasm/web-interaction/scroll/follow-end';
+import { Array, Effect, Function, Match, Option, Record, Schema } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Command, Mount, Query, UiSchema } from 'effect/ui';
-import { Html, HtmlCommand, HtmlMount } from 'effect/ui/html';
+import { Html, HtmlCommand } from 'effect/ui/html';
 import { Ansi } from '#/code/ansi';
 import { CodeHighlighter } from '#/code/highlighter';
 import { CodeLine } from '#/code/line';
@@ -28,10 +29,10 @@ const markKindsByName: Record.ReadonlyRecord<string, (typeof CodeLine.Mark.Kind)
 
 const messages = translate(
     'en',
-    { code: 'Code', copy: 'Copy', copied: 'Copied', failed: 'Not copied. Select the text and copy it yourself.', expand: (count: number, format: Format) => `Show all ${format.number(count)} lines`, scrollToEnd: 'Go to the end' },
+    { code: 'Code', copy: 'Copy', copied: 'Copied', failed: 'Not copied. Select the text and copy it yourself.', expand: (count: number, format: Format) => `Show all ${format.number(count)} lines` },
     {
-        ar: { code: 'نص برمجي', copy: 'نسخ', copied: 'تم النسخ', failed: 'لم يتم النسخ. حدد النص وانسخه بنفسك.', expand: (count, format) => `عرض كل الأسطر (${format.number(count)})`, scrollToEnd: 'الانتقال إلى النهاية' },
-        fa: { code: 'کد', copy: 'کپی', copied: 'کپی شد', failed: 'کپی نشد. متن را انتخاب و خودتان کپی کنید.', expand: (count, format) => `نمایش هر ${format.number(count)} خط`, scrollToEnd: 'رفتن به پایان' },
+        ar: { code: 'نص برمجي', copy: 'نسخ', copied: 'تم النسخ', failed: 'لم يتم النسخ. حدد النص وانسخه بنفسك.', expand: (count, format) => `عرض كل الأسطر (${format.number(count)})` },
+        fa: { code: 'کد', copy: 'کپی', copied: 'کپی شد', failed: 'کپی نشد. متن را انتخاب و خودتان کپی کنید.', expand: (count, format) => `نمایش هر ${format.number(count)} خط` },
     },
 );
 
@@ -158,42 +159,6 @@ const reconcileLines = (previousLines: readonly Line[], { language, code }: Retu
         return addedLine.length === 0 ? unchangedLine : [...unchangedLine, ...addedLine];
     });
 
-const FollowEnd = Mount.makeStream('CodeBlockEnd', { args: { followsEnd: Schema.Boolean } }, (node: HTMLElement, args, changes) => {
-    type ScrollState = { readonly followsEnd: boolean; readonly top: number };
-    const distanceToEnd = () => node.scrollHeight - node.clientHeight - node.scrollTop;
-    const isNear = () => distanceToEnd() <= Math.max(1, Number.parseFloat(getComputedStyle(node).lineHeight) || 0);
-    const scrollTo = (followsEnd: boolean): ScrollState => {
-        node.scrollTo({ top: followsEnd ? node.scrollHeight : node.scrollTop, behavior: 'instant' });
-        return { followsEnd, top: node.scrollTop };
-    };
-    const isFollowing = ({ followsEnd, top }: ScrollState) => followsEnd && (node.scrollTop >= top - 1 || distanceToEnd() <= 1);
-    const updateFollowing = (state: ScrollState, followsEnd: boolean): ScrollState => ({ followsEnd, top: isFollowing(state) ? node.scrollTop : state.top });
-    const resizes = Stream.mergeAll([node, ...node.children].map(HtmlMount.size), { concurrency: 'unbounded' });
-    return Stream.mergeAll<(state: ScrollState) => ScrollState, never, never>(
-        [
-            Stream.map(resizes, () => (state) => scrollTo(isFollowing(state) || distanceToEnd() < 1)),
-            Stream.map(Stream.fromEventListener(node, 'scroll', { passive: true }), () => (state) => updateFollowing(state, isFollowing(state))),
-            Stream.map(Stream.fromEventListener(node, 'scrollend', { passive: true }), () => (state) => updateFollowing(state, isFollowing(state) || isNear())),
-            Stream.map(
-                changes,
-                ({ followsEnd }) =>
-                    () =>
-                        scrollTo(followsEnd),
-            ),
-        ],
-        { concurrency: 'unbounded' },
-    ).pipe(
-        Stream.mapAccum(
-            () => scrollTo(args.followsEnd || distanceToEnd() < 1),
-            (state, transition) => {
-                const next = transition(state);
-                return [next, [next.followsEnd]];
-            },
-        ),
-        Stream.changes,
-    );
-});
-
 const renderLine = <Msg>(h: Html.H<Msg>, line: Line, marks: Marks, number: number, isLast: boolean) => {
     const { mark, segments } = CodeLine.render(h, line, marks);
     return h.span.attrs({ part: 'CodeBlock-line', 'data-line': `${number}`, 'data-mark': mark }).children([...segments, isLast ? '' : '\n']);
@@ -273,7 +238,7 @@ const Block = Html.component({
                 .children(copyState === 'idle' ? '' : text[copyState]),
             collapsed?.from === 'end' ? expandButton : undefined,
             streaming ? pre.onMount(FollowEnd({ followsEnd }).pipe(Mount.map((isFollowing) => Message.FollowChanged({ followsEnd: isFollowing })))) : pre,
-            streaming && !followsEnd ? h.button.key('end').attrs({ part: 'CodeBlock-scrollToEnd', type: 'button' }).on('click', Message.EndPressed()).children(text.scrollToEnd) : undefined,
+            streaming && !followsEnd ? h.button.key('end').attrs({ part: 'CodeBlock-scrollToEnd', type: 'button' }).on('click', Message.EndPressed()).children(LocaleProvider.text(h.reads.locale).scrollToEnd) : undefined,
             collapsed?.from === 'end' ? undefined : expandButton,
         ]);
     },

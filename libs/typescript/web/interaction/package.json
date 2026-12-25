@@ -40,6 +40,7 @@
         "./pointer/virtual-press": "./pointer/virtual-press.ts",
         "./scroll/containers": "./scroll/containers.ts",
         "./scroll/edge": "./scroll/edge.ts",
+        "./scroll/follow-end": "./scroll/follow-end.ts",
         "./scroll/reveal": "./scroll/reveal.ts",
         "./scroll/spy": "./scroll/spy.ts",
         "./scroll/wheel": "./scroll/wheel.ts",

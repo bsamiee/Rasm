@@ -21,7 +21,7 @@ const expectItems = (container: Element, expected: readonly string[]) => Effect.
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.each([['selectable'], ['clickable'], ['linked'], ['plain'], ['grouped'], ['board'], ['table'], ['groupedTable'], ['tree'], ['persian'], ['movable'], ['movableBoard'], ['movableTree'], ['empty']] as const)(
+it.effect.each([['selectable'], ['clickable'], ['linked'], ['plain'], ['grouped'], ['board'], ['table'], ['groupedTable'], ['tree'], ['persian'], ['movable'], ['movableBoard'], ['movableTree'], ['pair'], ['growing'], ['empty']] as const)(
     'reads well to a screen reader: %s',
     Effect.fnUntraced(function* ([state]) {
         const { container } = yield* openCase(CollectionCases[state]);
@@ -353,5 +353,84 @@ it.live(
         yield* Effect.promise(() => expect.poll(() => [...container.querySelectorAll(`[role='status']`)].map(({ textContent }) => textContent).join(' ')).toContain('Ann keeps her order'));
         yield* pointer({ keys: '[/MouseLeft]' });
         yield* expectItems(container, ['Ann', 'Cy 10', 'Cy 9', 'Bo']);
+    }),
+);
+
+const readPair = () => ['Library', 'Basket'].map((name) => itemTexts(page.getByRole('grid', { name }).element()));
+
+it.live.each([
+    ['takes a row of another collection', 'Ann', 'Cy 9', 'took a', [['Bo'], ['Cy 9', 'Ann', 'Cy 10']]],
+    [
+        'still moves a row of its own',
+        'Cy 9',
+        'Cy 10',
+        'took d',
+        [
+            ['Ann', 'Bo'],
+            ['Cy 10', 'Cy 9'],
+        ],
+    ],
+] as const)(
+    'beside another collection, %s by pointer',
+    Effect.fnUntraced(function* ([, from, to, log, expected]) {
+        const { pointer } = yield* openCase(CollectionCases.pair);
+        const onName = (name: string, down = 0) => {
+            const { left, top, height } = page.getByText(name, { exact: true }).element().getBoundingClientRect();
+            return { coords: { x: left + 8, y: top + height / 2 + down } };
+        };
+        yield* Effect.addFinalizer(() => pointer({ keys: '[/MouseLeft]' }));
+        yield* pointer({ ...onName(from), keys: '[MouseLeft>]' });
+        yield* pointer(onName(from, 12));
+        yield* pointer(onName(to, 24));
+        yield* pointer(onName(to, 26));
+        yield* pointer({ keys: '[/MouseLeft]' });
+        yield* expectLog(log);
+        yield* Effect.promise(() => expect.poll(readPair).toStrictEqual(expected));
+    }),
+);
+
+it.live(
+    'takes a row of another collection by keys, and says that it did',
+    Effect.fnUntraced(function* () {
+        const { container, keyboard } = yield* openCase(CollectionCases.pair);
+        yield* Effect.sync(() => {
+            const element = page.getByRole('button', { name: 'Move Ann' }).element();
+            assert.instanceOf(element, HTMLElement);
+            element.focus();
+        });
+        yield* keyboard('{Enter}');
+        yield* keyboard('{ArrowRight}');
+        yield* Effect.promise(() => expect.poll(() => [...container.querySelectorAll(`[role='status']`)].map(({ textContent }) => textContent).join(' ')).toContain('1 row moved to position'));
+        yield* keyboard('{Enter}');
+        yield* expectLog('took a');
+        yield* Effect.promise(() => expect.poll(() => readPair()[0]).toStrictEqual(['Bo']));
+    }),
+);
+
+it.live(
+    'stays at its end while it grows, stands still once a person scrolled up, and goes back by its button',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* openCase(CollectionCases.growing);
+        const scroller = container.querySelector(`[part~='Collection-scroller']`);
+        assert.isNotNull(scroller);
+        const isAtEnd = Effect.promise(() => expect.poll(() => Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop)).toBeLessThanOrEqual(1));
+        const grow = Effect.promise(() => page.getByRole('button', { name: 'Add rows' }).click());
+        const count = (expected: number) => Effect.promise(() => expect.poll(() => itemTexts(container).length).toBe(expected));
+        const toEnd = page.getByRole('button', { name: 'Go to the end' });
+        yield* isAtEnd;
+        yield* grow;
+        yield* count(8);
+        yield* isAtEnd;
+        yield* Effect.sync(() => scroller.scrollTo({ top: 20, behavior: 'instant' }));
+        yield* Effect.promise(() => expect.element(toEnd).toBeVisible());
+        const { scrollTop } = scroller;
+        yield* grow;
+        yield* count(13);
+        yield* Effect.promise(() => expect.poll(() => Math.abs(scroller.scrollTop - scrollTop)).toBeLessThanOrEqual(1));
+        yield* Effect.promise(() => toEnd.click());
+        yield* isAtEnd;
+        yield* grow;
+        yield* count(18);
+        yield* isAtEnd;
     }),
 );

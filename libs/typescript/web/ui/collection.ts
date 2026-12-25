@@ -6,6 +6,7 @@ import { SearchMatcher } from '@rasm/search/matcher';
 import { DragDrop } from '@rasm/web-interaction/drag/drop';
 import { DragPlacement } from '@rasm/web-interaction/drag/placement';
 import { RovingFocus } from '@rasm/web-interaction/focus/roving';
+import { FollowEnd } from '@rasm/web-interaction/scroll/follow-end';
 import { ListSelection } from '@rasm/web-interaction/selection/list';
 import { Array, DateTime, Equal, Function, HashSet, MutableRef, Number, type Optic, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, UndefinedOr } from 'effect';
 import { Command, Mount, type Query, UiSchema, type View } from 'effect/ui';
@@ -124,6 +125,7 @@ interface CollectionOptions<Item, Name extends string, Msg, R, E> extends StyleO
     readonly groups?: 'stacked' | 'beside';
     readonly capacity?: number | Record.ReadonlyRecord<string, number>;
     readonly layout?: CollectionLayout<Item, Msg, NoInfer<R>>;
+    readonly anchor?: 'end';
     readonly search?: string;
     readonly filters?: (h: Localized<Msg>, options: { readonly schema: { readonly fields: Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>> }; readonly fields: RecordFields<Values>; readonly query: CollectionQuery }) => View.Input<Msg, R>;
     readonly more?: Query.More<E>;
@@ -176,7 +178,7 @@ const Refused = Schema.Array(Schema.Struct({ place: DragPlacement.Place, refusal
 
 const Drag = Schema.Struct({ step: Schema.Literals(['lifted', 'moved', 'refused', 'dropped', 'cancelled']), ids: Schema.Array(Schema.String), list: Schema.String, position: Schema.Int, count: Schema.Int, refusal: Schema.UndefinedOr(DragPlacement.Refusal), origin: Schema.UndefinedOr(DragPlacement.Place) });
 
-const State = Schema.Struct({ query: CollectionQuery, selection: ListSelection, isAllMatching: Schema.Boolean, current: Schema.NullOr(Schema.String), focus: Schema.Struct({ id: Schema.UndefinedOr(Schema.String), request: Schema.Int }), drag: Schema.UndefinedOr(Drag), refused: Refused });
+const State = Schema.Struct({ query: CollectionQuery, selection: ListSelection, isAllMatching: Schema.Boolean, current: Schema.NullOr(Schema.String), focus: Schema.Struct({ id: Schema.UndefinedOr(Schema.String), request: Schema.Int }), drag: Schema.UndefinedOr(Drag), refused: Refused, followsEnd: Schema.Boolean });
 
 const Message = UiSchema.TaggedEnum({
     Queried: { query: CollectionQuery },
@@ -192,6 +194,7 @@ const Message = UiSchema.TaggedEnum({
     ChangedEndVisibility: { isVisible: Schema.Boolean },
     Dragged: { event: DragDrop.Event },
     MovedSelection: { index: Schema.Int },
+    FollowChanged: { followsEnd: Schema.Boolean },
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -229,6 +232,7 @@ const texts = translate(
         lifted: ({ labels, place }: Moving, format: Format) => `${format.list(labels)} picked up, ${place}. Use arrow keys to move, press again to drop, or Escape to cancel.`,
         moved: ({ labels, place }: Moving, format: Format) => `${format.list(labels)} moved to ${place}.`,
         dropped: ({ labels, place }: Moving, format: Format) => `${format.list(labels)} dropped at ${place}.`,
+        rows: (count: number, format: Format) => format.count(count, { one: 'row', other: 'rows' }),
         cancelled: ({ labels }: Moving, format: Format) => `${format.list(labels)} move canceled.`,
         refused: ({ labels, list }: { readonly labels: readonly string[]; readonly list: string }, format: Format) => `${format.list(labels)} cannot go ${list === '' ? 'there' : `to ${list}`}.`,
     },
@@ -259,6 +263,7 @@ const texts = translate(
             lifted: ({ labels, place }, format) => `تم التقاط ${format.list(labels)}، ${place}. استخدم مفاتيح الأسهم للنقل، واضغط مرة أخرى للإفلات، أو Escape للإلغاء.`,
             moved: ({ labels, place }, format) => `نُقل ${format.list(labels)} إلى ${place}.`,
             dropped: ({ labels, place }, format) => `أُفلت ${format.list(labels)} في ${place}.`,
+            rows: (count, format) => format.plural(count, { zero: 'لا صفوف', one: 'صف واحد', two: 'صفان', few: `${format.number(count)} صفوف`, many: `${format.number(count)} صفًا`, other: `${format.number(count)} صف` }),
             cancelled: ({ labels }, format) => `أُلغي نقل ${format.list(labels)}.`,
             refused: ({ labels, list }, format) => `لا يمكن نقل ${format.list(labels)} إلى ${list === '' ? 'هناك' : list}.`,
         },
@@ -288,6 +293,7 @@ const texts = translate(
             lifted: ({ labels, place }, format) => `${format.list(labels)} برداشته شد، ${place}. با کلیدهای جهت‌نما جابه‌جا کنید، برای رها کردن دوباره فشار دهید، یا برای لغو Escape را بزنید.`,
             moved: ({ labels, place }, format) => `${format.list(labels)} به ${place} منتقل شد.`,
             dropped: ({ labels, place }, format) => `${format.list(labels)} در ${place} رها شد.`,
+            rows: (count, format) => format.count(count, { other: 'ردیف' }),
             cancelled: ({ labels }, format) => `جابه‌جایی ${format.list(labels)} لغو شد.`,
             refused: ({ labels, list }, format) => `${format.list(labels)} را نمی‌توان به ${list === '' ? 'آنجا' : list} برد.`,
         },
@@ -528,7 +534,7 @@ const Collection = {
         ): typeof DragPlacement.Board.Type => {
             const lists = query.group === null ? idsByList : Record.remove(idsByList, '');
             const limit = (id: string) => (Predicate.isNumber(capacity) ? capacity : capacity?.[id]);
-            const shared = { operations: ['move'] as const, ...(accept !== undefined && { accept }), ...(hasOwnLists && { accept: [] }) };
+            const shared = { operations: ['move'] as const, ...(accept !== undefined && { accept: [...accept, dragType ?? ''] }), ...(hasOwnLists && { accept: [] }) };
             return {
                 lists,
                 selected,
@@ -608,7 +614,7 @@ const Collection = {
             shares: { key: QueryKey, value: ({ model, props }) => props.query ?? model.query, schema: CollectionQuery, receives: ['Queried'] },
             reads: { locale: { provider: LocaleProvider, optional: true } },
         }).make({
-            init: ({ props: { query = CollectionQuery.empty, current } }) => ({ query, selection: ListSelection.empty, isAllMatching: false, current: current ?? null, focus: { id: undefined, request: 0 }, drag: undefined, refused: [] }),
+            init: ({ props: { query = CollectionQuery.empty, current } }) => ({ query, selection: ListSelection.empty, isAllMatching: false, current: current ?? null, focus: { id: undefined, request: 0 }, drag: undefined, refused: [], followsEnd: true }),
             onPropsChange: (props, previous) => {
                 const currentChange = props.current !== undefined && props.current !== previous.current ? Message.ChangedCurrent({ id: props.current }) : undefined;
                 return currentChange ?? (props.items === previous.items ? undefined : Message.Reconciled({ previous: flatten(previous.items).map(({ id }) => id) }));
@@ -750,6 +756,7 @@ const Collection = {
                                 },
                             },
                         ),
+                    FollowChanged: ({ followsEnd }) => $.evolve({ followsEnd }),
                     ChangedEndVisibility: ({ isVisible }) => $.emit(...(isVisible ? [Events.Ended()] : [])),
                 });
             },
@@ -888,6 +895,9 @@ const Collection = {
                                 { preventDefault: true },
                             ),
                     ),
+                    followsEnd: model.followsEnd,
+                    scroller: p.part('div', (b) => (isInteractive || isTree ? b : b.attrs({ tabindex: '0', role: 'group', 'aria-label': props.label })).onMount(FollowEnd({ followsEnd: model.followsEnd }).pipe(Mount.map((followsEnd) => Message.FollowChanged({ followsEnd }))))),
+                    endButton: p.part('button', (b) => b.on('click', Message.FollowChanged({ followsEnd: true }))),
                     endSentinel: p.part('div', (b) => b.onMount(HtmlMount.OnScreen({ rootMargin: '100%' }).pipe(Mount.map((isVisible) => Message.ChangedEndVisibility({ isVisible }))))),
                 };
             },
@@ -895,7 +905,7 @@ const Collection = {
         const DecoratedRows = decorate(Rows);
 
         return <Msg, R = never, E = never>(h: Localized<Msg>, options: CollectionOptions<Item, keyof F & string, Msg, R, E>) => {
-            const { key: instance, label, items, item: draw, lanes, groups = 'stacked', capacity, layout, search, filters, more, onEnd, actions, dragType, accept, canDrop, onMove, query, onQuery, selected, onSelect, itemAction, current, onCurrent, empty, ...look } = options;
+            const { key: instance, label, items, item: draw, lanes, groups = 'stacked', capacity, layout, anchor, search, filters, more, onEnd, actions, dragType, accept, canDrop, onMove, query, onQuery, selected, onSelect, itemAction, current, onCurrent, empty, ...look } = options;
             const source = Predicate.hasProperty(items, 'rows') ? items : { rows: items, total: undefined };
             const isSelectable = onMove !== undefined || actions !== undefined || onSelect !== undefined || selected !== undefined;
             const readHref = (item: Item) => Option.flatMap(Option.fromUndefinedOr(itemAction?.(item)), (action) => ('href' in action ? Option.some(action.href) : Option.none()));
@@ -980,9 +990,21 @@ const Collection = {
                             const reason = refusal !== undefined && DragPlacement.Refusal.guards.Refused(refusal) ? refusal.reason : '';
                             const listLabel = layout?.labelList === undefined || list === '' ? parts.getLabel(list) : layout.labelList(list, messages.locale);
                             const place = total === 0 ? listLabel : messages.position({ list: listLabel, position, count: total });
-                            return reason === '' ? messages[step]({ labels: ids.map(parts.getLabel), list: listLabel, place }) : reason;
+                            return reason === '' ? messages[step]({ labels: ids.every((id) => parts.getItem(id) !== undefined) ? ids.map(parts.getLabel) : [messages.rows(ids.length)], list: listLabel, place }) : reason;
                         },
                     });
+                    const drawEntries = (): View.Input<Msg, R> =>
+                        layout?.draw(h, collection) ??
+                        parts
+                            .root(
+                                h.div
+                                    .key('rows')
+                                    .attrs({ 'data-groups': isGrouped ? groups : undefined, 'data-lanes': lanes === undefined ? undefined : `${lanes}` })
+                                    .style(lanes === undefined ? {} : { '--lanes': `${lanes}` }),
+                            )
+                            .children(isGrouped ? visibleLists.map(renderList) : parts.rows.map(renderRow));
+                    const drawRows = (): View.Input<Msg, R> =>
+                        anchor === 'end' ? [parts.scroller(h.div.key('scroller')).children(h.div.children(drawEntries())), parts.followsEnd ? undefined : parts.endButton(button('scroll-to-end').attr('part', 'Collection-scrollToEnd')).children(sharedMessages.scrollToEnd)] : drawEntries();
                     const count = selection.count ?? 0;
                     const hasSelection = isSelectable && (selection.except !== null || selection.ids.size > 0);
                     const resultCount = parts.total ?? 0;
@@ -1034,15 +1056,7 @@ const Collection = {
                                   .key('empty')
                                   .attr('part', 'Collection-empty')
                                   .children(...emptyContent)
-                            : (layout?.draw(h, collection) ??
-                                  parts
-                                      .root(
-                                          h.div
-                                              .key('rows')
-                                              .attrs({ 'data-groups': isGrouped ? groups : undefined, 'data-lanes': lanes === undefined ? undefined : `${lanes}` })
-                                              .style(lanes === undefined ? {} : { '--lanes': `${lanes}` }),
-                                      )
-                                      .children(isGrouped ? visibleLists.map(renderList) : parts.rows.map(renderRow))),
+                            : drawRows(),
                         more?._tag === 'Available' ? parts.endSentinel(h.div.key(`end:${parts.rows.length}`)) : undefined,
                         more?._tag === 'Loading' ? h.div.key('loading').attrs({ part: 'Collection-more', role: 'status', 'aria-busy': 'true' }).children(messages.loading) : undefined,
                         more?._tag === 'Failed'

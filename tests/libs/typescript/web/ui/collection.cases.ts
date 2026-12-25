@@ -2,7 +2,7 @@ import { Collection } from '@rasm/web-ui/collection';
 import { CollectionQuery } from '@rasm/web-ui/collections/query';
 import { CollectionTable } from '@rasm/web-ui/collections/table';
 import { LocaleProvider } from '@rasm/web-ui/localization';
-import { Number, Optic, Schema } from 'effect';
+import { Array, Number, Optic, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
@@ -42,21 +42,30 @@ const folders: readonly Folder[] = [
 
 const Folders = Collection.of(Schema.Struct({ id: Schema.String, name: Schema.String }), { key: 'id', toRecord: (folder: Folder) => folder, children: Optic.id<Folder>().optionalKey('inside').notUndefined() });
 
-const Message = UiSchema.TaggedEnum({ Queried: { query: CollectionQuery }, Logged: { text: Schema.String }, Removed: { ids: Schema.Array(Schema.String) }, MovedOrders: { orders: Schema.Array(Order), text: Schema.String }, MovedFolders: { folders: Schema.Array(Folder) }, Sought: { id: Schema.String } });
+const Message = UiSchema.TaggedEnum({
+    Queried: { query: CollectionQuery },
+    Logged: { text: Schema.String },
+    Removed: { ids: Schema.Array(Schema.String) },
+    MovedOrders: { orders: Schema.Array(Order), text: Schema.String },
+    MovedFolders: { folders: Schema.Array(Folder) },
+    Sought: { id: Schema.String },
+    Carried: { ids: Schema.Array(Schema.String), basket: Schema.Array(Schema.String) },
+    Grew: {},
+});
 
 const OrdersPage = Html.component({
     name: 'OrdersPage',
     props: Schema.Struct({
-        variant: Schema.optionalKey(Schema.Literals(['selectable', 'clickable', 'linked', 'plain', 'table', 'tree', 'movable', 'movableTree'])),
+        variant: Schema.optionalKey(Schema.Literals(['selectable', 'clickable', 'linked', 'plain', 'table', 'tree', 'movable', 'movableTree', 'pair', 'growing'])),
         query: Schema.optionalKey(CollectionQuery),
         locale: Schema.optionalKey(Schema.String),
         groups: Schema.optionalKey(Schema.Literals(['stacked', 'beside'])),
         removedIds: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
-    model: Schema.Struct({ query: CollectionQuery, logged: Schema.String, removedIds: Schema.Array(Schema.String), orders: Schema.Array(Order), folders: Schema.Array(Folder), current: Schema.UndefinedOr(Schema.String) }),
+    model: Schema.Struct({ query: CollectionQuery, logged: Schema.String, removedIds: Schema.Array(Schema.String), orders: Schema.Array(Order), folders: Schema.Array(Folder), current: Schema.UndefinedOr(Schema.String), basket: Schema.Array(Schema.String), count: Schema.Int }),
     message: Message,
 }).make({
-    init: ({ props }) => ({ query: props.query ?? CollectionQuery.empty, logged: '', removedIds: props.removedIds ?? [], orders, folders, current: undefined }),
+    init: ({ props }) => ({ query: props.query ?? CollectionQuery.empty, logged: '', removedIds: props.removedIds ?? [], orders, folders, current: undefined, basket: ['d', 'c'], count: 3 }),
     update: {
         Queried: ($, { query }) => $.evolve({ query }),
         Logged: ($, { text }) => $.evolve({ logged: text }),
@@ -64,15 +73,20 @@ const OrdersPage = Html.component({
         MovedOrders: ($, { orders: moved, text }) => $.evolve({ orders: moved, logged: text }),
         MovedFolders: ($, { folders: moved }) => $.evolve({ folders: moved }),
         Sought: ($, { id }) => $.evolve({ current: id }),
+        Carried: ($, { ids, basket }) => $.evolve({ basket, logged: `took ${ids.join(' ')}` }),
+        Grew: ($) => $.evolve({ count: $.model.count + 5 }),
     },
-    view: (h, { query, logged, removedIds, orders: listed, folders: tree, current }) => {
+    view: (h, { query, logged, removedIds, orders: listed, folders: tree, current, basket, count }) => {
         const { groups = 'stacked', locale = 'en', variant = 'plain' } = h.props;
         const items = listed.filter(({ id }) => !removedIds.includes(id));
         return LocaleProvider(h, {
             props: { locale: new Intl.Locale(locale) },
             view: (attributes) =>
                 h.div.attrs(attributes).children(
-                    OrdersList(h, { props: { variant, groups, items, tree, query, current }, onEmit: { Queried: Message.Queried, Logged: Message.Logged, Removed: Message.Removed, MovedOrders: Message.MovedOrders, MovedFolders: Message.MovedFolders, Sought: Message.Sought } }),
+                    OrdersList(h, {
+                        props: { variant, groups, items, tree, query, current, basket, count },
+                        onEmit: { Queried: Message.Queried, Logged: Message.Logged, Removed: Message.Removed, MovedOrders: Message.MovedOrders, MovedFolders: Message.MovedFolders, Sought: Message.Sought, Carried: Message.Carried, Grew: Message.Grew },
+                    }),
                     h.button
                         .attr('type', 'button')
                         .on('click', Message.Sought({ id: 'first' }))
@@ -85,7 +99,16 @@ const OrdersPage = Html.component({
 
 const OrdersList = Html.component({
     name: 'OrdersList',
-    props: Schema.Struct({ variant: Schema.Literals(['selectable', 'clickable', 'linked', 'plain', 'table', 'tree', 'movable', 'movableTree']), groups: Schema.Literals(['stacked', 'beside']), items: Schema.Array(Order), tree: Schema.Array(Folder), query: CollectionQuery, current: Schema.UndefinedOr(Schema.String) }),
+    props: Schema.Struct({
+        variant: Schema.Literals(['selectable', 'clickable', 'linked', 'plain', 'table', 'tree', 'movable', 'movableTree', 'pair', 'growing']),
+        groups: Schema.Literals(['stacked', 'beside']),
+        items: Schema.Array(Order),
+        tree: Schema.Array(Folder),
+        query: CollectionQuery,
+        current: Schema.UndefinedOr(Schema.String),
+        basket: Schema.Array(Schema.String),
+        count: Schema.Int,
+    }),
     model: Schema.Null,
     message: Message,
     events: Message,
@@ -94,7 +117,7 @@ const OrdersList = Html.component({
     init: () => null,
     update: ($, message) => $.emit(message),
     view: (h) => {
-        const { groups, items, tree, variant, query, current } = h.props;
+        const { groups, items, tree, variant, query, current, basket, count } = h.props;
         const common = { label: 'Orders', items, groups, query, search: 'Search orders', capacity: 3, onQuery: (next: CollectionQuery) => Message.Queried({ query: next }) } as const;
         return {
             selectable: () =>
@@ -111,6 +134,31 @@ const OrdersList = Html.component({
             linked: () => Orders(h, { ...common, itemAction: ({ id }) => ({ href: `#${id}` }) }),
             plain: () => Orders(h, common),
             table: () => Orders(h, { ...common, onSelect: ({ ids }) => Message.Logged({ text: [...ids].toSorted().join(' ') }), layout: CollectionTable({ totals: { total: (rows) => `${Number.sumAll(rows.map(({ total }) => total ?? 0))}` } }) }),
+            pair: () =>
+                h.div.style({ display: 'flex', gap: '40px' }).children(
+                    h.div.key('library').children(Orders(h, { key: 'library', label: 'Library', items: items.filter(({ id }) => !basket.includes(id)), dragType: 'order', onMove: ({ ids }) => Message.Logged({ text: `library moved ${ids.join(' ')}` }) })),
+                    h.div.key('basket').children(
+                        Orders(h, {
+                            key: 'basket',
+                            label: 'Basket',
+                            items: basket.flatMap((id) => items.filter((order) => order.id === id)),
+                            dragType: 'line',
+                            accept: ['order'],
+                            onMove: ({ ids, before }) => {
+                                const remaining = basket.filter((id) => !ids.includes(id));
+                                return Message.Carried({ ids, basket: remaining.toSpliced(before === null ? remaining.length : remaining.indexOf(before), 0, ...ids) });
+                            },
+                        }),
+                    ),
+                ),
+            growing: () =>
+                h.div.style({ blockSize: '240px' }).children(
+                    h.button.key('grow').attr('type', 'button').on('click', Message.Grew()).children('Add rows'),
+                    h.div
+                        .key('log')
+                        .style({ blockSize: '200px' })
+                        .children(Folders(h, { label: 'Log', items: Array.makeBy(count, (index) => ({ id: `${index}`, name: `Line ${index}` })), anchor: 'end' })),
+                ),
             movable: () =>
                 Orders(h, {
                     ...common,
@@ -140,6 +188,8 @@ const CollectionCases = Case.make(OrdersPage, {
     tree: { props: { variant: 'tree' } },
     persian: { props: { variant: 'tree', locale: 'fa' } },
     movable: { props: { variant: 'movable' } },
+    pair: { props: { variant: 'pair' } },
+    growing: { props: { variant: 'growing' } },
     movableBoard: { props: { variant: 'movable', query: grouped, groups: 'beside' } },
     movableTree: { props: { variant: 'movableTree' } },
     sought: { props: { variant: 'tree', query: CollectionQuery.empty.with({ collapsed: { all: true, except: CollectionQuery.empty.collapsed.except } }) } },
