@@ -44,7 +44,7 @@ const AudioPlayer = Html.component({
 }).make({
     init: () => ({ ...Load.initial, revealed: false, time: 0 }),
     onPropsChange: Load.reload(Struct.get('src')),
-    update: { ...Load.update, Revealed: ($) => $.evolve({ revealed: true }), Progressed: ($, { time }) => $.evolve({ time }) },
+    update: ($, message) => Message.matchOrElse(message, { Revealed: () => $.evolve({ revealed: true }), Progressed: ({ time }) => $.evolve({ time }) }, (loading) => $.evolve(Load.next($.model, loading))),
     view: (h, model) => {
         const { audio, src, label } = h.props;
         const levels = Array.fromIterable(audio.peaks);

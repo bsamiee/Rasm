@@ -115,15 +115,19 @@ const VideoPlayer = Object.assign(
     }).make({
         init: () => ({ ...Load.initial, revealed: Option.none(), skin: 'pending' as const, motion: false }),
         onPropsChange: Load.reload(({ source }) => source.src),
-        update: {
-            ...Load.update,
-            Revealed: ($, { extent }) => $.evolve({ revealed: Option.some(extent) }),
-            LoadedSkin: ($) => $.evolve({ skin: 'loaded' }),
-            DeclinedSkin: ($) => $.evolve({ skin: 'declined' }),
-            Blocked: ($) => $.evolve({ motion: false }),
-            PreferredMotion: ($, { reduced }) => $.evolve({ motion: !reduced }),
-            ToggledMotion: ($) => $.evolve({ motion: !$.model.motion }),
-        },
+        update: ($, message) =>
+            Message.matchOrElse(
+                message,
+                {
+                    Revealed: ({ extent }) => $.evolve({ revealed: Option.some(extent) }),
+                    LoadedSkin: () => $.evolve({ skin: 'loaded' }),
+                    DeclinedSkin: () => $.evolve({ skin: 'declined' }),
+                    Blocked: () => $.evolve({ motion: false }),
+                    PreferredMotion: ({ reduced }) => $.evolve({ motion: !reduced }),
+                    ToggledMotion: () => $.evolve({ motion: !$.model.motion }),
+                },
+                (loading) => $.evolve(Load.next($.model, loading)),
+            ),
         subscriptions: ({ props }) => [Playback.guards.Ambient(props.playback) && HtmlSubscription.onMediaQuery('(prefers-reduced-motion: reduce)', (reduced) => Message.PreferredMotion({ reduced }))],
         view: (h, model) => {
             const { video, source, poster, playback, active, tracks } = h.props;

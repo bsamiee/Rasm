@@ -44,7 +44,7 @@ const ModelViewer = Html.component({
 }).make({
     init: () => ({ ...Load.initial, revealed: Option.none(), reduced: true }),
     onPropsChange: Load.reload(Struct.get('src')),
-    update: { ...Load.update, Revealed: ($, { width }) => $.evolve({ revealed: Option.some(width) }), PreferredMotion: ($, { reduced }) => $.evolve({ reduced }) },
+    update: ($, message) => Message.matchOrElse(message, { Revealed: ({ width }) => $.evolve({ revealed: Option.some(width) }), PreferredMotion: ({ reduced }) => $.evolve({ reduced }) }, (loading) => $.evolve(Load.next($.model, loading))),
     subscriptions: () => [HtmlSubscription.onMediaQuery('(prefers-reduced-motion: reduce)', (reduced) => Message.PreferredMotion({ reduced }))],
     view: (h, state) => {
         const { model, src, poster, alt, ar } = h.props;

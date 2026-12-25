@@ -67,7 +67,7 @@ const Picture = Object.assign(
     Html.component({ name: 'MediaPicture', props: Schema.Struct({ ...Still.fields, sizes: Schema.NonEmptyString, priority: Priority }), model: Load, message: Load.Message, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
         init: () => Load.initial,
         onPropsChange: Load.reload(Struct.get('src')),
-        update: Load.update,
+        update: ($, message) => $.evolve(Load.next($.model, message)),
         head: ({ props: { sizes, priority, ...still } }) =>
             loads[priority].preload
                 ? sourced(still).preloads.map(({ media, mime, srcset }) =>
