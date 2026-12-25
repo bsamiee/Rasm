@@ -90,6 +90,10 @@ public struct EffectDraw: Sendable {
             library: EffectLibrary.shaderLibrary, function: function, record: Self.bytes(of: record, before: payload), colors: colors, images: images.compactMap(\.self), reach: reach, limit: nil)
     }
 
+    internal init(_ function: some EffectFunction, bytes: Data) {
+        self.init(library: EffectLibrary.shaderLibrary, function: function, record: bytes, colors: [], images: [], reach: .zero, limit: nil)
+    }
+
     private init(
         library: ShaderLibrary, function: any EffectFunction, record: Data, colors: [SIMD4<Float>], images: [Image], reach: CGSize, limit: (record: LimitRecord, image: Image?)?
     ) {

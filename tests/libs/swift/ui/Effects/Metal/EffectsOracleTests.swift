@@ -218,7 +218,7 @@ struct EffectsOracleTests {
         let input = try device.texture(.rgba8, 9, 9) { _, _ in SIMD4<UInt8>(0, 255, 0, 255) }
         let output = try device.output(.rgba8, input.width, input.height)
         let chain = ImageEffectChain {
-            ColorGradeEffect.blend(color: .black, opacity: 1)
+            ColorGradeEffect.Blend(color: .black, opacity: 1)
             GlassEffect.Clear(cornerRadii: .zero, tint: .white, tintOpacity: 1, rimOpacity: 0, frost: 0, specularStrength: 0)
             BlurEffect.Backdrop(radius: 0, saturation: 1, brightness: 0.5)
         }
@@ -231,6 +231,22 @@ struct EffectsOracleTests {
         #expect(center.maximumDifference(from: expected) <= 1)
     }
 
+    // --- [GRADES]
+
+    @Test(.gpu) func aGradeMixesEachChannelFromTheOnesItsRowNames() async throws {
+        let device = try GPU.current.device
+        let ring = try FrameRing(device: device, depth: .double)
+        let source = try device.texture(.rgba32, 1, 1) { _, _ in SIMD4<Float>(0.125, 0.25, 0.5, 1) }
+        let output = try device.output(.rgba32, 1, 1)
+        let turn = ColorGradeEffect.Grade.channelMixer(red: SIMD3(0, 1, 0), green: SIMD3(0, 0, 1), blue: SIMD3(1, 0, 0), offset: SIMD3(0, 0, 0.25))
+        let context = EffectContext(destination: .extendedLinearSRGB)
+        let ticket = try await ring.submit { graph throws(RenderingError) in
+            try turn.encode(source: source, destination: output, context: context, budget: .full, session: ComputeEffectSession(device: device), into: &graph)
+        }
+        _ = try await ticket.completion()
+        expectNoDifference(try output.raster(.rgba32)[0, 0].snapped(to: SIMD4(0.25, 0.5, 0.375, 1), within: 1e-4), SIMD4(0.25, 0.5, 0.375, 1))
+    }
+
     // --- [LIMITS]
 
     @Test(.gpu) func aLimitReadsTheCropAndChannelOfItsPictureAndKeepsItsFloor() async throws {
@@ -239,7 +255,7 @@ struct EffectsOracleTests {
         let source = try device.texture(.rgba32, 2, 1) { _, _ in SIMD4<Float>(1, 1, 1, 1) }
         let mask = try device.texture(.r8, 4, 1) { x, _ in [255, 0, 255, 0][x] }
         let output = try device.output(.rgba32, 2, 1)
-        let effect = ColorGradeEffect.blend(color: .black, opacity: 1).limited(least: 0.25)
+        let effect = ColorGradeEffect.Blend(color: .black, opacity: 1).limited(least: 0.25)
         let coverage = Coverage.Raster(mask, pixelExtent: CGRect(x: 1, y: 0, width: 2, height: 1))
         let ticket = try await ring.submit { graph throws(RenderingError) in
             try effect.encode(source: source, image: nil, coverage: coverage, destination: output, context: .idle, budget: .full, session: ComputeEffectSession(device: device), into: &graph)

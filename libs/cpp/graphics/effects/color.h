@@ -16,26 +16,12 @@ typedef enum shader_cdl_space : uint32_t { shader_cdl_space_agx_log, shader_cdl_
 
 typedef enum shader_tone_curve : uint32_t { shader_tone_curve_aces, shader_tone_curve_pbr_neutral, shader_tone_curve_reinhard, shader_tone_curve_filmic, shader_tone_curve_bt2390 } shader_tone_curve;
 
-typedef struct shader_color_matrix {
-    simd_float4 red;
-    simd_float4 green;
-    simd_float4 blue;
-} shader_color_matrix;
-
 typedef struct shader_gamut_grade {
     simd_float4 gain;
     float gamma;
     float compression;
     float onset;
 } shader_gamut_grade;
-
-typedef struct shader_primary_grade {
-    simd_float4 slope;
-    simd_float4 offset;
-    simd_float4 power;
-    float saturation;
-    shader_cdl_space space;
-} shader_primary_grade;
 
 typedef struct shader_cube_grade {
     Lut_interpolation_code interpolation;
@@ -143,9 +129,7 @@ typedef struct shader_learned_tone_grade {
     packed_float2 luminance;
 } shader_learned_tone_grade;
 
-static_assert(sizeof(shader_color_matrix) == 48U && alignof(shader_color_matrix) == 16U);
 static_assert(sizeof(shader_gamut_grade) == 32U && alignof(shader_gamut_grade) == 16U);
-static_assert(sizeof(shader_primary_grade) == 64U && alignof(shader_primary_grade) == 16U);
 static_assert(sizeof(shader_cube_grade) == 36U && alignof(shader_cube_grade) == 4U);
 static_assert(sizeof(shader_color_mixer) == 40U && alignof(shader_color_mixer) == 8U);
 static_assert(sizeof(shader_tone_shape) == 16U && alignof(shader_tone_shape) == 4U);

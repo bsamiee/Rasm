@@ -185,7 +185,6 @@ Tags:
     - { Name: shader_cdl_space, SwiftName: CDLColorSpace, EnumKind: CFClosedEnum }
     - { Name: shader_tone_curve, SwiftName: FormationCurve, EnumKind: CFClosedEnum }
     - { Name: shader_gamut_grade, SwiftName: GamutGradeRecord }
-    - { Name: shader_primary_grade, SwiftName: PrimaryGradeRecord }
     - { Name: shader_color_mixer, SwiftName: ColorMixerRecord }
     - Name: shader_tone_shape
       SwiftName: ToneShapeRecord
@@ -205,7 +204,6 @@ Tags:
       Fields:
           - { Name: domain_minimum, SwiftName: domainMinimum }
           - { Name: domain_maximum, SwiftName: domainMaximum }
-    - { Name: shader_color_matrix, SwiftName: ColorMatrixRecord }
     - Name: shader_chroma_key
       SwiftName: ChromaKeyRecord
       Fields:

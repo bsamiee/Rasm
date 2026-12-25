@@ -62,16 +62,18 @@ private let opticsCatalog: KeyValuePairs<String, any DrawnEffect> = [
 
 private let fringes: KeyValuePairs<String, OpticsEffect.ChromaticMode> = ["radial": .radial, "directional": .directional]
 
-private let gradeCatalog: KeyValuePairs<String, ColorGradeEffect> = [
-    "exposure": .exposure(stops: 0.5), "channelMixer": .channelMixer(red: SIMD3(0.9, 0.1, 0), green: SIMD3(0.05, 0.9, 0.05), blue: SIMD3(0, 0.15, 0.85)), "wideGamut": .wideGamut(),
-    "cdlGrade": .cdlGrade(slope: SIMD3(1.1, 1, 0.9)), "colorMixer": .colorMixer(), "parametricCurves": .parametricCurves(shadowLift: 0.05, midtoneGamma: 1.1),
-    "rgbCurves": .rgbCurves(master: [SIMD3(0, 0, 1), SIMD3(0.5, 0.58, 1.1), SIMD3(1, 1, 1)]), "clarity": .clarity(), "blend": .blend(color: .orange), "falseColorThermal": .falseColorThermal(),
-    "chromaKey": .chromaKey(keyColor: .green), "vignette": .vignette()
+private let gradeCatalog: KeyValuePairs<String, any DrawnEffect> = [
+    "exposure": ColorGradeEffect.Grade.exposure(stops: 0.5),
+    "channelMixer": ColorGradeEffect.Grade.channelMixer(red: SIMD3(0.9, 0.1, 0), green: SIMD3(0.05, 0.9, 0.05), blue: SIMD3(0, 0.15, 0.85)), "wideGamut": ColorGradeEffect.WideGamut(),
+    "cdlGrade": ColorGradeEffect.Grade.cdl(slope: SIMD3(1.1, 1, 0.9)), "colorMixer": ColorGradeEffect.Mixer(saturationShift: 0.2),
+    "parametricCurves": ColorGradeEffect.ParametricCurves(shadowLift: 0.05, midtoneGamma: 1.1), "rgbCurves": ColorGradeEffect.RGBCurves(master: [SIMD3(0, 0, 1), SIMD3(0.5, 0.58, 1.1), SIMD3(1, 1, 1)]),
+    "clarity": ColorGradeEffect.Clarity(), "blend": ColorGradeEffect.Blend(color: .orange), "falseColorThermal": ColorGradeEffect.GradientMap.thermal,
+    "chromaKey": ColorGradeEffect.ChromaKey(keyColor: .green), "vignette": ColorGradeEffect.Vignette()
 ]
 
-private let toneMaps: KeyValuePairs<String, ColorGradeEffect.ToneCurve> = ["aces": .aces, "pbrNeutral": .pbrNeutral, "reinhard": .reinhard(), "filmic": .filmic(), "bt2390": .bt2390()]
+private let toneMaps: KeyValuePairs<String, ColorGradeEffect.ToneMap.Curve> = ["aces": .aces, "pbrNeutral": .pbrNeutral, "reinhard": .reinhard(), "filmic": .filmic(), "bt2390": .bt2390()]
 
-private let thresholds: KeyValuePairs<String, ColorGradeEffect.ThresholdMode> = ["threshold": .threshold, "edgeContour": .edgeContour]
+private let thresholds: KeyValuePairs<String, ColorGradeEffect.Threshold.Mode> = ["threshold": .threshold, "edgeContour": .edgeContour]
 
 private let lutSize = 17
 
@@ -129,11 +131,11 @@ internal enum CoreEffectsSuite {
 
         gradeCatalog.forEach { name, grade in registerEffect("ColorGradeEffect.encode", tags: ["variant": name]) { _ in grade } }
 
-        toneMaps.forEach { name, curve in registerEffect("ColorGradeEffect.encode", tags: ["variant": "toneMap", "curve": name]) { _ in ColorGradeEffect.toneMap(curve: curve) } }
+        toneMaps.forEach { name, curve in registerEffect("ColorGradeEffect.encode", tags: ["variant": "toneMap", "curve": name]) { _ in ColorGradeEffect.ToneMap(curve: curve, input: .scene(.sRGB)) } }
 
-        thresholds.forEach { name, mode in registerEffect("ColorGradeEffect.encode", tags: ["variant": "threshold", "mode": name]) { _ in ColorGradeEffect.threshold(mode: mode) } }
+        thresholds.forEach { name, mode in registerEffect("ColorGradeEffect.encode", tags: ["variant": "threshold", "mode": name]) { _ in ColorGradeEffect.Threshold(mode: mode) } }
 
-        registerEffect("ColorGradeEffect.encode", tags: ["variant": "colorLUT", "lattice": "\(lutSize)"]) { _ throws(RenderingError) in try ColorGradeEffect.colorLUT(warmCube()) }
+        registerEffect("ColorGradeEffect.encode", tags: ["variant": "colorLUT", "lattice": "\(lutSize)"]) { _ throws(RenderingError) in try ColorGradeEffect.Cube(cube: warmCube()) }
 
         foils.forEach { name, relief in registerEffect("SurfaceFinishEffect.encode", tags: ["variant": "foil", "pattern": name]) { _ in SurfaceFinishEffect.Foil(relief: relief, stars: .foilStars) } }
 

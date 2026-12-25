@@ -6,6 +6,7 @@
 #include "graphics/imaging/color/grading.h"
 #include "graphics/imaging/color/luts.h"
 #include "graphics/imaging/color/tone.h"
+#include "graphics/imaging/color/transfers.h"
 #include "graphics/imaging/optics/vignette.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
@@ -43,14 +44,13 @@ static inline auto in_grade_space(const Site at, const shader_cdl_space space, c
     }
 }
 
-struct Color_matrix {
-    shader_color_matrix record;
+template <typename Parameters, auto& Applied>
+struct Step_grade {
+    Parameters record;
+    shader_cdl_space space;
 
     auto operator()(const Site at) const -> half4 {
-        return graded(at, [&](const float3 rgb) {
-            const float4 light(rgb, 1.0F);
-            return float3(metal::dot(record.red, light), metal::dot(record.green, light), metal::dot(record.blue, light));
-        });
+        return in_grade_space(at, space, [&](const float3 rgb) { return Applied(rgb, record); });
     }
 };
 
@@ -64,24 +64,6 @@ struct Gamut_grade {
             return record.compression == 0.0F ? gained
                                               : gamut_compression_applied(gained, {.threshold = packed_float3(threshold), .scale = packed_float3(1.0F - threshold), .power = 2.0F, .inverted = 0U});
         });
-    }
-};
-
-struct Primary_grade {
-    shader_primary_grade record;
-
-    auto operator()(const Site at) const -> half4 {
-        const auto corrected = [&](const float3 rgb) {
-            return cdl_applied(rgb,
-                {.forward = 1U,
-                    .clamps = 0U,
-                    .slope = packed_float3(record.slope.rgb),
-                    .offset = packed_float3(record.offset.rgb),
-                    .power = packed_float3(record.power.rgb),
-                    .saturation = record.saturation,
-                    .luma = packed_float3(rec709_luma_weights)});
-        };
-        return in_grade_space(at, record.space, corrected);
     }
 };
 
@@ -168,14 +150,6 @@ struct Tone_map {
             }
         };
         return graded(at, [&](const float3 light) { return metal::mix(light, toned(light * record.exposure + record.bias), record.amount); }, record.linear != 0U);
-    }
-};
-
-struct Film_stock {
-    Film_parameters record;
-
-    auto operator()(const Site at) const -> half4 {
-        return graded(at, [&](const float3 light) { return film_applied(light, record); });
     }
 };
 
@@ -340,15 +314,12 @@ struct Unchanged {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_IMAGE_EFFECT("unchanged", half4, Unchanged);
-INSTANTIATE_IMAGE_EFFECT("color_matrix", half4, Color_matrix);
 INSTANTIATE_IMAGE_EFFECT("gamut_grade", half4, Gamut_grade);
-INSTANTIATE_IMAGE_EFFECT("primary_grade", half4, Primary_grade);
 INSTANTIATE_IMAGE_EFFECT("cube_grade", half4, Cube_grade);
 INSTANTIATE_IMAGE_EFFECT("color_mixer", half4, Color_mixer);
 INSTANTIATE_IMAGE_EFFECT("tone_shape", half4, Tone_shape);
 INSTANTIATE_IMAGE_EFFECT("rgb_curves", half4, Rgb_curves);
 INSTANTIATE_IMAGE_EFFECT("tone_map", half4, Tone_map);
-INSTANTIATE_IMAGE_EFFECT("film_stock", half4, Film_stock);
 INSTANTIATE_IMAGE_EFFECT("clarity", SwiftUI::Layer, Clarity);
 INSTANTIATE_IMAGE_EFFECT("solid_color", half4, Color_blend);
 INSTANTIATE_IMAGE_EFFECT("gradient_grade", half4, Gradient_grade);
@@ -356,3 +327,29 @@ INSTANTIATE_IMAGE_EFFECT("chroma_key", half4, Chroma_key);
 INSTANTIATE_IMAGE_EFFECT("vignette", half4, Vignette);
 INSTANTIATE_IMAGE_EFFECT("threshold_matte", half4, Threshold_matte);
 INSTANTIATE_IMAGE_EFFECT("contour_matte", SwiftUI::Layer, Contour_matte);
+
+#define INSTANTIATE_GRADE(name, parameters) INSTANTIATE_IMAGE_EFFECT("grade_" #name, half4, Step_grade<parameters, name##_applied>)
+
+INSTANTIATE_GRADE(affine, Affine_parameters);
+INSTANTIATE_GRADE(range, Range_parameters);
+INSTANTIATE_GRADE(cdl, Cdl_parameters);
+INSTANTIATE_GRADE(log, Log_parameters);
+INSTANTIATE_GRADE(exponent, Exponent_parameters);
+INSTANTIATE_GRADE(transfer_gamma, Transfer_gamma_parameters);
+INSTANTIATE_GRADE(transfer_pq, Transfer_pq_parameters);
+INSTANTIATE_GRADE(transfer_hlg, Transfer_hlg_parameters);
+INSTANTIATE_GRADE(transfer_aces_cc, Transfer_parameters);
+INSTANTIATE_GRADE(transfer_log, Transfer_log_parameters);
+INSTANTIATE_GRADE(gamut_compression, Gamut_compression_parameters);
+INSTANTIATE_GRADE(primary, Primary_parameters);
+INSTANTIATE_GRADE(hue_range, Hue_range_parameters);
+INSTANTIATE_GRADE(hue_weight, Hue_weight_parameters);
+INSTANTIATE_GRADE(wheels, Wheels_parameters);
+INSTANTIATE_GRADE(tone_curve_sigmoid, Tone_curve_sigmoid_parameters);
+INSTANTIATE_GRADE(tone_curve_segmented, Tone_curve_segmented_parameters);
+INSTANTIATE_GRADE(tone_curve_drago, Tone_curve_drago_parameters);
+INSTANTIATE_GRADE(tone_curve_reinhard, Tone_curve_parameters);
+INSTANTIATE_GRADE(tone_curve_reinhard_extended, Tone_curve_reinhard_extended_parameters);
+INSTANTIATE_GRADE(tone_curve_hable, Tone_curve_hable_parameters);
+INSTANTIATE_GRADE(eetf, Eetf_parameters);
+INSTANTIATE_GRADE(film, Film_parameters);

@@ -21,8 +21,6 @@ inline auto stepped(const float4 color, const device uchar* const step, float3 (
     return float4(Applied(color.rgb, parameters_of<Parameters>(step)...), color.a);
 }
 
-inline auto affine_applied(const float3 color, const Affine_parameters parameters) -> float3 { return (transform(parameters.matrix) * float4(color, 1.0F)).rgb; }
-
 template <bool Inverted>
 inline auto aces_applied(const float3 color, const Aces_parameters parameters) -> float3 {
     return aces_output<Inverted>(parameters.rendering, parameters.tables, color);
