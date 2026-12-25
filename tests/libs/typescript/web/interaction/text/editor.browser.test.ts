@@ -45,6 +45,27 @@ const matches = (area: HTMLTextAreaElement) =>
         }),
     );
 
+const collapseEmptyRange = ({ currentTarget }: KeyboardEvent) => {
+    (currentTarget instanceof HTMLTextAreaElement && currentTarget.selectionStart === currentTarget.selectionEnd && currentTarget.selectionDirection === 'backward' ? [currentTarget] : []).forEach((emptied) => {
+        emptied.setSelectionRange(emptied.selectionEnd, emptied.selectionEnd);
+    });
+};
+
+const typeInBoth = Effect.fnUntraced(function* ({ strokes }: { readonly strokes: readonly (typeof Stroke.Type)[] }) {
+    const opened = yield* open(EditorCases.plain);
+    const { container, keyboard, mod } = opened;
+    const area = document.createElement('textarea');
+    const written = strokes.map(({ held, key }) => (held === '' ? key : `{${held === 'Mod' ? mod : held}>}${key}{/${held === 'Mod' ? mod : held}}`)).join('');
+    area.wrap = 'off';
+    area.addEventListener('keyup', collapseEmptyRange);
+    container.append(area);
+    yield* keyboard(written);
+    area.focus();
+    yield* keyboard(written);
+    yield* matches(area);
+    return opened;
+});
+
 const paste = (data: DataTransfer) =>
     Effect.sync(() => {
         field.element().dispatchEvent(Object.defineProperty(new ClipboardEvent('paste', { bubbles: true, cancelable: true }), 'clipboardData', { value: data }));
@@ -62,21 +83,22 @@ const carrying = (held: Readonly<Record<string, string>>, files: readonly File[]
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('typing', () => {
-    it.live.prop(
-        'writes, moves, selects and deletes in a line as a text area does',
-        { strokes: Schema.Array(Stroke).check(Schema.isMinLength(1), Schema.isMaxLength(30)) },
-        Effect.fnUntraced(function* ({ strokes }) {
-            const { container, keyboard, mod } = yield* open(EditorCases.plain);
-            const area = document.createElement('textarea');
-            const written = strokes.map(({ held, key }) => (held === '' ? key : `{${held === 'Mod' ? mod : held}>}${key}{/${held === 'Mod' ? mod : held}}`)).join('');
-            area.wrap = 'off';
-            container.append(area);
-            yield* keyboard(written);
-            area.focus();
-            yield* keyboard(written);
-            yield* matches(area);
+    it.live.prop('writes, moves, selects and deletes in a line as a text area does', { strokes: Schema.Array(Stroke).check(Schema.isMinLength(1), Schema.isMaxLength(30)) }, typeInBoth, { arbitrary: { runs: 50 }, timeout: 60_000 });
+
+    it.live(
+        'steps before a character that was selected and let go again from the end of its line',
+        Effect.fnUntraced(function* () {
+            const { caret } = yield* typeInBoth({
+                strokes: [
+                    { held: '', key: '.' },
+                    { held: 'Mod', key: '{ArrowRight}' },
+                    { held: 'Shift', key: '{ArrowLeft}' },
+                    { held: 'Shift', key: '{ArrowRight}' },
+                    { held: '', key: '{ArrowLeft}' },
+                ],
+            });
+            yield* caret('0-0');
         }),
-        { arbitrary: { runs: 50 }, timeout: 60_000 },
     );
 
     it.live(
