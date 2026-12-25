@@ -96,17 +96,29 @@ agreesWith(
     ),
 );
 
-it('compares decimals by their value, whatever their digits', () => {
-    const Price = RecordQuery({ fields: { amount: Schema.BigDecimalFromString } });
-    const amounts = Array.map(['9', '10', '1.50', '1.5'], (amount) => Schema.decodeSync(Schema.Struct({ amount: Schema.BigDecimalFromString }))({ amount }));
-    const { where, order } = Schema.decodeSync(Price)({ where: [{ amount: { gt: '9' } }, { amount: '1.5' }], order: ['amount'] });
-    assert.deepStrictEqual(
-        amounts
-            .filter(Price.matches(where))
-            .toSorted(Price.order(order))
-            .map((row) => Schema.encodeSync(Schema.BigDecimalFromString)(row.amount)),
-        ['1.5', '1.5', '10'],
-    );
+it.each([
+    { kind: 'decimals', codec: Schema.BigDecimalFromString, ascending: ['1.5', '9', '10'], middle: '9.00' },
+    { kind: 'whole numbers of any length', codec: Schema.BigIntFromString, ascending: ['9', '9007199254740992', '9007199254740993'], middle: '09007199254740992' },
+    { kind: 'ratios', codec: Schema.RationalFromString, ascending: ['1/3', '2/5', '1/2'], middle: '4/10' },
+    { kind: 'sizes', codec: Schema.ByteSizeFromString, ascending: ['900 B', '1 KiB', '1 MB'], middle: '1024 B' },
+    { kind: 'durations', codec: Schema.DurationFromString, ascending: ['90 seconds', '2 minutes', '1 hour'], middle: '120 seconds' },
+    { kind: 'instants', codec: Schema.DateTimeUtcFromString, ascending: ['2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', '2026-01-02T01:00:00Z'], middle: '2026-01-02T01:00:00+01:00' },
+    { kind: 'dates', codec: Schema.DateFromString, ascending: ['2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', '2026-01-02T01:00:00Z'], middle: '2026-01-02T01:00:00+01:00' },
+    { kind: 'versions', codec: Schema.SemVerFromString, ascending: ['1.2.0', '1.10.0-rc.1', '1.10.0'], middle: '1.10.0-rc.1' },
+    { kind: 'addresses', codec: Schema.URLFromString, ascending: ['https://a.example/', 'https://b.example/', 'https://b.example/c'], middle: 'https://B.example' },
+    { kind: 'bytes', codec: Schema.Uint8ArrayFromHex, ascending: ['00ff', '01', '0100'], middle: '01' },
+])('compares $kind by their value, however they are written', ({ codec, ascending, middle }) => {
+    const Entry = Schema.Struct({ value: Schema.make<Schema.Codec<unknown, string>>(codec.ast) });
+    const EntryQuery = RecordQuery(Entry);
+    const rows = Array.map(ascending, (value) => Schema.decodeSync(Entry)({ value }));
+    const find = (query: typeof EntryQuery.Encoded) => {
+        const { where, order } = Schema.decodeSync(EntryQuery)(query);
+        return rows
+            .filter(EntryQuery.matches(where))
+            .toSorted(EntryQuery.order(order))
+            .map((row) => rows.indexOf(row));
+    };
+    assert.deepStrictEqual([find({ where: { value: middle } }), find({ where: { value: { not: middle } } }), find({ where: { value: { gt: middle } } }), find({ where: { value: { lte: middle } } }), find({ order: [{ descending: 'value' }] })], [[1], [0, 2], [2], [0, 1], [2, 1, 0]]);
 });
 
 it.each([
