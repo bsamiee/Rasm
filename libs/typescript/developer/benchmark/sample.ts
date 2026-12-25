@@ -13,7 +13,7 @@ class Sample {
         this.sorted = sorted;
     }
 
-    static readonly of = (values: readonly number[]): Sample => new Sample(numericSort(finite(values)));
+    static readonly of = (values: readonly number[]): Sample => new Sample(numericSort(keepFinite(values)));
     static readonly resolution = (base: number, head?: number): number => Number.min(1, head === undefined ? 2 ** (1 - base) : naturals(Number.min(base, head)).reduce((chance, index) => (chance * index) / (Number.max(base, head) + index), 2));
     get median(): number {
         return this.sorted.length === 0 ? 0 : medianSorted(this.sorted);
@@ -55,15 +55,15 @@ class Sample {
     }
 
     ratioTo(head: Sample, alpha: number) {
-        return Option.all([Option.liftPredicate(this.sorted, positive), Option.liftPredicate(head.sorted, positive)]).pipe(
+        return Option.all([Option.liftPredicate(this.sorted, isPositive), Option.liftPredicate(head.sorted, isPositive)]).pipe(
             Option.filter(([base, latest]) => Sample.resolution(base.length, latest.length) < alpha && alpha < 1),
             Option.map(([base, latest]) => {
                 const total = base.length + latest.length;
                 const size = Number.min(base.length, latest.length);
                 const ratios = numericSort(base.flatMap((value) => latest.map((observed) => observed / value)));
                 const cut = cutoff(ratios.length, Math.sqrt((ratios.length * (total + 1)) / 12), alpha, isExact(total, size) ? rankSums(naturals(total), size).slice((size * (size + 1)) / 2) : undefined);
-                const at = (index: number) => ratios[index] ?? 0;
-                return { ratio: Math.sqrt(at(Math.floor((ratios.length - 1) / 2)) * at(Math.floor(ratios.length / 2))), lower: at(cut), upper: at(ratios.length - 1 - cut) };
+                const ratioAt = (index: number) => ratios[index] ?? 0;
+                return { ratio: Math.sqrt(ratioAt(Math.floor((ratios.length - 1) / 2)) * ratioAt(Math.floor(ratios.length / 2))), lower: ratioAt(cut), upper: ratioAt(ratios.length - 1 - cut) };
             }),
         );
     }
@@ -96,8 +96,8 @@ class Sample {
 const naturals = (count: number): readonly number[] => globalThis.Array.from({ length: count }, (_, index) => index + 1);
 const isExact = (total: number, size: number): boolean => 2 * (total * size) ** 2 <= EXACT_ADDITIONS;
 const normalTail = (z: number): number => Number.clamp(1 - errorFunction(Number.max(0, z) / Math.SQRT2), { minimum: 0, maximum: 1 });
-const positive = (values: readonly number[]): values is Array.NonEmptyReadonlyArray<number> => Array.isReadonlyArrayNonEmpty(values) && values[0] > 0;
-const finite = (values: readonly number[]) =>
+const isPositive = (values: readonly number[]): values is Array.NonEmptyReadonlyArray<number> => Array.isReadonlyArrayNonEmpty(values) && values[0] > 0;
+const keepFinite = (values: readonly number[]) =>
     values
         .values()
         .filter((value) => globalThis.Number.isFinite(value))
@@ -119,8 +119,8 @@ const signedSums = (ranks: readonly number[], maximum = Infinity): readonly numb
 
 const rankSums = (ranks: readonly number[], size: number): readonly number[] =>
     ranks.reduce<readonly (readonly number[])[]>(
-        (state, rank) => state.map((kept, chosen) => Array.match(state[chosen - 1] ?? [], { onEmpty: () => kept, onNonEmpty: (used) => Array.makeBy(Number.max(kept.length, used.length + rank), (sum) => (kept[sum] ?? 0) + (used[sum - rank] ?? 0)) })),
-        Array.makeBy(size + 1, (chosen) => (chosen === 0 ? [1] : [])),
+        (state, rank) => state.map((counts, index) => Array.match(state[index - 1] ?? [], { onEmpty: () => counts, onNonEmpty: (used) => Array.makeBy(Number.max(counts.length, used.length + rank), (sum) => (counts[sum] ?? 0) + (used[sum - rank] ?? 0)) })),
+        Array.makeBy(size + 1, (index) => (index === 0 ? [1] : [])),
     )[size] ?? [];
 
 const cutoff = (count: number, sigma: number, alpha: number, sums: readonly number[] | undefined): number => {

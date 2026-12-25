@@ -40,31 +40,31 @@ const benchmarkExecutor = <const F extends Record.ReadonlyRecord<string, Schema.
     { description, options, distorting = METAL_DIAGNOSTICS, thresholds = {} }: { readonly description: string; readonly options: F; readonly distorting?: readonly string[]; readonly thresholds?: typeof Thresholds.Encoded },
     body: (...task: Parameters<Parameters<typeof executor<Schema.Struct<F & typeof Session.fields>>>[1]>) => Effect.Effect<Benchmarks | undefined, Error | readonly Error[] | Cause.Done<string>, NxRuntime['Services']>,
 ) => {
-    const defaulted = Record.map(limits, (field, name) => (thresholds[name] === undefined ? field : field.annotate({ default: thresholds[name] })));
-    const fields: F & typeof Session.fields = { ...options, ...Session.fields, ...Record.filter(defaulted, (_, name) => thresholds.tailRatio !== 0 || !TAIL_LIMITS.has(name)) };
-    const compare = Effect.fnUntraced(function* ({ ecosystem, suites, prepare, host, outputPath, compared = true }: Benchmarks, stated: unknown, context: Parameters<typeof body>[1]) {
+    const defaultedLimits = Record.map(limits, (field, name) => (thresholds[name] === undefined ? field : field.annotate({ default: thresholds[name] })));
+    const fields: F & typeof Session.fields = { ...options, ...Session.fields, ...Record.filter(defaultedLimits, (_, name) => thresholds.tailRatio !== 0 || !TAIL_LIMITS.has(name)) };
+    const compare = Effect.fnUntraced(function* ({ ecosystem, suites, prepare, host, outputPath, compared = true }: Benchmarks, taskOptions: unknown, context: Parameters<typeof body>[1]) {
         const { root, project } = context;
-        const { base, suite, outputPath: folder, ...stricter } = yield* decodeSession(stated);
+        const { base, suite, outputPath: folder, ...stricter } = yield* decodeSession(taskOptions);
         const selected = suites === undefined ? Array.of(suite ?? project.name) : suites.filter((name) => suite === undefined || name === suite);
         yield* selected.length > 0 ? Effect.void : BenchmarkError.of({ _tag: 'Missing', expected: `suite ${suite}`, searched: suites ?? [] }, project.name);
         const fs = yield* FileSystem.FileSystem;
-        const reports = UndefinedOr.map(folder ?? outputPath, (at) => resolve(root, at));
+        const reports = UndefinedOr.map(folder ?? outputPath, (directory) => resolve(root, directory));
         const distorted = distorting.filter((name) => !['', '0', undefined].includes(process.env[name])).map((name) => `${name}=${process.env[name]}`);
         yield* distorted.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: 'variables of the environment distort a measured run', findings: distorted }, project.name);
-        yield* Effect.forEach(Array.fromNullishOr(reports), (at) => fs.glob(`*${ENDING}`, { root: at }).pipe(Effect.flatMap(Effect.forEach((file) => fs.remove(join(at, file))))));
+        yield* Effect.forEach(Array.fromNullishOr(reports), (directory) => fs.glob(`*${ENDING}`, { root: directory }).pipe(Effect.flatMap(Effect.forEach((file) => fs.remove(join(directory, file))))));
         const { head, base: prior } = compared ? yield* checkOutMergeBase(context, { base }) : { head: { root, environment: {} }, base: undefined };
         yield* Effect.validate(
             selected,
             Effect.fnUntraced(function* (name) {
                 const [latest, previous] = yield* Effect.all([prepare(head, name), prior === undefined ? Effect.undefined : Effect.map(prepare(prior, name), (measure) => ({ commit: prior.sha, measure }))], { concurrency: 'unbounded' });
-                yield* Comparison.measure({ ecosystem, suite: name, head: latest, base: previous, thresholds: { ...thresholds, ...stricter }, ...(host !== undefined && { host }), report: UndefinedOr.map(reports, (at) => join(at, `${NxWorkspace.slug(name)}${ENDING}`)) });
+                yield* Comparison.measure({ ecosystem, suite: name, head: latest, base: previous, thresholds: { ...thresholds, ...stricter }, ...(host !== undefined && { host }), report: UndefinedOr.map(reports, (directory) => join(directory, `${NxWorkspace.slug(name)}${ENDING}`)) });
             }),
             { discard: true },
         );
     });
-    return executor(Schema.Struct(fields).annotate({ description }), function* (stated, context) {
-        const benchmarks = yield* body(stated, context);
-        yield* benchmarks === undefined ? Effect.void : compare(benchmarks, stated, context);
+    return executor(Schema.Struct(fields).annotate({ description }), function* (taskOptions, context) {
+        const benchmarks = yield* body(taskOptions, context);
+        yield* benchmarks === undefined ? Effect.void : compare(benchmarks, taskOptions, context);
     });
 };
 

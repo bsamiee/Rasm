@@ -14,7 +14,7 @@ const Report = Schema.Struct({ version: Schema.optionalKey(Schema.NonEmptyString
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const finite = Filter.fromPredicate(Schema.is(Schema.Finite));
+const filterFinite = Filter.fromPredicate(Schema.is(Schema.Finite));
 
 const budgetOf = Match.type<string>().pipe(
     Match.when('instructions', () => 'instructions' as const),
@@ -25,18 +25,18 @@ const budgetOf = Match.type<string>().pipe(
     Match.orElse(() => 'ceiling' as const),
 );
 
-const measured = ({ benchmarks, machine_info: machine, version }: typeof Report.Type): (typeof Suite.Measurement)['Encoded'] => ({
+const toMeasurement = ({ benchmarks, machine_info: machine, version }: typeof Report.Type): (typeof Suite.Measurement)['Encoded'] => ({
     ...(machine !== undefined && {
         host: { toolchain: [machine.python_implementation, machine.python_implementation_version, ...machine.python_build, machine.python_compiler, ...Array.fromNullishOr(version)].join('-'), ...(machine.cpu?.flags !== undefined && { isaFeatures: machine.cpu.flags.toSorted(Order.String).join(' ') }) },
     }),
     benchmarks: benchmarks.map(({ name, fullname = name, stats: { data }, extra_info: extra = {} }) => ({
         name: fullname,
-        metrics: { ...Record.filterMap(extra, (value, metric) => Result.map(finite(value), (counted) => ({ samples: [counted] as const, budget: budgetOf(metric) }))), wall_ns: { samples: Array.map(data, (seconds) => seconds * 1e9), unit: 'ns' } },
+        metrics: { ...Record.filterMap(extra, (value, metric) => Result.map(filterFinite(value), (counted) => ({ samples: [counted] as const, budget: budgetOf(metric) }))), wall_ns: { samples: Array.map(data, (seconds) => seconds * 1e9), unit: 'ns' } },
         ...(Predicate.isString(extra['digest']) && { digest: extra['digest'] }),
     })),
 });
 
-const PytestBenchmark = Schema.fromJsonString(Report).pipe(Schema.decodeTo(Suite.Measurement, { decode: SchemaGetter.transform(measured), encode: SchemaGetter.forbidden(() => 'a measurement keeps no pytest-benchmark report') }));
+const PytestBenchmark = Schema.fromJsonString(Report).pipe(Schema.decodeTo(Suite.Measurement, { decode: SchemaGetter.transform(toMeasurement), encode: SchemaGetter.forbidden(() => 'a measurement keeps no pytest-benchmark report') }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

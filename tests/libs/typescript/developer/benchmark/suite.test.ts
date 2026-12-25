@@ -1,7 +1,10 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Suite } from '@rasm/benchmark/suite';
 import { Array, Effect, Record, Schema, Struct } from 'effect';
-import { suiteOf } from '#/suite-of';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeMeasurement = Schema.decodeSync(Suite.Measurement);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -18,14 +21,14 @@ describe(Suite, () => {
         { metric: 'alloc_count', series: { samples: [3] }, regime: 'sampled' },
     ] as const)('judges $metric of $series as $regime', ({ metric, series, regime }) => {
         assert.deepStrictEqual(
-            suiteOf([{ name: 'hot', metrics: { [metric]: series } }]).benchmarks.flatMap(({ metrics }) => Array.fromNullishOr(metrics[metric]).map((held) => Suite.regime(metric, held))),
+            decodeMeasurement({ benchmarks: [{ name: 'hot', metrics: { [metric]: series } }] }).benchmarks.flatMap(({ metrics }) => Array.fromNullishOr(metrics[metric]).map((reading) => Suite.regime(metric, reading))),
             [regime],
         );
     });
 
     it('infers polarity from camelCase, acronym, and snake_case metric names', () => {
         const polarities = { ...Struct.Record(['throughputMB', 'peakGBps', 'memoryBW', 'items_per_second', 'bytes_per_sec', 'IPC'], 'higher' as const), ...Struct.Record(['wallClock', 'cpu_time', 'allocs_per_iter', 'errors_per_second', 'ExceptionFrequency', 'alloc_ops', 'gc_ops', 'error_bps'], 'lower' as const) };
-        const { benchmarks } = suiteOf([{ name: 'hot', metrics: Record.map(polarities, () => ({ samples: [1] as const })) }]);
+        const { benchmarks } = decodeMeasurement({ benchmarks: [{ name: 'hot', metrics: Record.map(polarities, () => ({ samples: [1] as const })) }] });
 
         assert.deepStrictEqual(
             benchmarks.map(({ metrics }) => Record.map(metrics, Struct.get('polarity'))),

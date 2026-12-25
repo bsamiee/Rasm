@@ -51,7 +51,7 @@ const hyperfine = Effect.fnUntraced(function* (
         readonly output?: string;
     },
 ) {
-    const [line, ...steps] = yield* Effect.fromResult(Result.all([CommandLine.join(command), ...Record.toEntries({ setup, prepare }).flatMap(([flag, words]) => Array.fromNullishOr(words).map((held) => Result.map(CommandLine.join(held), (text) => `--${flag}=${text}`)))]));
+    const [line, ...steps] = yield* Effect.fromResult(Result.all([CommandLine.join(command), ...Record.toEntries({ setup, prepare }).flatMap(([flag, words]) => Array.fromNullishOr(words).map((argv) => Result.map(CommandLine.join(argv), (text) => `--${flag}=${text}`)))]));
     const { stdout } = yield* runProcess(['hyperfine', '--style=none', `--metrics=${SELECTED}`, '--export-json=-', `--command-name=${name}`, ...Object.entries(flags).map(([flag, value]) => `--${flag}=${value}`), ...steps, line], { ...(cwd !== undefined && { cwd }), ...(env !== undefined && { env }), extendEnv });
     const { results } = yield* decodeExport(stdout).pipe(Effect.mapError(BenchmarkError.from({ _tag: 'Undecodable' }, name)));
     return results.map(({ command: invoked, name: label = invoked, measurements }): (typeof Suite.Case)['Encoded'] => {

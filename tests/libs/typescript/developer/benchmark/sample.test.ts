@@ -8,12 +8,12 @@ import { expect } from 'vitest';
 const rounded = Number.round(12);
 const compared = (base: readonly number[], head: readonly number[]) => Sample.of(base).rankSum(Sample.of(head));
 
-const selections = (count: number) => Array.makeBy(2 ** count, (mask) => Array.makeBy(count, (at) => Math.floor(mask / 2 ** at) % 2 === 1));
+const selections = (count: number) => Array.makeBy(2 ** count, (mask) => Array.makeBy(count, (index) => Math.floor(mask / 2 ** index) % 2 === 1));
 const ranked = (values: readonly number[]) => values.map((value) => values.filter((other) => other < value).length + (values.filter((other) => other === value).length + 1) / 2);
-const chance = (ranks: readonly number[], held: readonly boolean[], arrangements: readonly (readonly boolean[])[]) => {
-    const sums = arrangements.map((chosen) => Number.sumAll(ranks.filter((_, at) => chosen[at])));
+const chance = (ranks: readonly number[], selected: readonly boolean[], arrangements: readonly (readonly boolean[])[]) => {
+    const sums = arrangements.map((selection) => Number.sumAll(ranks.filter((_, index) => selection[index])));
     const center = Number.sumAll(sums) / sums.length;
-    const distance = Math.abs(Number.sumAll(ranks.filter((_, at) => held[at])) - center);
+    const distance = Math.abs(Number.sumAll(ranks.filter((_, index) => selected[index])) - center);
     return sums.filter((sum) => Math.abs(sum - center) >= distance - 1e-9).length / sums.length;
 };
 
@@ -24,17 +24,17 @@ const Values = Schema.NonEmptyArray(Schema.Int.check(Schema.isBetween({ minimum:
 
 describe(Sample, () => {
     it.prop('gives both rank tests the chance a count of every arrangement gives, ties and zeros included', { base: Values, head: Values }, ({ base, head }) => {
-        const moved = base.filter((delta) => delta !== 0);
-        const signs = ranked(moved.map(Math.abs));
+        const nonZero = base.filter((delta) => delta !== 0);
+        const signs = ranked(nonZero.map(Math.abs));
         const pooled = [...base, ...head];
-        const groups = selections(pooled.length).filter((chosen) => chosen.filter(Boolean).length === base.length);
+        const groups = selections(pooled.length).filter((selection) => selection.filter(Boolean).length === base.length);
 
-        assert.closeTo(Sample.of(base).signedRank(0.05).pValue, moved.length === 0 ? 1 : chance(signs, moved.map(Number.isGreaterThan(0)), selections(moved.length)), 1e-9);
+        assert.closeTo(Sample.of(base).signedRank(0.05).pValue, nonZero.length === 0 ? 1 : chance(signs, nonZero.map(Number.isGreaterThan(0)), selections(nonZero.length)), 1e-9);
         assert.closeTo(
             compared(base, head).pValue,
             chance(
                 ranked(pooled),
-                pooled.map((_, at) => at < base.length),
+                pooled.map((_, index) => index < base.length),
                 groups,
             ),
             1e-9,
