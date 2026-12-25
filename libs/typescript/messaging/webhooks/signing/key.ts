@@ -10,7 +10,12 @@ const encoder = new TextEncoder();
 
 type Hash = (content: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError>;
 
-class SchemeKey extends Data.Class<{ readonly label: string; readonly sign?: Hash; readonly verify: (signature: Uint8Array, content: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>; readonly answerChallenge?: (challenge: string) => Effect.Effect<string, CryptoError.CryptoError> }> {
+class SchemeKey extends Data.Class<{
+    readonly label: string;
+    readonly sign?: Hash;
+    readonly check: (content: Uint8Array) => Effect.Effect<(signature: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>, CryptoError.CryptoError>;
+    readonly answerChallenge?: (challenge: string) => Effect.Effect<string, CryptoError.CryptoError>;
+}> {
     static readonly invalid = (description: string, cause?: unknown) => new CryptoError.CryptoError({ module: 'Scheme', method: 'load', reason: new CryptoError.InvalidKey({ description, cause }) });
 
     static readonly macKey = Effect.fnUntraced(function* (algorithm: Mac.Algorithm, secret: Redacted.Redacted<string> | Mac.Key) {
@@ -18,12 +23,14 @@ class SchemeKey extends Data.Class<{ readonly label: string; readonly sign?: Has
         return key.algorithm.name === algorithm.name ? key : yield* SchemeKey.invalid(`expected ${algorithm.name} key, received ${key.algorithm.name}`);
     });
 
-    static readonly mac = (label: string, key: Mac.Key): Effect.Effect<SchemeKey, never, Mac.Mac> => Mac.Mac.useSync((mac) => new SchemeKey({ label, sign: (content) => mac.sign(key, content), verify: (signature, content) => mac.verify(key, signature, content) }));
+    static readonly symmetric = (label: string, sign: Hash) => new SchemeKey({ label, sign, check: (content) => Effect.map(sign(content), (expected) => (signature) => Effect.succeed(Mac.timingSafeEqual(signature, expected))) });
+
+    static readonly mac = (label: string, key: Mac.Key): Effect.Effect<SchemeKey, never, Mac.Mac> => Mac.Mac.useSync((mac) => SchemeKey.symmetric(label, (content) => mac.sign(key, content)));
 
     static readonly ed25519 = Effect.fnUntraced(function* (label: string, key: Signature.PrivateKey<Signature.Ed25519> | Signature.PublicKey<Signature.Ed25519>, hash: Hash = Effect.succeed) {
         const signer = yield* Signature.Signature;
         const publicKey = Signature.isPrivateKey(key) ? yield* signer.publicKeyOf(key) : key;
-        return new SchemeKey({ label, ...(Signature.isPrivateKey(key) && { sign: (content: Uint8Array) => Effect.flatMap(hash(content), (data) => signer.sign(key, data)) }), verify: (signature, content) => Effect.flatMap(hash(content), (data) => signer.verify(publicKey, signature, data)) });
+        return new SchemeKey({ label, ...(Signature.isPrivateKey(key) && { sign: (content: Uint8Array) => Effect.flatMap(hash(content), (data) => signer.sign(key, data)) }), check: (content) => Effect.map(hash(content), (data) => (signature) => signer.verify(publicKey, signature, data)) });
     });
 
     challengedBy(material: Effect.Effect<Uint8Array, CryptoError.CryptoError>): Effect.Effect<SchemeKey, CryptoError.CryptoError, Mac.Mac> {

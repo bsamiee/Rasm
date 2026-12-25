@@ -163,19 +163,17 @@ it.effect(
 );
 
 it.effect(
-    'counts each message received and sent, a failed one under its error type',
+    'counts each message sent and each handled, with the time its handler took, a failed one under its error type',
     Effect.fnUntraced(
         function* () {
             const endpoint = Endpoint.make({ scheme: Paddle.scheme, payload: Schema.Int });
-            const base = yield* serve(endpoint.layerReceiver({ path: '/in', secrets: [first], handle: ({ event }) => Effect.succeed(HttpServerResponse.empty({ status: event })) }));
+            const base = yield* serve(endpoint.layerReceiver({ path: '/in', secrets: [first], handle: ({ event }) => Effect.as(TestClock.adjust('1 second'), HttpServerResponse.empty({ status: event })) }));
             const sender = yield* endpoint.sender({ secrets: [first], egress: Egress.permissive });
-            yield* Effect.forEach([204, 204, 500], (event) => Effect.result(sender.deliver(new URL('/in', base), { event })), { discard: true });
+            yield* Effect.forEach([204, 204, 500], (event) => Effect.result(sender.deliver({ url: new URL('/in', base) }, { event })), { discard: true });
             const named = (name: string, attributes = {}) => Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': name, ...attributes });
-            const counts = yield* Effect.all([Receiver.metrics.count.pipe(named('receive'), Metric.value), Sender.metrics.count.pipe(named('send'), Metric.value), Sender.metrics.count.pipe(named('send', { 'error.type': 'StatusCodeError' }), Metric.value)]);
-            assert.deepStrictEqual(
-                counts.map(({ count }) => count),
-                [3, 2, 1],
-            );
+            const { count: handled, sum } = yield* Receiver.metrics.duration.pipe(named('process'), Metric.value);
+            const counts = yield* Effect.all([Receiver.metrics.count.pipe(named('process'), Metric.value), Sender.metrics.count.pipe(named('send'), Metric.value), Sender.metrics.count.pipe(named('send', { 'error.type': 'StatusCodeError' }), Metric.value)]);
+            assert.deepStrictEqual([counts.map(({ count }) => count), handled, sum], [[3, 2, 1], 3, 3]);
         },
         Effect.provide(services),
         Effect.provideService(Metric.MetricRegistry, new Map()),

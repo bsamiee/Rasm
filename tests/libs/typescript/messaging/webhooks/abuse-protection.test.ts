@@ -68,7 +68,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ asked, protection, granted }) {
         const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets, abuseProtection: protection, handle: () => Effect.die('validation request reached the handler') }));
         const sender = yield* CloudEvents.sender({ secrets, egress: Egress.permissive, origin });
-        assert.deepStrictEqual(yield* sender.requestValidation(new URL('/in', base), { rate: asked }), { ...granted, allow: Option.some(['POST', 'OPTIONS'] as const) });
+        assert.deepStrictEqual(yield* sender.requestValidation({ url: new URL('/in', base) }, { rate: asked }), { ...granted, allow: Option.some(['POST', 'OPTIONS'] as const) });
     }, Effect.provide(services)),
 );
 
@@ -83,14 +83,15 @@ it.effect.each([
     Effect.fnUntraced(function* ({ headers, refusal }) {
         const base = yield* serve(HttpRouter.add('OPTIONS', '/in', HttpServerResponse.empty({ status: 200, headers })));
         const sender = yield* CloudEvents.sender({ secrets, egress: Egress.permissive, origin });
-        assert.strictEqual(yield* outcome(sender.requestValidation(new URL('/in', base), { rate: 60 })), refusal);
+        assert.strictEqual(yield* outcome(sender.requestValidation({ url: new URL('/in', base) }, { rate: 60 })), refusal);
     }, Effect.provide(services)),
 );
 
 it.effect(
-    'asks for no agreement without an origin to name',
+    'asks for no agreement without an origin, or under one that is a URL',
     Effect.fnUntraced(function* () {
         const sender = yield* CloudEvents.sender({ secrets, egress: Egress.permissive });
-        assert.strictEqual(yield* outcome(sender.requestValidation('https://hooks.test/in')), 'IllegalArgumentError');
+        assert.strictEqual(yield* outcome(sender.requestValidation({ url: 'https://hooks.test/in' })), 'IllegalArgumentError');
+        assert.strictEqual(yield* outcome(CloudEvents.sender({ secrets, origin: 'https://events.sender.example' })), 'IllegalArgumentError');
     }, Effect.provide(services)),
 );

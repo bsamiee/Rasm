@@ -1,5 +1,5 @@
 import { Egress } from '@rasm/http/policy/egress';
-import { type Array, ByteSize, type Cause, Data, type DateTime, Duration, Effect, Function, Option, Predicate, Schema, SchemaGetter, SchemaIssue, SchemaTransformation } from 'effect';
+import { type Array, ByteSize, type Cause, Data, type DateTime, Duration, Effect, Function, Predicate, Schema, SchemaGetter, SchemaIssue, SchemaTransformation } from 'effect';
 import { type CryptoError, Digest, SecureRandom } from 'effect/crypto';
 import { type Headers, HttpClient, type HttpClientError, HttpRouter, type HttpServerRequest, type HttpServerResponse, UrlParams } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
@@ -51,7 +51,7 @@ class Endpoint<S extends Schema.Top = Schema.Top, K = never, out R = unknown> ex
         new Endpoint<Payload, Key, Services>({ ...fields, contentType, tolerance: Duration.fromInputUnsafe(tolerance), maxBodySize: ByteSize.fromInputUnsafe(maxBodySize), idPrefix });
 
     readonly #codec: Schema.Codec<S['Type'], Uint8Array, S['DecodingServices'], S['EncodingServices']> =
-        MIMEType.parse(this.contentType)?.essence === 'application/x-www-form-urlencoded' ? Form.pipe(Schema.decodeTo(Schema.toCodecStringTree(this.payload))) : Text.pipe(Schema.decodeTo(this.payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
+        new MIMEType(this.contentType).essence === 'application/x-www-form-urlencoded' ? Form.pipe(Schema.decodeTo(Schema.toCodecStringTree(this.payload))) : Text.pipe(Schema.decodeTo(this.payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
 
     codec() {
         return this.#codec;
@@ -90,11 +90,11 @@ class Endpoint<S extends Schema.Top = Schema.Top, K = never, out R = unknown> ex
         readonly egress?: Egress | undefined;
         readonly timeout?: Duration.Input | undefined;
         readonly origin?: string | undefined;
-    }): Effect.Effect<Sender<S, K, HttpClientError.HttpClientError | CryptoError.CryptoError | Cause.IllegalArgumentError>, CryptoError.CryptoError, R | HttpClient.HttpClient | SecureRandom.SecureRandom> {
+    }): Effect.Effect<Sender<S, K, HttpClientError.HttpClientError | CryptoError.CryptoError | Cause.IllegalArgumentError>, CryptoError.CryptoError | Cause.IllegalArgumentError, R | HttpClient.HttpClient | SecureRandom.SecureRandom> {
         return Effect.gen({ self: this }, function* () {
             const [context, http, random] = yield* Effect.all([Effect.context<R>(), HttpClient.HttpClient, SecureRandom.SecureRandom]);
             const loadSigner = (keys: Array.NonEmptyReadonlyArray<K>) => Effect.provideContext(this.scheme.loadSigner(keys), context);
-            return new Sender({ endpoint: this, signer: yield* loadSigner(secrets), loadSigner, client: Sender.signing(http, egress, timeout), random, origin: Option.map(Option.fromUndefinedOr(origin), (name) => Option.getOrThrow(AbuseProtection.parseOrigin(name))) });
+            return Sender.make({ endpoint: this, signer: yield* loadSigner(secrets), loadSigner, http, random, egress, timeout, origin: origin === undefined ? undefined : yield* Effect.fromResult(AbuseProtection.parseOrigin(origin)) });
         });
     }
 }

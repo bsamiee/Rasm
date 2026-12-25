@@ -23,6 +23,12 @@ it.effect.each([
     }),
 );
 
+it('refuses a media type it could never match', () => {
+    assert.throws(() => {
+        Endpoint.make({ scheme: Scheme.standard, payload, contentType: 'json' });
+    }, /json/v);
+});
+
 it.effect(
     'refuses a string holding a byte that is no UTF-8',
     Effect.fnUntraced(function* () {

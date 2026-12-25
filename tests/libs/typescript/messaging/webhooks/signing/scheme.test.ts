@@ -9,7 +9,7 @@ import { Slack } from '@rasm/webhooks/providers/slack';
 import { Stripe } from '@rasm/webhooks/providers/stripe';
 import { Tailscale } from '@rasm/webhooks/providers/tailscale';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
-import { Bytes, Cause, DateTime, Duration, Effect, Equal, flow, Option, Redacted } from 'effect';
+import { Array, Bytes, Cause, DateTime, Duration, Effect, Equal, flow, Layer, Number, Option, Redacted, Ref } from 'effect';
 import { Mac, Signature } from 'effect/crypto';
 import { Base64, Hex } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
@@ -158,6 +158,25 @@ it.effect(
     }, Effect.provide(layer)),
 );
 
+it.effect(
+    'hashes a body once for each secret it holds, however many signatures a request brings',
+    Effect.fnUntraced(function* () {
+        const hashed = yield* Ref.make(0);
+        const count = <A, E>(run: Effect.Effect<A, E>) => Effect.andThen(Ref.update(hashed, Number.increment), run);
+        const counted = Layer.effect(
+            Mac.Mac,
+            Effect.map(Mac.Mac, (mac) => ({ ...mac, sign: (key: Mac.Key, data: Uint8Array) => count(mac.sign(key, data)), verify: (key: Mac.Key, tag: Uint8Array, data: Uint8Array) => count(mac.verify(key, tag, data)) })),
+        ).pipe(Layer.provide(layer));
+        const { verify } = yield* Scheme.standard.loadVerifier([Redacted.make(standardSecret), Redacted.make('whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD')]).pipe(Effect.provide(counted));
+        yield* Duration.seconds(standardAt).pipe(Duration.toMillis, TestClock.setTime);
+        const signature = Array.makeBy(200, () => standardSigned.replace('g0hM', 'AAAA')).join(' ');
+        const forged = postBytes(encoder.encode(standardBody)).pipe(HttpClientRequest.setHeaders({ 'webhook-id': standardId, 'webhook-timestamp': `${standardAt}`, 'webhook-signature': signature }));
+        yield* Ref.set(hashed, 0);
+        yield* Effect.flip(verify(HttpServerRequest.fromClientRequest(forged)));
+        assert.strictEqual(yield* Ref.get(hashed), 2);
+    }, Effect.provide(layer)),
+);
+
 it.effect.each([
     { label: 'a signing secret of no bytes', refusal: Effect.flip(Scheme.standard.loadVerifier([Redacted.make('whsec_')])) },
     { label: 'an empty token', refusal: Effect.flip(Scheme.bearer.loadVerifier([Redacted.make('')])) },
@@ -203,14 +222,14 @@ it.effect(
 );
 
 it.effect(
-    'keeps Base64 padding in schemes that separate entries with an equals sign',
+    'reads its own entries back, whatever their case and Base64 padding',
     Effect.fnUntraced(function* () {
-        const padded = Scheme.hmac('x-signature', { label: 'v1', timestamp: { entry: 't' }, encoding: Base64 });
+        const padded = Scheme.hmac('x-signature', { label: 'Sig', timestamp: { entry: 'Time' }, encoding: Base64 });
         const key = Redacted.make('tskey-webhook-kExample1CNTRL-0123456789abcdef');
         const [{ sign }, { verify }] = yield* Effect.all([padded.loadSigner([key]), padded.loadVerifier([key])]);
         const bytes = encoder.encode('[{"type":"test"}]');
         const signed = yield* sign(postBytes(bytes), { nonce: 'msg_1' });
-        assert.match(Option.getOrThrow(Headers.get(signed.headers, padded.signatureHeader)), /^t=0,v1=[\d+\/A-Za-z]{43}=$/v);
+        assert.match(Option.getOrThrow(Headers.get(signed.headers, padded.signatureHeader)), /^Time=0,Sig=[\d+\/A-Za-z]{43}=$/v);
         yield* verify(HttpServerRequest.fromClientRequest(signed));
     }, Effect.provide(layer)),
 );
@@ -260,7 +279,7 @@ it.effect(
 
 it.effect.each([
     { provider: 'Bearer (RFC 6750 §2.1)', scheme: Scheme.bearer, secret: 'bearer-fixture-token', headers: { authorization: 'Bearer bearer-fixture-token' } },
-    { provider: 'GitLab legacy secret token (https://docs.gitlab.com/user/project/integrations/webhooks/)', scheme: Scheme.token('x-gitlab-token', { idHeader: 'x-gitlab-event-uuid' }), secret: 'gitlab-fixture-token', headers: { 'x-gitlab-token': 'gitlab-fixture-token', 'x-gitlab-event-uuid': providerId } },
+    { provider: 'GitLab legacy secret token (https://docs.gitlab.com/user/project/integrations/webhooks/)', scheme: Scheme.token('x-gitlab-token', { id: { header: 'x-gitlab-event-uuid' } }), secret: 'gitlab-fixture-token', headers: { 'x-gitlab-token': 'gitlab-fixture-token', 'x-gitlab-event-uuid': providerId } },
 ])(
     '$provider sends and accepts the documented token header',
     Effect.fnUntraced(function* ({ scheme, secret, headers }) {

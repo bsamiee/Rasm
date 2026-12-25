@@ -1,5 +1,5 @@
 import type { Egress } from '@rasm/http/policy/egress';
-import { Array, Data, Option, Order, Result, String } from 'effect';
+import { Array, Cause, Data, Function, Option, Order, Result, String } from 'effect';
 import { Headers, HttpMethod, Url } from 'effect/http';
 import { Host } from 'effect/net';
 import { WebhookError } from '#/errors';
@@ -7,20 +7,20 @@ import { WebhookError } from '#/errors';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class AbuseProtection extends Data.Class<{ readonly allowedOrigins: '*' | Array.NonEmptyReadonlyArray<string>; readonly allowedRate?: '*' | number | undefined; readonly requireOriginHeader?: boolean | undefined; readonly callbacks?: Egress | undefined }> {
-    static readonly parseOrigin = (text: string): Option.Option<string> =>
+    static readonly parseOrigin = (text: string): Result.Result<string, Cause.IllegalArgumentError> =>
         Host.domainNameFromString(text.trim()).pipe(
-            Result.getSuccess,
-            Option.map(Host.toRelative),
-            Option.filter((domain) => domain !== '.'),
+            Result.map(Host.toRelative),
+            Result.filterOrFail((domain) => domain !== '.', Function.constVoid),
+            Result.mapError(() => new Cause.IllegalArgumentError(`origin ${text} is no domain name`)),
         );
 
-    readonly #origins = this.allowedOrigins === '*' ? undefined : new Set(this.allowedOrigins.map((origin) => Option.getOrThrow(AbuseProtection.parseOrigin(origin))));
+    readonly #origins = this.allowedOrigins === '*' ? undefined : new Set(this.allowedOrigins.map((origin) => Result.getOrThrow(AbuseProtection.parseOrigin(origin))));
 
     // --- [RECEIVING]
 
     admit(headers: Headers.Headers, required = this.requireOriginHeader ?? true): Result.Result<string, WebhookError> {
         const sent = Headers.get(headers, 'webhook-request-origin');
-        const allowed = Option.flatMap(sent, AbuseProtection.parseOrigin).pipe(Option.filter((origin) => this.#origins?.has(origin) ?? true));
+        const allowed = Option.flatMap(sent, (origin) => Result.getSuccess(AbuseProtection.parseOrigin(origin))).pipe(Option.filter((origin) => this.#origins?.has(origin) ?? true));
         return Option.isNone(sent) && !required ? Result.succeed('') : Result.fromOption(allowed, () => WebhookError.of({ _tag: 'DisallowedOrigin', origin: sent }, 'webhook-request-origin'));
     }
 
@@ -44,7 +44,7 @@ class AbuseProtection extends Data.Class<{ readonly allowedOrigins: '*' | Array.
             yield* Result.transposeMapOption(allow, (methods) => Result.liftPredicate(methods, Array.contains<HttpMethod.HttpMethod>('POST'), () => WebhookError.of({ _tag: 'DisallowedMethod', allow: methods }, 'allow')));
             const answered = Headers.get(headers, 'webhook-allowed-origin');
             const allowedOrigin = yield* Result.fromOption(
-                Option.filter(answered, (allowed) => allowed === '*' || Option.contains(AbuseProtection.parseOrigin(allowed), origin)),
+                Option.filter(answered, (allowed) => allowed === '*' || Option.contains(Result.getSuccess(AbuseProtection.parseOrigin(allowed)), origin)),
                 () => WebhookError.of({ _tag: 'DisallowedOrigin', origin: answered }, 'webhook-allowed-origin'),
             );
             const granted = Headers.get(headers, 'webhook-allowed-rate');

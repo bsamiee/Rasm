@@ -30,14 +30,19 @@ interface Signed {
     readonly signatures: readonly { readonly label: string | undefined; readonly bytes: Uint8Array }[];
     readonly credentialInUrl: boolean;
 }
-interface HmacOptions {
+interface Layout {
+    readonly signatureHeader: string;
+    readonly entries?: { readonly separator?: string | undefined; readonly valueSeparator: string } | undefined;
+    readonly id?: { readonly header: string; readonly signed?: boolean | undefined } | undefined;
+    readonly timestamp?: { readonly header: string } | { readonly entry: string } | undefined;
+    readonly content?: { readonly separator?: string | undefined; readonly prefix?: string | undefined } | undefined;
+    readonly encoding: ByteEncoding;
+    readonly queryParam?: string | undefined;
+}
+interface SignatureOptions extends Pick<Layout, 'id' | 'timestamp' | 'content'> {
     readonly label?: string | undefined;
-    readonly algorithm?: Mac.Algorithm | undefined;
-    readonly encoding?: ByteEncoding | undefined;
     readonly separator?: string | undefined;
-    readonly idHeader?: string | undefined;
-    readonly timestamp?: Scheme<never, unknown>['timestamp'];
-    readonly content?: Scheme<never, unknown>['content'];
+    readonly encoding?: ByteEncoding | undefined;
 }
 
 class HmacKeys extends Data.Class<{ readonly label: string; readonly algorithm: Mac.Algorithm }> {
@@ -68,7 +73,7 @@ class PrehashedKeys extends Data.Class<{ readonly endpointId: string }> {
 class TokenKeys extends Data.Class<{ readonly label: string }> {
     load(token: Secret): Effect.Effect<SchemeKey, CryptoError.CryptoError> {
         const bytes = encoder.encode(Redacted.value(token));
-        return bytes.length === 0 ? SchemeKey.invalid('token must not be empty') : Effect.succeed(new SchemeKey({ label: this.label, sign: () => Effect.succeed(bytes), verify: (sent) => Effect.succeed(Mac.timingSafeEqual(sent, bytes)) }));
+        return bytes.length === 0 ? SchemeKey.invalid('token must not be empty') : Effect.succeed(SchemeKey.symmetric(this.label, () => Effect.succeed(bytes)));
     }
 }
 
@@ -84,16 +89,7 @@ const standardKeys: KeyLoader<Secret | Mac.Key | Ed25519Key, Mac.Mac | Signature
     }),
 };
 
-class Scheme<in K, out R> extends Data.Class<{
-    readonly signatureHeader: string;
-    readonly entries?: { readonly separator?: string | undefined; readonly valueSeparator: string } | undefined;
-    readonly id?: { readonly header: string; readonly signed: boolean } | undefined;
-    readonly timestamp?: { readonly header: string } | { readonly entry: string } | undefined;
-    readonly content?: { readonly separator?: string | undefined; readonly prefix?: string | undefined } | undefined;
-    readonly encoding: ByteEncoding;
-    readonly queryParam?: string | undefined;
-    readonly keys: KeyLoader<K, R>;
-}> {
+class Scheme<in K, out R> extends Data.Class<Layout & { readonly keys: KeyLoader<K, R> }> {
     // --- [CONVENTIONS]
 
     static readonly prefixed = (prefix: string) => new Scheme({ signatureHeader: `${prefix}-signature`, entries: { separator: ' ', valueSeparator: ',' }, id: { header: `${prefix}-id`, signed: true }, timestamp: { header: `${prefix}-timestamp` }, encoding: Base64, keys: standardKeys });
@@ -111,14 +107,13 @@ class Scheme<in K, out R> extends Data.Class<{
         return new Scheme({ ...Scheme.standard, content: { prefix: id }, keys: new PrehashedKeys({ endpointId: id }) });
     };
 
-    static readonly hmac = (signatureHeader: string, { label = '', algorithm = Mac.hmacSha256, encoding = Hex, separator = ',', idHeader, timestamp, content }: HmacOptions = {}) =>
-        new Scheme({ signatureHeader, entries: label === '' ? undefined : { separator, valueSeparator: '=' }, id: idHeader === undefined ? undefined : { header: idHeader, signed: false }, timestamp, content, encoding, keys: new HmacKeys({ label, algorithm }) });
+    static readonly hmac = (signatureHeader: string, { algorithm = Mac.hmacSha256, label = '', separator = ',', encoding = Hex, ...parts }: SignatureOptions & { readonly algorithm?: Mac.Algorithm | undefined } = {}) =>
+        new Scheme({ ...parts, signatureHeader, entries: label === '' ? undefined : { separator, valueSeparator: '=' }, encoding, keys: new HmacKeys({ label, algorithm }) });
 
-    static readonly ed25519 = (signatureHeader: string, { label = '', encoding = Hex, separator = ',', idHeader, timestamp, content }: Omit<HmacOptions, 'algorithm'> = {}) =>
-        new Scheme({ ...Scheme.hmac(signatureHeader, { label, encoding, separator, idHeader, timestamp, content }), keys: new Ed25519Keys({ label, encoding }) });
+    static readonly ed25519 = (signatureHeader: string, { label = '', encoding = Hex, ...options }: SignatureOptions = {}) => new Scheme({ ...Scheme.hmac(signatureHeader, { ...options, label, encoding }), keys: new Ed25519Keys({ label, encoding }) });
 
-    static readonly token = (signatureHeader: string, { label = '', idHeader, queryParam }: { readonly label?: string | undefined; readonly idHeader?: string | undefined; readonly queryParam?: string | undefined } = {}) =>
-        new Scheme({ signatureHeader, entries: label === '' ? undefined : { valueSeparator: ' ' }, id: idHeader === undefined ? undefined : { header: idHeader, signed: false }, encoding: textEncoding, queryParam, keys: new TokenKeys({ label }) });
+    static readonly token = (signatureHeader: string, { label = '', ...parts }: Pick<Layout, 'id' | 'queryParam'> & { readonly label?: string | undefined } = {}) =>
+        new Scheme({ ...parts, signatureHeader, entries: label === '' ? undefined : { valueSeparator: ' ' }, encoding: textEncoding, keys: new TokenKeys({ label }) });
 
     static readonly bearer = Scheme.token('authorization', { label: 'Bearer', queryParam: 'access_token' });
 
@@ -175,9 +170,13 @@ class Scheme<in K, out R> extends Data.Class<{
                     const { signatureHeader } = this;
                     const body = new Uint8Array(yield* request.arrayBuffer);
                     const { nonce, issued, content, signatures, credentialInUrl } = yield* Effect.fromResult(Option.match(Headers.get(request.headers, signatureHeader), { onSome: (header) => this.#read(request.headers, header, body), onNone: () => this.#readUrl(request, body) }));
-                    const candidates = Array.cartesian(keys, signatures).filter(([key, { label }]) => label === undefined || label === key.label.toLowerCase());
+                    const isSigner = Effect.fnUntraced(function* (key: SchemeKey) {
+                        const matches = yield* key.check(content);
+                        const own = signatures.filter(({ label }) => label === undefined || label === key.label.toLowerCase());
+                        return Option.isSome(yield* Effect.findFirst(own, ({ bytes }) => matches(bytes)));
+                    });
                     yield* Effect.flatMap(
-                        Effect.findFirst(candidates, ([key, { bytes }]) => key.verify(bytes, content)),
+                        Effect.findFirst(keys, isSigner),
                         Effect.fromOption(() => HttpError.of({ _tag: 'Mismatch' }, signatureHeader)),
                     );
                     yield* HttpError.rejectStale(signatureHeader, tolerance, { issued });
@@ -223,7 +222,7 @@ class Scheme<in K, out R> extends Data.Class<{
                 );
             const nonce = yield* this.id?.signed === true ? required(this.id.header, headers[this.id.header]) : Result.succeed(undefined);
             const stamp = yield* Result.transposeMapOption(Option.fromUndefinedOr(this.timestamp), (field) => {
-                const [subject, text] = 'header' in field ? [field.header, headers[field.header]] : [this.signatureHeader, entries.findLast(({ label }) => label === field.entry)?.value];
+                const [subject, text] = 'header' in field ? [field.header, headers[field.header]] : [this.signatureHeader, entries.findLast(({ label }) => label === field.entry.toLowerCase())?.value];
                 return Result.flatMap(required(subject, text), (held) => Result.mapBoth(decodeEpochSeconds(held), { onSuccess: (at) => ({ text: held, at }), onFailure: () => HttpError.of({ _tag: 'Unsigned' }, subject) }));
             });
             const signatures = Array.filterMap(entries, ({ label, value }) => (value === '' ? Result.failVoid : Result.mapBoth(this.encoding.decode(value), { onSuccess: (bytes) => ({ label, bytes }), onFailure: Function.constVoid })));
