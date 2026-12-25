@@ -44,22 +44,17 @@ public struct MouseButton: RawRepresentable, Codable, Hashable, Sendable {
 
         public init?(_ type: CGEventType, buttonNumber: Int64) {
             let auxiliary = Int(exactly: buttonNumber).flatMap(MouseButton.init(rawValue:)).flatMap { button in button.isAuxiliary ? button : nil }
-            let (button, phase): (MouseButton?, Phase) =
-                switch type {
-                case .leftMouseDown: (.left, .down)
-                case .leftMouseDragged: (.left, .dragged)
-                case .leftMouseUp: (.left, .up)
-                case .rightMouseDown: (.right, .down)
-                case .rightMouseDragged: (.right, .dragged)
-                case .rightMouseUp: (.right, .up)
-                case .otherMouseDown: (auxiliary, .down)
-                case .otherMouseDragged: (auxiliary, .dragged)
-                case .otherMouseUp: (auxiliary, .up)
-                default: (nil, .up)
-                }
-            switch button {
-            case let button?: self = .button(button, phase)
-            case nil: return nil
+            switch (type, auxiliary) {
+            case (.leftMouseDown, _): self = .button(.left, .down)
+            case (.leftMouseDragged, _): self = .button(.left, .dragged)
+            case (.leftMouseUp, _): self = .button(.left, .up)
+            case (.rightMouseDown, _): self = .button(.right, .down)
+            case (.rightMouseDragged, _): self = .button(.right, .dragged)
+            case (.rightMouseUp, _): self = .button(.right, .up)
+            case (.otherMouseDown, let button?): self = .button(button, .down)
+            case (.otherMouseDragged, let button?): self = .button(button, .dragged)
+            case (.otherMouseUp, let button?): self = .button(button, .up)
+            default: return nil
             }
         }
 
