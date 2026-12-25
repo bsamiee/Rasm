@@ -24,6 +24,7 @@ target_sources(
                 environment/stars.h
                 environment/fire.h
                 environment/volumes.h
+                environment/water.h
                 finishing.h
                 glass.h
                 ground_cover.h
@@ -32,7 +33,6 @@ target_sources(
                 light.h
                 material.h
                 media.h
-                ocean.h
                 particles.h
                 particles/populations.h
                 procedural.h
@@ -40,6 +40,7 @@ target_sources(
                 simulation/domain.h
                 simulation/fluids.h
                 simulation/neighbor_grid.h
+                simulation/ocean.h
                 simulation/particles.h
                 simulation/pressure.h
                 simulation/waves.h

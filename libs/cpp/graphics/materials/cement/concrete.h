@@ -32,7 +32,7 @@ typedef struct ROLE(finish, 3.0F) material_lifts {
     STAGE
 } material_lifts;
 
-typedef struct ROLE(finish, 1.5F) material_form {
+typedef struct ROLE(finish, 1.5F) material_concrete_form {
     material_units panels MEANING("Boards or sheets of the form, with the fin or groove cast between them");
     material_constituent fin MEANING("Paste that ran into the joints");
     float grain PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Relief of the wood printed in the face") USUAL(0.0F, 0.001F);
@@ -47,7 +47,7 @@ typedef struct ROLE(finish, 1.5F) material_form {
     float leak PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Change of tone at the joint itself");
     float release PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Gloss a dense face takes from the form");
     STAGE
-} material_form;
+} material_concrete_form;
 
 typedef struct ROLE(finish, 3.0F) material_ties {
     simd_float2 spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between ties across and up, 0 for none") USUAL(0.3F, 1.2F);
@@ -96,7 +96,7 @@ typedef struct ROLE(finish, 0.5F) material_dressing {
 typedef struct ROLE(substance, 1.5F) material_concrete {
     material_paste paste;
     material_lifts lifts;
-    material_form form;
+    material_concrete_form form;
     material_ties ties;
     material_trowel trowel;
     material_dressing dressing;
@@ -164,7 +164,7 @@ inline auto material_lifts::operator()(const Surface_state held) const -> Surfac
     return height > 0.0F ? placed() : held;
 }
 
-inline auto material_form::operator()(const Surface_state held) const -> Surface_state {
+inline auto material_concrete_form::operator()(const Surface_state held) const -> Surface_state {
     const auto printed = [&] {
         const Laid_unit panel = panels.laid(held);
         const Surface_location stock = panel.state.stock;

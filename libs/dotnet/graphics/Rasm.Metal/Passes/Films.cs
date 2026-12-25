@@ -6,7 +6,6 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
-using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
 using Rasm.Traversals;
 

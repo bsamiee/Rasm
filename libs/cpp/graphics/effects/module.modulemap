@@ -17,7 +17,6 @@ module EffectsLayout {
     header "background.h"
     header "atmosphere.h"
     header "ground_cover.h"
-    header "ocean.h"
     header "finishing.h"
     header "procedural.h"
     header "transitions.h"
@@ -32,9 +31,11 @@ module EffectsLayout {
     header "simulation/combustion.h"
     header "simulation/waves.h"
     header "simulation/neighbor_grid.h"
+    header "simulation/ocean.h"
     header "simulation/particles.h"
     header "environment/fire.h"
     header "environment/volumes.h"
+    header "environment/water.h"
     header "simulation/simulation.h"
 
     // --- [EXPORTS] ---------------------------------------------------------------------

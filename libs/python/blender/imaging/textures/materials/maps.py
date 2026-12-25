@@ -76,9 +76,11 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
 
     def written(self, path: Path, /, *, metadata: Mapping[str, str] = MappingProxyType({})) -> Outcome[Path]:
         """Publishes one lossless part per varying property, the uniform ones as text in every header."""
-        layers = self.varying or dict(tuple(self.values.items())[:1])
+        stored = self.listing.stored
+        planes = {name: plane for name, plane in self.values.items() if name in stored or self.listing.channels[name].derived}
+        layers = {name: plane for name, plane in planes.items() if name in self.varying} or dict(tuple(planes.items())[:1])
         rows, columns = next(iter(layers.values())).shape[:2]
-        uniform = {name: self[name][0, 0].tolist() for name, channel in self.listing.channels.items() if not channel.derived and name not in layers}
+        uniform = {name: self[name][0, 0].tolist() for name in stored if name not in layers}
         parts = tuple((Pass(layer=name, channels=_lanes(self.listing.channels[name]), role=PassRole.DATA),) for name in layers)
         return Multilayer.written(path, parts, Storage(), (columns, rows), {**metadata, _UNIFORM: msgspec.json.encode(uniform).decode()}, lambda part: Ok(layers[part.layer]))
 

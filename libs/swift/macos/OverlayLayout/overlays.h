@@ -147,7 +147,6 @@ typedef struct overlay_zone_pass_uniforms {
     float halo_strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the line around an active zone");
     uint32_t zone_offset;
     uint32_t zone_count PARAMETER(parameter_unit_one, 0U, overlay_most_merged_zones, "Zones drawn from the offset, or merged into one field");
-    uint32_t reserved[3];
 } overlay_zone_pass_uniforms;
 
 typedef struct overlay_zone_instance {
@@ -190,7 +189,6 @@ typedef struct overlay_tiling_guide_instance {
     float progress;
     overlay_guide_kind kind;
     uint32_t active_sector;
-    uint32_t reserved[3];
 } overlay_tiling_guide_instance;
 
 static_assert(sizeof(overlay_tiling_guide_instance) == 96U && alignof(overlay_tiling_guide_instance) == 16U);
@@ -221,8 +219,7 @@ typedef struct overlay_window_proxy_uniforms {
     float genie_fade_start;
     float rim_width;
     float peek_veil PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the window that fades toward the edge");
-    float peek_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Length of the handle over the side it lies on");
-    uint32_t reserved[2];
+    float peek_length MEANING("Half the length of that handle in points");
 } overlay_window_proxy_uniforms;
 
 typedef struct overlay_window_proxy_instance {
@@ -236,7 +233,6 @@ typedef struct overlay_window_proxy_instance {
     float shadow_pad;
     overlay_edge_direction edge;
     overlay_flags flags;
-    uint32_t reserved[2];
     shader_order_transition order MEANING("Front that takes the window away over nothing");
     shader_camera_transition camera MEANING("First half of a cut that takes the window out of focus");
 } overlay_window_proxy_instance;
@@ -248,15 +244,14 @@ static_assert(sizeof(overlay_window_proxy_instance) == 96U + sizeof(shader_order
 
 #define PAINTED(first, second, glow, white) {first, second, glow, white}
 #define FLAT .hold = 1.0F, .rest = 1.0F
-#define SWUNG .rise = 0.5F, .fall = 0.5F, .rest = 1.0F
 #define FIRST PAINTED(1.0F, 0.0F, 0.0F, 0.0F)
 #define SECOND PAINTED(0.0F, 1.0F, 0.0F, 0.0F)
 
 PRESET overlay_border_look overlay_border_look_solid = {.high = FIRST, FLAT};
 PRESET overlay_border_look overlay_border_look_glow = {.high = PAINTED(0.65F, 0.0F, 0.35F, 0.0F), FLAT};
-PRESET overlay_border_look overlay_border_look_rotating_gradient = {.low = FIRST, .high = SECOND, .waves = {1.0F, 0.0F, 0.0F, 0.0F}, .drift = -1.0F, .offset = 0.5F, SWUNG};
+PRESET overlay_border_look overlay_border_look_rotating_gradient = {.low = FIRST, .high = SECOND, .waves = {1.0F, 0.0F, 0.0F, 0.0F}, .drift = -1.0F, .offset = 0.5F, .rise = 0.5F, .fall = 0.5F, .rest = 1.0F};
 PRESET overlay_border_look overlay_border_look_aurora = {
-    .low = PAINTED(0.45F, 0.0F, 0.0F, 0.0F), .high = PAINTED(0.45F, 0.0F, 0.0F, 0.55F), .waves = {1.0F, 0.0F, 0.0F, 0.0F}, .drift = 1.0F, .rise = 1.0F, .rest = 1.0F, .bend = 0.1F, .grain = 2.0F, .split = 1.0F / 3.0F};
+    .low = PAINTED(0.45F, 0.0F, 0.0F, 0.0F), .high = PAINTED(0.45F, 0.0F, 0.0F, 0.55F), .waves = {1.0F, 0.0F, 0.0F, 0.0F}, .drift = 1.0F, .rise = 1.0F, .bend = 0.1F, .grain = 2.0F, .split = 1.0F / 3.0F, .rest = 1.0F};
 PRESET overlay_border_look overlay_border_look_sheen = {
     .low = FIRST, .high = SECOND, .waves = {0.0F, 0.0F, 0.5F, 0.0F}, .heading = {0.70710678F, 0.70710678F}, .drift = -1.0F, .offset = 0.5F, .rise = 0.1F, .fall = 0.1F, .rest = 1.0F};
 PRESET overlay_border_look overlay_border_look_ring = {.low = SECOND, .high = FIRST, .waves = {0.0F, 0.0F, 0.0F, 1.0F}, .rise = 0.25F, .fall = 0.25F, .rest = 1.0F};
@@ -278,10 +273,9 @@ PRESET overlay_border_look overlay_border_look_neon_pulse = {.low = PAINTED(0.9F
     .rest = 0.85F,
     .gas = 1.0F,
     .gain = 1.0F};
-PRESET overlay_border_look overlay_border_look_liquid_shimmer = {.low = FIRST, .high = SECOND, .waves = {3.0F, 0.0F, 0.0F, 0.0F}, .drift = 1.0F, SWUNG, .bend = 0.45F, .grain = 3.0F};
+PRESET overlay_border_look overlay_border_look_liquid_shimmer = {.low = FIRST, .high = SECOND, .waves = {3.0F, 0.0F, 0.0F, 0.0F}, .drift = 1.0F, .rise = 0.5F, .fall = 0.5F, .bend = 0.45F, .grain = 3.0F, .rest = 1.0F};
 
 #undef PAINTED
 #undef FLAT
-#undef SWUNG
 #undef FIRST
 #undef SECOND

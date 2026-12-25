@@ -12,13 +12,13 @@ typedef enum material_contact : uint32_t { material_contact_lamina, material_con
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_grain {
+typedef struct material_banded_grain {
     float size PARAMETER(parameter_unit_meter, 0.000001F, 0.1F, "Mean width of a crystal across the pole of the undeformed layers, crystals growing anew after the folds") USUAL(0.0001F, 0.003F);
     float elongation PARAMETER(parameter_unit_one, 0.05F, 50.0F, "Length of a crystal along that pole over its width");
     float purity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the crystals holding one mineral, the rest being too fine to tell apart");
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of tone between crystals of one mineral");
     float relief PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Spread of height between crystals");
-} material_grain;
+} material_banded_grain;
 
 typedef struct material_parting {
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Mean thickness of the film on a contact");
@@ -63,7 +63,7 @@ typedef struct ROLE(substance, 1.0F) material_banded {
     material_layering layering;
     material_constituent minerals[material_banded_minerals];
     simd_float4 shares PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share of the volume each mineral takes, the first taking what the others leave");
-    material_grain grain;
+    material_banded_grain grain;
     material_parting partings[material_banded_partings];
     material_mottling mottling;
     material_inclusion inclusions[material_banded_inclusions];
@@ -163,7 +163,7 @@ static inline auto glimpsed(const material_layering layering, const Strata_point
     return {at, near.bed, near.lamina, near.grade * laguerre[0].y + far.grade * laguerre[1].y, near.unseen};
 }
 
-static inline auto crystal(const material_grain grain, const Strata_point block, const uint field) -> Crystal {
+static inline auto crystal(const material_banded_grain grain, const Strata_point block, const uint field) -> Crystal {
     constexpr float sampled = 2.0F;
     const float3 habit = grain.size * float3(1.0F, grain.elongation, 1.0F);
     const metal::float3x3 axes(block.along.slope, block.depth.slope, block.strike.slope);

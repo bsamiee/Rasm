@@ -263,7 +263,6 @@ Tags:
     - Name: Posterized_parameters
       SwiftName: PosterizationParameters
       Fields:
-          - { Name: max_code, SwiftName: maxCode }
           - { Name: preserve_hue, SwiftName: preserveHue }
     - { Name: Palette_parameters, SwiftName: PaletteParameters }
     - { Name: film_stock_code, SwiftName: FilmStockCode, EnumKind: CFClosedEnum }

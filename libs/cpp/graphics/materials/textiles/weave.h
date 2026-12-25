@@ -4,7 +4,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_draft_words = 32, material_figure_side = 32, material_sett_runs = 16, material_sett_dyes = 6, material_float_yarns = 8 };
+enum { material_draft_words = 32, material_weave_figure_side = 32, material_sett_runs = 16, material_sett_dyes = 6, material_float_yarns = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,10 +14,10 @@ typedef struct material_draft {
     uint32_t picks PARAMETER(parameter_unit_one, 1, 1024, "Weft yarns in the repeat");
 } material_draft;
 
-typedef struct material_figure {
-    uint32_t rows MEANING("Quarter of the drawing, one bit per place, mirrored across both axes")[material_figure_side];
+typedef struct material_weave_figure {
+    uint32_t rows MEANING("Quarter of the drawing, one bit per place, mirrored across both axes")[material_weave_figure_side];
     simd_float2 extent PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the whole mirrored drawing, 0 for none") USUAL(0.02F, 0.6F);
-} material_figure;
+} material_weave_figure;
 
 typedef struct material_sett {
     uint8_t dyes MEANING("Dye of each run of yarns, 0 the yarn's own color")[material_sett_runs];
@@ -41,7 +41,7 @@ typedef struct ROLE(substance, 0.02F) material_weave {
     material_yarns weft MEANING("Yarns along x");
     material_draft ground MEANING("Interlacing of the cloth");
     material_draft pattern MEANING("Interlacing inside the figure");
-    material_figure figure;
+    material_weave_figure figure;
     material_hairs hairs;
     simd_float4 dyes COLOR("Colors the setts name, linear Rec.709")[material_sett_dyes];
     float rise PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Height a long float gains over its cloth, in yarn diameters per yarn it passes") USUAL(0.0F, 0.4F);
@@ -66,14 +66,14 @@ struct Weave_bend {
 
 // --- [DRAWINGS]
 
-static inline auto figure_share(const material_figure figure, const float2 at) -> float {
-    const float2 place = (1.0F - metal::abs(2.0F * metal::fract(at / figure.extent) - 1.0F)) * float(material_figure_side);
+static inline auto figure_share(const material_weave_figure figure, const float2 at) -> float {
+    const float2 place = (1.0F - metal::abs(2.0F * metal::fract(at / figure.extent) - 1.0F)) * float(material_weave_figure_side);
     const float2 whole = metal::floor(place);
     const float2 local = place - whole - 0.5F;
     const metal::float3x2 weights(0.5F * (0.5F - local) * (0.5F - local), 0.75F - local * local, 0.5F * (0.5F + local) * (0.5F + local));
     return fold(Steps<9U>(), 0.0F, [&](const uint index, const float sum) {
         const uint2 tap(index % 3U, index / 3U);
-        const uint2 cell = uint2(metal::clamp(whole + float2(tap) - 1.0F, 0.0F, float(material_figure_side - 1)));
+        const uint2 cell = uint2(metal::clamp(whole + float2(tap) - 1.0F, 0.0F, float(material_weave_figure_side - 1)));
         return sum + weights[int(tap.x)].x * weights[int(tap.y)].y * float(metal::extract_bits(figure.rows[cell.y], cell.x, 1U));
     });
 }
@@ -162,8 +162,8 @@ inline auto material_weave::operator()(const Surface_state held) const -> Surfac
     const Lattice_repeat grid = Lattice_repeat::fitted(held.period, float2(warp.pitch, weft.pitch), float2(unit(sett_yarns(warp.sett), ground.ends), unit(sett_yarns(weft.sett), ground.picks)));
     const float2 pitch = grid.pitch;
     const bool drawn = metal::all(figure.extent > 0.0F);
-    const material_figure drawing = [&] {
-        material_figure fitted = figure;
+    const material_weave_figure drawing = [&] {
+        material_weave_figure fitted = figure;
         fitted.extent = Lattice_repeat::fitted(held.period, figure.extent, float2(1.0F)).pitch;
         return drawn ? fitted : figure;
     }();
@@ -209,7 +209,7 @@ inline auto material_weave::operator()(const Surface_state held) const -> Surfac
     const auto far = [&](const float width) {
         const float2 point = held.stock.point.xy + strayed;
         const auto patterned = [&] {
-            const float cell = 0.5F * metal::min(drawing.extent.x, drawing.extent.y) / float(material_figure_side);
+            const float cell = 0.5F * metal::min(drawing.extent.x, drawing.extent.y) / float(material_weave_figure_side);
             return metal::mix(draft_share(ground), draft_share(pattern), metal::smoothstep(-0.5F, 0.5F, (figure_share(drawing, point) - 0.5F) / metal::max(width / cell, 1.0F)));
         };
         const float lifted = drawn ? patterned() : draft_share(ground);

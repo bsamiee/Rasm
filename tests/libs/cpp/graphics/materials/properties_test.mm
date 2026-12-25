@@ -106,7 +106,7 @@ auto each_case(std::invocable<const Case&> auto check) -> void {
 
 auto baked(std::span<const Formed> chain, Region region) -> Baked { return checked(bakery().bake(chain, region)); }
 
-auto spent(const auto& work) -> graphics::scheduling::Usage {
+auto spent(const auto& work) -> material_usage {
     static_cast<void>(bakery().usage());
     checked(work().transform([](const auto&) static {}));
     return bakery().usage();

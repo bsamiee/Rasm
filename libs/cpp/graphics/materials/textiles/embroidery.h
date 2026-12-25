@@ -6,7 +6,7 @@
 
 typedef struct ROLE(finish, 0.05F) material_embroidery {
     material_yarn thread;
-    material_figure figure MEANING("Area the stitches cover");
+    material_weave_figure figure MEANING("Area the stitches cover");
     float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the stitches run in");
     float spacing PARAMETER(parameter_unit_meter, 0.00005F, 0.01F, "Distance from one thread to the next") USUAL(0.0002F, 0.0005F);
     float stitch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Length of a stitch of a filled area, 0 for satin stitch from edge to edge") USUAL(0.003F, 0.004F);
@@ -25,7 +25,7 @@ typedef struct ROLE(finish, 0.05F) material_embroidery {
 inline auto material_embroidery::operator()(const Surface_state held) const -> Surface_state {
     constexpr float middle = 0.5F;
     const auto turn = rotation(heading);
-    const float cell = 0.5F * metal::min(figure.extent.x, figure.extent.y) / float(material_figure_side);
+    const float cell = 0.5F * metal::min(figure.extent.x, figure.extent.y) / float(material_weave_figure_side);
     const auto drawn = [&](const float2 local) { return figure_share(figure, turn * local); };
     const auto padded = [&](const float2 local) {
         const float inside = metal::saturate((drawn(local) - middle) / middle);

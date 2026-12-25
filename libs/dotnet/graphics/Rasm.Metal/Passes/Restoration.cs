@@ -139,7 +139,8 @@ internal static class Restoration {
                     from extent in IO.lift(PixelExtent.Validated(int.Max(1, target.Extent.Width >> sweep.Level), int.Max(1, target.Extent.Height >> sweep.Level)))
                     from front in target.Scope.Scratch(extent)
                     from back in target.Scope.Scratch(extent)
-                    from estimated in target.Scope.Dispatch(KernelPrograms.Kernel(filter.Parameters(sweep.Refined.Flag), 14L), front, [target.Source, matte, held.Front, held.Back], additionalDestinations: [back])
+                    from estimated in target.Scope.Dispatch(KernelPrograms.Kernel(filter.Parameters(sweep.Refined.Flag), 14L), front,
+                        [target.Source, matte, held.Front, held.Back], additionalDestinations: [back])
                     from freed in IO.lift(() => (Freed(held.Front), Freed(held.Back)))
                     select (Front: (MPSImage)front, Back: (MPSImage)back))
                 from matted in target.Scope.Dispatch("foreground_matted", target.Destination, [solved.Front, matte])

@@ -25,7 +25,8 @@ internal static class ColorMatching {
                         apply.Strength is >= 0f and <= 1f && apply.Tone is >= 0f and <= 1f && apply.Color is >= 0f and <= 1f && apply.Limit > 0f
                         && apply.NeutralProtection is >= 0f and <= 1f && apply.NeutralReach > 0f && apply.Protection is >= 0f and <= 1f && apply.ProtectedReach > 0f,
                         ImagingReason.Range, apply))
-                .Apply(Work (_, _) => new Work.Kernel(Parameters.Of(apply.Parameters()).Called("color_match_applied", 4L), [apply.Source, new PixelPass.Retained(apply.Transfer), apply.Kept.IfNone(Clear)])).As(),
+                .Apply(Work (_, _) => new Work.Kernel(Parameters.Of(apply.Parameters()).Called("color_match_applied", 4L),
+                    [apply.Source, new PixelPass.Retained(apply.Transfer), apply.Kept.IfNone(Clear)])).As(),
         };
 
     private static IO<Unit> Matched(CommandScope scope, Matching.Lattice match, MPSImage destination)

@@ -12,8 +12,6 @@
 #include <print>
 #include <ranges>
 
-#include "graphics/materials/library.hpp"
-
 namespace test::material {
 
 using metal::Compute_error;
@@ -76,7 +74,7 @@ auto Bakery::channels() const -> std::span<const material_channel> {
     return viewed(listed, count);
 }
 
-auto Bakery::usage() const -> graphics::scheduling::Usage { return library_->machine->take_usage(); }
+auto Bakery::usage() const -> material_usage { return material_library_usage_take(library()); }
 
 // --- [PROGRAMS]
 

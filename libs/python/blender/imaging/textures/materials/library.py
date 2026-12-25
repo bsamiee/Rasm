@@ -45,8 +45,8 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
     _records: Mapping[str, type[ctypes.Structure]]
 
     @classmethod
-    def open(cls, library: Path, shaders: Iterable[Path], /, *, archive: Path | None = None) -> Outcome[Self]:
-        """Opens a native library over compiled shaders with their listings beside them, keeping compiled pipelines in `archive` between launches.
+    def open(cls, library: Path, shaders: Iterable[Path], /, *, archives: Path | None = None) -> Outcome[Self]:
+        """Opens a native library over compiled shaders with their listings beside them, keeping compiled pipelines in the folder `archives` between launches.
 
         Returns:
             Library, or a fault for an unreadable file, a listing built from another interface or a host the shaders refuse.
@@ -60,7 +60,7 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
             held = cls(listing=listing, _device=device, _native=native, _handle=handle, _records=records)
             sources = held._stored("material_shaders", tuple({"path": bytes(path)} for path in paths), pointer=True)
             digest, address = ctypes.c_uint64(int(listing.interface.digest, 16)), ctypes.c_void_p(objc.pyobjc_id(device))
-            stored = None if archive is None else bytes(archive)
+            stored = None if archives is None else bytes(archives)
             answer = held._called(native.material_library_open, library, digest, address, sources, ctypes.c_size_t(len(paths)), stored, ctypes.byref(handle))
             finalize(held, native.material_library_destroy, handle)
             return answer.map(lambda _: held)

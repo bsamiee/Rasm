@@ -308,22 +308,6 @@
         "url": "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst"
       }
     },
-    "openpbr-bsdf": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1797450509,
-        "narHash": "sha256-RdVz6Jyyn71qhSlaV/uEKKW5JOyF2apc2AcTb2fn6GY=",
-        "owner": "adobe",
-        "repo": "openpbr-bsdf",
-        "rev": "38f6f0dbb012a09e7778ff133bdafbb38aac127c",
-        "type": "github"
-      },
-      "original": {
-        "owner": "adobe",
-        "repo": "openpbr-bsdf",
-        "type": "github"
-      }
-    },
     "opnix": {
       "inputs": {
         "flake-utils": "flake-utils",
@@ -412,7 +396,6 @@
           "platform",
           "nixpkgs"
         ],
-        "openpbr-bsdf": "openpbr-bsdf",
         "platform": "platform"
       }
     },

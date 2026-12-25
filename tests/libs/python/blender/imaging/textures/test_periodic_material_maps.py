@@ -65,8 +65,9 @@ def test_files_keep_every_property_and_leave_uniform_ones_to_the_header(listing:
     """Every stored property returns exactly, whether a layer or the header holds it."""
     maps = registered(listing, 5, 7, seed=9)
     kept = settled(maps.written(tmp_path / "surface.exr", metadata={"source": "quarry"}).bind(lambda path: MaterialMaps.read(path, listing)))
-    assert kept.varying.keys() == maps.varying.keys()
-    for name in (name for name, channel in listing.channels.items() if name in maps.varying or not channel.derived):
+    layers = {name for name in maps.varying if name in listing.stored or listing.channels[name].derived}
+    assert kept.varying.keys() == layers
+    for name in listing.stored.keys() | layers:
         numpy.testing.assert_array_equal(kept[name], maps[name], err_msg=name)
 
 

@@ -238,7 +238,7 @@ public enum ImageColorStep: Sendable {
         case .orderedDither(let layout, let thresholds): ("uniform_ordered", ImageRecord(layout, attaching: [(\.dither.thresholds, thresholds)]))
         case .whiteNoiseDither(let layout): ("uniform_white_noise", ImageRecord(layout))
         case .blueNoiseDither(let layout, let mask): ("uniform_blue_noise", ImageRecord(layout, attaching: [(\.dither.thresholds, mask)]))
-        case .posterize(let layout, let thresholds): ("posterized", ImageRecord(layout, attaching: [(\.thresholds, thresholds)]))
+        case .posterize(let layout, let thresholds): ("posterized", ImageRecord(layout, attaching: [(\.steps.dither.thresholds, thresholds)]))
         case .photonNoise(let layout, let density, let size, let gain):
             ("photon_noise", ImageRecord(layout, attaching: [(\.hot.density.coverage, density), (\.hot.size.coverage, size), (\.hot.gain.coverage, gain)]))
         case .grain(let layout, let scan): ("picture_grain", ImageRecord(layout, attaching: [(\.scan, scan)]))

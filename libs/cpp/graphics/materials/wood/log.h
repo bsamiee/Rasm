@@ -44,7 +44,7 @@ typedef struct material_rays {
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Median width around the stem") USUAL(0.00001F, 0.0005F);
 } material_rays;
 
-typedef struct material_anatomy {
+typedef struct material_log_anatomy {
     simd_float4 heartwood COLOR("Color of planed heartwood, linear Rec.709, and the density of its earlywood over that of water");
     simd_float4 sapwood COLOR("Color of planed sapwood, and the density of latewood over that of water");
     simd_float4 extractive COLOR("Color of wood soaked in extractives, and the share of the heartwood it takes");
@@ -61,7 +61,7 @@ typedef struct material_anatomy {
     float spiral PARAMETER(parameter_unit_radian, -0.7854F, 0.7854F, "Mean angle fibers wind about the stem") USUAL(-0.1F, 0.1F);
     float interlock PARAMETER(parameter_unit_radian, 0.0F, 0.7854F, "Angle fibers lean to either side of that mean in turn") USUAL(0.0F, 0.35F);
     float interlock_span PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Growth between two layers leaning the same way") USUAL(0.01F, 0.06F);
-} material_anatomy;
+} material_log_anatomy;
 
 // --- [TREE]
 
@@ -114,17 +114,17 @@ typedef struct material_fibers {
     float cloud PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Width of a cloud") USUAL(0.02F, 0.2F);
 } material_fibers;
 
-typedef struct material_grain {
+typedef struct material_log_grain {
     material_fold waves MEANING("Waves of the fibers, short along the stem for curl");
     material_buds buds;
     material_fibers fibers;
     float direction PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Direction fibers wave in, 0 around the stem for curl and 1.57 outward for quilt");
-} material_grain;
+} material_log_grain;
 
 typedef struct ROLE(substance, 0.3F) material_log {
-    material_anatomy wood;
+    material_log_anatomy wood;
     material_stem stem;
-    material_grain grain;
+    material_log_grain grain;
     uint32_t trees PARAMETER(parameter_unit_one, 0U, 1000000U, "Further trees the boards come from");
     uint32_t seed MEANING("Draw of the trees");
 #ifdef __METAL_VERSION__
@@ -360,7 +360,7 @@ struct Vessels {
     float length;
     float2 share;
 
-    static auto of(const material_anatomy wood, const float length) -> Vessels {
+    static auto of(const material_log_anatomy wood, const float length) -> Vessels {
         constexpr float square_millimeter = 1e-6F;
         const float pitch = metal::sqrt(square_millimeter / metal::max(wood.crowding.x, FLT_EPSILON));
         return {wood.vessel, wood.rows > 0.0F ? wood.rows * pitch : INFINITY, pitch, length, M_PI_4_F * wood.vessel * wood.vessel * wood.crowding / square_millimeter};

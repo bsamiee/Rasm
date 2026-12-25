@@ -21,7 +21,6 @@
 #include <vector>
 
 #include "graphics/materials/materials.h"
-#include "graphics/scheduling/schedule.hpp"
 #include "metal/appearance.hpp"
 #include "metal/compute.hpp"
 
@@ -67,7 +66,7 @@ public:
     auto library() const -> material_library* _Nonnull;
     auto stages() const [[clang::lifetimebound]] -> std::span<const material_stage>;
     auto channels() const [[clang::lifetimebound]] -> std::span<const material_channel>;
-    auto usage() const -> graphics::scheduling::Usage;
+    auto usage() const -> material_usage;
     auto chain(std::string_view name) const -> std::expected<std::vector<Formed>, metal::Compute_error>;
     auto program(std::span<const Formed> chain) const -> std::expected<std::shared_ptr<material_program>, metal::Compute_error>;
     auto bake(std::span<const Formed> chain, Region region, const material_environment& environment = {}) const -> std::expected<Baked, metal::Compute_error>;

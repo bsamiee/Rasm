@@ -258,6 +258,15 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Properties by the name files use."""
         return {channel.exchange: channel for channel in self.properties}
 
+    @cached_property
+    def stored(self) -> Mapping[str, Channel]:
+        """Properties a texel holds, without those derived from others or naming one lane of a wider property."""
+
+        def spanned(inner: Channel, /) -> bool:
+            return any(outer.lanes > inner.lanes and outer.property <= inner.property < outer.property + outer.lanes for outer in self.properties if not outer.derived)
+
+        return {name: channel for name, channel in self.channels.items() if not channel.derived and not spanned(channel)}
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

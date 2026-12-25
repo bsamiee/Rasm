@@ -345,7 +345,7 @@ auto differences(const Appearance& reference, const Appearance& made) -> Differe
 }
 
 auto distance(const Differences& found) -> float {
-    return std::sqrt(std::ranges::fold_left(found, Weighted{}, [](Weighted held, float value) static { return held.with(value * value, 1.0F); }).mean());
+    return std::ranges::fold_left(found, Weighted{}, [](Weighted held, float value) static { return held.with(value, 1.0F); }).mean();
 }
 
 }

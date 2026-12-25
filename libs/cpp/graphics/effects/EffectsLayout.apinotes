@@ -342,15 +342,15 @@ Tags:
 
     # --- [OCEAN]
 
-    - Name: shader_ocean_spectrum
-      SwiftName: OceanSpectrumRecord
+    - Name: ocean_sea
+      SwiftName: OceanSeaRecord
       Fields:
           - { Name: minimum_wind_speed, SwiftName: minimumWindSpeed }
           - { Name: peak_enhancement, SwiftName: peakEnhancement }
           - { Name: directional_spread, SwiftName: directionalSpread }
           - { Name: isotropic_share, SwiftName: isotropicShare }
-    - { Name: shader_ocean_evolution, SwiftName: OceanEvolutionRecord }
-    - { Name: shader_ocean_foam, SwiftName: OceanFoamRecord }
+    - { Name: ocean_motion, SwiftName: OceanMotionRecord }
+    - { Name: ocean_crests, SwiftName: OceanCrestsRecord }
     - Name: shader_ocean_surface
       SwiftName: OceanSurfaceRecord
       Fields:
@@ -698,9 +698,10 @@ Enumerators:
 
     # --- [OCEAN]
 
-    - { Name: shader_ocean_bands, SwiftName: OceanSpectrumRecord.bandCount }
-    - { Name: shader_ocean_wave_maps_per_band, SwiftName: OceanEvolutionRecord.waveMapsPerBand }
-    - { Name: shader_ocean_fft_radix, SwiftName: OceanEvolutionRecord.fftRadix }
+    - { Name: ocean_bands, SwiftName: OceanSeaRecord.bandCount }
+    - { Name: ocean_maps, SwiftName: OceanMotionRecord.mapCount }
+    - { Name: ocean_radix, SwiftName: OceanMotionRecord.radix }
+    - { Name: ocean_longest_side, SwiftName: OceanMotionRecord.longestSide }
 
     # --- [FINISHING]
 

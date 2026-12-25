@@ -38,7 +38,8 @@ internal static class LocalContrast {
                     ImagingReason.Range, filter))
                 from air in filter.Haze.Filter(static haze => haze.Air.IsNone).Match(
                     Some: haze => from measured in target.Scope.Scratch(s_air)
-                                  from encoded in target.Scope.Dispatch(KernelPrograms.Kernel(haze.Estimate(), 64L) with { GroupLimit = Some(new MTLSize(32, 32, 1)), Block = (32, 32) }, measured, [target.Source])
+                                  from encoded in target.Scope.Dispatch(
+                                      KernelPrograms.Kernel(haze.Estimate(), 64L) with { GroupLimit = Some(new MTLSize(32, 32, 1)), Block = (32, 32) }, measured, [target.Source])
                                   select (MPSImage)measured,
                     None: () => IO.pure(target.Source))
                 from fields in Resampling.Pyramid(target.Extent, target.Source, levels, levels, (finer, extent, level) =>
