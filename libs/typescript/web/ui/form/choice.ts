@@ -68,7 +68,7 @@ const Choice = {
                                               s.trigger(field.member(h.button)).attrs({ 'data-field-control': '', 'data-field-path': field.encodedPath, 'data-choice-trigger': '' }).children(s.value(h.span), s.icon(h.span).attr('data-choice-icon', '')),
                                               s.mounted
                                                   ? s.positioner(h.div).children(
-                                                        s.popup(h.div.attr('data-surface', 'elevated')).children(
+                                                        s.popup(h.div.attrs({ 'data-presence': '', 'data-surface': 'elevated' })).children(
                                                             s.list(h.div).children(
                                                                 keyed.map((o) => {
                                                                     const descId = o.description === undefined ? undefined : h.id('choice-description', o.key);

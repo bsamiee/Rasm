@@ -1,4 +1,5 @@
 import { translate } from '@rasm/format/translate';
+import { ViewTransition } from '@rasm/web-motion/view-transition';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
@@ -52,7 +53,7 @@ const Lightbox = Html.component({
         Closed: ($, event) => $.emit(event),
         Moved: ($, event) =>
             $.emit(event)
-                .viewTransition([event.index > $.props.index ? 'directional-next' : 'directional-previous'])
+                .viewTransition(ViewTransition.between($.props.index, event.index))
                 .run(HtmlCommand.focus(Stage, () => Component.noop)),
         Hidden: ($) => $.viewTransition(),
     },
@@ -90,7 +91,7 @@ const Lightbox = Html.component({
                                 viewport
                                     .frame(h.div.ref(Stage).attrs({ 'data-media-lightbox-stage': '' }))
                                     .on('keydown', keys, { preventDefault: true })
-                                    .style({ viewTransitionName: `media-lightbox-${h.id('stage')}`, viewTransitionClass: 'directional' })
+                                    .style(ViewTransition.style('shared-axis', `media-lightbox-${h.id('stage')}`))
                                     .children(viewport.surface(h.div).children(Picture(h, { key: `picture-${index}`, props: { ...current, sizes: `${zoom.bounds.maximum * 100}vw`, priority: 'visible' } }))),
                                 items.length > 1
                                     ? Filmstrip(h, {

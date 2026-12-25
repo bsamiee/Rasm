@@ -61,6 +61,7 @@
         "@jsquash/webp": "catalog:",
         "@rasm/color": "workspace:*",
         "@rasm/vite": "workspace:*",
+        "@rasm/web-motion": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "@uswriting/exiftool": "catalog:",
@@ -81,6 +82,7 @@
         "@jsquash/webp": "catalog:peers",
         "@rasm/color": "workspace:^",
         "@rasm/vite": "workspace:^",
+        "@rasm/web-motion": "workspace:^",
         "@rasm/web-ui": "workspace:^",
         "@uswriting/exiftool": "catalog:peers",
         "@videojs/html": "catalog:peers",
@@ -114,6 +116,9 @@
             "optional": true
         },
         "@rasm/vite": {
+            "optional": true
+        },
+        "@rasm/web-motion": {
             "optional": true
         },
         "@rasm/web-ui": {

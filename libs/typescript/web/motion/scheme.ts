@@ -1,0 +1,57 @@
+import { Duration, Effect, Record, Schema, Struct } from 'effect';
+import { MotionToken } from '#/token';
+import { Transition } from '#/transition';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+class MotionScheme extends Schema.Class<MotionScheme, { readonly brand: unique symbol }>('MotionScheme')({
+    transitions: Schema.Struct(Struct.Record(MotionToken.literals, Transition)),
+    stagger: Schema.Duration.pipe(Schema.withConstructorDefault(Effect.succeed(Duration.millis(40)))),
+    cycle: Schema.Duration.pipe(Schema.withConstructorDefault(Effect.succeed(Duration.seconds(4)))),
+}) {
+    static readonly scaled = ({ visualDuration, ratio, bounce, ...rest }: { readonly visualDuration: Duration.Input; readonly ratio: number; readonly bounce: number; readonly stagger?: Duration.Duration; readonly cycle?: Duration.Duration }): MotionScheme =>
+        MotionScheme.make({ ...rest, transitions: Record.map(MotionToken.scale, ({ moves, step }) => Transition.spring(Duration.times(Duration.fromInputUnsafe(visualDuration), ratio ** step), moves ? bounce : 0)) });
+
+    static get default(): MotionScheme {
+        return MotionScheme.scaled({ visualDuration: '150 millis', ratio: 1.5, bounce: 0.2 });
+    }
+
+    toCss({ selector = ':root', declarations = 'registered', layer = 'tokens' }: { readonly selector?: string | undefined; readonly declarations?: 'registered' | 'inline' | undefined; readonly layer?: string | null | undefined } = {}): string {
+        const tokens = MotionToken.literals.map((token) => ({ name: `--motion-${token}`, moves: MotionToken.scale[token].moves, ...this.transitions[token].timing() }));
+        const stopped = (names: typeof tokens) => names.map(({ name }) => [`${name}-duration`, '0s'] as const);
+        const still = [...stopped(tokens.filter(({ moves }) => moves)), ['--motion-travel', '0'], ['--motion-stagger', '0s'], ['--motion-ambient', 'paused'], ['--motion-scroll', 'auto']] as const;
+        const rules = [
+            block(selector, [
+                ...tokens.flatMap(({ name, duration, easing }) => Record.toEntries({ [`${name}-duration`]: `${duration / 1000}s`, [`${name}-easing`]: easing })),
+                ['--motion-travel', '1'],
+                ['--motion-stagger', `${Duration.toSeconds(this.stagger)}s`],
+                ['--motion-cycle', `${Duration.toSeconds(this.cycle)}s`],
+                ['--motion-ambient', 'running'],
+                ['--motion-scroll', 'smooth'],
+            ]),
+            `@media (prefers-reduced-motion: reduce) { ${block(selector, still)} }`,
+            block("[data-motion='reduced']", still),
+            block("[data-motion='none']", [...still, ...stopped(tokens)]),
+            block(
+                `${selector}, [data-motion]`,
+                tokens.map(({ name }) => [name, `var(${name}-duration) var(${name}-easing)`]),
+            ),
+        ].join('\n');
+        const registered = Record.collect(Record.fromEntries([...stopped(tokens), ['--motion-stagger', '0s'], ['--motion-cycle', '4s'], ['--motion-travel', '1']]), (name, initial) =>
+            block(`@property ${name}`, [
+                ['syntax', initial.endsWith('s') ? "'<time>'" : "'<number>'"],
+                ['inherits', 'true'],
+                ['initial-value', initial],
+            ]),
+        );
+        return [...(declarations === 'registered' ? registered : []), layer === null ? rules : `@layer ${layer} {\n${rules}\n}`].join('\n');
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const block = (header: string, declarations: readonly (readonly [name: string, value: string])[]) => `${header} { ${declarations.map(([name, value]) => `${name}: ${value};`).join(' ')} }`;
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { MotionScheme };

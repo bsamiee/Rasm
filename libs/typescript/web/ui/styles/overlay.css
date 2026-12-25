@@ -3,6 +3,8 @@
 @layer components {
     [data-overlay-anchor] { display: contents; }
 
+    [data-side] { --enter-distance: var(--space-3xs); }
+
     [data-overlay-backdrop] { position: fixed; inset: 0; background: var(--color-scrim); }
 
     [data-overlay-popup] {

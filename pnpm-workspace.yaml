@@ -398,7 +398,8 @@ catalog:
     '@effect/ui-opentui': 4.2.2
     '@opentui/core': 0.9.19
     '@opentui/keymap': 0.9.19
-    motion-dom: 15.0.3 # Spring generators and their CSS linear() easing, solved once when a theme builds
+    motion-dom: 15.0.3 # Springs, inertia, press, pan and pinch
+    motion-utils: 15.0.0 # Bezier curves evaluated in script
 
     # --- [VERSIONING]
 

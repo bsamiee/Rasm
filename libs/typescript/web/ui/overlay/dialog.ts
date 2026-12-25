@@ -38,12 +38,12 @@ const OverlayDialog = Object.assign(
                         dialog
                             .portal(h.div)
                             ?.children(
-                                dialog.backdrop(h.div.attr('data-overlay-backdrop', '')),
+                                dialog.backdrop(h.div.attrs({ 'data-overlay-backdrop': '', 'data-presence': '' })),
                                 dialog
                                     .viewport(h.div.attrs({ 'data-overlay-viewport': '', 'data-overlay-presentation': presentation }))
                                     .children(
                                         dialog
-                                            .popup(h.div.attrs({ 'data-overlay-popup': '', 'data-overlay-presentation': presentation, 'data-surface': surface }))
+                                            .popup(h.div.attrs({ 'data-overlay-popup': '', 'data-overlay-presentation': presentation, 'data-presence': '', 'data-surface': surface }))
                                             .children(
                                                 dialog.title(h.h2.attr('data-overlay-title', '')).children(title),
                                                 description === undefined ? undefined : dialog.description(h.p.attr('data-overlay-description', '')).children(description),

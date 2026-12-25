@@ -1,0 +1,43 @@
+{
+    "name": "@rasm/web-motion",
+    "version": "0.1.0",
+    "description": "Motion for effect/ui: springs and curves as values and CSS, theme tokens that follow reduced motion, and keyed items held through their exit",
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts",
+        "styles/*.css"
+    ],
+    "type": "module",
+    "sideEffects": [
+        "./styles/*.css"
+    ],
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./policy": "./policy.ts",
+        "./presence": "./presence.ts",
+        "./scheme": "./scheme.ts",
+        "./styles/loop.css": "./styles/loop.css",
+        "./styles/motion.css": "./styles/motion.css",
+        "./styles/presence.css": "./styles/presence.css",
+        "./styles/scroll.css": "./styles/scroll.css",
+        "./styles/view-transition.css": "./styles/view-transition.css",
+        "./token": "./token.ts",
+        "./transition": "./transition.ts",
+        "./tween": "./tween.ts",
+        "./value": "./value.ts",
+        "./view-transition": "./view-transition.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "motion-dom": "catalog:",
+        "motion-utils": "catalog:"
+    },
+    "devDependencies": {
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    }
+}

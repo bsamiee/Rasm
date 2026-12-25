@@ -1,3 +1,4 @@
+import { ViewTransition } from '@rasm/web-motion/view-transition';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Schema } from 'effect';
@@ -20,7 +21,7 @@ const MediaFigureMessage = UiSchema.TaggedEnum({ ChangedNearby: { nearby: Schema
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const transition = (owned: boolean) => (owned ? { viewTransitionName: 'active-media' } : {});
+const transition = (owned: boolean) => (owned ? ViewTransition.style('container-transform', 'active-media') : {});
 
 const LazyPanzoom = Component.lazy('Panzoom', () => import('#/media/panzoom').then((module) => module.Panzoom));
 
@@ -32,11 +33,11 @@ const MediaFigure = Html.component({ name: 'MediaFigure', props: MediaFigureProp
         ChangedNearby: ($, { nearby }) => $.evolve({ nearby }),
         ChangedVisible: ($, { visible }) => $.evolve({ visible }),
         RequestedOpen: ($) => ($.model.phase === 'closed' ? $.evolve({ phase: 'arming-open' as const }).run(HtmlCommand.waitForPaint(() => MediaFigureMessage.ArmedOpen())) : $.model),
-        ArmedOpen: ($) => ($.model.phase === 'arming-open' ? $.evolve({ phase: 'open' as const }).viewTransition(['media-expand']) : $.model),
+        ArmedOpen: ($) => ($.model.phase === 'arming-open' ? $.evolve({ phase: 'open' as const }).viewTransition() : $.model),
         RequestedClose: ($) =>
             $.model.phase === 'open'
                 ? $.evolve({ phase: 'closing' as const })
-                      .viewTransition(['media-collapse'])
+                      .viewTransition()
                       .run(HtmlCommand.waitForPaint(() => MediaFigureMessage.DisarmedClose()))
                 : $.model,
         DisarmedClose: ($) => ($.model.phase === 'closing' ? $.evolve({ phase: 'closed' as const }) : $.model),

@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
 import wallace from '@projectwallace/stylelint-plugin';
+import webMotion from '@rasm/web-motion/package.json' with { type: 'json' };
 import webUi from '@rasm/web-ui/package.json' with { type: 'json' };
 import type { Theme } from '@rasm/web-ui/theme';
 import { type DSNode, fork } from 'css-tree';
@@ -48,19 +49,25 @@ const systemColors = keywords('system-color');
 const decodeManifest = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ ...Struct.Record(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'], Schema.optionalKey(Schema.Record(Schema.String, Schema.String))), name: Schema.optionalKey(Schema.String) })));
 
 const themeCss = (theme: Theme) => Result.getOrThrow(theme.toCss());
-const defaultTheme = themeReference(fileURLToPath(import.meta.resolve('@rasm/web-ui/theme')), () => import('@rasm/web-ui/theme').then((module) => themeCss(module.Theme.default)));
+const defaultThemes = {
+    [webMotion.name]: themeReference(fileURLToPath(import.meta.resolve('@rasm/web-motion/scheme')), () => import('@rasm/web-motion/scheme').then((module) => module.MotionScheme.default.toCss())),
+    [webUi.name]: themeReference(fileURLToPath(import.meta.resolve('@rasm/web-ui/theme')), () => import('@rasm/web-ui/theme').then((module) => themeCss(module.Theme.default))),
+};
 const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate', '--', ':(glob)**/*.css', ...IGNORED.map((glob) => `:(exclude,glob)${glob}`)], { cwd: WORKSPACE_ROOT, encoding: 'utf-8' })
     .split('\0')
     .filter(String.isNonEmpty)
     .map((file) => join(WORKSPACE_ROOT, file))
     .filter(existsSync);
 
-const overrides = [...Map.groupBy(sheets, (file) => findPackageJSON(pathToFileURL(file)))].flatMap(([manifest = join(WORKSPACE_ROOT, 'package.json'), files]) => {
-    const config = join(dirname(manifest), 'theme.config.ts');
-    const { name, ...dependencies } = decodeManifest(readFileSync(manifest, 'utf-8'));
-    const defaults = name === webUi.name || Object.values(dependencies).some((declared) => Object.hasOwn(declared, webUi.name)) ? [defaultTheme] : [];
-    const themes = existsSync(config) ? [themeReference(config, (target) => import(pathToFileURL(target).href).then((module: { readonly default: Theme }) => themeCss(module.default)))] : defaults;
-    return files.map((file) => ({ files: file, referenceFiles: [...files.filter((peer) => peer !== file), ...themes] }));
+const packages = [...Map.groupBy(sheets, (file) => findPackageJSON(pathToFileURL(file)))].map(([manifest = join(WORKSPACE_ROOT, 'package.json'), files]) => {
+    const { name, ...declared } = decodeManifest(readFileSync(manifest, 'utf-8'));
+    return { config: join(dirname(manifest), 'theme.config.ts'), files, name, reads: new Set([...Array.fromNullishOr(name), ...Object.values(declared).flatMap(Struct.keys)]) };
+});
+
+const overrides = packages.flatMap(({ config, files, name, reads }) => {
+    const imported = packages.flatMap((peer) => (peer.name !== undefined && peer.name !== name && reads.has(peer.name) ? peer.files : []));
+    const themes = existsSync(config) ? [themeReference(config, (target) => import(pathToFileURL(target).href).then((module: { readonly default: Theme }) => themeCss(module.default)))] : Object.entries(defaultThemes).flatMap(([owner, theme]) => (reads.has(owner) ? [theme] : []));
+    return files.map((file) => ({ files: file, referenceFiles: [...files.filter((peer) => peer !== file), ...imported, ...themes] }));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -102,7 +109,7 @@ const stylelintConfig: Config = {
         'gamut/color-no-out-gamut-range': true,
         'order/properties-order': [recess, { unspecified: 'bottomAlphabetical' }],
         'plugin/declaration-block-no-ignored-properties': true,
-        'plugin/no-low-performance-animation-properties': [true, { ignore: 'paint-properties', ignoreProperties: ['display'] }],
+        'plugin/no-low-performance-animation-properties': [true, { ignore: 'paint-properties', ignoreProperties: ['block-size', 'display'] }],
         'projectwallace/no-duplicate-anchor-names': null,
         'projectwallace/no-duplicate-container-names': null,
         'projectwallace/no-duplicate-custom-properties': null,

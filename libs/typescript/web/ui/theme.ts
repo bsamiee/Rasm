@@ -4,8 +4,8 @@ import { Material } from '@rasm/color/theme/material';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { FontFallback } from '@rasm/typography/font/fallback';
 import { TypeScale } from '@rasm/typography/scale';
-import { Array, Duration, Effect, Function, Number, Option, Record, Result, Schema, String, Struct } from 'effect';
-import { createGeneratorEasing, generateLinearEasing, spring } from 'motion-dom';
+import { MotionScheme } from '@rasm/web-motion/scheme';
+import { Array, Effect, Function, Number, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { calculateSpaceScale } from 'utopia-core';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -55,7 +55,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     radius: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.withConstructorDefault(Effect.succeed(0.25))),
     focusRing: Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.withConstructorDefault(Effect.succeed(2))),
     textBoxEdge: Schema.NonEmptyString.pipe(Schema.withConstructorDefault(Effect.succeed('cap alphabetic'))),
-    motion: Schema.Struct({ base: Schema.Duration, ratio: Ratio, steps: Count(2), bounce: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1, exclusiveMaximum: true })) }).pipe(Schema.withConstructorDefault(Effect.succeed({ base: Duration.millis(100), ratio: 1.5, steps: 2, bounce: 0.2 }))),
+    motion: MotionScheme.pipe(Schema.withConstructorDefault(Effect.sync(() => MotionScheme.default))),
     elevation: Schema.Struct({ levels: Count(3), ratio: Ratio, strength: Schema.Finite.check(Schema.isGreaterThan(0)) }).pipe(Schema.withConstructorDefault(Effect.succeed({ levels: 3, ratio: 2, strength: 0.125 }))),
     layers: Schema.NonEmptyArray(Schema.String)
         .check(
@@ -95,18 +95,13 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     }
 
     #renderCss({ selector, declarations, layer }: { readonly selector: string; readonly declarations: 'registered' | 'inline'; readonly layer: string | null }): Result.Result<string, ColorError> {
-        const motion = this.#motion();
         const lengths = [...this.#space().map(({ label, clamp }) => ({ prop: `--space-${label}`, value: clamp })), { prop: '--radius', value: `calc(var(--text-0) * ${this.radius})` }, { prop: '--focus-ring', value: `${this.focusRing}px` }];
-        const times = Record.map(motion, ({ durations }, family) => durations.map((duration, index) => ({ prop: `--duration-${family}-${index + 1}`, value: `${Math.round(Duration.toMillis(duration))}ms` })));
-        const timeDecls = Record.values(times).flat();
         const colorCss = this.color.toCss({ layer: layer ?? undefined, selector, declarations });
         const { material } = this;
         const glass = material === undefined ? Result.succeed(undefined) : Result.map(Material.glass({ scheme: this.color, backdrops: material.backdrops, level: material.level, tintStops: material.tintStops }), (resolved) => ({ ...resolved, saturate: material.saturate }));
         return Result.map(Result.all({ colorCss, glass }), ({ colorCss: colors, glass: mat }) => {
             const tokens = [
                 ...lengths,
-                ...timeDecls,
-                ...Record.collect(motion, (family, { easing }) => ({ prop: `--ease-${family}`, value: easing })),
                 ...this.type.steps().flatMap(({ step, clamp, leading, tracking }) => Record.collect({ text: clamp, leading: leading.clamp, tracking: tracking.clamp }, (token, value) => ({ prop: `--${token}-${step}`, value }))),
                 { prop: '--text-box-edge', value: this.textBoxEdge },
                 ...Record.collect(this.fonts, (role, stack) => ({ prop: `--font-${role}`, value: Theme.#stack(stack).map(Theme.#family).join(', ') })),
@@ -123,17 +118,15 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
             const prelude =
                 declarations === 'registered'
                     ? [
-                          ...lengths.map(register('<length>', '0px')),
-                          ...timeDecls.map(register('<time>', '0s')),
+                          ...lengths.map(({ prop }) => cssBlock(`@property ${prop}`, ["syntax: '<length>';", 'inherits: true;', 'initial-value: 0px;'])),
                           ...Record.collect(fallbacks, (family, fb) =>
                               cssBlock('@font-face', [formatDecl({ prop: 'font-family', value: Theme.#family(`${family} fallback`) }), formatDecl({ prop: 'src', value: fb.local.map((n) => `local(${quote(n)})`).join(', ') }), ...Record.collect(fb.descriptors(), (prop, value) => formatDecl({ prop, value }))]),
                           ),
                           ...this.mediaQueries().map((query) => `@custom-media ${query};`),
                       ]
                     : [];
-            const reduced = times.spatial.map(({ prop }) => formatDecl({ prop, value: '0s' }));
-            const tokenRules = [cssBlock(selector, tokens.map(formatDecl)), cssBlock('@media (prefers-reduced-motion: reduce)', [cssBlock(selector, reduced)])];
-            return [...(layer === null ? [] : ['@layer reset, tokens, base, vendor, components, motion, app;']), colors, ...prelude, ...(layer === null ? tokenRules : [cssBlock(`@layer ${layer}`, tokenRules)])].join('\n');
+            const tokenRule = cssBlock(selector, tokens.map(formatDecl));
+            return [...(layer === null ? [] : ['@layer reset, tokens, base, vendor, components, motion, app;']), colors, ...prelude, layer === null ? tokenRule : cssBlock(`@layer ${layer}`, [tokenRule]), this.motion.toCss({ selector, declarations, layer })].join('\n');
         });
     }
 
@@ -161,15 +154,6 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
             },
         });
     }
-
-    #motion() {
-        const { base, ratio, steps, bounce } = this.motion;
-        return Record.map({ effects: 0, spatial: bounce }, (oscillation) => {
-            const { ease, duration } = createGeneratorEasing({ visualDuration: Duration.toSeconds(base), bounce: oscillation }, undefined, spring);
-            const period = Duration.seconds(duration);
-            return { easing: generateLinearEasing(ease, Duration.toMillis(period)), durations: Array.makeBy(steps, (index) => Duration.times(period, ratio ** index)) };
-        });
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -181,11 +165,6 @@ const spaceLabel = (step: number): string => SPACE_LABELS[step + 1] ?? (step < -
 const formatDecl = ({ prop, value }: { readonly prop: string; readonly value: string }): string => `${prop}: ${value};`;
 
 const cssBlock = (header: string, lines: readonly string[]): string => `${header} {\n${lines.map((line) => line.replaceAll(/^/gmv, '  ')).join('\n')}\n}`;
-
-const register =
-    (syntax: string, initial: string) =>
-    ({ prop }: { readonly prop: string }): string =>
-        cssBlock(`@property ${prop}`, [`syntax: '${syntax}';`, 'inherits: true;', `initial-value: ${initial};`]);
 
 const quote = (text: string): string => `"${text.replaceAll(ESCAPE_CSS_STRING, (character) => `\\${character.charCodeAt(0).toString(16)} `)}"`;
 

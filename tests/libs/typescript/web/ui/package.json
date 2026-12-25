@@ -11,7 +11,6 @@
         "@rasm/typography": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
-        "@vitest/browser-playwright": "catalog:",
         "axe-core": "catalog:",
         "effect": "catalog:",
         "html-validate": "catalog:",

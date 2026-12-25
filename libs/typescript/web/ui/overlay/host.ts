@@ -154,7 +154,7 @@ class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: 
 
     static readonly #toast = (h: Html.H<(typeof Outcome)['Type']>, t: Component.Headless.Parts<typeof ToastProvider>, close: string) => (toast: Component.Headless.Parts<typeof ToastProvider>['toasts'][number]) =>
         t
-            .root({ element: h.div.key(toast.id).attrs({ 'data-overlay-toast': '', 'data-surface': 'elevated' }), toast })
+            .root({ element: h.div.key(toast.id).attrs({ 'data-overlay-toast': '', 'data-presence': '', 'data-surface': 'elevated' }), toast })
             .children(
                 t.content({ element: h.div.attr('data-overlay-toast-content', ''), toast }).children(t.title({ element: h.p.attr('data-overlay-toast-title', ''), toast }).children(toast.title), t.description({ element: h.p.attr('data-overlay-toast-description', ''), toast }).children(toast.description)),
                 t.close({ element: h.button.attr('data-overlay-close', ''), toast }).children(close),
@@ -198,7 +198,7 @@ class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: 
 
     static readonly #surface = (h: Html.H<(typeof Outcome)['Type']>, { id, open, kind, draw }: LayerEntry) => {
         const key = String(id);
-        const popup = h.div.attrs({ 'data-overlay-popup': '', 'data-surface': 'elevated' });
+        const popup = h.div.attrs({ 'data-overlay-popup': '', 'data-presence': '', 'data-surface': 'elevated' });
         const close = { RequestedClose: () => Outcome.Dismissed({ id }), RequestedOpen: () => undefined, Settled: ({ open: shown }: { readonly open: boolean }) => (shown ? undefined : Outcome.Closed({ id })) };
         const framed = (parts: Pick<Component.Headless.Parts<typeof Dialog>, 'title' | 'description'>, { title, description }: { readonly title: string; readonly description?: string | undefined }) => [
             parts.title(h.h2.attr('data-overlay-title', '')).children(title),
@@ -206,7 +206,7 @@ class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: 
             draw(h),
         ];
         const shell = (d: Pick<Component.Headless.Parts<typeof Dialog>, 'portal' | 'backdrop' | 'viewport' | 'popup'>, body: View.Input<(typeof Outcome)['Type'], AtomRegistry.AtomRegistry>) =>
-            h.div.children(d.portal(h.div)?.children(d.backdrop(h.div.attr('data-overlay-backdrop', '')), d.viewport(h.div.attr('data-overlay-viewport', '')).children(d.popup(popup).children(body))));
+            h.div.children(d.portal(h.div)?.children(d.backdrop(h.div.attrs({ 'data-overlay-backdrop': '', 'data-presence': '' })), d.viewport(h.div.attr('data-overlay-viewport', '')).children(d.popup(popup).children(body))));
         const centered = (modal: typeof AlertDialog, labels: { readonly title: string; readonly description?: string | undefined }) => modal(h, { key, props: { open }, onEmit: close, view: (d) => shell(d, framed(d, labels)) });
         return Kind.match(kind, {
             Dialog: (labels) => centered(Dialog, labels),

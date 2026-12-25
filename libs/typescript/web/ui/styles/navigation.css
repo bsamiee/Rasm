@@ -22,7 +22,7 @@
         padding-block: var(--space-3xs);
         color: var(--color-muted);
         text-underline-offset: var(--space-3xs);
-        transition: color var(--duration-effects-1) var(--ease-effects);
+        transition: color var(--motion-effects-fast);
 
         &[data-active] { color: var(--color-neutral-text); text-decoration: underline; }
 

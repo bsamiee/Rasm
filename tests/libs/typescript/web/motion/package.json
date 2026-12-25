@@ -1,0 +1,18 @@
+{
+    "name": "@rasm/test-web-motion",
+    "private": true,
+    "description": "@rasm/web-motion suites for springs, theme tokens, presence and layout in a real page, with the named states the workbench draws",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@rasm/testing": "workspace:*",
+        "@rasm/web-motion": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    }
+}

@@ -57,6 +57,7 @@
         "@rasm/testing": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@rasm/web-extension": "workspace:*",
+        "@rasm/web-motion": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/chrome": "catalog:",
         "@types/css-tree": "catalog:",
