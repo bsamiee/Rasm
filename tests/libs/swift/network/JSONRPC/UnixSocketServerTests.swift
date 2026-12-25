@@ -117,17 +117,28 @@ private func sorted(_ line: String?) throws -> String? {
         expectNoDifference(try String(contentsOf: link, encoding: .utf8), "keep")
     }
 
-    @Test func replacesTheFileOfAServerThatEndedAndRefusesOneThatRuns() async throws {
+    @Test func takesThePlaceOfAServerThatLeftItsFile() async throws {
         let folder = try TemporaryFolder.current.url
         let (ended, stale) = (folder.appending(component: "ended.sock"), folder.appending(component: "stale.sock"))
         try await serving(at: ended) { _ in try FileManager.default.linkItem(at: ended, to: stale) }
-        #expect(FileManager.default.fileExists(atPath: stale.path(percentEncoded: false)))
+        try #require(FileManager.default.fileExists(atPath: stale.path(percentEncoded: false)))
         try await serving(at: stale) { peer in
-            let refused = try await #require(throws: JSONRPCError.self) { try await Server(on: .socket(stale)) { (_: SocketRequest) in .value(nil) }.run() }
-            #expect(try #require(refused[case: \.socket]) == (stale, .addressInUse))
             try await peer.send(ping())
             let answer = try await peer.next()
             expectNoDifference(try sorted(answer), pong())
+        }
+    }
+
+    @Test func refusesTheNameOfAServerThatRunsAndLeavesItReachable() async throws {
+        let url = try TemporaryFolder.current.url.appending(component: "running.sock")
+        try await serving(at: url) { _ in
+            let refused = try await #require(throws: JSONRPCError.self) { try await Server(on: .socket(url)) { (_: SocketRequest) in .value(nil) }.run() }
+            #expect(try #require(refused[case: \.socket]) == (url, .addressInUse))
+            try await LinePeer.connected(to: .unix(path: url.path(percentEncoded: false))) { later in
+                try await later.send(ping())
+                let answer = try await later.next()
+                expectNoDifference(try sorted(answer), pong())
+            }
         }
     }
 
