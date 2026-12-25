@@ -13,12 +13,7 @@
 
     [part~='CommandPalette-header'] { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; padding-block: var(--space-xs); padding-inline: var(--space-s); }
 
-    [part~='CommandPalette-field'] {
-        flex: 1 1 10rem;
-        min-inline-size: 0;
-        font-size: max(1rem, var(--text-1));
-        outline: 0;
-    }
+    [part~='CommandPalette-field'] { flex: 1 1 10rem; min-inline-size: 0; font-size: max(1rem, var(--text-1)); outline: 0; }
 
     [part~='CommandPalette-progress'] {
         block-size: var(--border-width);

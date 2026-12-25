@@ -2,10 +2,10 @@ import { assert, it } from '@effect/vitest';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { FormField } from '@rasm/web-ui/form/field';
 import { Effect, Schema } from 'effect';
-import { Html, HtmlServer } from 'effect/ui/html';
+import { Component } from 'effect/ui';
+import { Html, HtmlCommand, HtmlServer } from 'effect/ui/html';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { Locator, TestHost } from 'effect/ui/testing';
-import { FocusedNotes } from '#/form/focused-notes.browser';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,6 +23,14 @@ const CustomField = Html.component({ name: 'CustomField', model: Schema.Null, me
             props: { label: 'Scale', description: 'Drawing scale ratio', path: ['sheet', 'scale'], required: true, errors: ['Required'] },
             view: (field) => field.root(h.div).children(field.label(h.label), field.description?.(h.p), field.error(h.div)?.children(field.errors.map((error) => h.p.key(error).children(error))), field.control(h.input).attrs({ type: 'text' })),
         }),
+});
+
+const NotesRef = Html.ref('FieldNotes', 'textarea');
+
+const FocusedNotes = Html.component({ name: 'FocusedNotes', model: Schema.Null, message: Schema.Never }).make({
+    init: ($) => $.set(null).run(HtmlCommand.focus(NotesRef, () => Component.noop)),
+    update: ($) => $.model,
+    view: (h) => FormField.Parts(h, { props: { label: 'Notes' }, view: (field) => field.root(h.div).children(field.label(h.label), field.control(h.textarea).ref(NotesRef)) }),
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -56,7 +64,7 @@ it.effect(
         assert.strictEqual(partsPlay.root.get(partsControl).tag, 'textarea');
         yield* partsPlay.expect(partsControl).toBeFocused();
 
-        const fieldPlay = yield* HtmlPlay.make(FormField, { label: 'Notes', type: 'textarea', ref: FocusedNotes.NotesRef, value: 'Initial' });
+        const fieldPlay = yield* HtmlPlay.make(FormField, { label: 'Notes', type: 'textarea', ref: NotesRef, value: 'Initial' });
         const fieldControl = HtmlLocator.role('textbox', { name: 'Notes' });
         assert.strictEqual(fieldPlay.root.get(fieldControl).tag, 'textarea');
         yield* fieldPlay.expect(fieldControl).toHaveValue('Initial');
