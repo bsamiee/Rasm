@@ -22,7 +22,7 @@ const LayerRows = Html.component({ name: 'LayerRows', props: Schema.Struct({ row
     view: (h, { log, current, frozen }) =>
         h.div.children(
             h.ul
-                .attr('aria-label', 'Layers')
+                .attrs({ 'aria-label': 'Layers', tabindex: '0' })
                 .style({ blockSize: '160px', overflow: 'auto', margin: '0', padding: '0' })
                 .onMount(Hover({ item: 'data-row', current, suppressed: frozen }).pipe(Mount.map((row) => Message.Pointed({ row }))))
                 .children(

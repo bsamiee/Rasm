@@ -82,7 +82,12 @@ const CardBoard = Html.component({
         const card = (id: string) => ({ 'data-drag-card': id, 'aria-label': id });
         const bounds = { userSelect: 'none', blockSize: '120px', inlineSize: '200px', overflow: 'auto', margin: '0', padding: '0', outline: '1px solid' } as const;
         const parts = {
-            list: (id: string) => h.div.key(id).attrs(card(id)).style({ display: id === folded ? 'none' : undefined, blockSize: '30.5px', margin: '4px', padding: '2px 7px', border: '1.5px solid' }).children(id),
+            list: (id: string) =>
+                h.div
+                    .key(id)
+                    .attrs(card(id))
+                    .style({ display: id === folded ? 'none' : undefined, blockSize: '30.5px', margin: '4px', padding: '2px 7px', border: '1.5px solid' })
+                    .children(id),
             chip: (id: string) =>
                 h.div
                     .key(id)
@@ -102,11 +107,11 @@ const CardBoard = Html.component({
                     .children(
                         id,
                         h.input.attrs({ 'aria-label': `Name of ${id}`, id: `name-${id}` }),
-                        h.input.attrs({ type: 'radio', name: `sheet-${id}`, value: 'A1' }),
-                        h.input.attrs({ type: 'radio', name: `sheet-${id}`, value: 'A2' }),
-                        h.select.children(h.option.children('Draft'), h.option.children('Issued')),
+                        h.input.attrs({ 'aria-label': `A1 for ${id}`, type: 'radio', name: `sheet-${id}`, value: 'A1' }),
+                        h.input.attrs({ 'aria-label': `A2 for ${id}`, type: 'radio', name: `sheet-${id}`, value: 'A2' }),
+                        h.select.attr('aria-label', `State of ${id}`).children(h.option.children('Draft'), h.option.children('Issued')),
                         h.canvas.attrs({ width: '4', height: '4' }),
-                        h.pre.style({ blockSize: '20px', overflow: 'auto' }).children('one\ntwo\nthree\nfour\nfive'),
+                        h.pre.attr('tabindex', '0').style({ blockSize: '20px', overflow: 'auto' }).children('one\ntwo\nthree\nfour\nfive'),
                     ),
             table: (id: string) =>
                 h.tr
@@ -116,7 +121,7 @@ const CardBoard = Html.component({
             grid: (id: string) => h.div.key(id).attrs(card(id)).style({ display: 'grid', gridColumn: '1 / -1', gridTemplateColumns: 'subgrid', border: '1px solid' }).children(h.span.children(id), h.span.children('A1'), h.span.children('1:50')),
         };
         const drawList = (name: string, ids: readonly string[]) => {
-            const holder = h.div.key(name).attrs({ 'data-drag-list': name, 'aria-label': name, role: 'group' }).style(bounds);
+            const holder = h.div.key(name).attrs({ 'data-drag-list': name, 'aria-label': name, role: 'group', tabindex: '0' }).style(bounds);
             const holders = {
                 list: () => holder.children(ids.map(parts.list)),
                 chip: () => holder.children(ids.map(parts.chip)),

@@ -16,6 +16,8 @@ const describe = RovingFocus.Event.match({ Moved: ({ id, shift, keepSelection })
 
 const changes: Record.ReadonlyRecord<string, typeof Message.Type> = { Delete: Message.Removed(), Insert: Message.Regrouped() };
 
+const SYMBOLS = { Rename: '✎', Delete: '✕', Drag: '☰', Retry: '↻' } as const;
+
 const SheetGrid = Html.component({
     name: 'SheetGrid',
     props: Schema.Struct({ ...RovingFocus.Args.fields, sheets: Schema.Array(Sheet), dir: Schema.optional(Schema.Literals(['ltr', 'rtl'])), gap: Schema.optional(Schema.Finite), width: Schema.optional(Schema.Finite), height: Schema.optional(Schema.Finite), checked: Schema.optional(Schema.Boolean) }),
@@ -49,7 +51,7 @@ const SheetGrid = Html.component({
                                   .attrs({ 'aria-label': `${control} ${id}`, [RovingFocus.widget]: control === 'Drag' ? 'inner' : '' })
                                   .disabled(control === 'Retry' && busy)
                                   .on('click', Message.Retried())
-                                  .children(control),
+                                  .children(SYMBOLS[control]),
                     ),
                 ),
         ];

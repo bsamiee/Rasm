@@ -31,7 +31,12 @@ const OffsetField = Html.component({ name: 'OffsetField', props: Schema.Struct({
                     .style({ inlineSize: '160px', blockSize: '40px', cursor: 'ew-resize' })
                     .onMount(Scrub({ ...args, value }).pipe(Mount.map((event) => Message.Scrubbed({ event }))))
                     .children(`${value}`),
-                others === undefined ? undefined : h.button.on('click', Message.Written({ value: others })).children('Write from elsewhere'),
+                others === undefined
+                    ? undefined
+                    : h.button
+                          .style({ minBlockSize: '24px' })
+                          .on('click', Message.Written({ value: others }))
+                          .children('Write from elsewhere'),
                 h.output.attr('aria-label', 'Reports').children(log.join(' | ')),
             );
     },
