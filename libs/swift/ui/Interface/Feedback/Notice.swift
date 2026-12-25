@@ -42,13 +42,19 @@ public struct Notice: Sendable {
         }
     }
 
+    @MemberwiseInit(.public) public struct Action: Sendable {
+        @Init(.public, label: "_") fileprivate let title: LocalizedStringResource
+        @Init(.public, default: nil) fileprivate let role: ButtonRole?
+        @Init(.public) fileprivate let perform: @MainActor @Sendable () -> Void
+    }
+
     fileprivate let title: LocalizedStringResource
     fileprivate let message: LocalizedStringResource?
     fileprivate let severity: Severity
     fileprivate let image: Image?
     fileprivate let details: LocalizedStringResource?
     let progress: Progress?
-    fileprivate let action: (title: LocalizedStringResource, perform: @MainActor @Sendable () -> Void)?
+    fileprivate let actions: [Action]
 
     fileprivate var announcement: AttributedString {
         let traits = severity.traits
@@ -61,8 +67,8 @@ public struct Notice: Sendable {
 extension Notice {
     public init(
         _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, severity: Severity = .information, image: Image? = nil, details: LocalizedStringResource? = nil,
-        progress: Progress? = nil, action: (title: LocalizedStringResource, perform: @MainActor @Sendable () -> Void)? = nil
-    ) { self.init(title: title, message: message, severity: severity, image: image, details: details, progress: progress.map { $0.value.map(Progress.fraction) ?? .indeterminate }, action: action) }
+        progress: Progress? = nil, actions: [Action] = []
+    ) { self.init(title: title, message: message, severity: severity, image: image, details: details, progress: progress.map { $0.value.map(Progress.fraction) ?? .indeterminate }, actions: actions) }
 }
 
 @MemberwiseInit(.public) public struct NoticeMetrics: Hashable, Sendable {
@@ -83,7 +89,7 @@ public struct NoticeBanner: View {
         case progress
         case disclosure
         case details
-        case action
+        case action(Int)
         case dismiss
     }
 
@@ -120,11 +126,13 @@ public struct NoticeBanner: View {
                     .foregroundStyle(colors.primary)
             }
         }
-        let action = notice.action.map { action in
-            reading(.action) {
-                Button(action.title) {
-                    action.perform()
-                    complete?()
+        let actions = LayoutThatFits(in: .horizontal, HStackLayout(spacing: spacing), VStackLayout(alignment: .leading, spacing: spacing)) {
+            ForEach(Array(notice.actions.enumerated()), id: \.offset) { offset, action in
+                reading(.action(offset)) {
+                    Button(action.title, role: action.role) {
+                        action.perform()
+                        complete?()
+                    }
                 }
             }
         }
@@ -137,10 +145,10 @@ public struct NoticeBanner: View {
             }
             notice.message.map { message in reading(.message) { Text(message).font(fonts.callout).foregroundStyle(colors.secondary) } }
             notice.progress.map { progress in
-                reading(.progress) { ProgressView(value: progress.value).progressViewStyle(.meter(tone: traits.role)).accessibilityLabel(Text("Loading", bundle: .module)) }
+                reading(.progress) { ProgressView(value: progress.value).progressViewStyle(.meter(tint: traits.role)).accessibilityLabel(Text("Loading", bundle: .module)) }
             }
             details
-            action
+            notice.actions.isEmpty ? nil : actions
         }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.contentPadding).surface(tier, in: theme.surfaceShape(.card)).onChange(
             of: isReading, initial: true
         ) { overlay?.holdReading(isReading) }.onDisappear { overlay?.holdReading(false) }.accessibilityElement(children: .contain)
@@ -170,9 +178,9 @@ extension OverlayController {
         let metrics = metrics ?? scope.environment.configuredTheme.notice
         let edge: Edge = overlay.placement.point.map { $0.y < 0.5 } == true ? .top : .bottom
         let timeout: Duration? =
-            switch (lifetime, notice.severity, notice.details, notice.progress, notice.action) {
+            switch (lifetime, notice.severity, notice.details, notice.progress, notice.actions.isEmpty) {
             case (.after(let duration), _, _, _, _): duration
-            case (.automatic, .information, nil, nil, nil), (.automatic, .success, nil, nil, nil):
+            case (.automatic, .information, nil, nil, true), (.automatic, .success, nil, nil, true):
                 NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled ? nil : metrics.automaticTimeout
             case (.automatic, _, _, _, _), (.persistent, _, _, _, _): nil
             }

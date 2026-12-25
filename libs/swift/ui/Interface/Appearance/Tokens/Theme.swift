@@ -22,6 +22,7 @@ public import SwiftUI
     public var badge: BadgeMetrics = .init()
     public var marquee: Marquee = .init()
     public var notice: NoticeMetrics = .init()
+    public var placeholder: PlaceholderMetrics = .init()
     public var progress: ProgressMetrics = .init()
     public var steps: StepProgressMetrics = .init()
     public var glyphSize: CGFloat? = nil

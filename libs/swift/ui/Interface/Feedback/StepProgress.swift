@@ -79,10 +79,25 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
             case (.horizontal, false):
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 0) { ForEach(steps.enumerated(), id: \.element.id) { offset, step in column(step, offset: offset) } }
+                    markers
                     timeline(timePlacement: .below)
                 }
             }
         }.accessibilityElement(children: .contain)
+    }
+
+    private var markers: some View {
+        VStack(spacing: theme.spacing.xs) {
+            HStack(spacing: metrics.connectorGap ?? theme.spacing.xs) {
+                ForEach(steps.enumerated(), id: \.element.id) { offset, step in
+                    offset == 0
+                        ? nil
+                        : Rectangle().fill(theme.colors[connection(at: offset - 1)]).frame(minWidth: theme.spacing.sm, maxWidth: .infinity).frame(height: connectorThickness).accessibilityHidden(true)
+                    mark(status(step), for: step).accessibilityHidden(false).accessibilityRepresentation { content(step).accessibilityValue(readout(of: status(step), at: offset)) }
+                }
+            }
+            steps.first { status($0) == .current }.map { content($0).font(theme.typography.caption).accessibilityHidden(true) }
+        }
     }
 
     private func timeline(timePlacement: StepTimePlacement) -> some View {
@@ -149,5 +164,3 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
         return Text("\(position): \(Text(status.traits.label))", bundle: .module)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------

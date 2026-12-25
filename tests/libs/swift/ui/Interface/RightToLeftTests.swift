@@ -25,7 +25,7 @@ extension Raster { fileprivate var mirrored: Self { Self(width: width, height: h
     @Test(arguments: [0, 0.25, 1]) func aMarqueeAndARunningMeterTravelTheOtherWay(progress: Double) throws {
         let size = CGSize(width: 80, height: 10)
         let marquee = MarqueeRow(content: Rectangle().fill(.red).frame(width: 10, height: 10), gap: 20, distance: 30, travelled: progress)
-        let meter = IndeterminateMark(form: .rule, tint: Theme().colors.accent, size: size, scale: 0.25, phase: 0.25 + progress / 2)
+        let meter = IndeterminateMark(form: .rule, edge: .leading, tint: AnyShapeStyle(.red), size: size, scale: 0.25, phase: 0.25 + progress / 2)
         try [AnyView(marquee), AnyView(meter)].forEach { mark in
             let row = mark.frame(maxWidth: .infinity, alignment: .leading)
             let leftToRight = try Offscreen().raster(of: row, size: size)

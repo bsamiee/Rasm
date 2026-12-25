@@ -16,12 +16,18 @@ public import SwiftUI
         case bounce
     }
 
+    public enum Overflow: Hashable, Sendable {
+        case truncate
+        case fade
+    }
+
     public var speed: CGFloat = 32
     public var pause: Duration = .seconds(1.5)
     public var repeats: Int? = 1
     public var gap: CGFloat? = nil
     public var fadeWidth: CGFloat? = nil
     public var maximumFadeFraction: CGFloat = 0.5
+    public var overflow: Overflow = .truncate
 }
 
 struct MarqueeRow<Content: View>: View {
@@ -100,11 +106,20 @@ private struct MarqueeModifier: ViewModifier {
         let mayMove = isEnabled && motionPolicy.permitsMotion && !renderActivity.isPaused && !isVoiceOverEnabled
         let isCutOff = containerWidth > 0 && overflow > pixelLength
         let run =
-            isTriggered && mayMove && isCutOff && marquee.speed > 0 ? MarqueeLaps.Run(distance: distance, travelTime: .seconds(distance / marquee.speed), pause: marquee.pause, returns: travel == .bounce) : nil
+            isTriggered && mayMove && isCutOff && marquee.speed > 0
+            ? MarqueeLaps.Run(distance: distance, travelTime: .seconds(distance / marquee.speed), pause: marquee.pause, returns: travel == .bounce) : nil
         let current = laps.current(run)
         let fade = min(marquee.maximumFadeFraction, (marquee.fadeWidth ?? spacing.md) / max(containerWidth, 1))
 
-        content.lineLimit(1).truncationMode(.tail).opacity(current == nil ? 1 : 0).frame(minWidth: 0, maxWidth: .infinity, alignment: alignment).overlay(alignment: .leading) {
+        let fades = marquee.overflow == .fade && isCutOff
+        let resting = content.lineLimit(1).truncationMode(.tail).opacity(current == nil && !fades ? 1 : 0).frame(minWidth: 0, maxWidth: .infinity, alignment: alignment)
+
+        resting.overlay(alignment: .leading) {
+            fades && current == nil
+                ? content.lineLimit(1).fixedSize().frame(width: containerWidth, alignment: .leading).mask {
+                    LinearGradient(stops: [.init(color: .black, location: 1 - fade), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
+                }.accessibilityHidden(true).allowsHitTesting(false) : nil
+        }.overlay(alignment: .leading) {
             current.map { run in
                 PhaseAnimator([0.0, 1.0]) { travelled in
                     MarqueeRow(content: content, gap: gap, distance: run.distance, travelled: travelled)

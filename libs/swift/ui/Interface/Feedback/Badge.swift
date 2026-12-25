@@ -44,6 +44,30 @@ public struct Badge<Leading: View, Trailing: View>: View {
     private let leading: Leading
     private let trailing: Trailing
 
+    public var body: some View {
+        let hasAccessories = Leading.self != EmptyView.self || Trailing.self != EmptyView.self || onRemove != nil
+        let label = accessibilityTitle ?? title
+        let removeLabel = Text("Remove \(label)", bundle: .module)
+
+        BadgeSurface(tone: tone, tint: tint, appearance: appearance, showsStatusDot: showsStatusDot, isSelected: isSelected) {
+            leading
+            title.accessibilityLabel(label).accessibilityValue(accessibilityStatus ?? Text(verbatim: ""), isEnabled: accessibilityStatus != nil).accessibilityAddTraits(isSelected ? .isSelected : [])
+            trailing
+            onRemove.map { remove in
+                Button(action: remove) { ActionIconLabel(systemImage: "xmark", title: removeLabel).fontWeight(.semibold).imageScale(.small) }.buttonStyle(.borderless).help(removeLabel)
+            }
+        }.accessibilityElement(children: hasAccessories ? .contain : .combine)
+    }
+}
+
+private struct BadgeSurface<Content: View>: View {
+    let tone: SolvedColorScheme.Role
+    let tint: AdaptiveColor?
+    let appearance: BadgeAppearance
+    var showsStatusDot = false
+    let isSelected: Bool
+    @ContentBuilder let content: () -> Content
+
     @Environment(\.theme) private var theme
     @Environment(\.theme.badge) private var badgeMetrics
     @Environment(\.fontResolutionContext) private var fontContext
@@ -52,15 +76,13 @@ public struct Badge<Leading: View, Trailing: View>: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @Environment(\.isEnabled) private var isEnabled
 
-    public var body: some View {
+    var body: some View {
         let shape = Capsule()
         let (colors, fonts, spacing) = (theme.colors, theme.typography, theme.spacing)
         let color = tint ?? colors[tone]
         let preferred = tint ?? colors[tone == .secondary ? .primary : tone]
-        let (symbol, wash) = tone.status
-        let hasAccessories = Leading.self != EmptyView.self || Trailing.self != EmptyView.self || onRemove != nil
+        let (symbol, wash, _) = tone.status
         let metrics = badgeMetrics.resolvedInsets(for: controlSize, spacing: spacing)
-        let font = fonts.font(for: metrics.role)
         let mark = max(pixelLength, (fonts.opticalCapHeight(for: metrics.role, in: fontContext) * badgeMetrics.statusDotCapHeightScale).rounded(toPixel: pixelLength))
         let style: (fill: AdaptiveColor?, glass: SurfaceStyle.Tier?, ink: AdaptiveColor, border: AdaptiveColor, drawsBorder: Bool) =
             switch appearance {
@@ -71,30 +93,21 @@ public struct Badge<Leading: View, Trailing: View>: View {
             }
         let backdrop = style.fill ?? colors.surface
         let (textColor, markColor) = isEnabled ? (style.ink, color) : (colors.disabled, colors.disabled)
-        let ink = colors.foreground(textColor, on: backdrop)
         let markInk = colors.foreground(markColor, on: backdrop, requirement: .ui)
-        let label = accessibilityTitle ?? title
-        let removeLabel = Text("Remove \(label)", bundle: .module)
 
         HStack(spacing: spacing.xs) {
             switch (showsStatusDot, differentiateWithoutColor ? symbol : nil) {
-            case (_, let symbol?): Image(systemName: symbol).font(font).foregroundStyle(markInk).accessibilityHidden(true)
+            case (_, let symbol?): Image(systemName: symbol).foregroundStyle(markInk).accessibilityHidden(true)
             case (true, nil): Circle().fill(markInk).frame(width: mark, height: mark).accessibilityHidden(true)
             case (false, nil): EmptyView()
             }
-            leading
-            title.font(font).lineLimit(1).accessibilityLabel(label).accessibilityValue(accessibilityStatus ?? Text(verbatim: ""), isEnabled: accessibilityStatus != nil).accessibilityAddTraits(
-                isSelected ? .isSelected : [])
-            trailing
-            onRemove.map { remove in
-                Button(action: remove) { ActionIconLabel(systemImage: "xmark", title: removeLabel).font(font.weight(.semibold)).imageScale(.small) }.buttonStyle(.borderless).help(removeLabel)
-            }
-        }.foregroundStyle(ink).padding(.horizontal, metrics.horizontal).padding(.vertical, metrics.vertical).background {
-            style.fill.map { fill in shape.fill(fill) }
-            style.glass.map { tier in SwiftUI.Color.clear.surface(tier, in: shape) }
-        }.hairlineBorder(isSelected ? colors.accent : style.border, in: shape, widthMultiplier: isSelected || style.drawsBorder ? badgeMetrics.borderWidthMultiplier : 0).accessibilityElement(
-            children: hasAccessories ? .contain : .combine
-        ).selectionCue(isSelected, in: shape)
+            content()
+        }.font(fonts.font(for: metrics.role)).lineLimit(1).foregroundStyle(colors.foreground(textColor, on: backdrop)).padding(.horizontal, metrics.horizontal).padding(.vertical, metrics.vertical)
+            .background {
+                style.fill.map { fill in shape.fill(fill) }
+                style.glass.map { tier in SwiftUI.Color.clear.surface(tier, in: shape) }
+            }.hairlineBorder(isSelected ? colors.accent : style.border, in: shape, widthMultiplier: isSelected || style.drawsBorder ? badgeMetrics.borderWidthMultiplier : 0).selectionCue(
+                isSelected, in: shape)
     }
 }
 
@@ -129,17 +142,37 @@ extension Badge where Leading == EmptyView, Trailing == EmptyView {
     }
 }
 
+public struct BadgeToggleStyle: ToggleStyle {
+    fileprivate let tone: SolvedColorScheme.Role
+    fileprivate let tint: AdaptiveColor?
+    fileprivate let appearance: BadgeAppearance
+
+    public func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            BadgeSurface(tone: tone, tint: tint, appearance: appearance, isSelected: configuration.isOn) { configuration.label }
+        }.buttonStyle(.plain).accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SolvedColorScheme.Role {
-    var status: (symbol: String?, wash: SolvedColorScheme.Role) {
+    var status: (symbol: String?, wash: Self, label: LocalizedStringResource?) {
         switch self {
-        case .accent: (nil, .highlight)
-        case .info: ("info.circle.fill", .disabledSurface)
-        case .success: ("checkmark.circle.fill", .disabledSurface)
-        case .warning: ("exclamationmark.triangle.fill", .disabledSurface)
-        case .destructive: ("xmark.octagon.fill", .destructiveSurface)
-        default: (nil, .disabledSurface)
+        case .accent: (nil, .highlight, nil)
+        case .info: ("info.circle.fill", .disabledSurface, .information)
+        case .success: ("checkmark.circle.fill", .disabledSurface, .success)
+        case .warning: ("exclamationmark.triangle.fill", .disabledSurface, .warning)
+        case .destructive: ("xmark.octagon.fill", .destructiveSurface, .error)
+        default: (nil, .disabledSurface, nil)
         }
+    }
+}
+
+extension ToggleStyle where Self == BadgeToggleStyle {
+    public static func badge(_ appearance: BadgeAppearance = .subtle, tone: SolvedColorScheme.Role = .accent, tint: AdaptiveColor? = nil) -> Self {
+        Self(tone: tone, tint: tint, appearance: appearance)
     }
 }
