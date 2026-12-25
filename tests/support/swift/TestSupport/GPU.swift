@@ -13,7 +13,11 @@ public struct GPU: CaseResource {
         @Init(.public, escaping: true) fileprivate let isMet: @Sendable (any MTLDevice) -> Bool
     }
 
-    private static let turn = MachineLock(.temporaryDirectory.appending(component: "gpu-tests.lock"))
+    private static let bootSession = String(unsafeUninitializedCapacity: 64) { bytes in
+        var size = bytes.count
+        return unsafe sysctlbyname("kern.bootsessionuuid", bytes.baseAddress, &size, nil, 0) == 0 ? size - 1 : 0
+    }
+    private static let turn = MachineLock(.temporaryDirectory.appending(component: "gpu-tests.lock"), epoch: bootSession)
     private static let limit = Duration.seconds(3)
     private static let commands = Watchdog(limit: limit)
 
@@ -28,25 +32,30 @@ public struct GPU: CaseResource {
     }
 
     public static func provide(_ need: Need, to body: @Sendable (Self) async throws -> Void) async throws {
+        try #require(ProcessInfo.processInfo.environment["GPU_TESTS"] == "1", "A GPU case can take the screen from whoever uses this Mac. Set TEST_RUNNER_GPU_TESTS=1 where nobody does")
         let gpu = try shared.get()
         try #require(need.isMet(gpu.device), "\(gpu.device.name) lacks \(need.feature)")
-        switch (held == nil, ExitTest.current == nil) {
-        case (true, true): try await turn.withLock(recover: gpu.expectAnswer) { try await body(gpu) }
-        case (true, false): try await turn.withParentLock(recover: gpu.expectAnswer) { try await body(gpu) }
-        case (false, _): try await body(gpu)
+        switch held {
+        case nil: try await turn.withLock(recover: gpu.expectAnswer) { try await body(gpu) }
+        case .some: try await body(gpu)
         }
     }
 
-    private func expectAnswer() async throws {
+    private func expectAnswer(after holder: String) async throws {
         let (answers, answer) = AsyncStream<Result<Void, any Error>>.makeStream()
         Task { answer.yield(await Result { try await send(resident: []) { _ in } }) }
-        let silence = Task { answer.yield(await Result { try await Task.sleep(for: Self.limit) }.flatMap { .failure(NoAnswer()) }) }
+        let silence = Task { answer.yield(await Result { try await Task.sleep(for: Self.limit) }.flatMap { .failure(Unanswered(holder: holder)) }) }
         defer { silence.cancel() }
         try #require(await answers.first { _ in true }, "The case was cancelled before the GPU answered").get()
+        Issue.record("\(holder) held the GPU and ended unfinished, and the GPU answers again", severity: .warning)
     }
 }
 
-public struct NoAnswer: Error, CustomStringConvertible { public var description: String { "An earlier GPU case ended unfinished, and the GPU answers no small command since" } }
+public struct Unanswered: Error, CustomStringConvertible {
+    fileprivate let holder: String
+
+    public var description: String { "\(holder) held the GPU and ended unfinished, and the GPU has answered no command since" }
+}
 
 extension Trait where Self == Scoped<GPU> {
     public static var gpu: Self { Self(.metal4) }

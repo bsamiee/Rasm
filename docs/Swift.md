@@ -297,7 +297,8 @@ Suites, fixtures, and runs:
 - Plans list whole targets
 - Use `.gpu` for a Metal 4 device and `.gpu(_:isMet:)` for another requirement. Cases fail on a device without it
 - GPU cases run one at a time over all suites and processes of a Mac, and after one that ended its process the next first awaits an empty command
-- No case sends a GPU command that cannot end, as ending its process can leave the GPU held. Prove limits with an endless loop on the CPU
+- GPU cases refuse to run until `TEST_RUNNER_GPU_TESTS=1` states that nobody uses the Mac's screen, as an endless command can outlive its process
+- No case sends a GPU command that cannot end, and proofs of a limit hang the CPU
 - Cases that can hang or crash run in a child, `await #expect(processExitsWith: .success) { try await GPU.provide(.metal4) { gpu in … } }`
 - `Watchdog(limit:).run { … }` ends the process of work past its limit, as `.timeLimit` waits for blocked code and an exit test waits for its child
 - Tables of refused arguments come from the accepted range (`(0.0...1).valuesOutside`), which holds its neighbors, extremes, infinities and NaN
