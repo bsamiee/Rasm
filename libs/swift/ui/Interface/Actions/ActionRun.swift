@@ -8,6 +8,7 @@ public import Observation
 public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
     case ignoreWhileRunning
     case restartLatest
+    case cancelWhileRunning
 }
 
 @MainActor @Observable public final class ActionRun {
@@ -59,7 +60,7 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
         onCompletion: @escaping @MainActor (Result<Void, Failure>?) -> Void
     ) -> Bool {
         switch (isRunning, policy) {
-        case (true, .ignoreWhileRunning): return false
+        case (true, .ignoreWhileRunning), (true, .cancelWhileRunning): return false
         case (false, _), (true, .restartLatest):
             let started = ProgressManager(totalCount: nil)
             (progress, phase) = (started, .running)

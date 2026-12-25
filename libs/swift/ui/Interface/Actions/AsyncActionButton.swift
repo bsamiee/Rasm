@@ -39,6 +39,7 @@ public enum ControlShape: Hashable, CaseIterable, Sendable {
         public var controlSize: ControlSize = .mini
         public var delay: Duration = .milliseconds(200)
         public var minimumDuration: Duration = .milliseconds(300)
+        public var stopSymbol: String = "xmark"
     }
 
     public static let standard = Self()
@@ -159,11 +160,14 @@ private struct SquareControlLayout: Layout {
 private struct ActionLabel<Title: View>: View {
     let run: ActionRun
     let isIndicated: Bool
+    let isStoppable: Bool
+    let isHovered: Bool
     let title: Title
 
     @Environment(\.actionPresentation) private var presentation
     @Environment(\.buttonMetrics) private var metrics
     @Environment(\.configuredTheme.spacing) private var spacing
+    @Environment(\.isFocused) private var isFocused
 
     var body: some View {
         switch presentation.indicator?.placement {
@@ -200,7 +204,14 @@ private struct ActionLabel<Title: View>: View {
             case .succeeded: reached.map { _ in 1.0 }
             case .idle, .running, .failed: reached
             }
-        return presentation.indicator.map { look in ProgressView(value: fraction).progressViewStyle(.circular).controlSize(look.controlSize).accessibilityHidden(true) }
+        return presentation.indicator.map { look in
+            ZStack {
+                switch isStoppable && (isHovered || isFocused) {
+                case true: SystemSymbol(look.stopSymbol).resolved
+                case false: ProgressView(value: fraction).progressViewStyle(.circular).controlSize(look.controlSize)
+                }
+            }.accessibilityHidden(true)
+        }
     }
 
     @ContentBuilder private var warning: some View {
@@ -225,6 +236,7 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
     @Environment(\.isEnabled) private var isEnabled
     @State private var held = ActionRun()
     @State private var indicatedSince: ContinuousClock.Instant?
+    @State private var isHovered = false
 
     public init(
         role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, run: ActionRun? = nil, cancelsOnDisappear: Bool = false, onFailure: (@MainActor (Failure) -> Void)? = nil,
@@ -251,6 +263,7 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         let owner = ObjectIdentifier(held)
         let execution = run.execution
         let isIndicated = indicatedSince != nil && presentation.indicator != nil
+        let isStoppable = concurrency == .cancelWhileRunning && run.isRunning
         let hidesTitle =
             switch presentation.indicator?.placement {
             case .inPlaceOfLabel?: isIndicated
@@ -277,17 +290,21 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         }
         run.attach(owner, action: start)
         return Button(role: role) {
-            _ = start()
+            switch isStoppable {
+            case true: run.cancel()
+            case false: _ = start()
+            }
         } label: {
-            ActionLabel(run: run, isIndicated: isIndicated, title: label)
+            ActionLabel(run: run, isIndicated: isIndicated, isStoppable: isStoppable, isHovered: isHovered, title: label)
         }.accessibilityAddTraits(run.isRunning ? .updatesFrequently : []).accessibilityLabel { existing in
+            isStoppable ? Text("Stop", bundle: .module) : nil
             switch hidesTitle {
             case true: label
             case false: existing
             }
-        }.accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).environment(\.actionExecution, execution).environment(\.actionStatusMessage, run.statusMessage).task(
-            id: run.isRunning
-        ) {
+        }.onHover { isInside in isHovered = isInside }.accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).environment(\.actionExecution, execution).environment(
+            \.actionStatusMessage, run.statusMessage
+        ).task(id: run.isRunning) {
             let look = presentation.indicator ?? .init()
             let now = ContinuousClock.now
             let due = run.isRunning ? now + look.delay : indicatedSince.map { since in since + look.minimumDuration } ?? now
