@@ -65,12 +65,14 @@ private actor InMemoryClient: ProviderClient {
 @MainActor private struct Running {
     let store: AccountStore
     let client: InMemoryClient
+    let conditions: AsyncStream<RefreshSchedule.Conditions>.Continuation
 
     static func store(
-        _ emails: [String], active: String? = nil, signsInAs: String? = nil, refusesWrites: Bool = false, concurrentReads: Int = 2, folder: URL,
-        readUsage: @escaping @Sendable (UUID) async throws -> AccountUsage = { _ in AccountUsage(observedAt: .testEpoch) }, _ body: (Running) async throws -> Void
+        _ emails: [String], active: String? = nil, usage: AccountUsage = AccountUsage(observedAt: .now), signsInAs: String? = nil, refusesWrites: Bool = false, concurrentReads: Int = 2,
+        clock: any Clock<Duration> = SuspendingClock(), folder: URL, readUsage: @escaping @Sendable (UUID) async throws -> AccountUsage = { _ in AccountUsage(observedAt: .testEpoch) },
+        _ body: (Running) async throws -> Void
     ) async throws {
-        let models = try emails.map { email in AccountModel(Account(id: UUID(), provider: .claude, identity: try identity(email)), usage: AccountUsage(observedAt: .now)) }
+        let models = try emails.map { email in AccountModel(Account(id: UUID(), provider: .claude, identity: try identity(email)), usage: usage) }
         let records = try JSONEncoder().encode(["records": models])
         try records.write(to: folder.appending(path: "accounts.json"))
         let logins =
@@ -79,9 +81,9 @@ private actor InMemoryClient: ProviderClient {
         let client = InMemoryClient(Dictionary(uniqueKeysWithValues: logins), signsInAs: try signsInAs.map(identity), refusesWrites: refusesWrites, readUsage: readUsage)
         let store = AccountStore(state: folder, concurrentReads: concurrentReads)
         let conditions = AsyncStream<RefreshSchedule.Conditions>.makeStream()
-        let work = Task { await store.run(clients: { [client] }, conditions: conditions.stream) }
+        let work = Task { await store.run(clients: { [client] }, conditions: conditions.stream, clock: clock) }
         await until { store.phase.is(\.ready) }
-        let outcome = await Result { try await body(Running(store: store, client: client)) }
+        let outcome = await Result { try await body(Running(store: store, client: client, conditions: conditions.continuation)) }
         work.cancel()
         await work.value
         try outcome.get()
@@ -162,6 +164,28 @@ private actor InMemoryClient: ProviderClient {
         expectNoDifference(overlap.withLock { held in held.most }, 2)
     }
 
+    @Test func failedReadAndPassedResetRestBeforeTheNextAttempt() async throws {
+        let (pauses, pause) = Call<Duration, Void>.held()
+        let reads = Mutex(0)
+        let passed = AccountUsage(windows: [try RateLimitWindow(kind: .weekly, percent: 40, resetsAt: .now.addingTimeInterval(-50))], observedAt: .now.addingTimeInterval(-100))
+        try await Running.store(
+            ["ada"], active: "ada", usage: passed, clock: HeldClock(pause: pause), folder: TemporaryFolder.current.url,
+            readUsage: { _ in
+                reads.withLock { count in count += 1 }
+                throw AccountError.usageUnavailable(.claude)
+            }
+        ) { running in
+            running.conditions.yield(.init(displayIsAwake: true, networkIsReachable: true, savesEnergy: false))
+            let rests = await Array(
+                pauses.prefix(6).map { @Sendable pause in
+                    pause.answer()
+                    return pause.input
+                })
+            expectNoDifference(rests.filter { rest in rest < RefreshSchedule.spacing.active }, [.zero])
+        }
+        expectNoDifference(reads.withLock(\.self), 1)
+    }
+
     // --- [SIGN_IN]
 
     @Test func newSignInAddsOneAccountAndReleasesNoSavedLogin() async throws {
@@ -204,8 +228,8 @@ private actor InMemoryClient: ProviderClient {
         let file = try TemporaryFolder.current.url.appending(path: "accounts.json")
         try Data("{".utf8).write(to: file)
         let store = try AccountStore(state: TemporaryFolder.current.url)
-        await store.run(clients: { [InMemoryClient([:])] }, conditions: AsyncStream.makeStream().stream)
-        #expect(store.phase.is(\.unavailable))
+        await store.run(clients: { () async throws(AccountError) in throw .keyringStorage }, conditions: AsyncStream.makeStream().stream)
+        #expect(store.phase[case: \.unavailable]?.is(\.decoding) == true)
         expectNoDifference(try Data(contentsOf: file), Data("{".utf8))
     }
 }

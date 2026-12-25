@@ -152,7 +152,7 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "Applications", "Concurrency", "Encoding", "Files", "Host", "Hosting", "Interface", "JSONRPC", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
                 "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tracing"
             ], exclude: ["AGENTS.md", "CLAUDE.md", "icons", "RelayMain.swift"], packageAccess: false, swift: resourceSwiftSettings + [.defaultIsolation(MainActor.self)]),
-        ["Hosting", "Interface", "CasePathsCore", "IdentifiedCollections", "OrderedCollections"]
+        ["Concurrency", "Encoding", "Interface", "AsyncAlgorithms", "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "Subprocess"]
     ),
 
     // --- [DATA]
