@@ -89,6 +89,14 @@ describe(AutomationError, () => {
     });
 });
 
+describe('AutomationError.Thrown', () => {
+    it('leaves the error of another package to the schema beside it', () => {
+        class RefusedError extends Schema.TaggedError<RefusedError, { readonly brand: unique symbol }>()('RefusedError', { subject: Schema.String }) {}
+        const either = Schema.toCodecJson(Schema.Union([AutomationError.Thrown, RefusedError]));
+        assertInstanceOf(Schema.decodeSync(either)({ _tag: 'RefusedError', subject: 'preferences level' }), RefusedError);
+    });
+});
+
 describe('AutomationError.Result', () => {
     const unknown = Schema.toCodecJson(AutomationError.Result(Schema.Unknown));
 

@@ -75,16 +75,12 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
             }),
         ),
     );
-    static readonly Thrown: Schema.Codec<AutomationError | SearchError, unknown> = Schema.Union([
-        SearchError,
-        AutomationError.Json,
-        Schema.Json.pipe(Schema.decodeTo(Schema.toType(AutomationError), SchemaTransformation.transform({ decode: (unread) => AutomationError.make({ domain: 'Defect', reason: { _tag: 'foreign' }, message: textOf(unread) }), encode: Struct.get('message') }))),
-    ]);
+    static readonly Thrown: Schema.Codec<AutomationError | SearchError, unknown> = Schema.Union([SearchError, AutomationError.Json]);
     static readonly Result = <A extends Schema.Top>(value: A): Schema.Codec<Result.Result<A['Type'], AutomationError | SearchError>, unknown, A['DecodingServices'], A['EncodingServices']> =>
         Schema.Union([
             Schema.Unknown.pipe(
                 Schema.refine((input): input is { readonly $error: unknown } => Predicate.hasProperty(input, '$error') && Struct.keys(input).length === 1, { expected: '$error alone' }),
-                Schema.decodeTo(Schema.Struct({ $error: AutomationError.Thrown })),
+                Schema.decodeTo(Schema.Struct({ $error: Schema.Union([AutomationError.Thrown, Unread]) })),
                 Schema.decodeTo(Schema.toType(Schema.Result(Schema.Never, AutomationError.Thrown)), SchemaTransformation.transform({ decode: ({ $error }) => Result.fail($error), encode: (failed) => ({ $error: Result.merge(failed) }) })),
             ),
             value.pipe(Schema.decodeTo(Schema.toType(Schema.Result(value, Schema.Never)), SchemaTransformation.transform({ decode: Result.succeed, encode: Result.merge }))),
@@ -114,6 +110,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
 const isNamed = Schema.is(Schema.Literals(Struct.keys(Struct.omit(SEVERITY, ['foreign', 'reported']))));
 const isThrown = Schema.is(Schema.Union([AutomationError, SearchError]));
 const textOf = (value: unknown) => (Predicate.isString(value) ? value : Formatter.format(value));
+const Unread = Schema.Json.pipe(Schema.decodeTo(Schema.toType(AutomationError), SchemaTransformation.transform({ decode: (unread) => AutomationError.make({ domain: 'Defect', reason: { _tag: 'foreign' }, message: textOf(unread) }), encode: Struct.get('message') })));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
