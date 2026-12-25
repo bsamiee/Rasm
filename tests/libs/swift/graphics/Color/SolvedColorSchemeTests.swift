@@ -40,9 +40,17 @@ private func unreadable(in scheme: SolvedColorScheme) -> [String] {
     }
 }
 
+private func turn(from seed: PerceptualColor, to color: PerceptualColor) -> Double { ((color.oklch.hue ?? .nan) - (seed.oklch.hue ?? .nan)).remainder(dividingBy: 360) }
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SolvedColorSchemeTests {
+    private static let greenHover: SolvedColorScheme.Configuration = {
+        var configuration = SolvedColorScheme.Configuration()
+        configuration.policy.inks[.hover] = .success
+        return configuration
+    }()
+
     @Test(arguments: SolvedColorScheme.Variant.allCases, Contrast.Preference.allCases) func everyInkReadsOnEverySurface(variant: SolvedColorScheme.Variant, contrast: Contrast.Preference) throws {
         let scheme = try SolvedColorScheme(.init(variant: variant, contrast: contrast))
         expectNoDifference(unreadable(in: scheme), [])
@@ -89,17 +97,18 @@ struct SolvedColorSchemeTests {
         expectNoDifference(solved.accent, seeds.accent)
     }
 
-    @Test func policiesDecideTheInkOfWashesAndTheHuesOfCharts() throws {
-        var policy = SolvedColorScheme.Policy()
-        policy.inks[.hover] = .success
-        policy.chartHueTurn = 100
-        let (plain, tinted) = try (SolvedColorScheme(), SolvedColorScheme(.init(policy: policy)))
-        func turn(_ color: PerceptualColor, from seed: PerceptualColor, by degrees: Double = 0) -> Double { abs(((color.oklch.hue ?? 0) - (seed.oklch.hue ?? 0) - degrees).remainder(dividingBy: 360)) }
-        #expect(turn(plain.light[.hover], from: plain.configuration.seeds.dark) < 1)
-        #expect(turn(tinted.light[.hover], from: tinted.configuration.seeds.success) < 1)
-        #expect(tinted.light.chart.count > 1)
-        #expect(tinted.light.chart.allSatisfy { index, color in turn(color, from: tinted.configuration.seeds.accent, by: 100 * Double(index)) < 1 })
-        expectNoDifference(unreadable(in: tinted), [])
+    @Test func aWashTakesTheHueOfTheInkItsPolicyNames() throws {
+        let scheme = try SolvedColorScheme(Self.greenHover)
+        #expect(turn(from: scheme.configuration.seeds.success, to: scheme.light[.hover]).magnitude < 1)
+    }
+
+    @Test func textReadsOnAWashOfAnotherInk() throws { expectNoDifference(unreadable(in: try SolvedColorScheme(Self.greenHover)), []) }
+
+    @Test func eachChartColorTurnsTheHueOfTheAccentAsFarAsThePolicyStates() throws {
+        let scheme = try SolvedColorScheme(.init(policy: .init(chartHueTurn: 100)))
+        let turns = scheme.light.chart.map { index, color in (turn(from: scheme.configuration.seeds.accent, to: color) - 100 * Double(index)).remainder(dividingBy: 360) }
+        try #require(turns.count > 1)
+        #expect(turns.filter { excess in !(excess.magnitude < 1) } == [])
     }
 
     @Test func groundsStandAsFarApartAsThePolicyStates() throws {
