@@ -52,15 +52,16 @@ class WorkbenchLayout extends Schema.Class<WorkbenchLayout, { readonly Workbench
         const [firstPane] = Struct.keys(previous.groups);
         const tabs = Record.toEntries(current.groups).flatMap(([pane, group]) => group.tabs.map((tab) => ({ tab, pane, isSelected: group.history.at(-1) === tab.id })));
         const tabOwners = tabs.flatMap(({ tab, pane, isSelected }) => {
-            const previousOwner = previous.owner(tab.id);
-            const isInPlace = pane in previous.groups && (previousOwner === undefined || previousOwner in current.groups);
-            return Array.fromNullishOr(isInPlace ? pane : (previousOwner ?? firstPane)).map((owner) => ({ tab, owner, isSelected }));
+            const currentPane = pane in previous.groups ? pane : firstPane;
+            return Array.fromNullishOr(previous.owner(tab.id) ?? currentPane).map((owner) => ({ tab, owner, isSelected }));
         });
         const indicesIn = (owner: string) => new Map(previous.groups[owner]?.tabs.map(({ id }, index) => [id, index]));
         const groups = Record.map(previous.groups, ({ history, forward }, owner) => {
             const indices = indicesIn(owner);
             const paneTabs = tabOwners.filter((entry) => entry.owner === owner);
-            const sorted = paneTabs.every(({ tab }) => current.owner(tab.id) === owner) ? paneTabs : Array.sortWith(paneTabs, ({ tab }) => indices.get(tab.id) ?? Infinity, Order.Number);
+            const previousIndices = paneTabs.flatMap(({ tab }) => Array.fromNullishOr(indices.get(tab.id)));
+            const isInOrder = previousIndices.every((index, position) => index > (previousIndices[position - 1] ?? -1));
+            const sorted = isInOrder ? paneTabs : Array.sortWith(paneTabs, ({ tab }) => indices.get(tab.id) ?? Infinity, Order.Number);
             return normalizeGroup({ tabs: sorted.map(Struct.get('tab')), history: [...history, ...paneTabs.filter(Struct.get('isSelected')).map(({ tab }) => tab.id)], forward });
         });
         return WorkbenchLayout.make({ tree: previous.tree, groups, active: current.active !== null && previous.tree.panes.includes(current.active) ? current.active : previous.active, closedTabs: current.closedTabs }).#normalize();

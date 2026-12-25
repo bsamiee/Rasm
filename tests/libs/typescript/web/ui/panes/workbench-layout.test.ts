@@ -55,6 +55,17 @@ describe('WorkbenchLayout', () => {
         assert.deepStrictEqual(tabsOf(UndoHistory.redo(back, WorkbenchLayout.restored).present), { editor: ['detail'], 'editor 2': ['section', 'roof'] });
     });
 
+    it('puts a tab back on undo into the pane and the order it was moved from, beside one opened since', () => {
+        const split = opened.moveTab('detail', { beside: 'editor', side: 'end' });
+        const undoMove = (from: WorkbenchLayout, to: Parameters<WorkbenchLayout['moveTab']>[1]) => {
+            const history = UndoHistory.commit(UndoHistory.start(from), from.moveTab('section', to));
+            return tabsOf(UndoHistory.undo(UndoHistory.replace(history, history.present.open('roof', { pane: 'editor' })), WorkbenchLayout.restored).present);
+        };
+        assert.deepStrictEqual(undoMove(split, { pane: 'editor 2' }), { editor: ['plan', 'roof', 'section'], 'editor 2': ['detail'] });
+        assert.deepStrictEqual(undoMove(opened, { pane: 'editor', before: 'plan' }), { editor: ['plan', 'section', 'detail', 'roof'] });
+        assert.deepStrictEqual(undoMove(opened, { pane: 'editor', before: 'detail' }), { editor: ['plan', 'section', 'detail', 'roof'] });
+    });
+
     it('shows a file where it stands, and opens it a second time beside it when asked', () => {
         assert.deepStrictEqual(tabsOf(opened.open('plan')), tabsOf(opened));
         const twice = opened.open('plan', { beside: 'end' });
