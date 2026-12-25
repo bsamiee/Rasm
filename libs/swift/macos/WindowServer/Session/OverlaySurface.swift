@@ -11,6 +11,8 @@ public enum OverlayCapability: CaseIterable, Sendable {
     case layerContext
     case glassVariant
     case sdfLayer
+    case backdrop
+    case backdropLuminance
 
     fileprivate var isPresent: Bool {
         switch self {
@@ -23,6 +25,13 @@ public enum OverlayCapability: CaseIterable, Sendable {
                 && [#selector(setter: CAContext.layer), #selector(setter: CAContext.colorSpace), #selector(CAContext.invalidate)].allSatisfy(CAContext.instancesRespond(to:))
         case .glassVariant: [#selector(getter: NSGlassEffectView._variant), #selector(setter: NSGlassEffectView._variant)].allSatisfy(NSGlassEffectView.instancesRespond(to:))
         case .sdfLayer: isSDFLayerAvailable()
+        case .backdrop: isBackdropLayerAvailable() && [#selector(setter: CABackdropLayer.scale), #selector(setter: CABackdropLayer.windowServerAware)].allSatisfy(CABackdropLayer.instancesRespond(to:))
+        case .backdropLuminance:
+            Self.backdrop.isPresent
+                && [
+                    #selector(setter: CABackdropLayer.enabled), #selector(setter: CABackdropLayer.groupName), #selector(setter: CABackdropLayer.allowsFilteredLuma),
+                    #selector(setter: CABackdropLayer.tracksLuma), #selector(setter: CABackdropLayer.lumaUpdateRate), #selector(setter: CABackdropLayer.lumaSubrect)
+                ].allSatisfy(CABackdropLayer.instancesRespond(to:))
         }
     }
 }
@@ -89,10 +98,7 @@ public enum OverlayCapability: CaseIterable, Sendable {
         switch (frame, layer.contentsScale) == (nextFrame, scale) {
         case false:
             try commit([.shape(windowID, nextFrame)], synchronous: synchronous)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            (layer.frame, layer.contentsScale, frame) = (CGRect(origin: .zero, size: nextFrame.size), scale, nextFrame)
-            CATransaction.commit()
+            CATransaction.withoutActions { (layer.frame, layer.contentsScale, frame) = (CGRect(origin: .zero, size: nextFrame.size), scale, nextFrame) }
         case true: ()
         }
     }
@@ -118,6 +124,22 @@ extension CALayer {
             return true
         case nil: return false
         }
+    }
+
+    public func keepBackdropsWithinWindow() { backdrops.forEach { backdrop in backdrop.windowServerAware = false } }
+
+    var backdrops: [CABackdropLayer] {
+        let nested = (sublayers ?? []).flatMap(\.backdrops)
+        return OverlaySurface.capabilities.contains(.backdrop) ? [self as? CABackdropLayer].compactMap(\.self) + nested : []
+    }
+}
+
+extension CATransaction {
+    static func withoutActions(_ change: () -> Void) {
+        begin()
+        setDisableActions(true)
+        change()
+        commit()
     }
 }
 

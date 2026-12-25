@@ -157,6 +157,8 @@ Functions:
       SwiftName: 'isLayerContextAvailable()'
     - Name: ca_sdf_layer_is_available
       SwiftName: 'isSDFLayerAvailable()'
+    - Name: ca_backdrop_layer_is_available
+      SwiftName: 'isBackdropLayerAvailable()'
 
     # --- [MULTITOUCH]
 
