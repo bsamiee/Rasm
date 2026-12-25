@@ -286,8 +286,8 @@ const PaletteTrigger = Mount.makeStream('CommandPaletteTrigger', { args: { short
         Stream.map(({ isInline, isOpen, offerIds }) => ({ isInline, isOpen, offerIds: isInline ? offerIds : [] })),
         Stream.changesWith((left, right) => Equal.equals(left, right)),
         Stream.filter(({ isInline, isOpen }) => isInline || isOpen),
-        Stream.mapEffect(({ isInline }) => Effect.as(Effect.yieldNow, isInline)),
-        Stream.map((isInline) => (isInline ? Message.ChangedOffers({ offers: CommandRegistry.findReachableOffers(node) }) : requestOpen(node, null))),
+        Stream.mapEffect(() => Effect.yieldNow),
+        Stream.map(() => Message.ChangedOffers({ offers: CommandRegistry.findReachableOffers(node) })),
     );
     const formRequests = changes.pipe(
         Stream.map(({ incompleteCommandId }) => incompleteCommandId),
@@ -302,7 +302,7 @@ const PaletteTrigger = Mount.makeStream('CommandPaletteTrigger', { args: { short
                 args.shortcut,
                 Stream.map(changes, ({ shortcut }) => shortcut),
             ),
-            (shortcutPresses) => Stream.mergeAll([shortcutPresses, offerChanges, formRequests], { concurrency: 'unbounded' }),
+            (shortcutPresses) => shortcutPresses.pipe(Stream.merge(formRequests), Stream.merge(offerChanges)),
         ),
     );
 });
@@ -365,6 +365,7 @@ const Palette = decorate(
                     .send(CommandRegistry, toQueryMessage('', '', reachableOffers))
                     .emit(OpenEvent.ChangedOpen({ open: true }));
             };
+            const openDialog = (reachableOffers: typeof ReachableOffers.Type, commandId: string | null) => (isOpen && offers !== null ? keepModel() : open(offers ?? reachableOffers, commandId));
             const close = () => (isInline ? $.evolve({ pages: [ROOT_PAGE] }) : $.evolve({ open: false }).emit(OpenEvent.ChangedOpen({ open: false })));
             const escape = () => {
                 const leavePage = () => (pages.length > 1 ? goBack() : close());
@@ -394,11 +395,11 @@ const Palette = decorate(
                 return highlightedCommand === undefined ? submitPage() : select(highlightedCommand);
             };
             return Message.match(message, {
-                RequestedOpen: ({ offers: reachableOffers, commandId }) => {
-                    const openDialog = () => (isOpen && offers !== null ? keepModel() : open(offers ?? reachableOffers, commandId));
-                    return isInline ? $.evolve({ offers: reachableOffers }).run(focusField) : openDialog();
+                RequestedOpen: ({ offers: reachableOffers, commandId }) => (isInline ? $.evolve({ offers: reachableOffers }).run(focusField) : openDialog(reachableOffers, commandId)),
+                ChangedOffers: ({ offers: reachableOffers }) => {
+                    const showOffers = () => (isInline ? $.evolve({ offers: reachableOffers }) : openDialog(reachableOffers, null));
+                    return isOpen ? showOffers() : keepModel();
                 },
-                ChangedOffers: ({ offers: reachableOffers }) => $.evolve({ offers: reachableOffers }),
                 RequestedClose: close,
                 FinishedClosing: () => (isOpen ? keepModel() : $.set({ open: false, offers: null, pages: [ROOT_PAGE] })),
                 ChangedQuery: ({ query }) => changeQuery(query),

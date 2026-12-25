@@ -306,6 +306,23 @@ it.live(
 );
 
 it.live(
+    'stays closed where Escape comes in the moment it appears',
+    Effect.fnUntraced(function* () {
+        const { pressShortcut } = yield* openDrawing(PaletteCases.page);
+        const observer = new MutationObserver(() => {
+            const [input] = field.elements();
+            (input === document.activeElement ? observer : undefined)?.disconnect();
+            (input === document.activeElement ? input : undefined)?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true, composed: true }));
+        });
+        observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+        yield* pressShortcut('k');
+        yield* expectClosed();
+        yield* Effect.promise(() => document.body.animate([], 300).finished);
+        assert.deepStrictEqual(palette.elements(), []);
+    }),
+);
+
+it.live(
     'opens from a button of the page, and gives focus back to it',
     Effect.fnUntraced(function* () {
         const { expectFocus, keyboard } = yield* openDrawing(PaletteCases.page);
