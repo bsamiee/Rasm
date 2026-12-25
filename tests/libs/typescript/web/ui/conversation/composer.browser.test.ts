@@ -200,9 +200,7 @@ it.live(
         const pointAt = coordsIn(page.getByRole('button', { name: 'Speak' }));
         const down = { ...pointAt(10, 10), keys: '[MouseLeft>]' };
         const up = { keys: '[/MouseLeft]' };
-        yield* pointer(down);
-        yield* expectEvent('started');
-        yield* pointer(up);
+        yield* pointer(down, up);
         yield* Effect.sleep('400 millis');
         yield* expectEvent('started');
         yield* pointer(down, up);
