@@ -105,8 +105,8 @@ Work only one system or machine can do reaches it inside the same call:
 - Sandbox runs hand targets of their caller's system back as the original call, run on that caller once file changes return
 - Runs fail only where every named target is one no system of that run takes, and each run lists targets it did not run
 - Sandbox runs hand Mac-only targets to `run-on darwin nx run-many`, where a call names project and target and `REMOTE_PLATFORMS` holds `darwin`
-- `run-on` sends its checkout's files to the Mac over Git, runs the command in a checkout kept there, and brings tracked edits back
-- One build, suite or install of agents runs on a Mac at a time, and others print `build-lock: waiting for` its command until it ends
+- `run-on` sends its checkout's files to the Mac over Git, runs the command in a checkout kept there, one per running call, and brings tracked edits back
+- Builds, suites and installs of agents wait on a Mac until their cores are free, and print `build-lock:` with what runs meanwhile
 - Stopping a `run-on` call ends its command on the Mac
 - Calls naming no such target (`nx affected -t check`) list Mac targets with the command that runs each, so a wide run from Linux loads no Mac
 - Status 125 of `run-on` means the Mac gave no result, and a call whose Linux targets ran keeps their status then
@@ -289,10 +289,11 @@ Machines run linked names in sandboxes where their Forge host row states `sandbo
 - Nix daemon and Docker containers run in slice `batch` under the same list, apart from system services
 - One sccache server per machine runs as a user service, so one job limit bounds compiler processes of every shell
 - Host rows state Nix `cores` and `jobs`, and an agent host's product equals its allowed threads
-- Macs have no CPU sets, so SSH sessions of agent hosts and each command of a Claude Code agent run there at utility priority through `taskpolicy`
-- Build programs agents call on a Mac (`nx`, `swift`, `xcodebuild`, `dotnet`, `cargo`) share one lock through Forge's `build-lock`, in every checkout
-- `build-lock <command>` holds that lock for a program called by its path, such as Blender
-- Nx runs `run-on` starts there take as many slots as the Mac's host row states in `cores`, the bound of its Nix builds
+- Macs have no CPU sets, so Forge's `build-lock` bounds what agents run there and starts it at nice 20, below work at the desk
+- Build programs agents call on a Mac (`nx`, `swift`, `xcodebuild`, `dotnet`, `cargo`) go through it in every checkout, up to the performance core count together
+- Calls count as many cores as the past command most like them took, and as a full build where none is alike
+- `build-lock <command>` admits a program called by its path, such as Blender
+- `nice` alone lowers agent work there, as `taskpolicy -c utility` keeps threads on the efficiency cores and passes to every child
 - Mac Nix daemons stay in launchd's `Standard` band, where builds run below interactive work
 - Programs under a reserve count its allowed threads as their machine's CPUs, and one sandbox bounds a command, so tools keep their own job counts
 - Reserves keep system services responsive and lower no load, as agents fill every allowed thread until their commands run in sandboxes
