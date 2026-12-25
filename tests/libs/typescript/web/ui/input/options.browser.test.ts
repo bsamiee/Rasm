@@ -95,6 +95,60 @@ it.live.each(['busySelect', 'busyCombobox', 'busyChoice'] as const)('keeps its a
     }),
 );
 
+it.live.each([
+    { state: 'loadingChoice', text: 'Loading' },
+    { state: 'loadingSelect', text: 'Loading' },
+    { state: 'loadingCombobox', text: 'Loading' },
+    { state: 'failedChoice', text: 'The options could not be loaded' },
+    { state: 'failedSelect', text: 'The options could not be loaded' },
+    { state: 'failedCombobox', text: 'The options could not be loaded' },
+] as const)('says why it has nothing to offer yet ($state)', ({ state, text }) =>
+    Effect.gen(function* () {
+        yield* openCase(OptionsCases[state]);
+        yield* state === 'loadingChoice' || state === 'failedChoice' ? Effect.void : press(material);
+        yield* Effect.promise(() => expect.element(page.getByText(text)).toBeVisible());
+    }),
+);
+
+it.live.each([
+    { state: 'reloadingChoice', text: 'Loading', names: ['Limestone', 'Marble', 'Steel'] },
+    { state: 'reloadingSelect', text: 'Loading', names: ['Limestone', 'Marble', 'Steel'] },
+    { state: 'reloadingCombobox', text: 'Loading', names: ['Limestone', 'Marble', 'Steel'] },
+    { state: 'missingChoice', text: 'The options could not be loaded', names: ['Steel'] },
+    { state: 'missingSelect', text: 'The options could not be loaded', names: ['Steel'] },
+    { state: 'missingCombobox', text: 'The options could not be loaded', names: ['Steel'] },
+] as const)('keeps the options it had and the answer by its label, beside what became of the load ($state)', ({ state, text, names }) =>
+    Effect.gen(function* () {
+        yield* openCase(OptionsCases[state]);
+        const role = state === 'reloadingChoice' || state === 'missingChoice' ? 'radio' : 'option';
+        yield* state === 'reloadingSelect' || state === 'missingSelect' ? Effect.promise(() => expect.element(material).toHaveTextContent('Steel')) : Effect.void;
+        yield* state === 'reloadingCombobox' || state === 'missingCombobox' ? Effect.promise(() => expect.element(material).toHaveValue('Steel')) : Effect.void;
+        yield* role === 'radio' ? Effect.void : press(material);
+        yield* Effect.promise(() => expect.element(page.getByText(text)).toBeVisible());
+        yield* Effect.forEach(names, (name) => Effect.promise(() => expect.element(page.getByRole(role, { name })).toBeVisible()), { discard: true });
+
+        expect(page.getByRole(role).elements()).toHaveLength(names.length);
+    }),
+);
+
+it.live(
+    'offers what a remote search answers and nothing beside it, whatever its labels say',
+    Effect.fnUntraced(function* () {
+        const { keyboard, expectStatus } = yield* openCase(OptionsCases.remoteCombobox);
+        yield* press(material);
+        yield* keyboard('bru');
+        yield* lists('Steel');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Value', 'brushed');
+        yield* Effect.promise(() => expect.element(material).toHaveValue('Steel'));
+        yield* Effect.promise(() => userEvent.fill(material, 'cedar'));
+        yield* Effect.promise(() => expect.element(page.getByText('No results')).toBeVisible());
+        yield* lists();
+        yield* keyboard('{Escape}');
+        yield* Effect.promise(() => expect.element(material).toHaveValue('Steel'));
+    }),
+);
+
 it.live(
     'takes an answer of a select back by Backspace',
     Effect.fnUntraced(function* () {
