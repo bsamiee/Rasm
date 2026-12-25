@@ -130,8 +130,7 @@ private struct Host: Sendable {
         expectNoDifference(ended.failure?.reason, peer.closesTheConnection ? peer.ending.reason : nil)
     }
 
-    @Test func aChildThatNeverEndsALineOfItsErrorsStillAnswers() async throws {
-        let (size, limit) = (1 << 18, 1 << 10)
+    @Test(arguments: [(1 << 18, 1 << 10), (1 << 10, 0)]) func aChildThatNeverEndsALineOfItsErrorsStillAnswers(size: Int, limit: Int) async throws {
         let reported = Mutex<[Int]>([])
         let script = #"IFS= read -r line; head -c \#(size) /dev/zero | tr '\0' x >&2; printf '%s\n' "$line" | sed 's/"method":"[^"]*"/"result":7/'"#
         let child = Transport.process(Configuration(executable: .path("/bin/sh"), arguments: ["-c", script]), errorLimit: limit) { line in reported.withLock { sizes in sizes.append(line.count) } }
@@ -141,7 +140,7 @@ private struct Host: Sendable {
         expectNoDifference(sum, 7)
         connection.close()
         try await running.get()
-        expectNoDifference(reported.withLock { sizes in [sizes.reduce(0) { sum, size in sum + size }, sizes.max()] }, [size, limit])
+        expectNoDifference(reported.withLock { sizes in [sizes.reduce(0) { sum, size in sum + size }, sizes.max()] }, [size, max(1, limit)])
     }
 
     @Test func endsWhatItsChildStartedThoughThatIgnoresTheRequest() async throws {
@@ -189,6 +188,29 @@ private struct Host: Sendable {
         expectNoDifference(try JSONDecoder().decode([String: JSONValue].self, from: refused)["id"], .integer(3))
         connection.close()
         try await running.get()
+    }
+
+    @Test func aPeerThatRepeatsTheIdOfARunningCallStartsItOnce() async throws {
+        let transport = LineTransport()
+        let started = Atomic(0)
+        let options = Connection<JSONRPCError>.Options(
+            timeout: .seconds(5),
+            handler: { method, _ throws(any Error) in
+                switch method {
+                case "hold":
+                    started.add(1, ordering: .relaxed)
+                    try await Task.waitForCancellation()
+                default: return .null
+                }
+            })
+        let connection = Connection(to: .messages(transport.lines, write: transport.write), dialect: .standard, options: options)
+        async let running = Result { () async throws(JSONRPCError) in try await connection.run() }
+        [(1, "hold"), (1, "hold"), (1, "hold"), (2, "ask")].forEach { id, method in transport.input.yield(Data(#"{"jsonrpc":"2.0","id":\#(id),"method":"\#(method)"}"#.utf8)) }
+        let answered = try #require(await transport.written.first { _ in true })
+        expectNoDifference(try JSONDecoder().decode([String: JSONValue].self, from: answered)["id"], .integer(2))
+        connection.close()
+        try await running.get()
+        expectNoDifference(started.load(ordering: .relaxed), 1)
     }
 
     @Test func requestsGivenUpWhileThePeerReadsNothingLeaveAtMostTheirLimitBehind() async throws {

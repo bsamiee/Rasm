@@ -244,10 +244,10 @@ public final class Connection<Failure: Error>: Service {
                 return await Result { () async throws(JSONRPCError) in
                     try await JSONRPCError.catching {
                         try await peer.messages.forEach { message in
-                            switch try decoder.decode(Received<Call?>.self, from: message, configuration: route).output.map({ call in (call, admit(call)) }) {
-                            case (let call, let stop?)?: group.addTask { await self.answer(call, until: stop) }
-                            case (let call, nil)?: await reply(to: call, .failure(JSONRPCError.atCapacity)) {}
-                            case nil: ()
+                            switch try decoder.decode(Received<Call?>.self, from: message, configuration: route).output.map({ call in (call, Result { () throws(JSONRPCError) in try admit(call) }) }) {
+                            case (let call, .success(let stop?))?: group.addTask { await self.answer(call, until: stop) }
+                            case (let call, .failure(let refusal))?: await reply(to: call, .failure(refusal)) {}
+                            case (_, .success(nil))?, nil: ()
                             }
                         }
                     }
@@ -280,14 +280,15 @@ public final class Connection<Failure: Error>: Service {
         }
     }
 
-    private func admit(_ call: Call) -> Deferred<Void, Never>? {
-        state.withLock { held in
-            switch held.answering.count {
-            case ..<options.maxConcurrentCalls:
+    private func admit(_ call: Call) throws(JSONRPCError) -> Deferred<Void, Never>? {
+        try state.withLock { held throws(JSONRPCError) in
+            switch (held.answering[call.id], held.answering.count) {
+            case (.some, _): return nil
+            case (nil, ..<options.maxConcurrentCalls):
                 let stop = Deferred<Void, Never>()
                 held.answering[call.id] = stop
                 return stop
-            default: return nil
+            case (nil, _): throw .atCapacity
             }
         }
     }

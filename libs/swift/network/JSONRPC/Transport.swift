@@ -30,7 +30,7 @@ internal import System
 
     public static func process(
         _ configuration: Configuration, exitGrace: Duration = .seconds(5), errorLimit: Int = 4 << 10, standardError report: @escaping @Sendable (_ line: String) -> Void = { _ in }
-    ) -> Self { Self(route: .process(configuration, exitGrace: exitGrace, errorLimit: errorLimit, report: report)) }
+    ) -> Self { Self(route: .process(configuration, exitGrace: exitGrace, errorLimit: max(1, errorLimit), report: report)) }
 
     public static func messages(_ messages: some AsyncSequence<Data, some Error> & Sendable, write: @escaping @Sendable (_ message: Data) async throws(any Error) -> Void) -> Self {
         Self(route: .messages(messages.mapError { failure in failure as any Error }, write: write))

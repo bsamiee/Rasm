@@ -74,13 +74,15 @@ struct FrameDecoder: NIOSingleStepByteToMessageDecoder, Sendable {
         }
     }
 
-    private func header(in buffer: inout ByteBuffer) throws(JSONRPCError) -> Int? {
+    private mutating func header(in buffer: inout ByteBuffer) throws(JSONRPCError) -> Int? {
         let separator = "\r\n\r\n"
-        switch buffer.readableBytesView.firstRange(of: separator.utf8) {
+        switch buffer.readableBytesView.dropFirst(max(0, scanned - separator.utf8.count)).firstRange(of: separator.utf8) {
         case nil:
             try admit(buffer.readableBytes)
+            scanned = buffer.readableBytes
             return nil
         case let end?:
+            scanned = 0
             let fields = buffer.readString(length: end.upperBound - buffer.readerIndex)?.split(whereSeparator: \.isNewline).map { field in field.split(separator: ":", maxSplits: 1) }
             let length = fields?.first { field in field.first?.lowercased() == "content-length" }?.last.flatMap { text in UInt32(text.trimmingCharacters(in: .whitespaces)) }
             switch length {
